@@ -600,13 +600,14 @@ async function main() {
     await setLogo(null);
   });
 
-  async function planProps(atMs: number): Promise<Json | null> {
+  async function planProps(atMs: number, saved: Json = {}): Promise<Json | null> {
     const held = await editTools.resolveHeldRoot(tester.user.id, root.id);
     if (!held.ok) return null;
     const loaded = await editTools.loadState(tester.user.id, held.root);
     if (!loaded.ok) return null;
     const user = await prisma.user.findUniqueOrThrow({ where: { id: tester.user.id } });
     const burn = draftLib.toBurnConfig(loaded.state.draft, loaded.state.base);
+    Object.assign(loaded.state.base.preview.config, saved);
     const plan = await previewFrame.planStill(user, held.root, loaded.state, burn, atMs, []);
     return "error" in plan ? null : (plan.inputProps as Json);
   }
@@ -660,6 +661,8 @@ async function main() {
     const styledProps = await planProps(3_300);
     const window1 = ((styledProps?.bgVideos ?? []) as Json[]).find((video) => video.sourceIndex === 1 || video.windowIndex === 1) ?? ((styledProps?.bgVideos ?? []) as Json[])[1];
     check("plan: window #1 carries fit contain + cut", window1?.fit === "contain" && window1?.transition === "cut", JSON.stringify(window1));
+    const planted = await planProps(3_300, { burn: { logoOverlay: { enabled: true, src: "http://127.0.0.1:1/planted.png" } }, cardNeighbours: { cardsBefore: ["planted"] } });
+    check("plan (path B): a burn or neighbour list in the saved config is not drawn", !!planted && !JSON.stringify(planted).includes("planted"), JSON.stringify(planted));
 
     // Project-wide transition: carried into path B; on path A the still says it cannot show it.
     const project = await callTool(tester.token, "set_broll_style", { jobId: root.id, transition: "cut" });
@@ -720,9 +723,51 @@ async function main() {
     const stray = mentions.filter((rel) => !allowed.has(rel));
     check("no export path (render route, worker, burn config) mentions awaitWebfonts", stray.length === 0, stray.join(","));
     const entry = readFileSync(join(ROOT, "src/remotion/index.tsx"), "utf8");
-    for (const name of ["ShortVideoComposition", "SubtitleOverlayComposition"]) {
+    for (const name of ["ShortVideoWithBurn", "SubtitleOverlayComposition"]) {
       check(name + " loads local fonts independently of the preview flag", entry.includes("withRenderFonts(" + name + ","));
     }
+  });
+
+  // ── F6 ──
+  await section("F6) a waiting window is drawn as the export draws it: pictures in the video's look, text in its own", async () => {
+    const { outputJson } = await prisma.videoJob.findUniqueOrThrow({ where: { id: root.id }, select: { outputJson: true } });
+    const older = JSON.parse(outputJson!) as { preview: { config: Json } };
+    delete older.preview.config.look;
+    await prisma.videoJob.update({ where: { id: root.id }, data: { outputJson: JSON.stringify(older) } });
+    let subtitleConfig: Json | undefined;
+    const card = { index: 1, src: "motion://doodle.hook-character", replacementKind: "motion" as const,
+      motionTemplate: { templateId: "doodle.hook-character", themeId: "doodle", props: { copySource: "script", title: "ลดค่าไฟได้ 30%" } } };
+    const stage = (look: 2 | undefined) => draftLib.updatePendingEditDraft(tester.user.id, root, (draft) => {
+      subtitleConfig ??= { ...draft.subtitleConfig } as Json;
+      draft.windowEdits = [card] as typeof draft.windowEdits;
+      draft.subtitleConfig = { ...draft.subtitleConfig, look, statCards: true } as typeof draft.subtitleConfig;
+      return { ok: true, draft };
+    });
+    const staged = await stage(2);
+    check("fixture: a card waits on an older video, under a new style", staged.ok, JSON.stringify(staged).slice(0, 300));
+    const props = await planProps(3_300);
+    const burn = props?.burn as Json | undefined;
+    check("the pictures keep the look of the video", !!props && props.look === undefined, JSON.stringify(props?.look));
+    check("the text has its own look", burn?.look === 2, JSON.stringify(burn?.look));
+    check("no text is drawn twice", (props?.keywordPopups as unknown[] | undefined)?.length === 0 && props?.headlineHook === undefined && ((burn?.keywordPopups ?? []) as unknown[]).length > 0);
+    check("number cards know the card that waits, captions make no room for it",
+      JSON.stringify((burn?.motionCards as Json[] | undefined)?.map(({ texts, said }) => [texts, said])) === JSON.stringify([[[], ["ลดค่าไฟได้ 30%"]]]), JSON.stringify(burn?.motionCards));
+    check("number cards are switched on as in the file", burn?.subtitleStatCards === true, JSON.stringify(burn?.subtitleStatCards));
+    const still = await preview(tester.token, { jobId: root.id, atMs: 3_300 });
+    if (!still.jpeg) check("rendered (card under a new style)", false, JSON.stringify(still.body));
+    else check("text: names the waiting window", (still.body.includes as Json | undefined)?.pendingWindowIndex === 1, JSON.stringify(still.body.includes));
+
+    check("fixture: the same card under the older style", (await stage(undefined)).ok);
+    const single = await planProps(3_300);
+    check("an older clip in its older style is drawn in one step, as before", !!single && !("burn" in single) && single.look === undefined
+      && !("motionCards" in single) && ((single.keywordPopups ?? []) as unknown[]).length > 0, JSON.stringify(single && Object.keys(single)));
+    await prisma.videoJob.update({ where: { id: root.id }, data: { outputJson } });
+    const restored = await draftLib.updatePendingEditDraft(tester.user.id, root, (draft) => {
+      draft.windowEdits = [];
+      draft.subtitleConfig = subtitleConfig as typeof draft.subtitleConfig;
+      return { ok: true, draft };
+    });
+    check("fixture: draft restored", restored.ok);
   });
 
   // ── G ──

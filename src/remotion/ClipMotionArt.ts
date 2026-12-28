@@ -1,4 +1,13 @@
 import { motionAction, motionSubject, paintAction } from "./MotionAction";
+import { paintArchiveArt } from "./archive-art";
+import { paintPaintMix } from "./paint-mix-art";
+import type { CardBefore } from "../lib/motion-session";
+import { sceneHas, sceneSubject } from "./clip-art-subject";
+import { OBJECTS } from "./object-art";
+import { pictureWords } from "./picture-words";
+import { doodleProp, doodleScene, paintDoodleProp } from "./study-doodle";
+import { isFirstLookText } from "../lib/look";
+import { mixesPaint } from "../lib/paint-mix";
 import { mixFrameColor as blend } from "../lib/motion-frames";
 import type { MotionBrandCi, MotionSceneProps, MotionTemplateId } from "../lib/motion-broll-catalog";
 
@@ -13,32 +22,32 @@ export function inkFor(hex: string) {
   return r * .2126 + g * .7152 + b * .0722 > .179 ? "#000000" : "#FFFFFF";
 }
 
-// Rely on the visible subtitle track only when it carries the entire line.
-// Never persist this choice. A captionless export still needs its own copy.
-export function captionCoversMotion(
-  sentence: string | undefined,
-  captions: readonly { popup: { text: string }; visibleStart: number; dur: number }[],
-  start: number, end: number, fps: number,
-) {
-  if (!sentence?.trim() || !captions.length || end <= start) return false;
-  const margin = Math.ceil(fps * .5);
-  let until = start;
-  let shown = "";
-  let duration = 0;
-  for (const {popup,visibleStart,dur} of captions) {
-    const stop = visibleStart + dur;
-    if (stop <= start || visibleStart >= end) continue;
-    if (visibleStart < until || stop > end || visibleStart - until > margin || dur < fps * .2) return false;
-    shown += popup.text;
-    duration += dur;
-    until = stop;
+/** The everyday objects a list names, each with its place in the sentence from 0 to 1. */
+function thingsInTurn(direction: "editorial" | "product", full: string, context: readonly string[]) {
+  const out: { kind: NonNullable<ReturnType<typeof motionSubject>>; at: number }[] = [];
+  let said = 0;
+  for (const phrase of full.split(/\s+/u)) {
+    const kind = motionSubject(direction, phrase, context);
+    if (kind && (kind in OBJECTS || kind === "lamp-off") && kind !== out[out.length - 1]?.kind)
+      out.push({ kind, at: out.length ? said / full.length * .92 : 0 });
+    said += phrase.length + 1;
   }
-  // Allow a short hold after speech, but don't give a fleeting caption
-  // responsibility for a long card.
-  const minDuration = Math.min((end-start)*.6, Math.max(fps*1.3,(end-start)*.45));
-  return duration >= minDuration && end-until <= fps*1.5
-    && shown.replace(/\s/gu,"") === sentence.replace(/\s/gu,"");
+  return out;
 }
+
+/** One of three neutral pictures for a card, by its words, and never the one of the card before it. */
+export function neutralTurn(full: string, context: readonly string[]): number {
+  const own = context.indexOf(full);
+  let turn = -1;
+  for (const text of [...context.slice(0, Math.max(0, own)), full]) {
+    const wish = [...text].reduce((sum, letter) => sum + letter.codePointAt(0)!, 0) % 3;
+    turn = wish === turn ? (wish + 1) % 3 : wish;
+  }
+  return turn;
+}
+
+// Rely on the visible subtitle track only when it carries the entire line.
+export { captionCoversMotion } from "../lib/motion-visible-copy";
 
 export function paintClipMotionArt(
   ctx: Context, template: MotionTemplateId, props: MotionSceneProps, brand: MotionBrandCi, p: number,
@@ -47,8 +56,11 @@ export function paintClipMotionArt(
   overFootage = false,
   coveredByCaptions = false,
   artContext: readonly string[] = [],
+  durationMs?: number,
+  cardsBefore: readonly CardBefore[] = [],
 ) {
   const { direction, footage } = brand;
+  const firstLook = isFirstLookText();
   let { backgroundColor: paper, primaryColor: primary, accentColor: accent } = brand;
   let movement = 0;
   if (footage) {
@@ -103,6 +115,15 @@ export function paintClipMotionArt(
     gradient.addColorStop(1, color.slice(0, 7) + "00");
     ctx.fillStyle = gradient;
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  function bareTrees(shadow: string) {
+    for (let i = 0; i < 18; i++) {
+      const x = (i % 2 ? 540 : 0) + (i % 2 ? -1 : 1) * ((i * 29) % 125) + p * 17;
+      const y = 140 + i * 17;
+      line(shadow, 7, x, 510, x - 9, y + 62, x, y);
+      line(shadow, 3, x - 9, y + 96, x + 22, y + 46, x + 21, y + 20);
+      line(shadow, 3, x - 7, y + 72, x - 27, y + 46, x - 40, y + 20);
+    }
   }
   function presenter(focus?: {x:number; y:number}) {
     // The hand points along the ray to the moving subject. Bend the elbow
@@ -291,6 +312,80 @@ export function paintClipMotionArt(
     ctx.globalAlpha = 1;
   }
   ctx.save();
+  // An authored event takes precedence over a generic subject (a drawing
+  // of a bridge, for example, is a different shot from crossing a bridge).
+  if (!firstLook && direction === "archive" && automatic && full && paintArchiveArt(ctx, full, p, accent)) {
+    ctx.restore();
+    if (coveredByCaptions) return;
+    ctx.textBaseline = "middle";
+    const change = full.match(/^(ก่อน\s+.+?)\s+(หลัง\s+.+)$/u);
+    if (change) {
+      label(change[1], 550, 33, ink, 2);
+      ctx.globalAlpha = rise(.2);
+      line(primary, 3, 206, 604, 206 + 128 * rise(.2), 604);
+      label(change[2], 678, 36, ink, 2);
+    } else label(full, 605, 39, ink, 3);
+    return;
+  }
+  const seconds = durationMs ? durationMs / 1000 : 3.5, last = cardsBefore[cardsBefore.length - 1];
+  const actionOf = (copy: string) => motionAction(direction, copy) ?? motionSubject(direction, copy, artContext);
+  // When the title above is gone, a drawing glides to its new place instead of jumping there.
+  const slid = Math.min(1, p * seconds / .65), slide = slid * slid * (3 - 2 * slid);
+  if (action === "palette" && full && !firstLook) {
+    // Neighbouring pictures are one session at the same palette, so this one starts where the last stopped.
+    const here = artContext.indexOf(full);
+    const isPalette = (copy: string) => actionOf(copy) === "palette";
+    const near = (texts: readonly string[]) => texts.filter(copy => mixesPaint(copy) || isPalette(copy));
+    const run = cardsBefore.slice(cardsBefore.reduce((from, card, i) => isPalette(card.text) ? from : i + 1, 0));
+    const before = near(artContext.slice(0, Math.max(0, here - run.length))), after = here < 0 ? [] : near(artContext.slice(here + 1));
+    const texts = [...run.map(card => card.text), full];
+    const steps = texts.map((copy, i) => ({
+      text: copy, before: [...before, ...texts.slice(0, i)], after: [...near(texts.slice(i + 1)), ...after],
+      seconds: run[i]?.seconds ?? seconds,
+    }));
+    const from = run[run.length - 1], place = (under: boolean, captioned: boolean) => under ? 446 : captioned ? 404 : 350;
+    const to = place(suppressTopHeader, coveredByCaptions), start = from ? place(from.underTitle, from.captioned) : to;
+    const top = start + (to - start) * slide;
+    const roof = suppressTopHeader ? 1 : from?.underTitle ? 1 - slide : 0;
+    // Under a title the sum already stands where the next caption leaves room for it.
+    const row = (under: boolean, captioned: boolean, copy: string) => captioned ? under ? 212 : 254 : copy.length > 32 ? null : 210;
+    const sum = row(suppressTopHeader, coveredByCaptions, full), sumWas = from ? row(from.underTitle, from.captioned, from.text) : null;
+    for (let x = 15; x < 540; x += 25) for (let y = 12; y < 712; y += 25) dot(x, y, 1, ink + "16");
+    const long = full.length > 32;
+    const focus = paintPaintMix(ctx, steps, p, {paper, ink, primary, accent},
+      {x: 318, y: top, scale: .95, sum: sum === null ? null : top + (sumWas === null ? sum : sumWas + (sum - sumWas) * slide), roof, sumNew: sumWas === null});
+    const guide = {x: 78, y: top + 104};
+    ctx.translate(guide.x, guide.y);
+    ctx.scale(.84, .84);
+    presenter({x: focus.x - guide.x + 98, y: focus.y - guide.y + 428});
+    ctx.restore();
+    ctx.textBaseline = "middle";
+    if (!coveredByCaptions) label(full, long ? top + 272 : top + 316, long ? 35 : 42, ink, long ? 3 : 2);
+    return;
+  }
+  // A list of things ("เก็บกุญแจ … ปิดไฟ … พกร่ม") turns to each one as it is said.
+  const list = full && !firstLook && (direction === "editorial" || direction === "product") ? thingsInTurn(direction, full, artContext) : [];
+  if (list.length > 1 && full) {
+    const now = list.reduce((last, item, i) => p >= item.at ? i : last, 0);
+    const until = list[now + 1]?.at ?? 1, enter = now ? Math.min(1, (p - list[now].at) / .07) : 1;
+    if (coveredByCaptions) ctx.translate(0, 82);
+    if (suppressTopHeader) { ctx.translate(270, 548); ctx.scale(.8, .8); ctx.translate(-270, -548); }
+    ctx.save();
+    ctx.translate(70 * (1 - enter) ** 2, 0);
+    ctx.globalAlpha *= enter;
+    paintAction(ctx, list[now].kind, Math.min(1, (p - list[now].at) / Math.max(.01, until - list[now].at)), {paper, primary: subjectColor, accent, ink}, full);
+    ctx.restore();
+    const wide = 64, step = wide + 12, left = 270 - (step * list.length - 12) / 2;
+    list.forEach((item, i) => {
+      line(ink + "30", 5, left + i * step, 558, left + i * step + wide, 558);
+      const k = i < now ? 1 : i > now ? 0 : Math.min(1, (p - item.at) / Math.max(.01, until - item.at) * 1.15);
+      if (k > 0) line(primary, 5, left + i * step, 558, left + i * step + wide * k, 558);
+    });
+    ctx.restore();
+    ctx.textBaseline = "middle";
+    if (!coveredByCaptions) label(full, 644, full.length > 32 ? 35 : 42, ink, full.length > 32 ? 3 : 2);
+    return;
+  }
   if (action && full) {
     // Only step through an explicit three-part instruction. Thai spaces
     // alone don't establish that three phrases are separate stages.
@@ -301,10 +396,15 @@ export function paintClipMotionArt(
       (action === "map" && /ทิศเหนือ/.test(stages[1]) && /ลากเส้น/.test(stages[2]))
     );
     // Let the drawing fill the gap left by the duplicate sentence.
-    if (coveredByCaptions && !sequence && !prices) ctx.translate(0, suppressTopHeader ? 52 : 82);
-    if (suppressTopHeader) {
+    const spare = coveredByCaptions && !sequence && !prices;
+    // The guide stands in both pictures, so it may not change size between them.
+    const lastAction = direction === "illustrated" && !suppressTopHeader && last?.underTitle && actionOf(last.text);
+    const grows = lastAction && lastAction !== "palette";
+    if (spare) ctx.translate(0, suppressTopHeader ? 52 : grows ? 52 + 30 * slide : 82);
+    if (suppressTopHeader || grows) {
+      const size = suppressTopHeader ? .7 : .7 + .3 * slide;
       ctx.translate(270, 548);
-      ctx.scale(.7, .7);
+      ctx.scale(size, size);
       ctx.translate(-270, -548);
     }
     if (direction === "illustrated") {
@@ -338,7 +438,7 @@ export function paintClipMotionArt(
   }
   const steps = props.items ?? [];
   if (direction === "illustrated" && /checklist|progression|flow-diagram/.test(template)
-      && steps.length >= 2 && !/\d/.test(text)
+      && steps.length >= 2 && !/\d/.test(text) && !(coveredByCaptions && automatic && !firstLook)
       && props.title === steps[0] && steps.length <= 3) {
     // Draw a notebook and reveal the actual steps in order. No red crosses
     // or success marks that suggest the speaker has judged the outcome.
@@ -364,7 +464,21 @@ export function paintClipMotionArt(
     });
     return;
   }
-  if (direction === "archive" && /บันทึก|หนังสือ|สมุด|เอกสาร|จดหมาย/.test(text)) {
+  // Under a title the guide and what it shows stand lower, off its last line, and glide back when it is gone.
+  const under = firstLook || direction !== "illustrated" ? 0 : suppressTopHeader ? 1 : last?.underTitle ? 1 - slide : 0;
+  if (under && (suppressTopHeader ? coveredByCaptions : last?.captioned)) ctx.translate(0, 88 * under);
+  else if (under) {
+    // Words of the card itself stand right below: there is only room for a smaller picture.
+    ctx.translate(270, 548);
+    ctx.scale(1 - .24 * under, 1 - .24 * under);
+    ctx.translate(-270, -548);
+  }
+  const scene = sceneSubject(direction, text) ?? (!firstLook && direction === "product" && /(?:คืน|คุ้ม|ต้น)ทุน|กำไร/u.test(full ?? text) ? "price" : undefined);
+  const named = firstLook ? text : pictureWords(text);
+  const thing = !firstLook && direction === "illustrated" && automatic && full ? doodleProp(full, true) ?? doodleScene(artContext.slice(0, Math.max(0, artContext.indexOf(full)))) : null;
+  // The words name nothing this style can show, so the card is a page with the words on it.
+  const wordsAlone = !firstLook && !scene && (night || direction === "archive");
+  if (scene === "book") {
     glow(270, 357, 260, primary + "45");
     ctx.translate(270, 355);
     for (const side of [-1, 1]) {
@@ -377,6 +491,15 @@ export function paintClipMotionArt(
         line(inkFor(accent) + "70", 3, 19, y, 19 + 110 * rise(i * .06), y - 27 * rise(i * .06));
       }
       ctx.restore();
+    }
+  } else if (wordsAlone) {
+    glow(270, 400, 330, (night ? "#B1CDE7" : accent) + "1C");
+    if (night) bareTrees(dark ? paper : ink);
+    else for (const side of [-1, 1]) {
+      const y = side < 0 ? 252 : 612, reach = 150 * rise(.04);
+      line(accent + "B0", 2, 270 - reach, y, 270 - 14, y);
+      line(accent + "B0", 2, 270 + 14, y, 270 + reach, y);
+      line(accent, 0, 270, y - 7, 277, y, 270, y + 7, 263, y);
     }
   } else if (night || direction === "archive") {
     // Parallax, with the furthest layers barely moving. Leave the shadows intact.
@@ -397,7 +520,7 @@ export function paintClipMotionArt(
       ctx.fill();
       ctx.restore();
     }
-    if (/บ้าน|ห้อง|ประตู|ศาลา|หน้าต่าง|เรือน|house|window/i.test(text)) {
+    if (firstLook ? /บ้าน|ห้อง|ประตู|ศาลา|หน้าต่าง|เรือน|house|window/i.test(text) : sceneHas("house", direction, text)) {
       ctx.fillStyle = shadow;
       ctx.fillRect(170, 383, 190, 94);
       line(shadow, 0, 130, 401, 185, 365, 245, 309, 300, 364, 403, 404);
@@ -409,7 +532,58 @@ export function paintClipMotionArt(
       for (let i = 0; i < 4; i++) ctx.fillRect(276 + (i % 2) * 14, 402 + Math.floor(i / 2) * 19, 11, 16);
       ctx.globalAlpha = 1;
     }
-    if (!night && /เรือ|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i.test(text)) {
+    const port = !firstLook && !night && /เรือสินค้า|เรือสำเภา|ท่าเรือ|เมืองท่า|จอดเต็มท่า|merchant ships?|harbou?r/i.test(text);
+    if (port) {
+      // A trading port has several depths. Only use local architecture when
+      // the narration places it in Siam. Other river scenes keep the ferry.
+      const siam = /อยุธยา|กรุงศรี|สยาม|เจ้าพระยา|ayutthaya|siam/i.test(text);
+      ctx.save();
+      ctx.translate((p - .5) * 8, 0);
+      if (siam) {
+        for (const [x, h] of [[72, 60], [125, 119], [166, 72], [452, 90]]) {
+          const tip = 390 - h;
+          line(shadow, 0, x - 22, 397, x - 16, tip + 46, x - 6, tip + 24, x, tip, x + 6, tip + 24, x + 16, tip + 46, x + 22, 397);
+          line(light + "99", 1.5, x, tip, x + 6, tip + 24, x + 16, tip + 46);
+          for (let j = 0; j < 3; j++) line(primary + "88", 2, x - 15 - j, tip + 46 + j * 6, x + 15 + j, tip + 46 + j * 6);
+        }
+      }
+      for (let i = 0; i < 13; i++) {
+        const x = i * 46 - 9, y = 370 + i * 13 % 19;
+        line(shadow, 0, x - 28, y, x, y - 19, x + 28, y, x + 21, y, x + 21, 414, x - 21, 414, x - 21, y);
+        line(primary, 2, x - 28, y, x, y - 19, x + 28, y);
+        ctx.fillStyle = accent + "99";
+        ctx.fillRect(x - 10, y + 4, 5, 8);
+      }
+      ctx.restore();
+      ctx.fillStyle = paper;
+      ctx.fillRect(0, 414, 540, 122);
+      const vessel = (x: number, y: number, scale: number, hull: string) => {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, Math.abs(scale));
+        ctx.rotate(.014 * sway);
+        line(hull, 0, -107, -31, -61, -15, 56, -12, 106, -36, 69, 5, -67, 5);
+        line(shadow, 3, -87, -20, -58, -9, 57, -7, 87, -21);
+        for (const [mast, height] of [[-33, 136], [29, 100]]) {
+          line(hull, 3, mast, -10, mast, -height);
+          line(hull, 0, mast, -height + 6, mast - 20, -height + 10, mast, -height + 13);
+          line(hull, 0, mast + 10, -height + 18, mast - 23, -height + 32, mast - 40, -48, mast - 33, -26, mast + 17, -33);
+          for (let i = 0; i < 5; i++) {
+            const yy = -height + 22 + (height - 58) * i / 4;
+            line(shadow + "A0", 1.8, mast - 22 - i * 3, yy + 11, mast + 11 + i, yy);
+          }
+        }
+        ctx.restore();
+      };
+      vessel(77 + p * 18, 416 + sway, .48, primary);
+      vessel(461 - p * 22, 428 - sway, -.62, primary);
+      vessel(230 + p * 38, 451 + sway * 2, 1.06, accent);
+      for (let i = 0; i < 56; i++) {
+        const x = (i * 137 + sway * 6) % 540;
+        const y = 423 + i * 41 % 81;
+        line(accent + "66", 1, x, y, x + 7 + i % 5 * 5, y);
+      }
+    } else if (!night && (firstLook ? /เรือ|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i.test(text) : sceneHas("river", direction, text))) {
       // River, longboat and sail, kept separate from the nocturnal forest.
       ctx.fillStyle = paper;
       ctx.fillRect(0, 415, 540, 120);
@@ -426,13 +600,7 @@ export function paintClipMotionArt(
         line(accent + "66", 1, x, y, x + (i % 6) * 11, y);
       }
     }
-    if (night) for (let i = 0; i < 18; i++) {
-      const x = (i % 2 ? 540 : 0) + (i % 2 ? -1 : 1) * ((i * 29) % 125) + p * 17;
-      const y = 140 + i * 17;
-      line(shadow, 7, x, 510, x - 9, y + 62, x, y);
-      line(shadow, 3, x - 9, y + 96, x + 22, y + 46, x + 21, y + 20);
-      line(shadow, 3, x - 7, y + 72, x - 27, y + 46, x - 40, y + 20);
-    }
+    if (night) bareTrees(shadow);
     for (let i = 0; i < 40; i++) dot((i * 139 + p * 24) % 540, 150 + i * 83 % 345 - p * 15, i % 3 + .3, accent + "66");
     const fog = ctx.createLinearGradient(0, 440, 0, 536);
     fog.addColorStop(0, paper + "00");
@@ -453,7 +621,7 @@ export function paintClipMotionArt(
     ctx.fillStyle = inkFor(primary);
     ctx.globalAlpha = .84;
     ctx.beginPath();
-    if (/นอน|พักผ่อน|sleep/i.test(text)) {
+    if (scene === "sleep") {
       ctx.arc(270, 353, 53, .09 * Math.PI, 1.41 * Math.PI);
       ctx.bezierCurveTo(231, 361, 273, 391, 321, 368);
     } else {
@@ -485,13 +653,77 @@ export function paintClipMotionArt(
     }
   } else if (direction === "illustrated") {
     for (let x = 15; x < 540; x += 25) for (let y = 12; y < 510; y += 25) dot(x, y, 1, ink + "16");
+    if (thing) {
+      // The guide shows the object the words name.
+      const focus = {x: 360, y: 322};
+      ctx.save();
+      ctx.translate(focus.x, focus.y);
+      ctx.scale(rise(.02), rise(.02));
+      dot(0, 0, 132, accent + "66");
+      ctx.translate(0, 62 + 5 * sway); ctx.scale(1.34, 1.34);
+      paintDoodleProp(ctx, thing, p * (durationMs ? durationMs / 1000 : 4), brand, full);
+      ctx.restore();
+      ctx.translate(112, 376);
+      ctx.scale(.92, .92);
+      presenter({x: focus.x - 112 + 98, y: focus.y - 376 + 428});
+    } else if (!firstLook && !/เวลา|นาที|วินาที|ชั่วโมง|วาด|วงกลม/.test(named)) {
+      // The words name nothing to show. A speech bubble, a page and a board take turns: none of them claims a thing.
+      const seconds = p * (durationMs ? durationMs / 1000 : 4), turn = neutralTurn(full ?? text, artContext);
+      const center = {x: turn ? 372 : 384, y: turn ? 352 : 296};
+      ctx.save();
+      ctx.translate(center.x, center.y + 4 * sway);
+      ctx.scale(rise(.02), rise(.02));
+      if (turn === 0) {
+        ctx.beginPath();
+        ctx.roundRect(-82, -52, 164, 104, 44);
+        ctx.fillStyle = accent; ctx.fill();
+        ctx.strokeStyle = ink; ctx.lineWidth = 6; ctx.stroke();
+        line(accent, 0, -58, 34, -86, 78, -22, 48);
+        line(ink, 6, -62, 40, -86, 78, -22, 51);
+        for (let i = -1; i < 2; i++) dot(i * 38, -7 * Math.max(0, Math.sin(seconds * 4 - i)), 10, inkFor(accent));
+      } else if (turn === 1) {
+        ctx.rotate(.05 + .015 * sway);
+        line(primary, 0, -70, -86, 92, -86, 92, 116, -70, 116);
+        line(paper, 0, -82, -98, 80, -98, 80, 104, -82, 104);
+        line(ink, 6, -82, -98, 80, -98, 80, 104, -82, 104, -82, -98);
+        dot(0, -98, 11, primary);
+        for (let i = 0; i < 5; i++) {
+          const k = rise(.08 + i * .07);
+          if (k > 0) line(i ? ink + "70" : ink, i ? 6 : 9, -56, -58 + i * 34, -56 + (i === 4 ? 62 : i ? 112 : 84) * k, -58 + i * 34);
+        }
+      } else {
+        line(ink, 7, -58, 84, -78, 152);
+        line(ink, 7, 58, 84, 78, 152);
+        ctx.beginPath();
+        ctx.roundRect(-108, -92, 216, 176, 12);
+        ctx.fillStyle = paper; ctx.fill();
+        ctx.strokeStyle = ink; ctx.lineWidth = 7; ctx.stroke();
+        // One loose line, drawn while the guide talks.
+        ctx.beginPath();
+        const drawn = rise(.05) * .5 + .5 * Math.min(1, p * 1.6);
+        for (let i = 0; i <= 90 * drawn; i++) {
+          const a = i * .21;
+          ctx.lineTo(-74 + i * 1.62 + 15 * Math.sin(a), -4 - 28 * Math.cos(a));
+        }
+        ctx.strokeStyle = primary; ctx.lineWidth = 7; ctx.stroke();
+      }
+      ctx.restore();
+      if (turn) {
+        ctx.translate(112, 376);
+        ctx.scale(.92, .92);
+        presenter({x: center.x - 112 + 78, y: center.y - 376 + 428});
+      } else {
+        ctx.translate(206, 372 + 4 * sway);
+        presenter();
+      }
+    } else {
     ctx.translate(251, 351 + 4 * sway);
     presenter();
     ctx.translate(102, -87);
     ctx.scale(rise(.06), rise(.06));
     dot(0, 0, 27, accent);
     const mark = inkFor(accent);
-    if (/เวลา|นาที|วินาที|ชั่วโมง/.test(text)) {
+    if (/เวลา|นาที|วินาที|ชั่วโมง/.test(named)) {
       line(mark, 3, 0, -17, 0, 0, 15 * Math.cos(p * 6), 15 * Math.sin(p * 6));
     } else if (/วาด|วงกลม/.test(text)) {
       ctx.beginPath();
@@ -500,22 +732,45 @@ export function paintClipMotionArt(
       ctx.lineWidth = 3;
       ctx.stroke();
     } else line(mark, 4, -7, -1, 0, 7, 9, -4);
-    for (let i = 0; i < 7; i++) {
+    if (firstLook) for (let i = 0; i < 7; i++) {
       ctx.rotate(Math.PI / 4);
       line(primary, 4, 0, 39, 0, 48 + 3 * sway);
+    }
     }
   } else {
     glow(270, 345, 255, primary + "45");
     ctx.save();
     ctx.translate(270, 356 + 3 * sway);
-    if (/ราคา|บาท|ส่วนลด|ลดเหลือ/.test(text)) {
+    if (scene === "price" && !firstLook) {
+      // A tag without a price on it says nothing. Money of any kind is coins.
+      for (let i = 0; i < 4; i++) {
+        const y = 118 - i * 27 * rise(.03 * i);
+        ctx.beginPath();
+        ctx.ellipse(-64, y + 13, 82, 27, 0, 0, Math.PI * 2);
+        ctx.fillStyle = blend(accent, "#000000", .32); ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(-64, y, 82, 27, 0, 0, Math.PI * 2);
+        ctx.fillStyle = i % 2 ? blend(accent, "#FFFFFF", .3) : accent; ctx.fill();
+      }
+      ctx.translate(52, 14);
+      ctx.scale(rise(.1), rise(.1));
+      dot(5, 7, 102, blend(primary, "#000000", .32));
+      dot(0, 0, 102, primary);
+      ctx.beginPath();
+      ctx.arc(0, 0, 80, 0, Math.PI * 2);
+      ctx.strokeStyle = inkFor(primary) + "66"; ctx.lineWidth = 5; ctx.stroke();
+      ctx.fillStyle = inkFor(primary);
+      ctx.font = `800 104px '${brand.fontFamily}', 'Kanit', 'Noto Sans Thai', sans-serif`;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("฿", 0, 6);
+    } else if (scene === "price") {
       ctx.rotate(-.23 + .15 * rise(0));
       line(primary, 0, -137, -72, 65, -72, 141, 0, 65, 72, -137, 72);
       dot(82, 0, 14, paper);
       line(accent, 4, 82, 0, 183, -102, 205, -92);
       const mark = inkFor(primary);
       for (let i = 0; i < 3; i++) line(mark, 9, -96, i * 27 - 28, -96 + (i ? 75 : 116) * rise(.07 * i), i * 27 - 28);
-    } else if (/ชาร์จ|แบตเตอรี่/.test(text)) {
+    } else if (scene === "battery") {
       ctx.lineWidth = 9;
       ctx.strokeStyle = ink;
       ctx.beginPath();
@@ -525,17 +780,17 @@ export function paintClipMotionArt(
       // A lightning bolt indicates charging without claiming a charge percentage.
       ctx.scale(.85 + .15 * rise(.02), .85 + .15 * rise(.02));
       line(primary, 0, 6, -51, -48, 8, -10, 8, -23, 53, 37, -12, 0, -12);
-    } else if (/แก้ว|มิลลิลิตร|ขวด|น้ำดื่ม/.test(text)) {
+    } else if (scene === "glass") {
       line(accent, 0, -79, -40 + 6 * sway, 79, -40 - 6 * sway, 58, 95, -58, 95);
       line(ink, 7, -96, -104, -62, 108, 62, 108, 96, -104, -96, -104);
       line(primary, 8, -68, -78, -49, 45);
-    } else if (/กรัม|น้ำหนัก|กิโล/.test(text)) {
+    } else if (scene === "scale") {
       line(primary, 0, -122, 99, -87, -38, 87, -38, 122, 99);
       line(ink, 8, -119, -66, 119, -66);
       dot(0, 28, 47, paper);
       line(ink, 6, 0, 28, 22 * rise(.11), 1);
       dot(0, 28, 6, ink);
-    } else if (/ฝน|พายุ/.test(text)) {
+    } else if (scene === "rain") {
       dot(-66, -39, 43, ink);
       dot(0, -68, 63, ink);
       dot(68, -42, 46, ink);
@@ -544,18 +799,29 @@ export function paintClipMotionArt(
         const y = 23 + (i * 41 + p * 200) % 89;
         line(accent, 6, -80 + i * 28, y, -87 + i * 28, y + 16);
       }
-    } else if (/เวลา|นาที|ชั่วโมง|วินาที|นาฬิกา/.test(text)) {
+    } else if (scene === "clock") {
       dot(0, 0, 110, primary);
       dot(0, 0, 100, paper);
       for (let i = 0; i < 12; i++) dot(82 * Math.sin(i * Math.PI / 6), 82 * Math.cos(i * Math.PI / 6), 3, ink);
       line(ink, 7, -33, -31, 0, 0, 68 * Math.cos(p * 4), 68 * Math.sin(p * 4));
+    } else if (direction === "product" && !firstLook && !/พัสดุ|กล่อง|แพ็[กค]|สินค้า|ของขวัญ|จัดส่ง|ส่ง(?:ของ|ฟรี)|ขนส่ง|(?:ซื้อ|สั่ง|ขาย)ของ|\b(?:parcel|package|box|unbox\w*|deliver\w*|products?)\b/iu.test(full ?? text)) {
+      // The words name nothing this style can draw: calm rings, and no thing nobody spoke of.
+      for (let i = 0; i < 3; i++) {
+        const k = rise(.05 * i), turn = p * (i % 2 ? -2.2 : 1.6) + i * 2.1;
+        ctx.lineWidth = 10 - 2 * i;
+        ctx.strokeStyle = (i % 2 ? accent : primary) + (i === 2 ? "66" : "c0");
+        ctx.beginPath();
+        ctx.arc(0, 0, (50 + i * 34) * k, turn, turn + 4.4);
+        ctx.stroke();
+      }
+      dot(0, 0, 21 + 2 * sway, primary);
     } else if (direction === "product") {
       ctx.translate(0, -5);
       line(primary, 0, -100, -57, 0, -108, 100, -57, 0, -5);
       line(accent, 0, -100, -48, -5, 2, -5, 119, -100, 65);
       line(primary, 0, 100, -48, 5, 2, 5, 119, 100, 65);
       line(paper, 9, -53, -81, 54, -30, 54, 10);
-    } else if (/เมือง|ตึก|อาคาร|ตลาด|กรุงเทพ|city|town/i.test(text)) {
+    } else if (scene === "city" || firstLook && /เมือง|ตึก|อาคาร|ตลาด|กรุงเทพ|city|town/i.test(text)) {
       ctx.translate(-270, -356 - 3 * sway);
       for (let i = 0; i < 12; i++) {
         const h = (70 + (i * 113) % 145) * rise(i * .018);
@@ -584,7 +850,14 @@ export function paintClipMotionArt(
 
   // Keep the headline and caption zones clear. Numbers are typeset verbatim,
   // never converted into a percentage or an invented scale.
+  if (coveredByCaptions && automatic && !firstLook) return;
   ctx.textBaseline = "middle";
+  if (wordsAlone && automatic) {
+    ctx.globalAlpha = rise(0);
+    label(full, 432 + 10 * (1 - rise(0)), full.length > 60 ? 38 : full.length > 32 ? 44 : 52, ink, 5);
+    return;
+  }
+  if (wordsAlone) ctx.translate(0, -170);
   if (automatic && (/\d/.test(full) || !props.items?.length)) {
     // Short titles and extracted list items can drop a unit, a second price or
     // the end of a Thai compound. Prefer the intact sentence when it covers

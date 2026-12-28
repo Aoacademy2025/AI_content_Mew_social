@@ -4,16 +4,17 @@
 // here, so the number a person sees is the number that is made and paid.
 
 import type { CreateTile } from "@/app/(dashboard)/video-editor/_v2/create-job-body";
+import type { CatalogTile } from "@/lib/create-catalog";
 import { estimateScriptPacedDurationSec } from "@/app/(dashboard)/video-editor/_v2/estimate";
 import { PRESET_PROVIDERS, PRESET_WEIGHTS } from "@/app/(dashboard)/video-editor/_v2/mix-presets";
 import { buildReceipt, type ReceiptModel } from "@/app/(dashboard)/video-editor/_v2/receipt";
 import { EDITOR_DEFAULT_DRAFT } from "@/lib/editor-default-draft";
-import { MAX_AUTO_HEADLINE_HOOK_CHARS, truncateAtWordBoundary } from "@/lib/headline-hook";
+import { firstHeadlineLine, MAX_AUTO_HEADLINE_HOOK_CHARS, truncateAtWordBoundary } from "@/lib/headline-hook";
 import type { TtsProvider } from "@/lib/tts-providers";
 
 // ── The examples ───────────────────────────────────────────────────────────
 
-export type CreateExampleTile = Exclude<CreateTile, "last">;
+export type CreateExampleTile = Exclude<CreateTile, "last" | CatalogTile>;
 
 /** The ten examples. Plan, cost and pictures are read from the style itself, never from here. */
 export const CREATE_EXAMPLES: Record<CreateExampleTile, {
@@ -203,7 +204,7 @@ export type CreatePageState = "ready" | "quota" | "ended";
 
 export type CreateTileData = {
   id: CreateTile;
-  kind: "example" | "last";
+  kind: "example" | "last" | "catalog";
   name: string;
   short: string;
   /** The words that go in the box; empty for "last". */
@@ -223,6 +224,8 @@ export type CreateTileData = {
 
 /** The answer of `GET /api/create-page`. */
 export type CreatePageData = {
+  /** The account can no longer use a previously selected catalog style. */
+  catalogUnavailable?: boolean;
   state: CreatePageState;
   plan: string;
   tiles: CreateTileData[];
@@ -352,7 +355,7 @@ function partWithRoom(message: string): string {
     if (!fits(shown + sentence)) break;
     shown += sentence;
   }
-  return shown.trim() || `${truncateAtWordBoundary(message, REFUSAL_LETTERS)}…`;
+  return shown.trim() || `${truncateAtWordBoundary(message, REFUSAL_LETTERS, "message")}…`;
 }
 
 /** Why it did not start, in two parts. */
@@ -411,7 +414,7 @@ export function createLine(input: {
       press: "wait",
     };
   }
-  const uses = `ใช้ประมาณ ${receipt.estMinutes} นาที`;
+  const uses = `ใช้โควตาประมาณ ${receipt.estMinutes} นาที`;
   const left = `เหลือ ${data.minutes.left} นาที`;
   // A trial that goes over its minutes can use all three: minutes, its pictures and credits.
   const trialImages = data.aiImages.paidBy === "trial" && aiImages > 0
@@ -437,18 +440,9 @@ export function createLine(input: {
 
 // ── The headline ───────────────────────────────────────────────────────────
 
-/** More than any headline needs; a last clip can hold a line without end. */
-const HEADLINE_READS_CHARS = 400;
-
-/**
- * The headline of a clip: the first line of its script that has words, whole when it fits, else cut at the end of
- * a word. The editor's own first headline runs on into the next line, which cuts these short scripts in odd places.
- */
+/** Keep a short opening line verbatim. Longer lines share the editor/MCP phrase cuts. */
 export function createHeadline(script: string): string {
-  const firstWord = script.search(/[^\s#*_`>]/);
-  if (firstWord < 0) return "";
-  const [line] = script.slice(firstWord, firstWord + HEADLINE_READS_CHARS).split("\n", 1);
-  const words = line.replace(/[#*_`>]+/g, " ").replace(/\s+/g, " ").trim();
+  const words = firstHeadlineLine(script);
   return Array.from(words).length <= MAX_AUTO_HEADLINE_HOOK_CHARS
     ? words
     : truncateAtWordBoundary(words, MAX_AUTO_HEADLINE_HOOK_CHARS);

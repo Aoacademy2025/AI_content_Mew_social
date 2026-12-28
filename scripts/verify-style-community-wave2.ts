@@ -529,23 +529,44 @@ async function main() {
     // Headline insert: the style's own title must never become the clip's headline.
     const headlineInsertSlug = "insert-headline-viral-hook";
     const headlineInsertTitle = "พาดหัวฮุก 3 วิแรก · สไตล์ Viral Pill";
-    const applyHeadlineInsert = async (projectId?: string) => {
+    const applyInsert = async (slug: string, projectId?: string) => {
       const res = await applyRoute.POST(
         new Request("https://studio.heroaiengine.com/api/style-community/apply", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ slug: headlineInsertSlug, ...(projectId ? { projectId } : {}) }),
+          body: JSON.stringify({ slug, ...(projectId ? { projectId } : {}) }),
         }),
       );
       const json = (await res.json()) as { projectId: string };
       const project = await prisma.editorProject.findUniqueOrThrow({ where: { id: json.projectId } });
       const draft = JSON.parse(project.draftJson ?? "{}") as {
         headlineHook?: import("../src/lib/headline-hook").HeadlineHookConfig;
+        sfxMode?: "subtle" | "none";
       };
-      return { status: res.status, projectId: json.projectId, hook: draft.headlineHook, raw: project.draftJson ?? "" };
+      return { status: res.status, projectId: json.projectId, hook: draft.headlineHook, sfxMode: draft.sfxMode, raw: project.draftJson ?? "" };
     };
 
-    const blankInsert = await applyHeadlineInsert();
+    const priorSmartDefaults = process.env.NEXT_PUBLIC_SMART_VIRAL_DEFAULTS;
+    try {
+      for (const slug of ["insert-stat-card-pop", headlineInsertSlug]) {
+        process.env.NEXT_PUBLIC_SMART_VIRAL_DEFAULTS = "1";
+        const fresh = await applyInsert(slug);
+        check(`${slug} enables subtle SFX in the fresh base render`, fresh.sfxMode === "subtle");
+        await prisma.editorProject.update({
+          where: { id: fresh.projectId },
+          data: { draftJson: JSON.stringify({ ...JSON.parse(fresh.raw), sfxMode: "none" }) },
+        });
+        const edited = await applyInsert(slug, fresh.projectId);
+        check(`${slug} preserves a creator's disabled SFX`, edited.sfxMode === "none");
+        process.env.NEXT_PUBLIC_SMART_VIRAL_DEFAULTS = "0";
+        const disabled = await applyInsert(slug);
+        check(`${slug} adds no SFX when smart defaults are disabled`, disabled.sfxMode === undefined);
+      }
+    } finally {
+      if (priorSmartDefaults === undefined) delete process.env.NEXT_PUBLIC_SMART_VIRAL_DEFAULTS;
+      else process.env.NEXT_PUBLIC_SMART_VIRAL_DEFAULTS = priorSmartDefaults;
+    }
+    const blankInsert = await applyInsert(headlineInsertSlug);
     check(
       "Headline insert on a project without a script stores no text and waits for the script",
       blankInsert.status === 200
@@ -624,7 +645,7 @@ async function main() {
         }),
       },
     });
-    const scriptedFresh = await applyHeadlineInsert(blankInsert.projectId);
+    const scriptedFresh = await applyInsert(headlineInsertSlug, blankInsert.projectId);
     check(
       "Headline insert takes its text from the project's script",
       scriptedFresh.hook?.enabled === true

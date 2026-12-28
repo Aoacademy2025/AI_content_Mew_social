@@ -42,6 +42,7 @@ import {
 } from "@/lib/broll-coverage";
 import { prepareFilledWindowRenderAssets } from "@/lib/broll-placeholders";
 import { runRender, SupersededError } from "@/lib/render/run-render";
+import { clientRenderConfig, oversizedRenderList } from "@/lib/render/client-config";
 import type { ResolvedRenderInput } from "@/lib/render/run-render";
 import { prepareRemotionBundlePublicDir } from "@/lib/render/remotion-public-dir";
 import { resolveMediaBaseUrl } from "@/lib/render/media-base-url";
@@ -294,7 +295,12 @@ export async function POST(req: Request) {
     // reserved + completed). Foreign/external/fabricated sources are not found → charge.
     // This still runs before any heavy work (job cancellation / bundle / render), so the
     // PR-1 fail-fast property is preserved.
-    const { scenes, audioUrl, videoDuration, captions, captionSegments, avatarVideoUrl, captionStyleId, positionY, fontSizeOverride, fontWeightOverride, customCaptionStyle, width: customWidth, height: customHeight, shortVideoConfig, subtitleOverlayConfig, fps: requestedFps, jpegQuality: requestedJpegQuality, jobScopeId, videoId, parentJobId, rerenderOf, projectId } = await req.json();
+    const { scenes, audioUrl, videoDuration, captions, captionSegments, avatarVideoUrl, captionStyleId, positionY, fontSizeOverride, fontWeightOverride, customCaptionStyle, width: customWidth, height: customHeight, shortVideoConfig: sentShortConfig, subtitleOverlayConfig: sentOverlayConfig, fps: requestedFps, jpegQuality: requestedJpegQuality, jobScopeId, videoId, parentJobId, rerenderOf, projectId } = await req.json();
+    if (oversizedRenderList(sentShortConfig) || oversizedRenderList(sentOverlayConfig)) {
+      return NextResponse.json({ error: "render_config_too_large", detail: "คลิปนี้มีฉากหรือซับมากเกินกว่าที่เรนเดอร์ได้ — แบ่งเป็นหลายคลิปแล้วลองใหม่" }, { status: 400 });
+    }
+    const shortVideoConfig = clientRenderConfig(sentShortConfig);
+    const subtitleOverlayConfig = clientRenderConfig(sentOverlayConfig);
 
     // Service identity is authoritative even when the body omits its parent.
     const serviceParentJobId = await resolveServiceVideoJobId(userId);
@@ -1056,7 +1062,7 @@ export async function POST(req: Request) {
       resolvedShortConfig = {
         ...shortVideoConfig,
         ...(Array.isArray(shortVideoConfig.keywordPopups)
-          ? { keywordPopups: sanitizeSubtitleOverlayPopups(shortVideoConfig.keywordPopups, shortTotalFrames, fps) }
+          ? { keywordPopups: sanitizeSubtitleOverlayPopups(shortVideoConfig.keywordPopups, shortTotalFrames, fps, undefined, shortVideoConfig) }
           : {}),
         voiceFile: await requiredMediaSrc(toAbsolute(resolveStockUrl(shortVideoConfig.voiceFile)), "audio", "voiceFile"),
         bgmFile: resolvedShortBgm,
@@ -1150,7 +1156,7 @@ export async function POST(req: Request) {
       resolvedSubtitleConfig = {
         ...subtitleOverlayConfig,
         ...(Array.isArray(subtitleOverlayConfig.keywordPopups)
-          ? { keywordPopups: sanitizeSubtitleOverlayPopups(subtitleOverlayConfig.keywordPopups, overlayTotalFrames, fps) }
+          ? { keywordPopups: sanitizeSubtitleOverlayPopups(subtitleOverlayConfig.keywordPopups, overlayTotalFrames, fps, undefined, subtitleOverlayConfig) }
           : {}),
         videoUrl: resolvedUrl,
         bgmFile: resolvedBgm,

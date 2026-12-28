@@ -44,6 +44,10 @@ import {
   type TtsTiming,
 } from "../src/lib/tts-timing";
 import { groupTimedCaptionWords } from "../src/lib/word-caption-groups";
+import { keepNumbers, numberedPoints, numbersStayOff } from "../src/lib/numbered-points";
+import { buildHeroSubtitleOverlayConfig } from "../src/lib/hero-editorial";
+import { v2SubConfigToHeroDesign } from "../src/lib/mcp/orchestrator-steps";
+import { buildV2BurnConfig, DEFAULT_V2_SUB, type V2SubConfig } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
 import { captionsFromTtsTiming } from "../src/app/(dashboard)/video-editor/_components/tts-timing-captions";
 import { regroupCaptions } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
 import { validateSubtitleQuality } from "../src/lib/mcp/subtitle-quality";
@@ -235,7 +239,8 @@ check("heavy-mark run is 64 code units but 24 base graphemes", HEAVY.length === 
   // Word mode at size 160 (one line = 12 base): "ที่นั่นนี่นั่น" is 14 code units, 6 base.
   const heavyWords = buildWordsFromTiming(geminiTiming(HEAVY, 5_000), HEAVY);
   const cards = cardsByWordCount(heavyWords, 4, HEAVY, 160);
-  check("(c) word mode 4 at size 160 keeps 4-word heavy-mark groups whole (5 cards)", cards.length === 5,
+  check("(c) word mode 4 at size 160 keeps a group of 14 code units and 6 base whole", cards.some((c) => c.text === "ที่นั่นนี่นั่น")
+    && cards.every((c) => baseGraphemeCount(c.text) <= 12),
     cards.map((c) => `${c.text.length}u/${baseGraphemeCount(c.text)}b "${c.text}"`).join(" | "));
 }
 
@@ -368,6 +373,20 @@ const B_DURATION_MS = 6_000;
     JSON.stringify(web.map((c) => c.text)) === JSON.stringify(cardsByWordCount(words, 3, B_TEXT).map((c) => c.text)));
   const server = [{ text: "การ์ดจากเซิร์ฟเวอร์ที่ยาวมากเกินหนึ่งบรรทัดแน่นอนเลยครับ", startMs: 0, endMs: 900, tag: "hook" as const }];
   const sentence = regroupCaptions(server, "sentence", words, B_TEXT);
+  // Older clips never saved their cards: opened again, they are grouped as they were on screen then.
+  const firstCards: [string, Record<"4" | "3" | "2", string>][] = [
+    ["ต้มน้ำ 90 องศาแล้วรอ 3 นาทีก่อนชงกาแฟดริป", { "4": "ต้มน้ำ 90 องศา|แล้วรอ 3 นาที|ก่อนชงกาแฟดริป", "3": "ต้มน้ำ 90|องศาแล้วรอ|3 นาทีก่อน|ชงกาแฟดริป", "2": "ต้มน้ำ|90 องศา|แล้วรอ|3 นาที|ก่อนชง|กาแฟดริป" }],
+    ["งบ 1,500 บาทต่อเดือนก็เริ่มออมเงินฉุกเฉินได้แล้ว", { "4": "งบ 1,500 บาทต่อ|เดือนก็เริ่มออม|เงินฉุกเฉินได้แล้ว", "3": "งบ 1,500 บาท|ต่อเดือนก็|เริ่มออมเงิน|ฉุกเฉินได้แล้ว", "2": "งบ 1,500|บาทต่อ|เดือนก็|เริ่มออม|เงินฉุกเฉิน|ได้แล้ว" }],
+    ["เปิดแอป Google Maps แล้วกดบันทึกร้านโปรดไว้ก่อนออกเดินทาง", { "4": "เปิดแอป Google Maps|แล้วกดบันทึกร้าน|โปรดไว้ก่อนออก|เดินทาง", "3": "เปิดแอป Google|Maps แล้วกด|บันทึกร้านโปรด|ไว้ก่อนออก|เดินทาง", "2": "เปิดแอป|Google Maps|แล้วกด|บันทึกร้าน|โปรดไว้|ก่อนออก|เดินทาง" }],
+    ["วิ่งวันละ 5 กิโลเมตรติดต่อกัน 21 วันแล้วเกิดอะไรขึ้น", { "4": "วิ่งวันละ 5|กิโลเมตรติดต่อกัน 21|วันแล้วเกิดอะไร|ขึ้น", "3": "วิ่งวันละ|5 กิโลเมตรติดต่อ|กัน 21 วัน|แล้วเกิดอะไร|ขึ้น", "2": "วิ่งวัน|ละ 5|กิโลเมตรติดต่อ|กัน 21|วันแล้ว|เกิดอะไร|ขึ้น" }],
+  ];
+  const cardsOf = (text: string, len: "4" | "3" | "2", design?: { look?: number }) =>
+    regroupCaptions([{ text, startMs: 0, endMs: 4000 }], len, undefined, text, 86, design).map((card) => card.text).join("|");
+  for (const [text, cards] of firstCards) for (const len of ["4", "3", "2"] as const) {
+    check(`(b) without a look the ${len}-word cards of "${text.slice(0, 18)}…" stay as they were`, cardsOf(text, len, {}) === cards[len], cardsOf(text, len, {}));
+    check(`(b) and look 2 groups them by the current rules`, cardsOf(text, len, { look: 2 }) !== cards[len]);
+  }
+
   check("(b) web regroupCaptions sentence mode returns the server cards unchanged",
     JSON.stringify(sentence) === JSON.stringify(server) && sentence[0] !== server[0]);
   const film = captionsForStoryFilmEditorial({
@@ -397,6 +416,116 @@ console.log("Mew's 48-card fixture");
 }
 
 // ── E. the orchestrator's final pass (preview mode, the path MCP and the web editor share) ─
+// (f) The end of a phrase is not left alone when the whole phrase fits, and a list the script
+// announces gets its numbers only when the count is certain.
+{
+  const cards = (text: string, n: number, size = 64) => groupTimedCaptionWords(
+    tokenizeWords(text).map((word, i) => ({ ...word, startMs: i * 300, endMs: (i + 1) * 300 })), n, text, size,
+  ).map((card) => card.text);
+  const shows = (text: string, n: number, expected: string, size = 64) => {
+    const got = cards(text, n, size);
+    check(`(f) ${n} words, size ${size}: ${expected}`, got.join(" | ") === expected, got.join(" | "));
+    check(`(f) ${n} words: every card fits one line`, got.every((card) => baseGraphemeCount(card) <= maxCardCharsFor(size)));
+  };
+  shows("แผ่นกรองฝุ่นหนาไหม น้ำทิ้งไหลดีไหม", 2, "แผ่นกรองฝุ่นหนาไหม | น้ำทิ้งไหลดีไหม");
+  shows("ยางหมดอายุหรือยัง แล้วค่อยโอนเงิน", 2, "ยางหมดอายุหรือยัง | แล้วค่อยโอนเงิน");
+  shows("ตรงกลางเป็นไข่เค็ม หอมทั้งร้าน", 3, "ตรงกลางเป็นไข่เค็ม | หอมทั้งร้าน", 62);
+  shows("เก็บกุญแจเข้ากระเป๋า ปิดไฟทุกห้อง", 3, "เก็บกุญแจเข้ากระเป๋า | ปิดไฟทุกห้อง", 62);
+  shows("ลองทำ 3 วิธี แล้วค่อยเลือก", 2, "ลองทำ 3 วิธี | แล้วค่อยเลือก");
+  check("(f) one word per card stays one word per card", cards("น้ำทิ้งไหลดีไหม", 1).length > 2);
+  check("(f) a tail that does not fit keeps its own card", cards("แผ่นกรองฝุ่นหนาไหม", 2, 160).length > 1);
+
+  const numbers = (list: string) => {
+    const captions = list.split("|").map((text) => ({ text: text.trim() }));
+    const points = numberedPoints(captions, 64);
+    return captions.map((_, i) => points.get(i) ?? "-").join("");
+  };
+  for (const [list, expected] of [
+    ["ช่างดูสามจุด | แผ่นกรองหนาไหม | คอยล์สกปรกไหม | น้ำทิ้งไหลดีไหม | เจอแล้วค่อยล้าง", "-123-"],
+    ["เช็ก 4 จุดนี้ | เลขไมล์ตรงไหม | เครื่องรั่วไหม | ยางหมดอายุหรือยัง | เอกสารครบไหม | ค่อยโอนเงิน", "-1234-"],
+    ["3 สิ่ง | ที่ห้ามทำ | อย่ามาสาย | อย่าพูดแทรก | อย่าลืมขอบคุณ", "--123"],
+    ["ออมเงิน ๒ วิธี | ต้องแยกบัญชี | ต้องหักก่อนใช้ | เงินเหลือแน่นอน", "-12-"],
+    // One too many, one too few, no shared form.
+    ["เตรียม 3 อย่าง | เช็กพาสปอร์ต | เช็กตั๋ว | เช็กประกัน | เช็กปลั๊กไฟ", "-----"],
+    ["เช็กสามจุด | ภาพชัดไหม | เสียงดังไหม | แล้วโพสต์เลย", "----"],
+    ["ลดค่าไฟ 3 วิธี | ตั้งแอร์ให้พอดี | เปิดพัดลมช่วย | ปิดไฟห้องว่าง", "----"],
+    // The script numbers them itself, or the number is not a count of what follows.
+    ["ผิวแห้งทำ 2 ข้อ | ข้อแรกต้องดื่มน้ำ | ข้อสองต้องทาครีม", "---"],
+    ["ไข้สามจุดห้า | วัดไข้ไหม | กินยาไหม | ไปหมอไหม", "----"],
+    ["ทั้งสามข้อนี้ | ร้านเปิดไหม | มีที่จอดไหม | จองได้ไหม", "----"],
+    ["มี 23 ข้อ | ร้านเปิดไหม | มีที่จอดไหม | จองได้ไหม", "----"],
+    ["มี 3 ข้อมูล | ร้านเปิดไหม | มีที่จอดไหม | จองได้ไหม", "----"],
+    // Lists that teach or advise.
+    ["ก่อนซื้อรถ | ให้เช็กเลย | 3 จุดนี้ | เลขไมล์ตรงไหม | เครื่องรั่วไหม | ยางแตกไหม | แล้วค่อยจ่าย", "---123-"],
+    ["ก่อนกู้ ถามตัวเอง 3 ข้อ | จำเป็นไหม | ผ่อนไหวไหม | รอได้ไหม | ตอบครบค่อยเซ็น", "-123-"],
+    ["เก็บผักให้สด 3 วิธี | ห่อด้วยกระดาษ | ห่อด้วยผ้าชื้น | ห่อด้วยฟอยล์ | อยู่ได้ทั้งอาทิตย์", "-123-"],
+    ["ล้างแอร์เอง 3 ขั้นตอน | ปิดเบรกเกอร์ | ปิดน้ำ | ปิดห้อง | เริ่มล้างได้", "-123-"],
+    ["เครื่องช้า 3 สาเหตุ | แรมไม่พอ | พื้นที่ไม่พอ | ไฟไม่พอ", "-123"],
+    ["3 เหตุผล | ที่คุณไม่ควรอดข้าวเช้า | หิวบ่อยขึ้น | กินบ่อยขึ้น | อ้วนบ่อยขึ้น", "--123"],
+    ["3 ข้อผิดพลาด | ที่มือใหม่ทำ | ลืมดูแสง | ลืมดูเสียง | ลืมดูฉาก | แก้ง่ายมาก", "--123-"],
+    ["ห้ามโพสต์ 3 อย่างนี้ | ห้ามโชว์ตั๋ว | ห้ามโชว์บัตร | ห้ามโชว์บ้าน", "-123"],
+    ["ไปเที่ยวต้องเตรียม 3 อย่าง | เตรียมยา | เตรียมปลั๊ก | เตรียมประกัน", "-123"],
+    ["ลูกไม่กินผัก ทำ 3 ข้อนี้ | อย่าบังคับลูก | อย่าดุลูก | อย่าติดสินบน", "-123"],
+    ["ผมร่วง 3 สาเหตุ | นอนน้อย | กินน้อย | พักน้อย", "-123"],
+    // A story that only mentions a count: a talk, an event, people and things that are only counted.
+    ["เธอถามผมสองเรื่อง | กินข้าวหรือยัง | นอนหรือยัง", "---"],
+    ["เธอถามผม | สองเรื่อง | กินข้าวหรือยัง | นอนหรือยัง", "----"],
+    ["ถามสองเรื่อง | รักกันไหม | รอกันไหม", "---"],
+    ["ก่อนนอน 2 วิธี | เลือกอ่านหนังสือ? | เลือกฟังเพลง?", "---"],
+    ["หมอถามสามข้อ | ปวดหัวไหม | ไอไหม | มีไข้ไหม", "----"],
+    ["ลูกค้าถามสามข้อ | ลดได้ไหม | ส่งฟรีไหม | มีของไหม", "----"],
+    ["นักสืบดูสามจุด | มีเลือดไหม | มีรอยเท้าไหม | มีกุญแจไหม", "----"],
+    ["กรรมการดูสามจุด | ล้ำหน้าไหม | ฟาวล์ไหม | เข้าประตูไหม", "----"],
+    ["วันหยุดดูสามเรื่อง | สนุกไหม | เศร้าไหม | น่ากลัวไหม", "----"],
+    ["แม่สั่งก่อนออกจากบ้าน | เช็กสามจุด | ปิดแก๊สไหม | ล็อกบ้านไหม | ถอดปลั๊กไหม", "-----"],
+    ["ตรวจสามจุด | พบเลือด | พบมีด | พบรอยเท้า", "----"],
+    ["คืนนั้นหายไปสามอย่าง | แหวนหาย | เงินหาย | รถหาย", "----"],
+    ["แม่สั่งไว้สามเรื่อง | อย่ากลับดึก | อย่าขับเร็ว | อย่าลืมกินข้าว", "----"],
+    ["โน้ตเขียนสามข้อ | อย่าเปิดไฟ | อย่าส่งเสียง | อย่าหันหลัง", "----"],
+    ["ลองมาแล้วสองวิธี | โทรไม่ติด | ไลน์ไม่ติด", "---"],
+    ["เขามีเหตุผลสองข้อ | ไม่มีเงิน | ไม่มีเวลา", "---"],
+    ["สมชายมีเหตุผลสองข้อ | ไม่มีเงิน | ไม่มีเวลา", "---"],
+    ["ผู้ต้องสงสัยมีสองจุด | แผลที่มือ | แผลที่ขา", "---"],
+    ["จำได้สามอย่าง | กลิ่นฝน | กลิ่นดิน | กลิ่นชา", "----"],
+    ["ชีวิตเหลือสองอย่าง | ต้องสู้ | ต้องรอด", "---"],
+    ["สั่งสามอย่าง | ข้าวมันไก่ | ข้าวขาหมู | ข้าวหมูแดง", "----"],
+    ["ร้านดังขายสามอย่าง | ขายข้าว | ขายน้ำ | ขายขนม", "----"],
+    ["เพื่อนผมทำสองอย่าง | ขายบ้าน | ขายรถ", "---"],
+    ["ผีจะมาเมื่อมีสัญญาณ 3 อย่าง | ไฟกะพริบ | ไฟดับ | ไฟไหม้", "----"],
+    ["ก่อนตึกถล่มมีสัญญาณ 3 อย่าง | เสียงลั่น | เสียงร้าว | เสียงดังสนั่น", "----"],
+    ["3 สัญญาณก่อนตาย | ตาพร่า | ตาลอย | ตาค้าง", "----"],
+    ["เจ้าชายต้องผ่าน 3 ขั้นตอน | ต้องข้ามน้ำ | ต้องข้ามเขา | ต้องข้ามทะเล", "----"],
+    // The count names its topic, also with English in it.
+    ["3 วิธีลดค่าไฟ | ปิดแอร์ก่อนนอน | ปิดไฟห้องว่าง | ปิดปลั๊กทุกคืน", "-123"],
+    ["3 วิธีใช้ AI ให้เร็ว | ใช้เสียงสั่ง | ใช้คำสั้น | ใช้ตัวอย่าง", "-123"],
+    ["3 สัญญาณว่าคุณนอนไม่พอ | ง่วงตอนเช้า | ง่วงตอนบ่าย | ง่วงตอนขับรถ", "-123"],
+    ["3 ways to save | Pay yourself first | Pay your cards | Pay in cash", "-123"],
+    ["Here are three easy tips | Use short words | Use one light | Use a script", "-123"],
+    // English that tells a story or counts by itself.
+    ["He gave me 3 reasons | No money | No time | No love", "----"],
+    ["3 things the killer left | His knife | His shoe | His ring", "----"],
+    ["3 steps to start | First open it | Second plug it | Third press it", "----"],
+  ] as const) check(`(f) numbers ${expected} for ${list}`, numbers(list) === expected, numbers(list));
+
+  const list = ["เช็กสามจุด", "ภาพชัดไหม", "เสียงดังไหม", "ไฟพอไหม"].map((text, i) => ({ text, startMs: i * 1000, endMs: (i + 1) * 1000, tag: "body" as const }));
+  const popups = (cfg: Partial<V2SubConfig>) => buildV2BurnConfig("x.mp4", list, 4000, { ...DEFAULT_V2_SUB, ...cfg }).keywordPopups as { text: string; pointNumber?: number }[];
+  const web = popups({ numberPoints: true });
+  check("(f) the number is a field of the card, not a part of its text",
+    web.map((popup) => popup.pointNumber ?? 0).join("") === "0123" && web.map((popup) => popup.text).join("|") === list.map((c) => c.text).join("|"));
+  check("(f) a saved style without the setting has no numbers", popups({}).every((popup) => !("pointNumber" in popup)));
+  check("(f) numbers switched off in a clip stay off with every style, and nothing else switches them off",
+    numbersStayOff({ numberPoints: true }, { numberPoints: false }).numberPoints === false
+    && numbersStayOff<{ numberPoints?: boolean }>({}, { numberPoints: false }).numberPoints === false
+    && [undefined, null, {}, { numberPoints: true }].every((clip) => numbersStayOff({ numberPoints: true }, clip).numberPoints));
+  check("(f) a caption look added to a clip keeps the numbers the clip had",
+    keepNumbers<{ numberPoints?: boolean }>({}, { numberPoints: true }).numberPoints === true
+    && keepNumbers({ numberPoints: true }, { numberPoints: false }).numberPoints === false
+    && [undefined, null, {}].every((clip) => !("numberPoints" in keepNumbers<{ numberPoints?: boolean }>({}, clip))));
+  check("(f) a word by word effect has no numbers", popups({ numberPoints: true, effect: "karaoke" }).every((popup) => !("pointNumber" in popup)));
+  const mcp = buildHeroSubtitleOverlayConfig({ baseVideoUrl: "x.mp4", captions: list, durationMs: 4000, design: v2SubConfigToHeroDesign({ ...DEFAULT_V2_SUB, numberPoints: true }) });
+  check("(f) the two export builders agree", JSON.stringify((mcp.keywordPopups ?? []).map((popup) => popup.pointNumber)) === JSON.stringify(web.map((popup) => popup.pointNumber)));
+}
+
 async function verifyOrchestratorFinalPass() {
   console.log("E) orchestrator final pass on an LLM-accepted card");
   const dir = mkdtempSync(join(tmpdir(), "cardlinebudget-"));

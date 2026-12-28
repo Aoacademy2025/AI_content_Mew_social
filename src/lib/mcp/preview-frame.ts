@@ -29,6 +29,10 @@ import { resolveEffectiveEntitlement } from "@/lib/entitlements";
 import { projectHasAdmittedPersistedPin } from "@/lib/project-look.server";
 import { resolveMediaBaseUrl } from "@/lib/render/media-base-url";
 import { renderPreviewStill, resolvePreviewServeUrl } from "@/lib/render/preview-still";
+import { isCurrentLook } from "@/lib/look";
+import { motionCardsField } from "@/lib/motion-visible-copy";
+import { clientRenderConfig, plainColours } from "@/lib/render/client-config";
+import { retimeMotionWindows } from "@/lib/motion-insert-copy";
 import { matchMotionFrames } from "@/lib/motion-frames";
 import { readMotionFrames } from "@/lib/motion-frames.server";
 import { resolveContainedFastBrollMedia } from "@/lib/render/fast-broll-compositor";
@@ -163,6 +167,8 @@ type StillPlan = {
   durationInFrames: number;
   pendingWindowIndex: number | null;
   logo: boolean;
+  /** The burn the still shows. */
+  burn: BurnConfig;
 };
 
 /** HeyGen avatar time ranges (ms) — the avatar covers the frame there, whatever B-roll is under it. */
@@ -267,35 +273,40 @@ async function coveredBgVideos(
   }
 }
 
+/** What the export draws over its base video, without the sound. The still adds logo and hold itself. */
+function burnLayer(burn: BurnConfig, base: PendingEditState["base"]["preview"]) {
+  const layer: Record<string, unknown> = {
+    ...burn,
+    keywordPopups: burn.keywordPopups.filter((popup) => popup.text.trim().length > 0),
+    ...(isCurrentLook(burn.look) ? motionCardsField(base.config, { presenter: base }) : {}),
+  };
+  for (const key of ["sfxMode", "sfxCues", "logoOverlay", "tailHoldFrames"]) delete layer[key];
+  return layer;
+}
+
 /** Exported for the verify only (it inspects the props a still would be rendered with). */
 export async function planStill(
   user: User,
   root: McpChainRow,
   state: PendingEditState,
-  burn: BurnConfig,
+  requestedBurn: BurnConfig,
   atMs: number,
   notes: string[],
 ): Promise<StillPlan | EditToolFailure> {
   const mediaBase = previewMediaBase();
-  const keywordPopups = burn.keywordPopups.filter((popup) => popup.text.trim().length > 0);
-  const subtitleLayer = {
-    keywordPopups,
-    fontFamily: burn.fontFamily,
-    subtitleStylePreset: burn.subtitleStylePreset,
-    subtitleTextEffect: burn.subtitleTextEffect,
-    subtitleAccentColor: burn.subtitleAccentColor,
-    subtitleShadow: burn.subtitleShadow,
-    subtitleOutline: burn.subtitleOutline,
-    subtitleOutlineSize: burn.subtitleOutlineSize,
-    ...(burn.headlineHook ? { headlineHook: burn.headlineHook } : {}),
-  };
 
   // Pending B-roll window edits: which ones the next export would actually re-render.
   const { draft, base } = state;
-  const config = base.preview.config;
+  // A saved config may carry a burn of its own; only the one made below is drawn.
+  const config = clientRenderConfig(base.preview.config);
   const configFrames = Number(config.durationInFrames);
   // The re-render's own timeline length (the base config's), as the render route lays it out.
-  const shortFrames = Number.isFinite(configFrames) && configFrames > 0 ? Math.round(configFrames) : burn.durationInFrames;
+  const shortFrames = Number.isFinite(configFrames) && configFrames > 0 ? Math.round(configFrames) : requestedBurn.durationInFrames;
+  // The pictures and the text of a clip can have different looks. The export then draws the pictures
+  // first and burns the text over them, so the still does the same. A clip with neither stays as it was.
+  const layered = isCurrentLook(config.look) || isCurrentLook(requestedBurn.look);
+  let burn = requestedBurn;
+  let preview = base.preview;
   let pendingWindowIndex: number | null = null;
   let merged: unknown[] | null = null;
   if (draft.windowEdits.length > 0) {
@@ -310,9 +321,15 @@ export async function planStill(
     if (resolvable.size > 0) {
       merged = mergedBgVideosForReport(root, base, draft.windowEdits, imports);
       // Same array back = the merge was refused (validation): nothing new to draw.
-      if (merged === (config as { bgVideos?: unknown }).bgVideos) merged = null;
+      if (merged === (base.preview.config as { bgVideos?: unknown }).bgVideos) merged = null;
     }
     if (merged) {
+      if (layered) {
+        merged = retimeMotionWindows(merged as Record<string, unknown>[], preview.words, preview.captions);
+        // The title, captions and number cards make room for the pictures the export will have.
+        preview = { ...preview, config: { ...config, bgVideos: merged } };
+        burn = toBurnConfig(draft, { videoUrl: base.videoUrl, preview });
+      }
       const spans = renderedWindowSpansMs(merged, shortFrames / RENDER_FPS, RENDER_FPS);
       for (const index of resolvable) {
         const span = spans.get(index);
@@ -328,6 +345,21 @@ export async function planStill(
     }
   }
 
+  const keywordPopups = burn.keywordPopups.filter((popup) => popup.text.trim().length > 0);
+  const subtitleLayer = {
+    keywordPopups,
+    fontFamily: burn.fontFamily,
+    subtitleStylePreset: burn.subtitleStylePreset,
+    subtitleTextEffect: burn.subtitleTextEffect,
+    subtitleAccentColor: burn.subtitleAccentColor,
+    subtitleShadow: burn.subtitleShadow,
+    subtitleOutline: burn.subtitleOutline,
+    subtitleOutlineSize: burn.subtitleOutlineSize,
+    // Named even when there is none: the base config below can carry one of its own.
+    look: burn.look,
+    ...(burn.headlineHook ? { headlineHook: burn.headlineHook } : {}),
+  };
+
   if (pendingWindowIndex !== null && merged) {
     const bgVideos = await coveredBgVideos(config, merged, shortFrames / RENDER_FPS, mediaBase, notes);
     if (bgVideos) {
@@ -337,14 +369,16 @@ export async function planStill(
       notes.push(`ช่วง B-roll #${pendingWindowIndex} แสดงตามที่แก้ไว้ (ภาพ/การจัดภาพใหม่) ที่จะเรนเดอร์ตอน export_video`);
       return {
         compositionId: "ShortVideoComposition",
-        inputProps: {
+        inputProps: plainColours({
           ...config,
           // the draft's project-wide transition (set_broll_style without windowIndex), as the
           // export's B-roll re-render applies it
           ...(draft.brollTransition ? { brollTransition: draft.brollTransition } : {}),
-          ...subtitleLayer,
-          // exactly the draft's headline (or none) — never one baked into the base config
-          headlineHook: burn.headlineHook,
+          ...(layered ? { keywordPopups: [], headlineHook: undefined, burn: burnLayer(burn, preview) } : {
+            ...subtitleLayer,
+            // exactly the draft's headline (or none) — never one baked into the base config
+            headlineHook: burn.headlineHook,
+          }),
           bgVideos,
           voiceFile: "",
           bgmFile: undefined,
@@ -352,10 +386,11 @@ export async function planStill(
           durationInFrames: shortFrames,
           // a still is the first frame of a fresh browser: hold it for the webfonts (B1)
           awaitWebfonts: true,
-        },
+        }),
         durationInFrames: shortFrames,
         pendingWindowIndex,
         logo: false,
+        burn,
       };
     }
     notes.push(`จำลองช่วง B-roll #${pendingWindowIndex} ที่แก้ไว้ไม่ได้ ภาพนี้จึงแสดงวิดีโอปัจจุบัน`);
@@ -372,8 +407,8 @@ export async function planStill(
   }
   return {
     compositionId: "SubtitleOverlayComposition",
-    inputProps: {
-      ...subtitleLayer,
+    inputProps: plainColours({
+      ...(layered ? burnLayer(burn, preview) : subtitleLayer),
       videoUrl,
       durationInFrames: burn.durationInFrames,
       // set_tail_hold: past the voice the export freezes the last video frame
@@ -381,10 +416,11 @@ export async function planStill(
       ...(logo ? { logoOverlay: logo } : {}),
       // a still is the first frame of a fresh browser: hold it for the webfonts (B1)
       awaitWebfonts: true,
-    },
+    }),
     durationInFrames: burn.durationInFrames,
     pendingWindowIndex: null,
     logo: logo !== null,
+    burn,
   };
 }
 
@@ -508,8 +544,9 @@ export async function getPreviewFrameTool(user: User, args: PreviewFrameArgs) {
     return editToolFailure("preview_failed", "สร้างภาพตัวอย่างไม่สำเร็จ", NEXT_RETRY_LATER);
   }
 
-  const hookEndFrame = burn.headlineHook ? headlineHookEndFrame(burn.headlineHook, RENDER_FPS, totalFrames) : 0;
-  const headline = !!burn.headlineHook?.enabled && frame < hookEndFrame;
+  const { headlineHook } = plan.burn;
+  const hookEndFrame = headlineHook ? headlineHookEndFrame(headlineHook, RENDER_FPS, totalFrames) : 0;
+  const headline = !!headlineHook?.enabled && frame < hookEndFrame;
   const captionIndex = headline
     ? -1
     : burn.keywordPopups.findIndex((popup) => popup.text.trim() && frame >= popup.start && frame < popup.end);

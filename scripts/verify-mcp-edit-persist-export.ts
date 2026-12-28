@@ -686,6 +686,18 @@ async function main() {
       windows[0]?.replaced === false && windows[0]?.pending === false && windows[1]?.replaced === true && windows[1]?.pending === false,
       JSON.stringify(windows));
     check("D: no charge across 3 rerenders + 4 exports", (await money(windowUser.user.id)) === moneyBefore);
+
+    // Window 1 still shows the picture the customer chose, window 0 the clip's own.
+    for (const [tool, args] of [
+      ["apply_video_template", { templateId: "finance-clear", motionThemeId: "doodle-explainer" }],
+      ["apply_style_community_item", { slug: "clip-faceless-doodle-explainer" }],
+    ] as const) {
+      const styled = await callTool(windowUser.token, tool, { jobId: root.id, ...args });
+      const edits = draftLib.parsePendingEditDraft((await projectRow(projectId)).pendingEditJson)?.windowEdits ?? [];
+      check(`${tool} after an export: cards go in, never over the customer's own picture`,
+        styled.ok === true && edits.some((edit) => edit.index === 0 && edit.motionTemplate) && !edits.some((edit) => edit.index === 1),
+        JSON.stringify({ styled, edits }));
+    }
   });
 
   await prisma.$disconnect();

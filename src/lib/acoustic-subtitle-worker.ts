@@ -3,7 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { buildSpokenSpansForAcousticAlignment } from "@/lib/acoustic-spoken-tokens";
+import { spokenSpansForDesign } from "@/lib/acoustic-spoken-tokens";
 import {
   ACOUSTIC_CLOCK_VERSION,
   ACOUSTIC_MODEL_REVISION,
@@ -61,6 +61,8 @@ export type AcousticSubtitleWorkerArgs = {
   mode: Exclude<AcousticMode, "off">;
   budgetMs?: number;
   queueWaitBudgetMs?: number;
+  /** The caption design the words are for. Left out: the current word rules. */
+  design?: { look?: unknown };
 };
 
 export type AcousticSubtitleWorkerDeps = RunpodSubtitleAlignDeps & {
@@ -923,7 +925,7 @@ async function runLocalAcousticSubtitleWorker(
 
     const runnerPath = path.join(rootDir, "scripts/subtitle-alignment/engine.py");
     const daemonInfo = await detectDaemonRunner(runnerPath, env);
-    const spokenSpans = buildSpokenSpansForAcousticAlignment(args.text);
+    const spokenSpans = spokenSpansForDesign(args.text, args.design);
     const payloadJson = JSON.stringify({
       audioPath: file,
       audioHash,

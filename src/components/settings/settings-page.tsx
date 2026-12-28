@@ -1,7 +1,7 @@
 "use client";
 
 /** ตั้งค่า of the new look: the sections on the left, one of them open. The address means the same as on the old page. */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { GoButton, KitIcon, Lettering } from "@/components/create/kit";
@@ -34,7 +34,7 @@ function Connect({ free }: { free: boolean }) {
   const router = useRouter();
   return (
     <div className="se-form">
-      <p className="se-lead">สั่งทำคลิปจาก Claude, Codex หรือผู้ช่วย AI ตัวอื่นได้โดยไม่ต้องเปิดหน้านี้ วิธีเชื่อมและลิงก์ส่วนตัวของคุณอยู่ในหน้าเดียว</p>
+      <p className="se-lead">เชื่อม HERO เพื่อสั่งทำคลิปจาก Claude หรือ Codex</p>
       {free && <p className="se-note">ใช้ได้กับแพ็กเกจ PRO และ BUSINESS</p>}
       <div className="se-acts"><GoButton icon="clips" onClick={() => router.push("/mcp")}>ไปหน้าเชื่อมต่อ</GoButton></div>
     </div>
@@ -47,14 +47,7 @@ export default function SettingsPage() {
   const [support, setSupport] = useState(false);
   const view = settingsView(tab, atCredits, CREDITS_LIVE);
   const scroller = useRef<HTMLDivElement>(null);
-  const here = useRef<HTMLButtonElement>(null);
   const helper = useRef<HTMLButtonElement>(null);
-
-  // On a phone the names stand in one row that is wider than the screen.
-  useEffect(() => {
-    const row = here.current?.parentElement;
-    if (ready && row && here.current) row.scrollLeft = here.current.offsetLeft - (row.clientWidth - here.current.offsetWidth) / 2;
-  }, [ready, view]);
 
   const open = (next: SettingsView) => {
     if (next === "credits") selectTab("billing", true);
@@ -85,7 +78,7 @@ export default function SettingsPage() {
             <nav className="se-nav" aria-label="หัวข้อตั้งค่า">
               {VIEWS.map((name) => {
                 const on = ready && name === view;
-                return <button key={name} ref={on ? here : undefined} type="button" aria-current={on ? "page" : undefined} onClick={() => open(name)}>{NAMES[name]}</button>;
+                return <button key={name} type="button" aria-current={on ? "page" : undefined} onClick={() => open(name)}>{NAMES[name]}</button>;
               })}
             </nav>
             {returnTo && <Link className="pk-lk se-return" href={returnTo}><KitIcon name="back" />{returnWorkspaceLabel(returnTo)}</Link>}
@@ -102,8 +95,8 @@ export default function SettingsPage() {
               </section>
             )}
             <div className="se-help">
-              <p><b>ติดปัญหาการชำระเงินหรือการใช้งาน?</b>ตอบกลับทางอีเมลภายใน 24 ชม.</p>
               <button ref={helper} type="button" className="pk-lk" onClick={() => setSupport(true)}>ติดต่อทีมงาน</button>
+              <p className="se-quiet">ตอบทางอีเมลภายใน 24 ชม.</p>
             </div>
           </div>
         </div>

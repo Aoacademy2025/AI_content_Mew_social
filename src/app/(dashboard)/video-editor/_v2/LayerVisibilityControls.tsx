@@ -122,9 +122,10 @@ export function LayerVisibilityControls({
               </span>
               <span
                 aria-hidden="true"
+                data-switch-track={enabled ? "on" : "off"}
                 className="relative h-7 w-12 shrink-0 rounded-full"
                 style={{
-                  background: enabled ? color.primary500 : "rgba(255,255,255,.10)",
+                  background: enabled ? "#8B5CF6" : "rgba(255,255,255,.10)",
                   border: `1px solid ${enabled ? color.selectedBorderStrong : color.cardBorder}`,
                   transition: "background 150ms ease, border-color 150ms ease",
                 }}

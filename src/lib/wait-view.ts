@@ -86,7 +86,7 @@ const REFUND_WATCH_MS = 2 * 60_000;
 const SOON_MS = 5_000;
 const LATER_MS = 30_000;
 
-const LEAVE = { bold: "ปิดหน้านี้ได้เลย", rest: "คลิปจะไปรอที่คลิปของฉัน" };
+const LEAVE = { bold: "ปิดหน้านี้ได้เลย", rest: "เราจะทำต่อให้" };
 const CLIPS: Pressable = { does: "clips", text: "คลิปของฉัน" };
 
 function stepOf(job: WaitJob): number {
@@ -196,7 +196,7 @@ export function waitView(job: WaitJob | "missing" | null, input: WaitInput): Wai
   if (!job) return finish({ ...empty, state: "loading", rows: ["กำลังเช็ก", "คลิปนี้"], tab: "กำลังทำคลิป" });
 
   const usual = strip(
-    file ? "กำลังรับไฟล์คลิปของคุณ" : waiting ? "อยู่ในคิว เริ่มเองเมื่อถึงลำดับ" : `กำลัง${WAIT_STEPS[step - 1]}`,
+    file ? "กำลังรับไฟล์คลิปของคุณ" : waiting ? "เริ่มอัตโนมัติเมื่อถึงคิว" : `กำลัง${WAIT_STEPS[step - 1]}`,
     presenter ? "คลิปที่มีพิธีกร AI ใช้ 15 ถึง 25 นาที" : null,
   );
   const note = tooLate
@@ -209,14 +209,14 @@ export function waitView(job: WaitJob | "missing" | null, input: WaitInput): Wai
       : [note ? `${note.bold} ${note.rest}` : null, usual.text, step ? `ขั้นที่ ${step} จาก 4` : null].filter(Boolean).join(" "),
     links: [{ does: "another" as const, text: "ทำอีกคลิปหนึ่ง" }, ...(tooLate ? [] : [cancel])],
   };
-  if (waiting) return finish({ ...shared, state: "queue", rows: ["อยู่ในคิวแล้ว", ["ไปพักได้เลย", 1.12]], note: note ?? LEAVE });
+  if (waiting) return finish({ ...shared, state: "queue", rows: ["อยู่ในคิวแล้ว"], note: note ?? LEAVE });
   if (passedMs >= LONG_AFTER_MS) {
     return finish({
       ...shared, state: "long", rows: ["คลิปนี้นาน", ["กว่าปกติ", 1.2]],
-      note: note ?? { bold: "ยังทำอยู่ ไม่ต้องรอหน้านี้", rest: LEAVE.rest },
+      note: note ?? LEAVE,
     });
   }
-  return finish({ ...shared, state: "working", rows: ["กำลังทำคลิป", ["ไปพักได้เลย", 1.2]], note: note ?? LEAVE });
+  return finish({ ...shared, state: "working", rows: ["กำลังทำคลิป"], note: note ?? LEAVE });
 }
 
 /** When to ask about the job again; null = there is nothing more to learn. */

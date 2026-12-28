@@ -23,6 +23,6 @@ for (const f of fixtures) {
   });
   assert.equal(card.copySource,"script",f.id);
   const canvas = createCanvas(375,667);
-  for (const t of [.15,.5,.9]) paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,card,t);
+  for (const t of [.15,.5,.9]) paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,card,t, { look: 2 });
 }
 console.log("PASS 50 original briefs, 150 phone frames and release gate controls");

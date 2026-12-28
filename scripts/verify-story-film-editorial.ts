@@ -5,13 +5,17 @@ import { protectSubtitleWordBreaks, renderSubtitle } from "../src/remotion/rende
 import {
   captionsForStoryFilmEditorial,
   createDefaultStoryFilmEditorialConfig,
+  DEFAULT_STORY_FILM_EDITORIAL_CONFIG,
   parseStoryFilmCaptionTrack,
+  parseStoryFilmEditorialConfig,
   storyFilmCaptionTrackFromTtsTiming,
+  storyFilmEditInOneLook,
   storyFilmSubtitleDesign,
   validateStoryFilmEditorialConfig,
 } from "../src/lib/story-film-editorial";
 import { buildCanonicalCaptionsFromAlignedWords } from "../src/lib/mcp/subtitle-quality";
 import { tokenizeWords, type TtsTiming } from "../src/lib/tts-timing";
+import { editorialDraftOf } from "../src/app/(dashboard)/ai-studio/story-film/editorial-draft";
 
 const spoken = "คืนหนึ่ง มิวพบข้อความที่ไม่ควรอยู่บนจอ";
 const characters = Array.from(spoken);
@@ -176,6 +180,49 @@ assert.equal(
   null,
   "a forced alignment that compresses many spoken words into milliseconds must fail closed",
 );
+
+// One look for the whole film: its title, how its captions are drawn and how their words are grouped.
+{
+  const text = "ร้านกาแฟในหมู่บ้านเปิดตั้งแต่หกโมงเช้า ลูกค้าประจำมารอก่อนเปิดทุกวัน";
+  const words = tokenizeWords(text).map((word, i) => ({ ...word, startMs: i * 200, endMs: i * 200 + 180 }));
+  const old = parseStoryFilmEditorialConfig({
+    ...DEFAULT_STORY_FILM_EDITORIAL_CONFIG,
+    subtitleMode: "3",
+    headlineHook: { enabled: true, headline: "ร้านกาแฟในหมู่บ้าน", durationMs: 8_000, preset: "viral", topPercent: 20, fontFamily: "Kanit", fontWeight: 600 },
+  });
+  const cards = (film: typeof old) => captionsForStoryFilmEditorial({
+    editorial: film, track: { version: 1, source: "forced_alignment", fullText: text, captions: [], words }, scenes: [],
+  }).map((caption) => caption.text);
+  const looks = (film: typeof old) => [film.headlineHook.look, storyFilmSubtitleDesign(film).look];
+  const shown = (film: typeof old) => JSON.parse(JSON.stringify(film)) as typeof old;
+  // What the browser and the chat send back: every field they know, never one they do not.
+  const sent = (film: typeof old, title: object = {}, more: object = {}) =>
+    validateStoryFilmEditorialConfig({ ...film, ...more, headlineHook: { ...film.headlineHook, look: undefined, leadText: undefined, ...title } });
+
+  assert.deepEqual(cards(old), ["ร้านกาแฟในหมู่บ้าน", "เปิดตั้งแต่หก", "โมงเช้า", "ลูกค้าประจำมา", "รอก่อนเปิด", "ทุกวัน"], "a saved film keeps its cards");
+  for (const change of [sent(old), sent(old, { headline: "พาดหัวใหม่" }), sent(old, { durationMs: 5_000, fontSize: 90 }), sent(old, {}, { subtitleFontSize: 72, subtitlePosition: "top" })]) {
+    const saved = storyFilmEditInOneLook(change, old);
+    assert.deepEqual(looks(saved), [undefined, undefined], "words, times and sizes are no new style");
+    assert.ok(!("look" in saved.headlineHook) && !("leadText" in saved.headlineHook));
+  }
+  for (const change of [sent(old, { preset: "news" }), sent(old, {}, { subtitleStylePreset: "box-rounded" })]) {
+    const saved = storyFilmEditInOneLook(change, old);
+    assert.deepEqual(looks(saved), [2, 2], "another style for one of them is today's look for all");
+    assert.notDeepEqual(cards(saved), cards(old));
+    assert.deepEqual(looks(storyFilmEditInOneLook(sent(saved, { headline: "พาดหัวใหม่" }), saved)), [2, 2], "and it stays");
+  }
+
+  const fresh = parseStoryFilmEditorialConfig(createDefaultStoryFilmEditorialConfig("ก่อนนอนคืนนี้ ปิดปลั๊กให้ครบ แล้วค่อยนอน", 60_000));
+  assert.deepEqual([looks(fresh), fresh.headlineHook.leadText], [[2, 2], "ก่อนนอนคืนนี้"], "a new film is made in today's look");
+  const kept = storyFilmEditInOneLook(sent(fresh, { durationMs: 6_000 }), fresh);
+  assert.deepEqual([looks(kept), kept.headlineHook.leadText], [[2, 2], "ก่อนนอนคืนนี้"], "an edit by a client that knows neither field");
+  assert.equal(storyFilmEditInOneLook(sent(fresh, { headline: "คำใหม่" }), fresh).headlineHook.leadText, undefined, "new words have no old opening line");
+
+  // An untouched form must read like the saved film: only then can the film be approved.
+  for (const film of [old, fresh, kept, storyFilmEditInOneLook(sent(old, { preset: "clean" }), old)]) {
+    assert.equal(JSON.stringify({ ...editorialDraftOf(shown(film)), textOverlays: [] }), JSON.stringify(film));
+  }
+}
 
 const renderer = readFileSync("src/lib/story-film-render.server.ts", "utf8");
 const presenterAlignment = readFileSync("src/lib/story-film-caption-alignment.server.ts", "utf8");

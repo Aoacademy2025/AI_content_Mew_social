@@ -170,12 +170,33 @@ export async function consumeVideoQuote(userId: string, quoteId: string, changed
       const admission = brandVisualAccess
         ? pinAdmissionFromDecision(brandVisualAccess, nowForPin)
         : null;
+      // Reopening a styled MCP clip must not turn its script into an empty
+      // draft (which would let the next style seed its example over it).
+      // Project only editor fields from the approved job, never the quote.
+      const { jobInput: selected } = execution;
+      const styleDraft = execution.appliedStyle ? {
+        mode: selected.mode === "upload" ? "upload" : "script",
+        script: selected.script,
+        ...(selected.clipUrl ? { clipUrl: selected.clipUrl, clipUrls: selected.clipUrls } : {}),
+        ...(selected.motionThemeId ? { motionThemeId: selected.motionThemeId, motionMascot: selected.motionMascot } : {}),
+        ...(selected.stockSource === "kie-image" ? { brollSource: "kie-image", mixPreset: "full_ai" }
+          : selected.stockSource === "auto-mix" ? { brollSource: "automix", mixPreset: "recommended" }
+            : { brollSource: selected.stockSource === "none" ? "none" : "stock" }),
+        ...(selected.subtitleDesign ? {
+          brandSubtitleDefault: { ...selected.subtitleDesign, cardLen: selected.subtitleCardLen },
+        } : {}),
+        ...(selected.avatarId && selected.avatarMode !== "none" ? {
+          useAvatar: true, avatarId: selected.avatarId, avatarMode: selected.avatarMode,
+          avatarEngine: selected.avatarEngine, avatarIntroSecs: selected.avatarIntroSecs, avatarTailSecs: selected.avatarTailSecs,
+        } : {}),
+      } : {};
       const project = await tx.editorProject.create({
         data: {
           userId,
           title: typeof execution.jobInput.title === "string" ? execution.jobInput.title : "New Project",
           draftJson: JSON.stringify({
             createdVia: "mcp",
+            ...styleDraft,
             ...(quote.source === "external" ? { brollSource: "external", stockSource: "none" } : {}),
             ...(execution.jobInput.headlineHook ? { headlineHook: execution.jobInput.headlineHook } : {}),
             ...(execution.jobInput.templateId ? { templateId: execution.jobInput.templateId } : {}),

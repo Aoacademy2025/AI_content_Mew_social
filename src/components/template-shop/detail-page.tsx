@@ -2,6 +2,8 @@
 
 /** One template in the new look: the sample, what it costs, and what is in the box. */
 import { SignInButton } from "@clerk/nextjs";
+import { LibraryStage } from "../style-community/library-stage";
+import { PaperTabs } from "../style-community/paper-tabs";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { GoButton, KitIcon, Lettering } from "@/components/create/kit";
@@ -100,10 +102,14 @@ export default function DetailPage({ item, offer, countedRef }: Props & { counte
 
   return (
     <Page name="detail">
+      <div className="lib-mast tp-mast">
+        <span className="pk-tt red sm" aria-hidden="true"><Lettering rows={["เทมเพลต"]} /></span>
+        <PaperTabs here="templates" />
+      </div>
       <div className="tp-one">
         <div className="tp-sample">
           <Link className="tp-word tp-back" href="/templates"><KitIcon name="back" /><span>เทมเพลตทั้งหมด</span></Link>
-          <Print src={previewOf(item.slug, item.versionId)} title={item.title} />
+          <LibraryStage><Print src={previewOf(item.slug, item.versionId)} title={item.title} /></LibraryStage>
         </div>
         <div className="tp-offer">
           <h1>{item.title}</h1>
@@ -111,11 +117,15 @@ export default function DetailPage({ item, offer, countedRef }: Props & { counte
           <p className="tp-desc">{item.description}</p>
           <p className="tp-price"><span className="pk-tt red sm" aria-hidden="true"><Lettering rows={[item.price ? item.price.toLocaleString("th-TH") : "ฟรี"]} /></span><span className="sr-only">{priceLabel(item.price)}</span><b>{item.price ? "เครดิต ครั้งเดียว" : "ไม่หักเครดิต"}</b></p>
           <Unlock item={item} offer={offer} />
-          <p className="tp-terms">
-            {item.price === 0
-              ? "ใช้ได้ทุกแพ็กเกจรวม FREE ใช้ซ้ำ ดาวน์โหลดและรับรุ่นใหม่ของชุดนี้ฟรีแม้หมดสมาชิก"
-              : "ใช้ได้ทุกแพ็กเกจรวม FREE จ่ายด้วยเครดิตรายเดือน เครดิตโปรโมชัน หรือเครดิตที่เติมเองตามยอดที่ยังใช้ได้ ใช้ซ้ำ ดาวน์โหลดและรับรุ่นใหม่ของชุดนี้ฟรีแม้หมดสมาชิก ค่าปลดล็อกไม่รวมการสร้างสื่อ และไม่เพิ่มสิทธิ์ PRO หรือ MCP"}
-          </p>
+          <div className="tp-terms">
+            <p>ทุกแพ็กเกจรวมถึง FREE ใช้ซ้ำ โหลดซ้ำ และรับรุ่นใหม่ฟรีแม้หมดสมาชิก</p>
+            {item.price > 0 && (
+              <>
+                <p>ใช้เครดิตรายเดือน โปรโมชัน หรือเครดิตที่เติมไว้ได้ตามยอดคงเหลือ</p>
+                <p>ไม่รวมค่าสร้างสื่อและไม่เพิ่มสิทธิ์ PRO หรือ MCP</p>
+              </>
+            )}
+          </div>
         </div>
         <section className="tp-facts" aria-labelledby="tp-facts-h">
           <h2 id="tp-facts-h">ในชุดนี้</h2>
@@ -128,8 +138,8 @@ export default function DetailPage({ item, offer, countedRef }: Props & { counte
           <Steps />
         </div>
         <div className="tp-notes">
-          <p>ไม่ต้องเขียนโค้ดเอง ครั้งแรกสั่งให้ AI ช่วยเช็กและติดตั้ง Node.js, Chrome และ FFmpeg ให้ได้เลย ใช้บัญชี AI ของคุณ อาจมีค่าบริการตามแพ็กเกจของผู้ให้บริการ</p>
-          <p>ใช้สื่อของคุณได้โดยไม่ต้องเชื่อม HERO MCP ได้คลิป MP4 แนวตั้ง 1080 × 1920 ในเครื่อง ไม่มีลายน้ำ HERO และไม่เสียนาทีของ HERO</p>
+          <p>ให้ AI ช่วยตรวจและติดตั้ง Node.js, Chrome และ FFmpeg ได้ บัญชี AI ของคุณอาจมีค่าใช้จ่ายตามแพ็กเกจ</p>
+          <p>ใช้สื่อของคุณเองได้โดยไม่ต้องเชื่อม HERO MCP ตัดต่อในเครื่องได้ไฟล์ MP4 แนวตั้ง 1080 × 1920 ไม่มีลายน้ำ HERO และไม่เสียนาที HERO</p>
           {topicMode && <p>ถ้าเริ่มจากหัวข้อ ให้ยืนยันบทและอนุญาตส่งบทผ่าน HERO MCP ก่อน ต้องมีสิทธิ์แยกต่างหาก ตรวจนาทีที่เหลือ เครดิตสูงสุด และค่าบริการอื่นก่อนยืนยันสร้างคลิปตั้งต้นทุกครั้ง</p>}
           <p>ทำคลิปสร้างรายได้หรือรับงานลูกค้าได้ ห้ามแจกหรือขายต่อไฟล์ต้นฉบับของ HERO และเคารพสัญญาอนุญาตของส่วนประกอบแต่ละรายการ</p>
           <div className="tp-words">

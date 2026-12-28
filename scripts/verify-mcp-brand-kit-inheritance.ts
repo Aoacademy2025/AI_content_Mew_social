@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execSync } from "node:child_process";
 
 async function main() {
   const dir = mkdtempSync(join(tmpdir(), "hero-mcp-brand-kit-"));
@@ -14,10 +14,7 @@ async function main() {
     throw new Error("No provider/network calls permitted during quote preparation");
   };
 
-  execFileSync("./node_modules/.bin/prisma", ["db", "push", "--skip-generate"], {
-    env: process.env,
-    stdio: "pipe",
-  });
+  execSync("npx prisma db push --skip-generate", { env: process.env, stdio: "pipe" });
 
   const { prisma } = await import("../src/lib/prisma");
   const { createBlankBrandProfileSeed } = await import("../src/lib/brand-profile-seed");
@@ -198,6 +195,66 @@ async function main() {
     assert.ok("quoteId" in tamperedQuote);
     const tamperedReview = await service.getVideoQuoteReview(owner.id, tamperedQuote.quoteId);
     assert.equal(tamperedReview!.execution.jobInput.logoOverlay, undefined, "foreign brandMark asset must never attach");
+
+    // 4. A brand saved before the present look keeps its drawing until the order names a style.
+    const oldCaptions = {
+      preset: "shadow", effect: "fade", cardLen: "3", fontFamily: "Kanit", bold: true, fontWeight: 900, fontSize: 82,
+      textColor: "#FFFFFF", accentColor: "#FFE100", shadow: true, outline: false, outlineSize: 2, verticalPos: 70,
+    };
+    const oldBrand = await prisma.brandProfile.create({
+      data: {
+        userId: owner.id, name: "Old Look Brand", niche: "test", audience: "test", tone: "test", bannedWords: "[]",
+        ctaStyle: "follow", language: "th", activeRevisionNumber: 1,
+      },
+    });
+    await prisma.brandProfileRevision.create({
+      data: {
+        brandProfileId: oldBrand.id,
+        version: 1,
+        payloadJson: JSON.stringify({
+          ...base,
+          name: "Old Look Brand",
+          visual: { ...base.visual, peopleAndSetting: "", memorableCues: [] },
+          subtitle: { ...base.subtitle, config: oldCaptions },
+          videoDefaults: { headlineHookEnabled: true, headlineHookPreset: "banner" },
+        }),
+        visualRecipeJson: "{}",
+      },
+    });
+    const { ensureFoundingStyleCommunitySeeded } = await import("../src/lib/style-community.server");
+    await ensureFoundingStyleCommunitySeeded();
+    const planExpiresAt = new Date(Date.now() + 30 * 86_400_000);
+    const paid = await prisma.user.update({ where: { id: owner.id }, data: { subStatus: "active", stripeSubscriptionId: "sub_owner", planExpiresAt } });
+    await prisma.payment.create({
+      data: { userId: owner.id, stripeSessionId: "cs_owner", plan: "PRO", amount: 59_900, status: "PAID", periodDays: 30, paidAt: new Date() },
+    });
+    type Order = Omit<Parameters<typeof service.prepareVideoQuote>[1], "script" | "brandProfileId">;
+    const picks = new Map<string, unknown[]>();
+    const look = async (order: Order) => {
+      const quote = await service.prepareVideoQuote(paid, {
+        script: "คนไทย 7 ใน 10 ไม่มีเงินสำรองพอใช้ 3 เดือน เริ่มเก็บวันละ 50 บาท ครบปีมี 18,250 บาท",
+        brandProfileId: oldBrand.id,
+        brollSource: "stock",
+        ...order,
+      });
+      assert.ok("quoteId" in quote, `${JSON.stringify(order)}: ${JSON.stringify(quote)}`);
+      const input = (await service.getVideoQuoteReview(owner.id, quote.quoteId))!.execution.jobInput;
+      assert.ok(input.headlineHook, `${JSON.stringify(order)}: the clip has a title`);
+      picks.set(JSON.stringify(order), [input.headlineHook.preset, input.headlineHook.presetChosen]);
+      return [input.subtitleDesign?.look ?? 1, input.headlineHook.look ?? 1];
+    };
+    const kept: Order[] = [{}, { subtitleSize: 96 }, { subtitleColor: "#00FF00" }, { subtitlePosition: "top" }, { subtitleMode: "2" },
+      { highlightKeywords: false }, { statCards: true }, { headlineHook: "เงินสำรอง 3 เดือน" }];
+    const chosen: Order[] = [{ subtitleStyle: "viral" }, { headlineHookStyle: "banner" }, { headlineHookStyle: "viral" }, { visualHookStyle: "banner" },
+      { templateId: "finance-clear" }, { motionThemeId: "apple-bento-glass" }, { styleSlug: "clip-health-simple" },
+      { insertSlug: "insert-headline-viral-hook" }];
+    for (const order of kept) assert.deepEqual(await look(order), [1, 1], `${JSON.stringify(order)} keeps the brand's saved drawing`);
+    for (const order of chosen) assert.deepEqual(await look(order), [2, 2], `${JSON.stringify(order)} asks for today's, for captions and title`);
+    // The brand's preset is as much a choice as one in the order: cards do not recolour it. A style brings its own, which follows its cards.
+    for (const [order, preset, isPicked] of [
+      [{ subtitleStyle: "viral" }, "banner", true], [{ templateId: "finance-clear" }, "banner", true],
+      [{ headlineHookStyle: "viral" }, "viral", true], [{ styleSlug: "clip-health-simple" }, "question-pill", undefined],
+    ] as const) assert.deepEqual(picks.get(JSON.stringify(order)), [preset, isPicked], JSON.stringify(order));
 
     // Cross-user brandProfileId fails closed with brand_not_found
     const crossUserQuote = await service.prepareVideoQuote(other, {

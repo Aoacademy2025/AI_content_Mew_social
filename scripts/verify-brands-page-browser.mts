@@ -304,6 +304,27 @@ same("which brands stay", () => ({ library: library(three().map((item) => ({ ...
   await press(page, "ยืนยันแบรนด์ที่ใช้ต่อ");
 });
 
+harness.check("only a style that is chosen redraws captions a brand saved before", async () => {
+  const actions = [
+    ["Kanit", undefined], ["สีข้อความซับ #FFE500", undefined], ["เด้งไวรัล", 2], ["คำถามชวนหยุด", 2],
+  ] as const;
+  for (const [words, look] of actions) {
+    const world = one();
+    for (const payload of [world.library.profiles[0].draft!.payload, world.library.profiles[0].revisions[0].payload]) delete payload.subtitle.config!.look;
+    const { page, sent, close } = await openBrands(world);
+    await stands(page, "edit");
+    await openSection(page, "subtitle");
+    await page.waitForSelector("#bw-s-subtitle");
+    await page.$$eval("#bw-s-subtitle summary", (all) => all.forEach((node) => (node as HTMLElement).click()));
+    await page.$$eval("#bw-s-subtitle button", (all, wanted) => all.find((node) => node.getAttribute("aria-label") === wanted || (node.querySelector("b") ?? node.lastElementChild ?? node).textContent?.trim() === wanted)!.click(), words);
+    await press(page, "เก็บเป็นร่าง");
+    await says(page, "บันทึกร่างแล้ว");
+    const { payload } = sent()[0].body as { payload: BrandPayload };
+    assert.deepEqual([payload.subtitle.config?.look, payload.subtitle.config?.preset], [look, BRAND_SUBTITLE_QUICK_STYLES[0].preset], words);
+    await close();
+  }
+});
+
 // ── What only shows over time ──────────────────────────────────────────────
 
 harness.check("the server's HTML is the old page, and the brands are asked for once", async () => {

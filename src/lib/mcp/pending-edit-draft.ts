@@ -21,15 +21,21 @@ import {
   type V2SubConfig,
 } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
 import {
+  freshWordCaptions,
   resolvedMcpSubtitleDesignFromInput,
   type ResolvedMcpSubtitleJobInput,
 } from "@/lib/mcp/orchestrator-steps";
 import {
+  automaticHeadlineHook,
   fillHeadlineFromScript,
   normalizeHeadlineHook,
   resolveInitialHeadlineHookFromJobInput,
+  titleInLook,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
+import { isFirstLookClip } from "@/lib/look";
+import { isActiveStylePackId, stylePack } from "@/lib/style-pack-catalog";
+import { titleForPreview, titleOfPair, type OpeningScene } from "@/lib/title-placement";
 import { normalizeLogoOverlayConfig, type LogoOverlayConfig } from "@/lib/logo-overlay";
 import { normalizeBackgroundMusicEdit, type BackgroundMusicEdit } from "@/lib/background-music";
 import { MAX_EDITOR_PROJECT_DRAFT_BYTES, MAX_EDITOR_PROJECT_DRAFT_REVISION } from "@/lib/editor-projects";
@@ -78,6 +84,8 @@ export type PendingEditWindowEdit = {
   fit?: BrollFit;
   /** Procedural Canvas / HyperFrames Motion B-Roll scene configuration. */
   motionTemplate?: MotionTemplateConfig;
+  /** Only a pending whole-style pass owns this card. Manual picks omit this marker. */
+  appliedMotionStyle?: true;
   /** From here on only the web writes: the window's new time (seconds), its switch (absent = as the
    *  picture says), and what the page must get back with a picture it chose itself. */
   start?: number;
@@ -259,6 +267,8 @@ function parseWindowEdits(value: unknown): PendingEditWindowEdit[] | null {
       ...(isBrollTransitionEdit(item.transition) ? { transition: item.transition } : {}),
       ...(isBrollFit(item.fit) ? { fit: item.fit } : {}),
       ...(motionTemplate ? { motionTemplate } : {}),
+      ...(motionTemplate && item.replacementKind === "motion" && item.appliedMotionStyle === true
+        ? { appliedMotionStyle: true as const } : {}),
       // After the older fields: a re-render finds the entries it applied by their exact JSON.
       ...(isSeconds(item.start) ? { start: item.start } : {}),
       ...(isSeconds(item.end) ? { end: item.end } : {}),
@@ -332,6 +342,7 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
   const logoOverlay = input.logoOverlay === undefined ? undefined : normalizeLogoOverlayConfig(input.logoOverlay);
   const backgroundMusic = input.backgroundMusic === undefined ? undefined : normalizeBackgroundMusicEdit(input.backgroundMusic);
   if (headlineHook === null || logoOverlay === null || backgroundMusic === null) return null;
+  const subtitleConfig = editor.subtitleConfig as V2SubConfig;
   if (input.brollTransition !== undefined && !isBrollTransition(input.brollTransition)) return null;
   if (input.punchZoom !== undefined && typeof input.punchZoom !== "boolean") return null;
   if (input.sfxMode !== undefined && !isSfxMode(input.sfxMode)) return null;
@@ -345,9 +356,9 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
     ...(words ? { words } : {}),
     ...(fullText !== undefined ? { fullText } : {}),
     cardLen: editor.cardLen,
-    subtitleConfig: editor.subtitleConfig as V2SubConfig,
+    subtitleConfig,
     captionOverrides: editor.captionOverrides,
-    ...(headlineHook ? { headlineHook } : {}),
+    ...(headlineHook ? { headlineHook: titleInLook(headlineHook, subtitleConfig.look) } : {}),
     ...(logoOverlay ? { logoOverlay } : {}),
     ...(backgroundMusic ? { backgroundMusic } : {}),
     tailHoldMs: clampTailHoldMs(editor.tailHoldMs),
@@ -491,18 +502,24 @@ export function seedPendingEditDraft(input: {
   const edits = input.webDraft ?? snapshot;
   const preview = input.base.preview;
   const rootInput = (record(parseJson(input.rootInputJson)) ?? {}) as ResolvedMcpSubtitleJobInput;
+  const job = rootInput as Record<string, unknown>;
+  const templateId = isActiveStylePackId(job.templateId) ? job.templateId : undefined;
   const design = resolvedMcpSubtitleDesignFromInput(rootInput);
-  const captions = (edits?.captions ?? preview.captions).map((caption) => ({ ...caption }));
   const originalCaptions = (edits?.originalCaptions ?? preview.captions).map((caption) => ({ ...caption }));
   const words = snapshot?.preview.words ?? preview.words;
   const fullText = snapshot?.preview.fullText ?? preview.fullText;
   const projectDraft = record(parseJson(input.projectDraftJson)) ?? {};
   const subtitleConfig = (edits?.subtitleConfig as V2SubConfig | undefined) ?? { ...design.design };
+  // Match the editor's first open, including uploads with sentence-level ASR.
+  // Saved edits and snapshots already own their text, tags and timing.
+  const captions = !edits && design.cardLen !== "sentence" && originalCaptions.length && !isFirstLookClip(preview)
+    ? freshWordCaptions(preview, design.cardLen, subtitleConfig)
+    : (edits?.captions ?? originalCaptions).map(caption => ({ ...caption }));
   const totalDurationMs = draftDurationMs(preview, captions);
   const projectHeadlineHook = projectDraft.headlineHook !== undefined
     ? normalizeHeadlineHook(projectDraft.headlineHook, totalDurationMs, subtitleConfig.verticalPos)
     : undefined;
-  const headlineHook = projectDraft.headlineHook !== undefined
+  const requestedHook = titleInLook(projectDraft.headlineHook !== undefined
     ? projectHeadlineHook && fillHeadlineFromScript(
         projectHeadlineHook,
         fullText?.trim() || captions.map((caption) => caption.text).join(" ").trim(),
@@ -513,7 +530,14 @@ export function seedPendingEditDraft(input: {
         rootInput as Record<string, unknown>,
         totalDurationMs,
         subtitleConfig.verticalPos,
-      );
+        fullText?.trim() || captions.map(c => c.text).join(" "),
+      ) ?? (edits || isFirstLookClip(preview) ? undefined : automaticHeadlineHook({
+        script: job.script, fullText, captions, durationMs: totalDurationMs, design: subtitleConfig,
+        templateId, templatePreset: templateId && stylePack(templateId).headlineHookPreset,
+      })), subtitleConfig.look);
+  // The agent reads and edits the words the picture shows.
+  const { bgVideos, faceSafePlacement } = (preview.config ?? {}) as { bgVideos?: OpeningScene[]; faceSafePlacement?: boolean };
+  const headlineHook = requestedHook && faceSafePlacement !== false ? titleOfPair(requestedHook, bgVideos, true) : requestedHook;
   const logoOverlay = normalizeLogoOverlayConfig(projectDraft.logoOverlay);
   const backgroundMusic = normalizeBackgroundMusicEdit(projectDraft.backgroundMusic);
   return {
@@ -541,7 +565,7 @@ export function seedPendingEditDraft(input: {
  * The edits of the export the clip stands at. A press for a file that was made before is answered
  * with that older export, and the project then names it; else it is the newest finished one.
  */
-async function latestExportSnapshot(userId: string, projectId: string): Promise<EditorExportSnapshot | null> {
+export async function latestExportSnapshot(userId: string, projectId: string): Promise<EditorExportSnapshot | null> {
   const finished = { userId, projectId, type: "export", status: "done" };
   const project = await prisma.editorProject.findFirst({ where: { id: projectId, userId }, select: { activeExportJobId: true } });
   if (project?.activeExportJobId) {
@@ -777,6 +801,7 @@ export async function updatePendingEditDraft(
     if (!mutation.ok) return { ok: false, code: mutation.code, message: mutation.message };
     const { webOnly, ...before } = state.draft;
     delete mutation.draft.webOnly;
+    if (mutation.draft.headlineHook) mutation.draft.headlineHook = titleInLook(mutation.draft.headlineHook, mutation.draft.subtitleConfig.look);
     mutation.draft.windowEdits = keepWebWindowFields(before, mutation.draft, mutation.takenBack);
     const current = state.stored && !webOnly
       ? await agentChangesOf(userId, state.projectId, before, state.base)
@@ -825,6 +850,19 @@ function projectDraftWithHeadline(
   const json = JSON.stringify({ ...draft, ...patch });
   if (Buffer.byteLength(json, "utf8") > MAX_EDITOR_PROJECT_DRAFT_BYTES) return { kind: "blocked", reason: "draft_too_large" };
   return { kind: "write", json };
+}
+
+/** A title an export wrote by itself becomes the project's: the editor and later edits show it again.
+ * What the project already decided about its title stays. */
+export async function keepExportedTitle(userId: string, projectId: string, headlineHook: HeadlineHookConfig): Promise<void> {
+  const project = await prisma.editorProject.findFirst({ where: { id: projectId, userId }, select: { draftJson: true, draftRevision: true } });
+  if (!project || record(parseJson(project.draftJson))?.headlineHook !== undefined) return;
+  const write = projectDraftWithHeadline(project.draftJson, project.draftRevision, { headlineHook });
+  if (write.kind !== "write") return;
+  await withTransientSqliteRetry(() => prisma.editorProject.updateMany({
+    where: { id: projectId, userId, draftRevision: project.draftRevision },
+    data: { draftJson: write.json, draftRevision: { increment: 1 } },
+  }));
 }
 
 const PROJECT_DRAFT_RACE = new Error("pending_edit_project_draft_race");
@@ -960,6 +998,7 @@ function enforcePendingDraftExportCardLineBudget(
     preview?.fullText,
     draft.cardLen,
     draft.subtitleConfig.fontSize,
+    draft.subtitleConfig,
   );
   return { captions, captionOverrides: overrides };
 }
@@ -1004,7 +1043,8 @@ export function toBurnConfig(draft: PendingEditDraft, base: Pick<PendingEditBase
     exportOverrides,
     draft.logoOverlay,
     undefined,
-    draft.headlineHook,
+    draft.headlineHook
+      && titleForPreview(draft.headlineHook, base.preview.config, exportCaptions.length ? draft.subtitleConfig.verticalPos : null, exportCaptions, base.preview.words),
     draft.tailHoldMs,
     effectiveSfx,
     base.preview.words,

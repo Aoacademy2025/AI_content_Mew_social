@@ -66,6 +66,7 @@ export function useStyleDetail({
             projectId: opts?.projectId ?? null,
             ...(opts?.projectId && isMotionBrollInsert ? { targetWindowIndex: opts.windowIndex ?? 0 } : {}),
             ...(isClipStyle ? { useBrandColorsOverride } : {}),
+            ...(isClipStyle && !opts?.projectId && look === "poster" ? { target: "create" } : {}),
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -81,7 +82,7 @@ export function useStyleDetail({
           toast.error(data?.message || "ไม่สามารถนำสไตล์ไปใช้งานได้");
           return;
         }
-        toast.success(`กำลังเปิด "${item.thaiTitle}" ใน Video Editor`);
+        toast.success(`กำลังเปิด "${item.thaiTitle}"`);
         router.push(data.redirectUrl);
       } catch {
         toast.error("เชื่อมต่อระบบไม่สำเร็จ กรุณาลองใหม่");
@@ -91,6 +92,7 @@ export function useStyleDetail({
     },
     [
       isClipStyle,
+      look,
       isMotionBrollInsert,
       item.slug,
       item.thaiTitle,
@@ -186,6 +188,7 @@ export function useStyleDetail({
   return {
     examples,
     example,
+    selected,
     setSelected,
     useBrandColorsOverride,
     setUseBrandColorsOverride,

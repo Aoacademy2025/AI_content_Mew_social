@@ -13,17 +13,24 @@ import { existsSync, readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "esbuild";
-import puppeteer from "puppeteer";
+import puppeteer, { type Browser } from "puppeteer";
 
 import {
   HEADLINE_HOOK_PRESETS,
+  TITLE_DIRECTIONS,
+  applyHeadlineHookPatchWithFallback,
+  createDefaultHeadlineHook,
+  directTemplateTitle,
   normalizeHeadlineHook,
   type HeadlineHookConfig,
   type HeadlineHookPreset,
 } from "../src/lib/headline-hook";
 import { setDynamicLoanwords } from "../src/lib/thai-loanwords";
 import { setDynamicCompounds } from "../src/lib/thai-compounds";
-import { HeadlineHookView } from "../src/remotion/HeadlineHookView";
+import { HeadlineHookView, headlineHookMotionAt } from "../src/remotion/HeadlineHookView";
+import { previewCaptions } from "../src/lib/overlay-caption-placement";
+import { positionOpeningTitle } from "../src/lib/title-placement";
+import { titleLineEm, widestWordEm } from "../src/lib/title-width";
 import {
   hasExtremeUnbreakableToken,
   protectSubtitleWordBreaks,
@@ -40,7 +47,7 @@ function check(ok: unknown, message: string): asserts ok {
 }
 
 function stripInvisibleControls(value: string): string {
-  return value.replace(/[\u2060\u200B]/gu, "");
+  return value.replace(/[\u2060\u200B]/gu, "").replace(/\u00A0/gu, " ");
 }
 
 function joinWithWordJoiner(term: string): string {
@@ -63,12 +70,183 @@ function makeHook(
       preset: opts.preset ?? "viral",
       durationMs: opts.durationMs ?? 5_000,
       topPercent: opts.topPercent ?? 20,
+      look: 2,
       ...opts,
     },
     30_000,
   );
   assert.ok(normalized, `expected valid HeadlineHookConfig for ${JSON.stringify(headline)}`);
   return normalized;
+}
+
+{
+  const hook = makeHook("คะแนน 5 ดาวเต็ม");
+  const render = (config: HeadlineHookConfig) => renderToStaticMarkup(React.createElement(HeadlineHookView, { hook: config }));
+  for (const artDirection of [undefined, "thai-history", "thai-ghost"] as const) {
+    const markup = render({ ...hook, artDirection });
+    assert.equal(markup.includes("data-viral-pill"), !artDirection);
+    const lines = stripInvisibleControls(markup.replace(/<\/(?:p|span)>/gu, "\n").replace(/<[^>]*>/gu, ""));
+    assert.ok(lines.includes("5 ดาว"), "a balanced title must not break a protected rating at its space");
+  }
+  const custom = { ...hook, headline: "ราคาใหม่", subheadline: "เริ่มวันนี้", fontSize: 82, subheadlineFontSize: 54 };
+  const paragraphs = extractParagraphs(render(custom));
+  assert.deepEqual(paragraphs.map(p => stripInvisibleControls(p.rawText)), [custom.headline, custom.subheadline]);
+  assert.match(paragraphs[0].style, /font-size:82px/);
+  assert.match(paragraphs[1].style, /font-size:54px/);
+  // A caption stays away while any title, in any style, already shows all of its words.
+  for (const title of [custom, { ...custom, artDirection: "thai-history" as const }, { ...custom, preset: "bold" as HeadlineHookConfig["preset"] }]) {
+    const drawn = (text: string, startMs: number, endMs: number) => previewCaptions(
+      [{ text, startMs, endMs }, { text: "ตอนจบ", startMs: 20_000, endMs: 22_000 }], { fps: 30, headlineHook: title, topPercent: 78, look: 2 }).some(({ popup, dur }) => popup.index === 0 && dur > 0);
+    assert.ok(!drawn("ราคาใหม่ เริ่มวันนี้", 0, 1600));
+    assert.ok(drawn("ราคาใหม่ เริ่มวันนี้เท่านั้น", 0, 1600), "a word the title leaves out keeps its caption");
+    assert.ok(drawn("ราคาใหม่", title.durationMs, title.durationMs + 1600));
+    const over = title.durationMs;
+    assert.ok(!drawn("ราคาใหม่ เริ่มวันนี้", over - 2000, over + 300), "a rest nobody notices does not come back");
+    assert.ok(drawn("ราคาใหม่ เริ่มวันนี้", over - 2000, over + 1200), "words said after the title has gone do");
+    // A caption that opens with the last words of the title waits until the title is gone.
+    const comesIn = (text: string, startMs: number, endMs: number) => previewCaptions(
+      [{ text: "ประกาศจากร้าน", startMs: 0, endMs: startMs }, { text, startMs, endMs }], { fps: 30, headlineHook: title, topPercent: 78, look: 2 })
+      .find(({ popup, dur }) => popup.index === 1 && dur > 0)?.visibleStart;
+    assert.equal(comesIn("เริ่มวันนี้ ถึงสิ้นเดือน", over - 500, over + 1500), over * 30 / 1000);
+    assert.equal(comesIn("ถึงสิ้นเดือน เริ่มวันนี้", over - 500, over + 1500), (over - 500) * 30 / 1000, "not when it opens with other words");
+    assert.ok(comesIn("เริ่มวันนี้ ถึงสิ้นเดือน", over - 2500, over + 1500)! < over * 30 / 1000, "nor when it goes on well before the title leaves");
+  }
+  assert.ok(headlineHookMotionAt(120, 5000, hook).scale > 1);
+  assert.deepEqual(headlineHookMotionAt(240, 5000, hook), headlineHookMotionAt(4700, 5000, hook));
+  assert.equal(headlineHookMotionAt(5000, 5000, hook).opacity, 0);
+  const portraits = [
+    { start: 0, end: 2, faceBoxes: [{ x: 0.2, y: 0.02, width: 0.6, height: 0.24 }] },
+    { start: 2, end: 4, faceBoxes: [{ x: 0.2, y: 0.22, width: 0.6, height: 0.28 }] },
+  ];
+  assert.ok(positionOpeningTitle(hook, portraits, null).topPercent >= 63);
+  const manual = { ...hook, topPercent: 25 };
+  assert.equal(positionOpeningTitle(manual, portraits, null), manual);
+  const anchored = { ...hook, anchor: "top" as const, offsetPercent: hook.topPercent };
+  assert.equal(positionOpeningTitle(anchored, portraits, null), anchored);
+}
+
+// A title that names one colour is written in it on light paper, and in the colour of the card otherwise.
+{
+  const ink = (headline: string, primaryColor = "#EF4444") => positionOpeningTitle(
+    { ...makeHook(headline, { leadText: "", artDirection: "comic-story", durationMs: 2_000 }), look: 2 }, undefined, 78,
+    [{ src: "motion://doodle.hook-character", start: 0, end: 4, brollEnabled: true, motionTemplate: { templateId: "doodle.hook-character", themeId: "doodle-explainer", archetypeId: "hook-character", props: { title: headline, backgroundVariant: "cream-dots" }, brandCi: { primaryColor, accentColor: "#FACC15", backgroundColor: "#FDF8EC", fontFamily: "Kanit", direction: "illustrated", followFootage: true } } }] as never,
+  ).paperInk?.toLowerCase();
+  const own = ink("ทำไมฝนถึงตก");
+  assert.ok(own, "light paper has an ink");
+  assert.equal(ink("ทำไมฟ้าถึงเป็นสีฟ้า"), "#1673c4");
+  assert.equal(ink("ทำไมใบไม้ถึงเป็นสีเขียว"), "#1f7a3d");
+  assert.equal(ink("เสื้อสีฟ้ากับสีแดงใส่อันไหนดี"), own, "two colours name none");
+}
+
+// ── 0. A title from the script: a small first line over one large line in the accent colour ──
+{
+  const from = (opts: Partial<HeadlineHookConfig>) => renderToStaticMarkup(React.createElement(HeadlineHookView, {
+    hook: makeHook("ก่อนนอนคืนนี้ ปิดปลั๊กให้ครบ", { leadText: "ก่อนนอนคืนนี้", preset: "clean", durationMs: 3_000, ...opts }),
+  }));
+  const rows = (markup: string) => [...markup.matchAll(/<span style="([^"]*)">([^<]*)<\/span>/gu)]
+    .map(([, style, text]) => ({ text: stripInvisibleControls(text), px: Number(/font-size:([\d.]+)px/u.exec(style)?.[1]), color: /(?:^|;)color:([^;]+)/u.exec(style)?.[1] }));
+  for (const opts of [{}, { preset: "banner" }, { artDirection: "thai-history" }, { artDirection: "news-fast" }, { artDirection: "health-simple" }] as const) {
+    const markup = from(opts);
+    const [lead, ...key] = rows(markup);
+    assert.equal([lead.text, ...key.map((row) => row.text)].join(" ").replace(/\s+/gu, ""), "ก่อนนอนคืนนี้ปิดปลั๊กให้ครบ", "every word, once");
+    assert.ok(key.every((row) => row.px >= lead.px * 1.3), "the key words are clearly larger");
+    assert.ok(key.every((row) => row.color === key[0].color) && key[0].color !== lead.color, "one part has the colour");
+    assert.ok(!/radial-gradient|blur\(|data-title-shade/u.test(markup), "nothing dark is painted behind the words");
+  }
+  // Over footage the light goes down across the whole picture, from its nearest edge.
+  const shadeOf = (opts: Partial<HeadlineHookConfig>) => /data-title-shade="true" style="([^"]*)"/u.exec(from({ shade: true, ...opts }))?.[1];
+  for (const opts of [{ artDirection: "thai-history", topPercent: 17 }, { preset: "viral", topPercent: 17 }] as const) {
+    assert.match(shadeOf(opts) ?? "", /left:-6\.9%;right:-6\.9%.*linear-gradient\(180deg/u);
+  }
+  assert.match(shadeOf({ preset: "viral", topPercent: 64, anchor: "bottom", offsetPercent: 36 }) ?? "", /linear-gradient\(0deg/u);
+  for (const opts of [
+    { artDirection: "comic-story", topPercent: 48 }, { preset: "clean", topPercent: 17 }, { preset: "banner", topPercent: 17 },
+    { artDirection: "listicle-fast", topPercent: 17, paperInk: "#7A3E00" }, { artDirection: "thai-history", topPercent: 17, shade: undefined },
+  ] as const) assert.equal(shadeOf(opts), undefined, "not in the middle of a face, not behind a plate, not on paper");
+  // Letters without a box carry their own dark along, at any height, also words somebody typed.
+  for (const artDirection of ["thai-ghost", "news-fast", "shop-review", "life-drama", "ai-tech-doc", "true-crime"] as const) {
+    for (const topPercent of [17, 45, 67]) {
+      const darkest = (opts: Partial<HeadlineHookConfig>) => [...from({ artDirection, topPercent, ...opts }).matchAll(/text-shadow:([^;"]*)/gu)]
+        .map(([, shadow]) => (shadow.match(/rgba\(5, 8, 15, (?:1|0\.[89]\d*)\)/gu) ?? []).length);
+      for (const opts of [{ shade: true }, { leadText: undefined }] as const) {
+        assert.ok(darkest(opts).every((layers) => layers >= 5), `${artDirection} at ${topPercent}: dark enough for a white wall`);
+      }
+    }
+    assert.ok(!/radial-gradient/u.test(from({ artDirection, leadText: undefined })), "no dark oval beside the words");
+  }
+  // The shade is still full at the last line, however many lines there are.
+  for (const headline of ["ร้านเงียบไปไหม", "เที่ยงคืนพอดี เทียนเล่มนั้นดับเอง", "ลดค่าไฟเดือนละ 500 บาท ทำตามสามข้อนี้ได้เลย"]) {
+    const hook = makeHook(headline, { artDirection: "listicle-fast", leadText: "", shade: true, durationMs: 3_000, topPercent: 18 });
+    const markup = renderToStaticMarkup(React.createElement(HeadlineHookView, { hook }));
+    const [, height, full] = /data-title-shade="true" style="[^"]*height:([\d.]+)px;[^"]*?0\.500\) ([\d.]+)%/u.exec(markup)!.map(Number);
+    const words = rows(markup).reduce((sum, row) => sum + row.px * 1.3, 0);
+    assert.ok(height * full / 100 >= 0.18 * 1920 + words / 2 - rows(markup).at(-1)!.px * 0.25, `${headline}: dark behind the last line`);
+    assert.ok(height < 1920 * 0.55, `${headline}: and gone above the eyes of a presenter`);
+  }
+  const tinted = from({ artDirection: "finance-clear", accent: "#FACC15" });
+  assert.deepEqual(rows(tinted).slice(1).map((row) => row.color), rows(tinted).slice(1).map(() => "#FACC15"));
+  assert.ok(!/125, 211, 252/u.test(from({ preset: "question-pill", accent: "#F59E0B" })), "the edge of the plate goes with the letters");
+  // It comes and goes without a jump: nothing of it is left to cut off in its last frame.
+  for (const opts of [{ preset: "viral" }, { preset: "clean" }, { artDirection: "thai-ghost" }, { artDirection: "news-fast" }] as const) {
+    const hook = makeHook("ก่อนนอนคืนนี้", { durationMs: 3_000, ...opts });
+    const frames = Array.from({ length: 90 }, (_, i) => headlineHookMotionAt(i * 1000 / 30, 3_000, hook));
+    assert.ok(frames.at(-1)!.opacity < 0.01 && frames.at(-1)!.shade! < 0.01, "gone in its last frame");
+    const jumps = frames.slice(1).map((frame, i) => Math.abs(frame.shade! - frames[i].shade!));
+    assert.ok(Math.max(...jumps) <= 0.3, `the dark never jumps (${Math.max(...jumps)})`);
+    assert.deepEqual(headlineHookMotionAt(2_779, 3_000, hook), headlineHookMotionAt(1_500, 3_000, hook), "and rests in between");
+  }
+  const former = headlineHookMotionAt(2_900, 3_000, makeHook("ก่อนนอนคืนนี้", { look: undefined, durationMs: 3_000 }));
+  assert.deepEqual(former, { opacity: 1 - (120 / 220) ** 4, translateY: -8 * (120 / 220) ** 4, scale: 1 }, "a saved title moves as it did");
+  const paper = from({ artDirection: "listicle-fast", paperInk: "#7A3E00" });
+  assert.deepEqual(rows(paper).map((row) => row.color), ["#1C1917", ...rows(paper).slice(1).map(() => "#7A3E00")]);
+  assert.ok(!/text-stroke/u.test(paper), "dark ink on paper needs no outline");
+  assert.ok(!from({ leadText: undefined }).includes("data-title-tiers"), "a title without the new field keeps its old layout");
+}
+
+// ── 0a. Without `look` the title keeps its saved drawing; the badge never cuts a phrase in two ──
+{
+  const view = (hook: HeadlineHookConfig) => renderToStaticMarkup(React.createElement(HeadlineHookView, { hook }));
+  const lines = (markup: string) => extractParagraphs(markup).map(({ rawText }) => stripInvisibleControls(rawText.replace(/<[^>]*>/gu, "")));
+  for (const preset of ["viral", "stat-burst"] as const) {
+    const old = view(makeHook("ขายดีขึ้น 300% ใน 7 วัน", { preset, look: undefined }));
+    assert.ok(!/data-viral-pill|data-title-tiers|data-title-shade/u.test(old), `${preset}: nothing of the later design`);
+  }
+  assert.notEqual(view(makeHook("เปิดร้านวันแรก", { look: undefined })), view(makeHook("เปิดร้านวันแรก")));
+  for (const title of ["ออมเงินไม่ได้", "ลดค่าไฟยังไง", "กินดึกอ้วนไหม", "แมวไม่กินข้าว", "ปวดหลังทำไงดี", "ตื่นสายทุกวัน", "ขายของออนไลน์", "นอนไม่หลับ"]) {
+    const markup = view(makeHook(title));
+    assert.ok(markup.includes("data-viral-pill"), title);
+    assert.deepEqual(lines(markup), [title], `${title}: one phrase, one line`);
+  }
+  assert.deepEqual(lines(view(makeHook("ปิดร้านเร็ว ลูกค้าหาย"))), ["ปิดร้านเร็ว", "ลูกค้าหาย"], "two phrases are two tiers");
+}
+
+// ── 0b. A badge leads: a short line under it is narrower and smaller, a long one fills the width ──
+{
+  const drawn = (opts: Partial<HeadlineHookConfig> & { headline: string }) => {
+    const hook = makeHook(opts.headline, { preset: "viral", durationMs: 3_000, ...opts });
+    const markup = renderToStaticMarkup(React.createElement(HeadlineHookView, { hook }));
+    const [pill, line] = extractParagraphs(markup).map(({ style, rawText }) => {
+      const px = Number(/font-size:([\d.]+)px/u.exec(style)?.[1]);
+      return { px, wide: px * titleLineEm(stripInvisibleControls(rawText), "Kanit") };
+    });
+    const [top, sides] = (/data-viral-pill="true" style="[^"]*?padding:([\d.]+)(?:px)? ([\d.]+)px/u.exec(markup) ?? []).slice(1).map(Number);
+    return { line, top, badge: pill.wide + 2 * (sides + 8) };
+  };
+  for (const [leadText, key] of [
+    ["เห็นแล้ว", "ลืมตอบไหม"], ["รอทั้งคืน", "คุยกับใครอยู่?"], ["เปิดร้าน", "กาแฟวันแรก"], ["เลิกกันแล้ว", "ยังตามอยู่"],
+    ["อย่าเพิ่งซื้อ", "iPhone 17"], ["กินข้าวเย็นดึก", "อ้วนจริงไหม"],
+  ]) {
+    const { line, badge } = drawn({ headline: `${leadText} ${key}`, leadText });
+    // Widths are those of the bold weight; the line is set lighter, about a tenth narrower.
+    assert.ok(line.wide * 0.9 <= badge * 0.81, `${key}: narrower than its badge`);
+    assert.ok(line.px >= 84 && line.px <= 122, `${key}: readable, and never as large as a short badge`);
+  }
+  const long = drawn({ headline: "รู้ไหม ทำไมแมวชอบนอนกล่อง", leadText: "รู้ไหม" });
+  assert.ok(Math.abs(long.line.wide - 864) < 1, "a long line still fills the width");
+  const typed = drawn({ headline: "ลดค่าไฟ", subheadline: "ทำตามสามข้อนี้ทุกวัน", subheadlineFontSize: 88 });
+  assert.equal(typed.line.px, 88, "a size the customer chose stays");
+  assert.equal(drawn({ headline: "เห็นแล้ว ลืมตอบไหม", leadText: "เห็นแล้ว" }).top, 0);
+  assert.ok(drawn({ headline: "รอทั้งคืน คุยกับใครอยู่?", leadText: "รอทั้งคืน" }).top > 10, "room for a tone mark over a vowel");
 }
 
 // ── 1. Source contract: shared helpers, no raw overflowWrap: "anywhere", preview ≡ burn ──
@@ -93,9 +271,13 @@ function makeHook(
       && viewSource.includes("./renderSubtitle"),
     "HeadlineHookView.tsx reuses Thai segmentation and break-protection helpers from renderSubtitle.tsx",
   );
+  const breaks = (headline: string, look?: 2) => [...renderToStaticMarkup(React.createElement(HeadlineHookView, {
+    hook: makeHook(headline, { look, preset: "clean", subheadline: headline }),
+  })).matchAll(/word-break:([a-z-]+)/gu)].map(([, rule]) => rule).join();
   check(
-    viewSource.includes('wordBreak: "keep-all"'),
-    'HeadlineHookView.tsx applies wordBreak: "keep-all"',
+    breaks("ปิดปลั๊กให้ครบ") === "keep-all,keep-all" && breaks("ปิดปลั๊กให้ครบ", 2) === "keep-all,keep-all"
+      && breaks("睡觉前关掉插头") === "keep-all,keep-all" && breaks("睡觉前关掉插头", 2) === "normal,normal",
+    "words stay whole; only a new Chinese or Japanese title ends its lines between any two letters",
   );
   check(
     previewSource.includes('import { HeadlineHookView, headlineHookMotionAt } from "@/remotion/HeadlineHookView"')
@@ -385,6 +567,23 @@ for (const preset of HEADLINE_HOOK_PRESETS) {
   }
 }
 
+// ── 4b. Letters that are no Thai and no English ──
+{
+  const em = (text: string) => titleLineEm(text, "Kanit");
+  assert.equal(em("👨‍👩‍👧‍👦"), em("🔥"), "a family is one picture");
+  assert.equal(em("👍🏽"), em("👍"), "a skin tone has no width of its own");
+  assert.ok(em("🔥") > 1.2 && em("今") >= 1 && em("한") >= 1, "emoji and square letters are wider than Thai ones");
+  assert.ok(widestWordEm("今天晚上睡觉前", "Kanit") === 0 && widestWordEm("ปิดปลั๊กให้ครบ", "Kanit") === 0, "these lines end anywhere");
+  assert.ok(widestWordEm("ดู www.example.com/promotion", "Kanit") > 10);
+  const fromScript = (script: string) => createDefaultHeadlineHook(script, 60_000)?.headline ?? "";
+  for (const script of ["مرحبا بكم في متجرنا الجديد", "ברוכים הבאים לחנות החדשה שלנו", "Добро пожаловать в наш магазин", "오늘밤 자기 전에 플러그를 뽑으세요"]) {
+    assert.ok(fromScript(script).split(/\s+/u).length >= 3, `${script}: more than its first word`);
+  }
+  const view = (headline: string, look?: 2) => renderToStaticMarkup(React.createElement(HeadlineHookView, { hook: makeHook(headline, { look, preset: "clean" }) }));
+  assert.ok(view("خصم 50% اليوم!", 2).includes('dir="rtl"') && !view("ลดราคาวันนี้!", 2).includes("dir="));
+  assert.ok(!view("خصم 50% اليوم!").includes("dir="), "a saved title keeps its drawing");
+}
+
 // ── 5. Real headless Chromium layout verification across presets, Thai wrapping & overflow ──
 async function verifyInChromium(): Promise<void> {
   const entryFixture = `
@@ -532,7 +731,7 @@ async function verifyInChromium(): Promise<void> {
               || boxRect.width > anchorRect.width + 2;
 
             return {
-              lines: lines.map((line) => line.replace(/[\u2060\u200B]/gu, "")),
+              lines: lines.map((line) => line.replace(/[\u2060\u200B]/gu, "").replace(/\u00A0/gu, " ")),
               overflowsAnchor,
               scrollWidth: Math.round(p.scrollWidth),
               clientWidth: Math.round(p.clientWidth),
@@ -545,6 +744,18 @@ async function verifyInChromium(): Promise<void> {
         { hook, frameScale, mode },
       );
     };
+
+    for (const [headline, phrase] of [
+      ["คืนนั้น บ้านทั้งหลังเงียบสนิท", "บ้านทั้งหลัง"],
+      ["ห้าทุ่มแล้วพรุ่งนี้จะโพสต์อะไรดี", "พรุ่งนี้"],
+      ["ได้คะแนน 5 ดาว จากลูกค้าทุกวัน", "5 ดาว"],
+      ["ตอบกลับภายใน 3 วิ ได้ยังไง", "3 วิ"],
+    ]) {
+      for (const [mode, scale] of [["overlay", 1], ["preview", 0.3]] as const) {
+        const [para] = await measure(makeHook(headline, { fontSize: 108, preset: "clean" }), scale, mode);
+        assert.ok(para.lines.some(line => line.includes(phrase)), `${mode}: split ${phrase} in ${para.lines.join("|")}`);
+      }
+    }
 
     // 5a. Thai compound/loanword headlines & sub-lines never split protected words across lines
     // Test at larger fontSize (96 / 108) too so wrapping is guaranteed to exercise multi-line breaks
@@ -607,9 +818,70 @@ async function verifyInChromium(): Promise<void> {
     }
 
     await page.close();
+    await verifyOddTitles(browser);
   } finally {
     await browser.close();
   }
+}
+
+/** Whatever someone types, in every style, all of it stays in the picture. In the real title fonts. */
+async function verifyOddTitles(browser: Browser): Promise<void> {
+  const css = readFileSync("src/remotion/render-fonts.css", "utf8").replace(/url\((["']?)\.\/fonts\/([^"')]+)\1\)/gu,
+    (_, _quote, file) => `url(data:font/woff2;base64,${readFileSync(`src/remotion/fonts/${file}`).toString("base64")})`);
+  const styles: Partial<HeadlineHookConfig>[] = [
+    ...HEADLINE_HOOK_PRESETS.map((preset) => ({ preset })),
+    ...(Object.keys(TITLE_DIRECTIONS) as (keyof typeof TITLE_DIRECTIONS)[]).map((id) => {
+      const preset = id === "news-fast" ? "banner" as const : "clean" as const;
+      return { ...directTemplateTitle(null, id, preset), preset };
+    }),
+  ];
+  const titles = [
+    "ก", "A", "🔥", "🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥", "Counterrevolutionaries Misunderstanding", "www.superlongdomainnameshop.com/promotion",
+    "1,000,000,000,000 100% 24/7", "ก่อนนอนคืนนี้ต้องปิดปลั๊กไฟให้ครบทุกตัวเพราะไฟฟ้ารั่วตอนดึกไม่มีใครตื่นมาเห็นและอาจลุกลามไปทั้งบ้าน",
+    "บรรทัดแรก\nบรรทัดที่สองยาวกว่า\nบรรทัดที่สาม", "مرحبا بكم في متجرنا الجديد", "今天晚上睡觉前要记得关掉所有插头因为半夜漏电没有人会醒来", "コンセントを全部抜いてから寝ましょう",
+  ];
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1080, height: 1920, deviceScaleFactor: 0.2 });
+  await page.setContent(`<!doctype html><html><head><style>${css}</style></head><body style="margin:0"></body></html>`);
+  const cases: { name: string; html: string }[] = [];
+  for (const words of titles) for (const style of styles) for (const own of [{}, { fontSize: 120 }, { topPercent: 5 }, { topPercent: 95, subheadline: words }]) {
+    const automatic = applyHeadlineHookPatchWithFallback(createDefaultHeadlineHook("ก่อนนอนคืนนี้ ปิดปลั๊กให้ครบ", 60_000), { ...style, enabled: true }, "ก่อนนอนคืนนี้", 60_000);
+    const hook = applyHeadlineHookPatchWithFallback(automatic, { headline: words, ...own }, words, 60_000);
+    assert.ok(hook?.enabled, words);
+    cases.push({
+      name: `${style.artDirection ?? style.preset} ${JSON.stringify(own).slice(0, 40)} ${words}`,
+      html: renderToStaticMarkup(React.createElement("div", { style: { position: "absolute", left: "6%", right: "6%", top: `${hook.topPercent}%`, transform: "translateY(-50%)", display: "flex", justifyContent: "center", alignItems: "center" } },
+        React.createElement(HeadlineHookView, { hook }))),
+    });
+  }
+  const outside: string[] = [];
+  for (let from = 0; from < cases.length; from += 100) {
+    const part = cases.slice(from, from + 100);
+    const edges = await page.evaluate(async (html: string[]) => {
+      document.body.innerHTML = html.map((one) => `<div class="f" style="position:relative;width:1080px;height:1920px;overflow:hidden">${one}</div>`).join("");
+      document.body.getBoundingClientRect();
+      await document.fonts.ready;
+      return [...document.querySelectorAll(".f")].map((frame) => {
+        const box = frame.getBoundingClientRect();
+        const edge = [1e9, -1e9, 1e9, -1e9];
+        for (const p of frame.querySelectorAll("p")) {
+          const range = document.createRange();
+          range.selectNodeContents(p);
+          for (const r of range.getClientRects()) if (r.width) {
+            edge[0] = Math.min(edge[0], r.left - box.left); edge[1] = Math.max(edge[1], r.right - box.left);
+            edge[2] = Math.min(edge[2], r.top - box.top); edge[3] = Math.max(edge[3], r.bottom - box.top);
+          }
+        }
+        return edge.map(Math.round);
+      });
+    }, part.map((one) => one.html));
+    edges.forEach(([left, right, top, bottom], i) => {
+      if (left < 20 || right > 1060 || top < 0 || bottom > 1920) outside.push(`${part[i].name}: ${left}-${right} x ${top}-${bottom}`);
+    });
+  }
+  await page.close();
+  assert.deepEqual(outside, [], `${outside.length} of ${cases.length} titles leave the picture`);
+  console.log(`✓ ${cases.length} odd titles stay in the picture`);
 }
 
 verifyInChromium()

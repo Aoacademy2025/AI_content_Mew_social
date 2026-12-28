@@ -1,10 +1,22 @@
 import { MotionBackdropLayer } from "./MotionBackdrop";
 import type { MotionBackdrop } from "./types";
-import { assertedVisualClauses } from "./MotionAction";
+import { assertedVisualClauses, paintAction } from "./MotionAction";
 import { paintClipMotionArt } from "./ClipMotionArt";
+import { paintStudyBento } from "./study-bento";
+import { paintStudyChat } from "./study-chat";
+import { paintStudyDoodle } from "./study-doodle";
+import { paintStudyNumbers } from "./study-numbers";
+import { paintStudyPaper, paintStudyQuote } from "./study-paper";
+import { isFirstLookText, withLookText } from "../lib/look";
+import type { CardBefore } from "../lib/motion-session";
+import type { CardDip } from "../lib/motion-visible-copy";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
+import { asksFirst } from "../lib/motion-number-scene";
+import { readableEarly } from "../lib/waiting-rows";
+import { AMOUNT_SOFT } from "./amount-said";
 import { motionTextBoundaries } from "../lib/motion-text";
+import { lineCuts } from "../lib/phrase-breaks";
 import {
   DEFAULT_THEME_BRAND_CI,
   motionTemplateEntry,
@@ -15,6 +27,19 @@ import {
   type MotionTemplateConfig,
   type MotionTemplateId,
 } from "../lib/motion-broll-catalog";
+
+// Explicit catalog inserts keep their artwork when the editor replaces sample
+// copy with speech. Automatic narrative art and custom code have separate paths.
+const insertPainters: Partial<Record<MotionTemplateId, typeof paintStudyChat>> = {
+  "chat.notification-stack": paintStudyChat,
+  "chat.dm-conversation": paintStudyChat,
+  "paper.headline-highlighter": paintStudyPaper,
+  "paper.evidence-dossier": paintStudyPaper,
+  "paper.quote-stamp": paintStudyQuote,
+  "doodle.hook-character": paintStudyDoodle,
+  "doodle.before-after-split": paintStudyDoodle,
+  "cue.step-checklist": paintStudyDoodle,
+};
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
@@ -42,6 +67,21 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 const THAI_SCRIPT_RE = /[\u0E00-\u0E7F]/u;
+
+// A downward arrow is a claim. Require a complete, unqualified old/new pair
+// with matching units and compare the amounts without changing the spoken copy.
+function bahtReduction(pair: string[], script?: string) {
+  if (pair.length !== 2 || pair.join("").replace(/\s/g, "") !== script?.replace(/\s/g, "")) return;
+  const before = /^(ราคาเดิม)\s*(.+บาท)$/u.exec(pair[0]);
+  const after = /^((?:ตอนนี้)?เหลือ)\s*(.+บาท)$/u.exec(pair[1]);
+  if (!before || !after) return;
+  const value = (raw: string) => {
+    const digits = raw.replace(/[๐-๙]/gu, n => String(n.charCodeAt(0) - 0x0e50));
+    const amount = /^((?:\d{1,9}|\d{1,3}(?:,\d{3}){1,2})(?:\.\d{1,2})?)\s*บาท$/u.exec(digits);
+    return amount ? Number(amount[1].replace(/,/g, "")) : NaN;
+  };
+  if (value(before[2]) > value(after[2])) return [before, after];
+}
 
 function cleanDisplayString(raw: string): string {
   return (raw || "")
@@ -126,6 +166,8 @@ function wrapCanvasTextLines(
     if (cuts.length === 0) return [text];
 
     if (maxLines === 2) {
+      // An even pair of lines is worth less than a place where a reader pauses.
+      const tears = new Map(isFirstLookText() ? [] : lineCuts(text).map(({ index, cost }) => [index, cost * ctx.measureText(text).width * 0.6]));
       // Pick the most balanced cut where line 1 fits maxWidth (preferring both <= maxWidth)
       const valid = cuts.filter((c) => {
         const l1 = text.slice(0, c).trim();
@@ -138,7 +180,7 @@ function wrapCanvasTextLines(
       for (const c of pool) {
         const w1 = ctx.measureText(text.slice(0, c).trim()).width;
         const w2 = ctx.measureText(text.slice(c).trim()).width;
-        const diff = Math.abs(w1 - w2);
+        const diff = Math.abs(w1 - w2) + (tears.get(c) ?? 0);
         if (diff < bestDiff) {
           bestDiff = diff;
           bestCut = c;
@@ -246,12 +288,20 @@ const STACK_PILL_PALETTE = [
  * Shared by Remotion's `<MotionBrollScene />` (1080×1920) and the interactive Studio Editor
  * preview so both surfaces render pixel-identically.
  */
+type PaintOptions = { suppressTopHeader?: boolean; titleUntilMs?: number; overFootage?: boolean; coveredByCaptions?: boolean; captionEndChar?: number; artContext?: readonly string[]; cardsBefore?: readonly CardBefore[]; durationMs?: number };
+
+/** `look` is the clip's: a card in a clip without one is drawn as it was before looks were numbered. */
 export function paintMotionBrollCanvas(
   canvas: HTMLCanvasElement | null,
   config: MotionTemplateConfig,
   progress: number,
-  options?: { suppressTopHeader?: boolean; overFootage?: boolean; coveredByCaptions?: boolean; captionEndChar?: number; artContext?: readonly string[] },
+  options?: PaintOptions & { look?: unknown },
 ) {
+  withLookText(options?.look, () => paintCard(canvas, config, progress, options));
+}
+
+function paintCard(canvas: HTMLCanvasElement | null, config: MotionTemplateConfig, progress: number, options?: PaintOptions) {
+  const firstLook = isFirstLookText();
   const ctx = canvas?.getContext("2d");
   if (!canvas || !ctx) return;
 
@@ -277,9 +327,29 @@ export function paintMotionBrollCanvas(
   ctx.save();
   ctx.clearRect(0, 0, W, H);
   ctx.scale(s, s);
+  const painter: ((ctx: CanvasRenderingContext2D, config: MotionTemplateConfig, p: number, suppress: boolean, durationMs?: number) => void) | undefined = brand.study && config.templateId.startsWith("bento.")
+    ? paintStudyBento
+    : config.templateId === "paper.quote-stamp" && brand.direction === "editorial" && !options?.coveredByCaptions
+      ? paintStudyQuote
+    : config.catalogSample || (!fromScript && !brand.direction)
+      ? insertPainters[config.templateId]
+      : undefined;
+  if (painter && !firstLook && !props.hyperframeCode && !options?.overFootage) {
+    const times = (config.props as { revealAtMs?: unknown } | undefined)?.revealAtMs;
+    const revealAtMs = Array.isArray(times) && times.length <= 9 && times.every(ms => Number.isFinite(ms) && ms >= 0) ? times as number[] : undefined;
+    painter(ctx, { ...config, props: { ...props, ...(revealAtMs ? { revealAtMs } : {}) }, brandCi: brand, titleUntilMs: options?.titleUntilMs ?? config.titleUntilMs }, p, suppressTopHeader, options?.durationMs);
+    ctx.restore();
+    return;
+  }
+  // A card that knows its spoken times paints its own picture. Older cards keep theirs.
+  if (!firstLook && fromScript && props.revealAtMs && !options?.overFootage
+      && paintStudyNumbers(ctx, { ...config, props, brandCi: brand, titleUntilMs: options?.titleUntilMs ?? config.titleUntilMs }, p, suppressTopHeader, options?.durationMs, options?.artContext)) {
+    ctx.restore();
+    return;
+  }
   if (brand.direction && fromScript && !props.hyperframeCode) {
     paintClipMotionArt(ctx, config.templateId, props, brand, p, (text, y, size, color, lines) =>
-      drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22), suppressTopHeader, options?.overFootage, options?.coveredByCaptions, options?.artContext);
+      drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22), suppressTopHeader, options?.overFootage, options?.coveredByCaptions, options?.artContext, options?.durationMs, options?.cardsBefore);
     ctx.restore();
     return;
   }
@@ -653,6 +723,35 @@ export function paintMotionBrollCanvas(
     const lines = [props.leftText, props.rightText].filter((line): line is string => Boolean(line));
     const pair = lines.length ? lines : (props.items ?? []).slice(0, 2);
     const heading = props.title ?? props.subtitle ?? "";
+    const prices = !firstLook && config.templateId === "bento.pricing-verdict"
+      && heading === pair[0] && bahtReduction(pair, props.subtitle);
+    if (prices) {
+      const reveal = easeOutCubic((p - .42) / .13);
+      ctx.save();
+      ctx.translate(270, 237 + topShift);
+      ctx.scale(.66, .66);
+      ctx.translate(-270, -350);
+      paintAction(ctx, "price", p, {
+        primary: brand.accentColor, accent: "#101323", paper: "#101323", ink,
+      }, pair.join(" "));
+      ctx.restore();
+      ctx.textBaseline = "middle";
+      prices.forEach(([, label, amount], i) => {
+        if (i && !reveal) return;
+        const enter = i ? reveal : easeOutCubic(p / .14);
+        const y = 350 + topShift + i * 154 + 18 * (1 - enter);
+        ctx.save();
+        ctx.globalAlpha *= i ? enter : .5 + .5 * enter;
+        drawCard(45, y, 450, i ? 166 : 134, i ? "#DEF5FF" : "#1C2039",
+          26, i ? brand.accentColor : "#7985A5", i ? 3 : 1.5);
+        const color = i ? "#0F1931" : ink;
+        drawFittedText(ctx, label, 270, y + 34, 392, 26, 24, 600, font, "center", color);
+        drawFittedText(ctx, amount, 270, y + (i ? 102 : 86), 392, i ? 78 : 56, 34, 800, font, "center", color);
+        ctx.restore();
+      });
+      ctx.restore();
+      return;
+    }
     if (!pair.includes(heading)) drawWrappedText(ctx, heading, 270, 208 + topShift,
       448, 34, 700, font, "center", ink, 3);
     pair.forEach((line, i) => {
@@ -680,9 +779,23 @@ export function paintMotionBrollCanvas(
     const title = props.title ?? props.subtitle ?? "";
     const badge = props.badgeText && !title.includes(props.badgeText) ? props.badgeText : "";
     drawWrappedText(ctx, title, 270, 246 + topShift, 448, 36, 700, font, "center", "#F8FAFC", 3);
-    if (badge) {
+    if (badge && firstLook) {
       drawCard(42, 352 + topShift, 456, 160, hexToRgba(brand.primaryColor, .14), 26, brand.accentColor, 2);
       drawWrappedText(ctx, badge, 270, 436 + topShift, 412, 46, 700, font, "center", "#F8FAFC", 3);
+    } else if (badge) {
+      // Reveal the exact value once. Never interpolate a fabricated statistic.
+      const reveal = easeOutCubic(clamp01(p / 0.22));
+      ctx.save();
+      ctx.globalAlpha *= 0.4 + reveal * 0.6;
+      ctx.translate(0, 20 * (1 - reveal));
+      if (badge.length <= 12) {
+        drawFittedText(ctx, badge, 270, 424 + topShift, 438, 128, 44, 800, font, "center", "#F8FAFC");
+      } else {
+        drawWrappedText(ctx, badge, 270, 426 + topShift, 416, 46, 700, font, "center", "#F8FAFC", 3);
+      }
+      ctx.fillStyle = brand.primaryColor;
+      ctx.fillRect(270 - 54 * reveal, 510 + topShift, 108 * reveal, 6);
+      ctx.restore();
     }
     // Keep independently authored details; do not replace them with sample copy.
     const details = (props.items ?? []).filter(item => !title.includes(item) && !badge.includes(item));
@@ -966,13 +1079,18 @@ export function paintMotionBrollCanvas(
         ctx.stroke();
       }
     }
+    // The lines stand there softly until they are said. A price, a result and what is below a question wait, so the card gives nothing away.
+    const total = options?.durationMs ?? 0, spoken = !firstLook && pages === 1 && total > 0 ? props.revealAtMs?.slice(-rows.length) ?? [] : [];
+    const early = spoken.length !== rows.length || asksFirst(lead) ? 0 : readableEarly(rows, () => false, spoken[0] / 1000);
     slots.forEach((line, i) => {
-      const enter = reveal(page / pages + .09 + i * .09);
+      const arrives = reveal(page / pages + .09 + i * .09), timed = spoken.length === rows.length;
+      const said = timed ? easeOutCubic(clamp01((p * total - Math.min(spoken[i] - 140, total - 1000)) / 400)) : 1;
+      const soft = timed && i < early, enter = soft ? Math.max(arrives, said) : timed ? said : arrives;
       if (!enter) return;
       const y = start + step * (i + .5);
       const metric = line === badge && glass;
       ctx.save();
-      ctx.globalAlpha = enter;
+      ctx.globalAlpha = soft ? enter * (AMOUNT_SOFT + (1 - AMOUNT_SOFT) * said) : enter;
       ctx.translate(0, (1 - enter) * 14);
       if (paper) {
         drawCard(left, y - step / 2 + 6, width, step - 12, i === 0 ? "#FFDF75" : "#FFFFFF", 14, ink, 3);
@@ -2343,7 +2461,8 @@ export function paintMotionBrollCanvas(
       // Written from the script, the unit is the one the script states — a bare number
       // is not turned into a percentage, and no "100%" appears when no number was said.
       const unitSuffix = metricMatch?.[2] ? ` ${metricMatch[2]}` : sample("%");
-      const animatedVal = Math.max(1, Math.round(sweep * targetNum));
+      // The steps of a counter are wrong amounts, so only a clip of the first look still has one.
+      const animatedVal = firstLook ? Math.max(1, Math.round(sweep * targetNum)) : targetNum;
       const formattedMetric =
         fromScript && !hasMetric
           ? ""
@@ -2964,10 +3083,15 @@ export function MotionBrollScene({
   segDurFrames,
   tailFrames,
   headFrames,
+  staysUnder = false,
+  dip,
   suppressTopHeader = false,
+  titleUntilMs,
   coveredByCaptions = false,
   captionCues,
   artContext,
+  cardsBefore,
+  look,
 }: {
   backdrop?: MotionBackdrop;
   motionTemplate?: MotionTemplateConfig | null;
@@ -2975,22 +3099,37 @@ export function MotionBrollScene({
   segDurFrames: number;
   tailFrames: number;
   headFrames: number;
+  /** The next picture fades in over this one, so this one does not fade out itself. */
+  staysUnder?: boolean;
+  /** A chosen fade between two drawn cards. */
+  dip?: CardDip;
   suppressTopHeader?: boolean;
+  /** Ms from the card's start at which the headline over it is gone. */
+  titleUntilMs?: number;
   coveredByCaptions?: boolean;
   captionCues?: readonly { text: string; from: number }[];
   artContext?: readonly string[];
+  /** The drawn cards that lead up to this one without a break. */
+  cardsBefore?: readonly CardBefore[];
+  /** The clip's `look`. */
+  look?: unknown;
 }) {
   const frame = useCurrentFrame();
-  const { width, height } = useVideoConfig();
+  const { width, height, fps } = useVideoConfig();
+  const durationMs = segDurFrames / fps * 1000;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const resolvedConfig: MotionTemplateConfig = motionTemplate ?? {
-    templateId: fallbackTemplateId,
-    themeId: motionTemplateEntry(fallbackTemplateId).themeId,
-    archetypeId: motionTemplateEntry(fallbackTemplateId).archetypeId,
-    brandCi: DEFAULT_THEME_BRAND_CI[motionTemplateEntry(fallbackTemplateId).themeId],
-    props: motionTemplateEntry(fallbackTemplateId).defaultProps,
-  };
+  const resolvedConfig = React.useMemo<MotionTemplateConfig>(() => {
+    if (motionTemplate) return motionTemplate;
+    const entry = motionTemplateEntry(fallbackTemplateId);
+    return {
+      templateId: fallbackTemplateId,
+      themeId: entry.themeId,
+      archetypeId: entry.archetypeId,
+      brandCi: DEFAULT_THEME_BRAND_CI[entry.themeId],
+      props: entry.defaultProps,
+    };
+  }, [motionTemplate, fallbackTemplateId]);
 
   const progress = clamp01(frame / Math.max(1, segDurFrames));
   const fadeIn =
@@ -2998,18 +3137,21 @@ export function MotionBrollScene({
       ? interpolate(frame, [0, headFrames], [0, 1], { extrapolateRight: "clamp" })
       : 1;
   const fadeOut =
-    tailFrames > 0
+    tailFrames > 0 && !staysUnder
       ? interpolate(frame, [segDurFrames, segDurFrames + tailFrames], [1, 0], {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
         })
       : 1;
   const opacity = Math.min(fadeIn, fadeOut);
+  const clamped = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
+  const dipIn = dip?.in ? interpolate(frame, [0, dip.in.frames], [1, 0], clamped) : 0;
+  const dipOut = dip?.out ? interpolate(frame, [segDurFrames - 1 - dip.out.frames, segDurFrames - 1], [0, 1], clamped) : 0;
 
   const captionEndChar = captionCues?.filter(c => c.from <= frame).reduce((sum, c) => sum + c.text.replace(/\s/gu, "").length, 0);
   useLayoutEffect(() => {
-    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, overFootage: !!backdrop, coveredByCaptions, captionEndChar, artContext });
-  }, [resolvedConfig, progress, width, height, suppressTopHeader, backdrop, coveredByCaptions, captionEndChar, artContext]);
+    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, titleUntilMs, overFootage: !!backdrop, coveredByCaptions, captionEndChar, artContext, cardsBefore, durationMs, look });
+  }, [resolvedConfig, progress, width, height, suppressTopHeader, titleUntilMs, backdrop, coveredByCaptions, captionEndChar, artContext, cardsBefore, durationMs, look]);
 
   return (
     <AbsoluteFill style={{ opacity }}>
@@ -3021,6 +3163,8 @@ export function MotionBrollScene({
         data-motion-broll-template={resolvedConfig.templateId}
         style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block" }}
       />
+      {dipIn > 0 && <AbsoluteFill style={{ background: dip!.in!.color, opacity: dipIn }} />}
+      {dipOut > 0 && <AbsoluteFill style={{ background: dip!.out!.color, opacity: dipOut }} />}
     </AbsoluteFill>
   );
 }

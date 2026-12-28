@@ -11,6 +11,7 @@ import path from "node:path";
 import { build } from "esbuild";
 import { readDoorForm } from "../src/components/door/use-door-form";
 import { chosenClip } from "../src/components/door/door-words";
+import { studioLoginReturn } from "../src/lib/studio-login-return";
 
 const STUBS: Record<string, string> = {
   "server-only": "",
@@ -96,6 +97,15 @@ const preview = (mode: "login" | "register") => mode === "login" ? "previewLogin
 const metaOf = async (page: Page, props: object = {}) => page.metadata ?? await page.generateMetadata?.(props) ?? {};
 
 try {
+  for (const raw of ["//evil.test", "/\\evil.test", "https://evil.test", "%2Fstyles", "/styles/%2e%2e",
+    "/styles/item?autoApply=1&next=evil", "/templates/item#x", "/templates/../admin", "/pricing?payment=success",
+    "/pricing?period=annual#plan-pro%0a", "/pricing?period=annual&next=//evil.test", ["/pricing", "/styles"], null]) {
+    assert.equal(studioLoginReturn(raw, true), "/dashboard");
+  }
+  for (const to of ["/templates", "/templates/summer-2"]) {
+    assert.equal(studioLoginReturn(to, false), "/dashboard");
+    assert.equal(studioLoginReturn(to, true), to);
+  }
   for (const state of [undefined, "", "yes", "preview", " preview "]) {
     const { pages, html } = await serverWith(state);
     const named = `STUDIO_NEW_HOME=${state}`;
@@ -153,6 +163,13 @@ try {
       assert.ok(appearance && fallback);
       assert.equal(name, form);
       assert.deepEqual(told, { forceRedirectUrl: "/dashboard" }, `on: /${mode} asks Clerk for the same as the old page`);
+      for (const to of ["/pricing?period=monthly#plan-business", "/styles", "/styles/bold-1?autoApply=1", "/styles#style-requests"]) {
+        await html(pages[mode], { searchParams: Promise.resolve({ redirect_url: to }) });
+        const [, asked] = world.__asked[0];
+        assert.equal(asked.forceRedirectUrl, to);
+        assert.equal(mode === "login" ? asked.signUpUrl : asked.signInUrl,
+          `/${mode === "login" ? "register" : "login"}?redirect_url=${encodeURIComponent(to)}`);
+      }
       assert.ok((await metaOf(pages[mode])).title);
       assert.match(shown, /เหลือ <b>37<\/b> จาก <!-- -->100/, "the seats of the server");
       for (const coupon of [() => null, () => ({ maxUses: 100, usedCount: 100 }), () => ({ maxUses: 0, usedCount: 0 }), () => { throw new Error("no database"); }]) {

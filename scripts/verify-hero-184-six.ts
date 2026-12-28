@@ -31,7 +31,7 @@ function frame(id: number, p: number, coveredByCaptions = true, title?: string, 
   const ctx = canvas.getContext("2d");
   const lines: string[] = [];
   ctx.fillText = (s) => { lines.push(s); };
-  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, cfg, p, { coveredByCaptions, overFootage });
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, cfg, p, { look: 2, coveredByCaptions, overFootage });
   const feet = ctx.getImageData(105, 600, 330, 35).data;
   return { feet: feet.some((v, i) => i % 4 === 0 && v > 210), text: lines.join("").replace(/\s/g, ""), art: Buffer.from(ctx.getImageData(70, 335, 400, 288).data) };
 }

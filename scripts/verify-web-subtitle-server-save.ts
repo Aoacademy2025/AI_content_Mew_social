@@ -119,6 +119,7 @@ async function serverChecks() {
   const realRequire = createRequire(join(ROOT, "scripts/verify-web-subtitle-server-save.ts"));
   const fromSrc = (path: string) => realRequire(join(ROOT, "src", path));
   const { prisma } = fromSrc("lib/prisma") as typeof import("../src/lib/prisma");
+  const webDraft = fromSrc("lib/web-subtitle-draft.server") as typeof import("../src/lib/web-subtitle-draft.server");
   const draftLib = fromSrc("lib/mcp/pending-edit-draft") as typeof import("../src/lib/mcp/pending-edit-draft");
   const { enqueueEditorExport, enqueueBrollRerender } = fromSrc("lib/editor-export-enqueue") as typeof import("../src/lib/editor-export-enqueue");
   const { runOrchestrator } = fromSrc("lib/mcp/orchestrator") as typeof import("../src/lib/mcp/orchestrator");
@@ -502,6 +503,110 @@ async function serverChecks() {
     }
   });
 
+  await section("E1) the style shop on a clip that is made: one look for captions and title, and numbers that are off stay off", async () => {
+    await prisma.user.update({ where: { id: "owner" }, data: { subStatus: "active", stripeSubscriptionId: "sub_owner", planExpiresAt: new Date(Date.now() + 30 * 86_400_000) } });
+    await prisma.payment.create({ data: { userId: "owner", stripeSessionId: "cs_owner", plan: "PRO", amount: 59_900, status: "PAID", periodDays: 30, paidAt: new Date() } });
+    const { POST: applyStyle } = loadRoute("src/app/api/style-community/apply/route.ts") as unknown as { POST: (request: Request) => Promise<Response> };
+    const shop = async (projectId: string, slug: string) => {
+      const reply = await applyStyle(new Request("https://example.test/api/style-community/apply", { method: "POST", body: JSON.stringify({ projectId, slug }) }));
+      const answer = await reply.json() as Json;
+      check(`${slug} is applied`, reply.status === 200 && answer.projectId === projectId, JSON.stringify(answer).slice(0, 300));
+      const { draftJson, pendingEditJson } = await row(projectId);
+      const draft = JSON.parse(draftJson ?? "{}") as { brandSubtitleDefault?: { look?: number; numberPoints?: boolean }; headlineHook?: { look?: number; headline?: string } };
+      return { draft, saved: draftLib.parsePendingEditDraft(pendingEditJson) };
+    };
+    const off = (text: string) => subtitles(text, { subtitleConfig: { ...STYLE, fontSize: 72, numberPoints: false } });
+    const title = { createdVia: "mcp", headlineHook: HEADLINE("พาดหัวเดิม") };
+
+    const waiting = await project({ draft: title });
+    await put(waiting.id, { baseJobId: waiting.base.id, expectedRevision: null, ...off("ซับที่แก้ไว้") });
+    const titled = await shop(waiting.id, "insert-headline-viral-hook");
+    check("a title style takes the saved captions along", titled.draft.headlineHook?.look === 2 && titled.saved?.subtitleConfig.look === 2
+      && titled.draft.headlineHook.headline === "พาดหัวเดิม", JSON.stringify(titled));
+    const { look: _look, ...asSaved } = titled.saved!.subtitleConfig;
+    check("with every word, size and choice in them", same(asSaved, { ...STYLE, fontSize: 72, numberPoints: false }) && titled.saved!.captions[0]!.text === "ซับที่แก้ไว้"
+      && titled.saved!.cardLen === "4" && titled.saved!.webOnly === true, JSON.stringify(titled.saved));
+    for (const slug of ["clip-health-simple", "clip-health-simple"]) {
+      const styled = await shop(waiting.id, slug);
+      check("a style that numbers a list, also applied again, leaves them off in the project and in the saved captions",
+        styled.draft.brandSubtitleDefault?.numberPoints === false && styled.draft.brandSubtitleDefault.look === 2
+        && styled.saved?.subtitleConfig.numberPoints === false && styled.saved.subtitleConfig.look === 2, JSON.stringify(styled));
+    }
+    const untouched = await project({ draft: title });
+    check("without a choice of theirs the style brings its numbers", (await shop(untouched.id, "clip-health-simple")).draft.brandSubtitleDefault?.numberPoints === true);
+
+    const plain = await project({ draft: title });
+    const first = await shop(plain.id, "insert-headline-viral-hook");
+    check("a clip without saved captions: its own captions, drawn as today", first.draft.headlineHook?.look === 2 && first.draft.brandSubtitleDefault?.look === 2 && first.saved === null);
+
+    const asked = await project({ hold: true, draft: title });
+    await draftLib.updatePendingEditDraft("owner", asked.base, (draft) => {
+      draft.headlineHook = HEADLINE("พาดหัวจาก agent") as typeof draft.headlineHook;
+      return { ok: true, draft };
+    });
+    check("under an agent's own title, which stays on screen, nothing is redrawn",
+      !("look" in ((await shop(asked.id, "insert-headline-viral-hook")).saved?.subtitleConfig ?? { look: 0 })));
+
+    // Exported twice, with the same style put on in between.
+    const twice = await project({ draft: title });
+    const exportNow = async (key: string, edits: Json) => {
+      const { captionOverrides, subtitleConfig, cardLen } = edits;
+      const queued = await enqueueEditorExport({
+        user: { id: "owner", plan: "PRO" }, brandVisualAccess: { canUse: false }, sourceJobId: twice.base.id,
+        subtitleOverlayConfig: { videoUrl: "/api/renders/base.mp4", durationInFrames: 30, voiceFile: "/api/audio/voice.wav" }, idempotencyKey: `${key}-${twice.id}`,
+        editorSnapshot: { version: 1, captions: edits.captions, originalCaptions: BASE_CAPTIONS, captionOverrides, subtitleConfig, cardLen, tailHoldMs: 500 },
+      });
+      check(`${key}: accepted`, queued.ok, JSON.stringify(queued));
+      if (!queued.ok) throw new Error("not queued");
+      const file = await run(queued.job.id);
+      await prisma.editorProject.update({ where: { id: twice.id }, data: { activeExportJobId: queued.job.id } });
+      return (JSON.parse(file.outputJson ?? "{}") as { editSnapshot?: { subtitleConfig?: { look?: number; numberPoints?: boolean } } }).editSnapshot?.subtitleConfig;
+    };
+    const made = await exportNow("first", off("ซับในไฟล์"));
+    check("the first file keeps the old look, and no numbers", made !== undefined && !("look" in made) && made.numberPoints === false, JSON.stringify(made));
+    const again = await shop(twice.id, "clip-health-simple");
+    check("the captions of the last file are taken along, numbers still off", again.saved?.captions[0]?.text === "ซับในไฟล์" && again.saved.subtitleConfig.look === 2
+      && again.saved.subtitleConfig.numberPoints === false && again.draft.brandSubtitleDefault?.numberPoints === false, JSON.stringify(again));
+    const second = await exportNow("second", { ...off("ซับในไฟล์"), subtitleConfig: again.saved!.subtitleConfig });
+    check("and in the second file", second?.look === 2 && second.numberPoints === false, JSON.stringify(second));
+  });
+
+  await section("E1b) a page opened before the last release: it does not know the look, so the clip keeps its own", async () => {
+    const styleOf = async (id: string) => draftLib.parsePendingEditDraft((await row(id)).pendingEditJson)?.subtitleConfig as { look?: number; numberPoints?: boolean; fontSize?: number } | undefined;
+    const save = (clip: { id: string; base: { id: string } }, revision: number | null, text: string, style: Json) =>
+      put(clip.id, { baseJobId: clip.base.id, expectedRevision: revision, ...subtitles(text, { subtitleConfig: { ...STYLE, ...style } }) });
+    const made = async (input: Json, draft?: Json) => {
+      const clip = await project({ config: { look: 2 }, draft });
+      await prisma.videoJob.update({ where: { id: clip.base.id }, data: { inputJson: JSON.stringify({ previewMode: true, look: 2, ...input }) } });
+      return clip;
+    };
+
+    const fresh = await made({});
+    await save(fresh, null, "หน้าเก่า", { fontSize: 64 });
+    check("a new clip, first save by the old page", (await styleOf(fresh.id))?.look === 2 && (await styleOf(fresh.id))?.fontSize === 64, JSON.stringify(await styleOf(fresh.id)));
+    await save(fresh, 1, "หน้าใหม่", { look: 2, numberPoints: true });
+    await save(fresh, 2, "หน้าเก่าอีกครั้ง", { fontSize: 60 });
+    check("its next save keeps the look and the numbers of the draft", (await styleOf(fresh.id))?.look === 2 && (await styleOf(fresh.id))?.numberPoints === true && (await styleOf(fresh.id))?.fontSize === 60, JSON.stringify(await styleOf(fresh.id)));
+    const same2 = await save(fresh, 3, "หน้าเก่าอีกครั้ง", { fontSize: 60 });
+    check("the same content again writes nothing", same2.body.revision === 3, JSON.stringify(same2));
+    await save(fresh, 3, "ย้อนกลับ", { look: null });
+    check("a page that says there is none (Undo of a style) is believed", !("look" in (await styleOf(fresh.id))!));
+
+    const ownStyle = await made({ subtitleDesign: { ...STYLE }, subtitleCardLen: "4" });
+    await save(ownStyle, null, "แบรนด์เดิม", {});
+    check("a new clip made with a brand's older caption style stays without", !("look" in (await styleOf(ownStyle.id))!));
+    const styled = await made({ subtitleDesign: { ...STYLE }, subtitleCardLen: "4" }, { brandSubtitleDefault: { ...STYLE, cardLen: "4", look: 2, numberPoints: false } });
+    await save(styled, null, "ใส่สไตล์แล้ว", {});
+    check("a style put on since then counts", (await styleOf(styled.id))?.look === 2 && (await styleOf(styled.id))?.numberPoints === false, JSON.stringify(await styleOf(styled.id)));
+
+    const old = await project();
+    await save(old, null, "คลิปเก่า", {});
+    await save(old, 1, "คลิปเก่าแก้อีก", { fontSize: 70 });
+    check("an old clip stays without", (await styleOf(old.id))?.fontSize === 70 && !("look" in (await styleOf(old.id))!));
+    await save(old, 2, "เลือกสไตล์", { look: 2 });
+    check("until a style is chosen", (await styleOf(old.id))?.look === 2);
+  });
+
   await section("E2) an export that does not know the creator's saved edits is refused, and only that one", async () => {
     const STALE_COPY = "คลิปนี้ถูกแก้จากที่อื่นระหว่างที่คุณกำลังแก้ กรุณาตรวจฉบับล่าสุดแล้วลองใหม่";
     let keys = 0;
@@ -707,6 +812,8 @@ async function serverChecks() {
       revision: number | null; local: string | null; toasts: string[]; headline: string; staged: number; applying: boolean;
       /** The live page only: what the Shell shows ("done" = the editor is on screen). */
       phase: string | null;
+      /** The look of the captions and of the title; the style as a whole. */
+      looks: string; design: string;
       exports: Array<{ sourceJobId: string; expectedPendingRevision?: number; editorSnapshot: { captions: Array<{ text: string }> } }>; firstText: string;
     };
     const show = (page: Page) => page.evaluate(() => (window as unknown as { __show: () => unknown }).__show()) as Promise<Shown>;
@@ -1215,6 +1322,60 @@ async function serverChecks() {
       check("H15 a project without an active job: no save error, no more requests, the browser's copy keeps the text",
         legacyShown.status === "idle" && saves.length === start2 + 1 && legacyShown.local === "โปรเจกต์เก่า แก้ต่อ" && legacyShown.unsaved, JSON.stringify(legacyShown));
       await plainPage.close();
+
+      // ── a clip from before today's look ──
+      // [what somebody does, the look of captions and title after it]
+      const saved = { ...STYLE, preset: "news", cardLen: "4" };
+      const styleActions: Array<[string, 2 | null, string, ...unknown[]]> = [
+        ["a caption size", null, "set", "fontSize", 66], ["a colour", null, "set", "textColor", "#FFEEAA"],
+        ["a position", null, "set", "verticalPos", 60], ["an effect", null, "set", "effect", "karaoke"], ["stat cards", null, "set", "statCards", true],
+        ["words of the title", null, "title", { headline: "ครีมกันแดดตัวนี้" }], ["a size of the title", null, "title", { fontSize: 90 }],
+        ["a place of the title", null, "title", { topPercent: 24 }],
+        ["a title style saved from an older clip", null, "savedTitle", { enabled: true, headline: "", durationMs: 4_000, preset: "banner", topPercent: 12 }],
+        ["a caption style saved from an older clip", null, "savedCaptions", saved],
+        ["the caption preset it has", 2, "set", "preset", "stroke"], ["another caption preset", 2, "set", "preset", "news"],
+        ["the quick style it has", 2, "quick", { preset: "stroke", effect: "pop" }],
+        ["the title style it has", 2, "sameTitle"], ["another title style", 2, "title", { preset: "banner" }],
+        ["a title style of a template", 2, "title", { artDirection: "thai-history" }],
+        ["a video template", 2, "template", "listicle-fast"],
+        ["a caption style saved from a clip of today", 2, "savedCaptions", { ...saved, look: 2 }],
+      ];
+      for (const surface of ["desktop", "mobile"]) {
+        const older = await project();
+        const page = await device(older.id);
+        await act(page, "surface", surface);
+        const first = await until(page, `H16 ${surface}: an old clip opens as it was`, (shown) => shown.surface === surface && shown.looks === "null null");
+        for (const [name, look, action, ...args] of styleActions) {
+          await act(page, action, ...args);
+          await until(page, `H16 ${surface}: ${name} → ${look ? "today's look" : "the look it had"}, captions and title alike`, (shown) => shown.looks === `${look} ${look}`
+            && (shown.design !== first.design || ["set", "title"].includes(action)));
+          if (!look && action !== "savedCaptions") continue;
+          await act(page, "undo");
+          await until(page, `H16 ${surface}: Undo after ${name}`, (shown) => shown.looks === "null null");
+          await act(page, "redo");
+          await until(page, `H16 ${surface}: Redo after ${name}`, (shown) => shown.looks === `${look} ${look}`);
+          await act(page, "undo");
+        }
+        await until(page, `H16 ${surface}: and it is back`, (shown) => shown.looks === "null null");
+        await act(page, "set", "preset", "stroke");
+        await until(page, `H16 ${surface}: a chosen style is saved`, (shown) => shown.looks === "2 2" && shown.status === "saved" && !shown.unsaved);
+        await page.goto(`${origin}/editor/${older.id}`);
+        await page.waitForFunction(() => Boolean((window as unknown as { __ready?: boolean }).__ready));
+        await until(page, `H16 ${surface}: and there after a reload`, (shown) => shown.looks === "2 2");
+        await page.close();
+      }
+      const byChat = await project({ hold: true });
+      await draftLib.updatePendingEditDraft("owner", byChat.base, (draft) => {
+        draft.subtitleConfig = { ...draft.subtitleConfig, preset: "news", look: 2 };
+        return { ok: true, draft };
+      });
+      const chatPage = await device(byChat.id);
+      await until(chatPage, "H16 a style chosen by chat opens in today's look, captions and title alike", (shown) => shown.looks === "2 2");
+      const thrown = await webDraft.discardWebPendingEdit("owner", byChat.id, { expectedRevision: (await row(byChat.id)).pendingEditRevision });
+      await chatPage.goto(`${origin}/editor/${byChat.id}`);
+      await chatPage.waitForFunction(() => Boolean((window as unknown as { __ready?: boolean }).__ready));
+      await until(chatPage, "H16 thrown away on the web, the clip looks as it did", (shown) => thrown.ok && shown.looks === "null null");
+      await chatPage.close();
       check("no page error", errors.length === 0, errors.join(" | "));
     } finally {
       delete process.env.EDITOR_SUBTITLE_SERVER_SAVE;
@@ -1290,6 +1451,7 @@ window.__show = () => ({
   banner: ed.pendingEditBanner, status: shell.draft.subtitleSaveStatus, surface: surfaceNow, revision: shell.draft.pendingEdit?.revision ?? null,
   local: localText(), toasts: window.__toasts, headline: ed.headlineHook.enabled ? ed.headlineHook.headline : "", staged: ed.pendingBrollEditCount,
   applying: ed.applyingWindows !== null, exports, firstText, phase: shell.phase ?? null,
+  looks: (ed.cfg.look ?? null) + " " + (ed.headlineHook.look ?? null), design: JSON.stringify([ed.cfg, ed.headlineHook]),
 });
 window.__act = {
   type: (text) => { ed.setSelected(0); ed.handleCaptionsChange(ed.captions.map((card, index) => (index === 0 ? { ...card, text } : card)), true); },
@@ -1301,6 +1463,15 @@ window.__act = {
   restore: () => { ed.restoreSubtitleDraft(); },
   discard: () => { ed.discardSubtitleDraft(); },
   export: () => { void ed.exportVideo(); },
+  set: (key, value) => { ed.set(key, value); },
+  quick: (patch) => { ed.chooseSubtitles(patch); },
+  title: (patch) => { ed.setHeadlineHook(patch); },
+  sameTitle: () => { ed.setHeadlineHook({ preset: ed.headlineHook.preset }); },
+  savedTitle: (config) => { ed.stylePresets.apply({ id: "p", kind: "headline", name: "เก่า", config }); },
+  savedCaptions: (config) => { ed.stylePresets.apply({ id: "p", kind: "subtitle", name: "เก่า", config }); },
+  template: (id) => { ed.applyVideoTemplate(id); },
+  undo: () => { ed.undoCaptions(); },
+  redo: () => { ed.redoCaptions(); },
 };
 const wait = setInterval(() => { if (ed || boot.autoExport) { clearInterval(wait); window.__ready = Boolean(ed); if (!ed) { const again = setInterval(() => { if (ed) { clearInterval(again); window.__ready = true; } }, 10); } } }, 10);
 `;

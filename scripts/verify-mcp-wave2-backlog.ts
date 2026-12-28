@@ -217,6 +217,24 @@ async function main() {
       "selectHighlightedTokenIndices does not highlight a single-token card when not a number/stat",
       singleWordNonStat.size === 0,
     );
+    const lit = (text: string) => {
+      const html = renderToStaticMarkup(React.createElement(React.Fragment, null, renderSubtitle(
+        text, "#FFFFFF", 62, false, "box-rounded", "Kanit", 700, -1, 60, "pop", "#FACC15", { look: 2, highlightKeywords: true },
+      ))).replace(/[\u2060\u200B]/gu, "").replace(/\u00A0/gu, " ");
+      return [...html.matchAll(/data-keyword-highlight="true"[^>]*>([^<]+)</gu)].map((match) => match[1]).join("+");
+    };
+    for (const [card, expected, why] of [
+      ["ออมวันละ 20 บาท", "20 บาท", "a number with its unit"],
+      ["ก็มีเงิน 1,500 บาท", "1,500 บาท", "the number before the thing"],
+      ["แต่เขาไม่ยอมแพ้", "ไม่ยอมแพ้", "a negation with its word"],
+      ["จนเปิดร้านสำเร็จ", "สำเร็จ", "the result before the thing"],
+      ["ที่ซ่อนแผนที่เก่า", "แผนที่เก่า", "the whole name of the thing"],
+      ["ผ่านร้านกาแฟเก่าริมน้ำ", "ร้านกาแฟเก่าริมน้ำ", "a name of several words to its end"],
+      ["เก็บกุญแจ", "กุญแจ", "the thing"],
+      ["แล้วค่อยกลับมา", "", "no connector"],
+      ["ที่คนไม่ค่อยเห็น", "", "nothing when the card has no focus"],
+    ] as const) check(`keyword highlight lights ${why}: ${card}`, lit(card) === expected, lit(card));
+
     const singleWordStat = selectHighlightedTokenIndices(["+300%"]);
     check(
       "selectHighlightedTokenIndices highlights a single-token card when it is a number/stat",

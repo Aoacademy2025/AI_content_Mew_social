@@ -1,3 +1,5 @@
+import { positionOpeningTitle } from "../lib/title-placement";
+import { settleCaptions } from "../lib/overlay-caption-placement";
 import React from "react";
 import { AbsoluteFill, Audio, Freeze, Img, OffthreadVideo, Sequence, useCurrentFrame, useVideoConfig } from "remotion";
 import { logoOverlayFrame } from "../lib/logo-overlay";
@@ -17,6 +19,7 @@ import {
   type FaceBox,
 } from "../lib/face-safe-placement";
 import { setDynamicLoanwords } from "../lib/thai-loanwords";
+import { rememberedPlan } from "./remembered-plan";
 import { setDynamicCompounds } from "../lib/thai-compounds";
 
 /**
@@ -27,7 +30,7 @@ import { setDynamicCompounds } from "../lib/thai-compounds";
 export function SubtitleOverlayComposition({
   videoUrl,
   keywordPopups,
-  headlineHook,
+  headlineHook: requestedTitle,
   fontFamily,
   subtitleStylePreset = "stroke",
   subtitleTextEffect = "pop",
@@ -42,6 +45,8 @@ export function SubtitleOverlayComposition({
   storyOverlays,
   faceSafePlacement = true,
   shotFaceZones,
+  motionCards,
+  presenterTurns,
   bgmFile,
   bgmVolume = 0.12,
   audioMix,
@@ -50,6 +55,7 @@ export function SubtitleOverlayComposition({
   omitBaseVideo = false,
   fastBurnStaticCardFrames,
   thaiWordBreaks,
+  look,
 }: SubtitleOverlayConfig) {
   if (thaiWordBreaks) {
     setDynamicLoanwords(thaiWordBreaks.loanwords, thaiWordBreaks.denylist);
@@ -57,7 +63,7 @@ export function SubtitleOverlayComposition({
   }
   const currentFrame = useCurrentFrame();
   const { width, height, fps, durationInFrames } = useVideoConfig();
-  const resolvedStoryOverlays = normalizeStoryOverlays(storyOverlays, (durationInFrames / fps) * 1000);
+  const resolvedStoryOverlays = rememberedPlan("stories", [storyOverlays, durationInFrames, fps], () => normalizeStoryOverlays(storyOverlays, (durationInFrames / fps) * 1000));
   const resolveFaceBoxesAtMs = (ms: number): readonly FaceBox[] | undefined => {
     if (!shotFaceZones?.length) return undefined;
     const hit = shotFaceZones.find((z) => ms >= z.startMs && ms < z.endMs);
@@ -67,6 +73,9 @@ export function SubtitleOverlayComposition({
   const preset: SubtitleStylePreset = subtitleStylePreset ?? "stroke";
   const textEffect: SubtitleTextEffect = subtitleTextEffect ?? "pop";
   const accentColor = subtitleAccentColor ?? "#FFE500";
+  const headlineHook = requestedTitle && faceSafePlacement
+    ? rememberedPlan("burn title", [requestedTitle, shotFaceZones, keywordPopups], () => positionOpeningTitle(requestedTitle, shotFaceZones, keywordPopups.length ? keywordPopups[0]?.topPercent : null))
+    : requestedTitle;
   const hookEndFrame = headlineHookEndFrame(headlineHook, fps, durationInFrames);
   // EP5 U7: the music was changed after creation. The base carries voice + the OLD music baked
   // together, so it is muted and the voice track is mixed with the new music instead.
@@ -78,7 +87,7 @@ export function SubtitleOverlayComposition({
   const lastFrame = Math.max(0, baseDurationInFrames - 1);
 
   const plannedStatCards = subtitleStatCards
-    ? planStatCardsForCaptions(
+    ? rememberedPlan("burn numbers", [keywordPopups, fps, look, hookEndFrame, baseDurationInFrames, faceSafePlacement, shotFaceZones, motionCards, presenterTurns, headlineHook, accentColor], () => planStatCardsForCaptions(
         keywordPopups.map((p) => ({
           text: p.text,
           startMs: (p.start / fps) * 1000,
@@ -87,10 +96,16 @@ export function SubtitleOverlayComposition({
         })),
         {
           enabled: true,
+          look,
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
+          totalDurationMs: (baseDurationInFrames / fps) * 1000,
+          shots: faceSafePlacement ? shotFaceZones : undefined,
+          motionCards,
+          presenterTurns,
+          titleTopPercent: headlineHook?.enabled ? headlineHook.topPercent : undefined,
           accentColor,
         },
-      )
+      ))
     : [];
 
   const baseSfxCues = effectiveSfxMode(sfxMode) === "subtle"
@@ -108,7 +123,7 @@ export function SubtitleOverlayComposition({
   const storySfxCues = planStoryOverlaySfxCues(resolvedStoryOverlays, baseDurationInFrames / fps);
   const activeSfxCues = [...baseSfxCues, ...storySfxCues];
   const hookEndMs = headlineHook?.enabled && hookEndFrame > 0 ? (hookEndFrame / fps) * 1000 : 0;
-  const coordinatedSubtitles = coordinateSubtitlePopups({
+  const coordinatedSubtitles = rememberedPlan("burn captions", [keywordPopups, fps, faceSafePlacement, shotFaceZones, headlineHook, hookEndFrame, resolvedStoryOverlays, motionCards, look], () => settleCaptions(coordinateSubtitlePopups({
     popups: keywordPopups,
     fps,
     faceSafePlacement: faceSafePlacement !== false,
@@ -116,7 +131,7 @@ export function SubtitleOverlayComposition({
     headlineHook: headlineHook as { enabled?: boolean; topPercent?: number } | undefined,
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
-  });
+  }), { fps, headlineHook, hookEndFrame, motionCards, look }));
 
   // HERO-150 fast-burn static master mode: render ONLY the requested resting subtitle card
   // (without logo/hook/stat layers) so Node can synthesize its 2D entrance/exit animation frames.
@@ -143,6 +158,7 @@ export function SubtitleOverlayComposition({
             highlightKeywords={subtitleHighlightKeywords}
             sequenceStartFrame={entry.visibleStart}
             staticResting
+            look={look}
           />
         )}
       </AbsoluteFill>
@@ -266,6 +282,7 @@ export function SubtitleOverlayComposition({
 
       {/* Subtitles — use the same coordinated Sequence + AnimatedSubtitle as ShortVideoComposition */}
       {coordinatedSubtitles.map(({ popup: adjustedPopup, visibleStart, dur }) => {
+        if (dur <= 0) return null;
         const capPreset = adjustedPopup.stylePreset ?? preset;
         return (
           <Sequence key={`sub-${adjustedPopup.start}-${adjustedPopup.end}-${visibleStart}`} from={visibleStart} durationInFrames={dur} layout="none">
@@ -281,6 +298,8 @@ export function SubtitleOverlayComposition({
               outlineSize={subtitleOutlineSize}
               highlightKeywords={subtitleHighlightKeywords}
               sequenceStartFrame={visibleStart}
+              statCards={plannedStatCards}
+              look={look}
             />
           </Sequence>
         );

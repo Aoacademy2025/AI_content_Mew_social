@@ -6,14 +6,22 @@ import type { StoryMomentCaption, StoryVoiceMode } from "@/lib/story-director-pl
 import {
   applyStyleCommunityWindowOverridesToBgVideos,
   enforceMotionOverrideWindowMinHoldMs,
-  normalizeStyleCommunityWindowOverrides,
+  firstClearWindow,
+  placeUnplacedInsert,
   type StyleCommunityWindowOverrideMap,
 } from "@/lib/style-community-window-overrides";
 import {
+  motionCopyWindows,
+  wholeClipStarter,
   placeStyleMotionCard,
-  styleMotionCardFromSnapshotJson,
+  planPresenterCard,
+  planStyleCard,
+  stockWithCards,
+  styleMotionPlan,
   writePickedInsertsFromScript,
 } from "@/lib/style-motion-card";
+import { gluedRow, phraseClock, planInsertWindows, retimeMotionWindows, timeMotionWindows } from "@/lib/motion-insert-copy";
+import { hasRoomForCards, planStudyCards } from "@/lib/study-cards";
 import type { BrollVideo } from "@/remotion/types";
 import fs from "node:fs";
 import path from "node:path";
@@ -152,7 +160,8 @@ import {
   cardsByWordCount, v2SubConfigToHeroDesign, resolvedMcpSubtitleDesignFromInput,
   resolveExportCardLineBudget,
 } from "@/lib/mcp/orchestrator-steps";
-import type { V2SubConfig } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { tagRegroupedCaptions, type V2SubConfig } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { createBlankBrandProfileSeed } from "@/lib/brand-profile-seed";
 import type { SubtitleCardLen } from "@/lib/editor-style-preset-contract";
 import {
   PACING_CADENCE_MULTIPLIER,
@@ -201,7 +210,8 @@ import {
   capFillYourselfBrollWindows,
   type BrollWindow,
 } from "@/lib/broll-windows";
-import { buildScriptedMotionWindows } from "@/lib/motion-windows";
+import { captionTrackField, motionCardsField, presenterSpans } from "@/lib/motion-visible-copy";
+import { buildScriptedMotionWindows, keepAmountsWhole } from "@/lib/motion-windows";
 import {
   buildCutawayBackgroundTimeline,
   cutawayPieceLimit,
@@ -213,10 +223,11 @@ import {
   reconstructCutawayPersonRanges,
   type CutawayBrollSegment,
 } from "@/lib/cutaway-plan";
+import { planSplitIntro } from "@/lib/cutaway-composite";
 import { normalizeTrustedLogoRenderInput } from "@/lib/logo-export.server";
 import { enforceCardLineBudget, type ScriptCard, type TtsTiming } from "@/lib/tts-timing";
 import {
-  formatSubtitleCardDisplayText,
+  subtitleCardText,
   sanitizeSubtitleDisplayText,
   smoothFlashPopupTimings,
 } from "@/lib/subtitle-text-sanitization";
@@ -265,7 +276,6 @@ import { ensureUploadContentPreflight } from "@/lib/upload-content-preflight.ser
 import { sceneContentPolicyFromPreference, type SceneContentPolicy } from "@/lib/scene-content-policy";
 import { pinProjectVisualContextToVideoJob } from "@/lib/project-look.server";
 import {
-  ContentPreflightError,
   contentPreflightFailureDetails,
   narrativeVisualWindowsForPreflight,
 } from "@/lib/content-preflight.server";
@@ -286,9 +296,14 @@ import { resolveTightenOptions } from "@/lib/presenter-tighten";
 import { tightenPresenterVideoFile } from "@/lib/presenter-tighten.server";
 import { applyTtsPaceToGeneratedAudio } from "@/lib/tts-pace.server";
 import {
+  createDefaultHeadlineHook,
   resolveInitialHeadlineHookFromJobInput,
+  scriptHeadline,
+  titleInLook,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
+import { isCurrentLook, lookField, withLookText, type Look } from "@/lib/look";
+import { titleForPreview, titleOver } from "@/lib/title-placement";
 import {
   effectiveSfxMode,
   planTransitionSfxCues,
@@ -353,6 +368,8 @@ interface CreateInput {
   brollSource?: "external";
   cutawayLayout?: "auto" | "fillYourself";
   webPendingEditRevision?: number;
+  /** Set when the job is made. A job without it was made before looks were numbered. */
+  look?: Look;
   script: string; title?: string; voiceProvider?: "gemini" | "elevenlabs" | "omnivoice"; voiceId?: string;
   narrationPlan?: NarrationPlanV1;
   /** OmniVoice voice_id — defaults to voice_01 only for legacy saved jobs. */
@@ -624,6 +641,21 @@ export function buildLogoExportCompletedTelemetryProperties(
   };
 }
 
+/**
+ * A web preview is rendered before it has a title: the editor writes one from the script. The
+ * cards under it make room for that one, for as long as it will really stay.
+ */
+function titleToCome(script: string, durationMs: number, jobLook: unknown, titleLook: unknown): HeadlineHookConfig | undefined {
+  return isCurrentLook(jobLook) && durationMs > 0 ? titleInLook({ ...createDefaultHeadlineHook(script, durationMs), durationMs, preset: "banner" }, titleLook) : undefined;
+}
+
+/** How long that title is planned for. A template or a clip style brings one at any length, any other clip has one from 8 seconds. */
+function titleToComeMs(input: { previewMode?: boolean; look?: unknown; templateId?: string }, script: string, durationMs: number, hasClipStyle: boolean): number {
+  const current = isCurrentLook(input.look);
+  if (!input.previewMode || durationMs < 8_000 && !(current && (hasClipStyle || isActiveStylePackId(input.templateId)))) return 0;
+  return current && !scriptHeadline(script).headline ? 0 : 3_000;
+}
+
 function brollWindowCaptions(windows: BrollWindow[]): OrchCaption[] {
   return windows.map((w, i) => ({
     text: w.text,
@@ -713,8 +745,8 @@ function retimeSubtitleOverlayConfig(
     const popupSize = typeof candidateRec.size === "number" && Number.isFinite(candidateRec.size) && candidateRec.size > 0
       ? candidateRec.size
       : undefined;
-    const displayText = formatSubtitleCardDisplayText(caption.text, popupSize);
-    if (!displayText) continue;
+    const shown = subtitleCardText(caption.text, popupSize, subtitleOverlayConfig.look);
+    if (!shown.text) continue;
     const rawStart = Math.round((caption.startMs / 1_000) * fps);
     const rawEnd = Math.round((caption.endMs / 1_000) * fps);
     const start = Math.min(Math.max(frameCursor, rawStart), durationInFrames - 1);
@@ -722,7 +754,8 @@ function retimeSubtitleOverlayConfig(
     frameCursor = end;
     rawPopups.push({
       ...candidateRec,
-      text: displayText,
+      source: undefined,
+      ...shown,
       start,
       end,
       tag: caption.tag ?? (index === 0 ? "hook" : "body"),
@@ -1048,8 +1081,11 @@ export async function alignNarrationOnce(args: {
   budgetMs: number;
   audioDurationMs: number;
   ttsCaptions: Array<{ startMs: number; endMs: number }>;
+  /** The caption design the cards are for. Left out: the current word rules. */
+  design?: { look?: unknown };
 }): Promise<SubtitleAlignmentAttempt> {
   const startedAt = Date.now();
+  const inLook = <T>(step: () => T): T => (args.design ? withLookText(args.design.look, step) : step());
   const ttsCaptions = args.ttsCaptions;
   const controller = new AbortController();
   const routeWorkMs = Math.max(
@@ -1109,21 +1145,22 @@ export async function alignNarrationOnce(args: {
     if (responseWords.length === 0) {
       return { status: "failed", code: "word_timing_incomplete", durationMs: Date.now() - startedAt, ttsCaptions, ...evidence };
     }
-    const alignment = alignTranscriptWordsToSourceDetailed(args.narrationText, responseWords);
+    const alignment = inLook(() => alignTranscriptWordsToSourceDetailed(args.narrationText, responseWords));
     if (alignment.status !== "aligned") {
       // HERO-13: one bad chunk of a multi-chunk transcript used to discard every
       // word the other chunks measured. Keep the measured part and span the rest
       // between it, exactly as the acoustic clock does, when enough of the script
       // is covered. Below the threshold this is null and the ladder is unchanged.
-      const partial = alignment.partialWords?.length
-        ? buildPartialAlignmentClock({
+      const measuredWords = alignment.partialWords ?? [];
+      const partial = measuredWords.length
+        ? inLook(() => buildPartialAlignmentClock({
             fullText: args.narrationText,
-            measuredWords: alignment.partialWords,
+            measuredWords,
             audioDurationMs: args.audioDurationMs,
-          })
+          }))
         : null;
       const partialCaptions = partial
-        ? buildCanonicalCaptionsFromAlignedWords(args.narrationText, partial.words, args.maxCardChars)
+        ? inLook(() => buildCanonicalCaptionsFromAlignedWords(args.narrationText, partial.words, args.maxCardChars))
         : null;
       if (partial && partialCaptions?.length && hasPlausibleAlignedWordTiming(partial.words)) {
         // Group the spanned stretch into fewer, longer cards: an approximate
@@ -1159,7 +1196,7 @@ export async function alignNarrationOnce(args: {
     }
     // Reuse only proven word timestamps; every visible character still comes from the
     // canonical narration so ASR normalisation can never rewrite what the viewer reads.
-    const captions = buildCanonicalCaptionsFromAlignedWords(args.narrationText, alignment.words, args.maxCardChars);
+    const captions = inLook(() => buildCanonicalCaptionsFromAlignedWords(args.narrationText, alignment.words, args.maxCardChars));
     if (!captions || captions.length === 0) {
       return {
         status: "failed",
@@ -1438,12 +1475,23 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       resolvedMcpSubtitleDesignFromInput(input);
     const heroSubtitleDesign = v2SubConfigToHeroDesign(resolvedSubtitleDesign);
     const cardBudgetSize = resolvedSubtitleDesign.fontSize;
+    /** Cards are cut by the word rules of the design they are for. */
+    const inLook = <T>(step: () => T): T => withLookText(resolvedSubtitleDesign.look, step);
     // HERO-42: the customer asked for a video with no B-roll. Declared once here so
     // every stage below — window planning, keyword extraction, the provider call and
     // the preflight degrade path — reads the same decision.
     // Motion B-Roll (`motionThemeId`) also skips external keyword/stock calls and fills
     // every window procedurally from the script + Brand CI at the config stage.
     const motionThemeId = isMotionThemeId(input.motionThemeId) ? input.motionThemeId : undefined;
+    // A job stored before looks were numbered gets the cards of that time, like its title and captions.
+    const currentLook = isCurrentLook(input.look);
+    const inJobLook = <T>(plan: () => T): T => withLookText(input.look, plan);
+    const timeCards: typeof timeMotionWindows = (windows, ...spoken) =>
+      currentLook ? timeMotionWindows(windows, ...spoken) : windows && [...windows];
+    const motionStarter = Boolean(motionThemeId && input.styleCommunityWindowOverrides?.["0"]?.scope === "starter");
+    // An untouched starter is the picture of the whole clip, not only of its first window.
+    const wholeStarter = motionStarter && !input.storyBgVideos?.length && input.brollSource !== "external"
+      ? wholeClipStarter(input.styleCommunityWindowOverrides) : null;
     const motionMascot = isMotionMascotId(input.motionMascot) ? input.motionMascot : undefined;
     // Motion scenes take the applied clip style's colours. An MCP job already sends them as
     // `brandPalette`; a job started on the website does not, so read the snapshot frozen at
@@ -1459,15 +1507,16 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       : appliedClipStylePaletteFromJson(motionSnapshot) ?? undefined;
     const applied = parseAppliedStyleSnapshot(motionSnapshot);
     const motionRecipe = applied?.recipe;
-    const directionFor = (text: string, fontFamily: string | undefined) => clipDirection({
-      styleSlug: applied?.recipe.kind === "clip_style" ? applied.itemSlug : undefined,
+    const clipStyleSlug = applied?.recipe.kind === "clip_style" ? applied.itemSlug : undefined;
+    const directionFor = (text: string, fontFamily: string | undefined) => inJobLook(() => clipDirection({
+      styleSlug: clipStyleSlug,
       templateId: input.templateSnapshot?.id ?? input.templateId,
       palette: motionPalette,
       lockPalette: Boolean(applied?.useBrandColorsOverride || (input.brandPalette?.length && motionRecipe?.kind !== "clip_style")),
       fontFamily: fontFamily ?? (motionRecipe?.kind === "clip_style" ? motionRecipe.subtitle.fontFamily : undefined),
       text,
       motionThemeId,
-    });
+    }));
     const motionLayouts = motionRecipe?.kind === "clip_style" && motionRecipe.brollStrategy === "motion_heavy"
       ? motionRecipe.featuredMotionTemplateIds
       : undefined;
@@ -1795,16 +1844,25 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           })
         : undefined;
       const render = await caller.post<{ jobId: string }>("/api/videos/render", {
-        subtitleOverlayConfig: buildBurnConfig(
-          compositeUrl,
-          captions,
-          checkpoint.audioDurationMs,
-          heroSubtitleDesign,
-          RENDER_FPS,
-          avatarHook,
-          avatarSfxMode,
-          avatarSfxCues,
-        ),
+        subtitleOverlayConfig: {
+          ...buildBurnConfig(
+            compositeUrl,
+            captions,
+            checkpoint.audioDurationMs,
+            heroSubtitleDesign,
+            RENDER_FPS,
+            avatarHook && titleForPreview(avatarHook, checkpoint.baseConfig, resolvedSubtitleDesign.verticalPos, captions, checkpoint.words as Array<{ startMs: number; endMs: number }>),
+            avatarSfxMode,
+            avatarSfxCues,
+          ),
+          ...(isCurrentLook(resolvedSubtitleDesign.look) ? motionCardsField(checkpoint.baseConfig, {
+            presenter: {
+              avatarMode: checkpoint.avatar.mode,
+              avatarIntroSecs: checkpoint.avatar.introSecs,
+              avatarTailSecs: checkpoint.avatar.tailSecs,
+            },
+          }) : {}),
+        },
         parentJobId: jobId,
       });
       const burnedUrl = await pollRender(
@@ -1967,7 +2025,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       // customer-adjusted cut points and uploaded clips are never split or rebalanced.
       const rrBaseConfig: Record<string, unknown> = {
         ...(preview.config as Record<string, unknown>),
-        bgVideos: mergeRes.bgVideos,
+        bgVideos: retimeMotionWindows(mergeRes.bgVideos, preview.words, preview.captions),
         keywordPopups: [] as unknown[],
         // EP5 #11: a new project default lives in the base config, so every later re-render
         // and export (which burns onto this base) keeps it. Absent = the source's own value.
@@ -2048,6 +2106,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               (typeof rrBaseConfig.bgmFile === "string" && rrBaseConfig.bgmFile.length > 0)
               || rrBaseConfig.sfxMode === "subtle";
             const rrDissolveLeadInSec = rrBaseConfig.brollTransition === "cut" ? 0 : 8 / 30;
+            const rrSplitIntro = planSplitIntro(
+              rrBaseConfig.splitScreenNews === true, mergeRes.bgVideos, rrCutawayPersonRanges,
+              preview.avatarVideoUrl ?? "", rrDissolveLeadInSec,
+            );
             const rrComp = await caller.post<{ videoUrl: string }>("/api/heygen/composite", {
               avatarVideoUrl: preview.avatarVideoUrl,
               bgVideoUrl: rrNewBase,
@@ -2055,6 +2117,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               personRanges: rrCutawayPersonRanges,
               cutawayAudioFromBackground: rrHasBaseAudioOverlay,
               cutawayDissolveLeadInSec: rrDissolveLeadInSec,
+              ...(rrSplitIntro ? { cutawaySplitIntro: rrSplitIntro } : {}),
               ...(rrBaseConfig.punchZoom === true
                 ? { punchZoom: true, punchZoomCuesSec: rrPunchZoomCuesSec }
                 : {}),
@@ -2342,6 +2405,12 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         }
       }
       const voiceModel = await resolveExportGalleryVoiceModel(src, userId, user);
+      // Read from the video that is burned, never from the client.
+      const withPresenter = exportOverlayConfig.videoUrl !== preview.compositeBaseUrl;
+      // Captions without `look` never make room for a card, so their overlay stays as it was.
+      const { motionCards, presenterTurns } = isCurrentLook(exportOverlayConfig.look)
+        ? motionCardsField(preview.config, { presenter: withPresenter ? preview : null }) : {};
+      exportOverlayConfig = { ...exportOverlayConfig, motionCards, presenterTurns };
 
       await step("burn", 20);
       const durableBurn = await prisma.renderJob.findFirst({
@@ -2618,7 +2687,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         );
       }
       const upFullText = tx.fullText?.trim() || upRawCaps.map((caption) => caption.text).join(" ");
-      const uploadWords = resolveUploadTranscriptWords(upFullText, tx.words ?? []);
+      const uploadWords = inLook(() => resolveUploadTranscriptWords(upFullText, tx.words ?? []));
       const upWords = uploadWords.words;
       if (!uploadWords.regroupingAvailable) {
         console.warn(
@@ -2630,28 +2699,21 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         : Math.max(...upRawCaps.map((c) => c.endMs));
       // Apply the same Card Line Budget + monotonic timing repair used by the script TTS path
       // so ASR upload captions stay crisp 1–2 line cards instead of overflowing into 3–4 lines.
-      const upBudgetedCaps = enforceCardLineBudget(
+      const upBudgetedCaps = inLook(() => enforceCardLineBudget(
         upRawCaps,
         upWords,
         upFullText,
         resolvedSubtitleCardLen,
         cardBudgetSize,
-      );
+      ));
       const upSanitizedCaps = upBudgetedCaps.map((c) => ({
         ...c,
         text: sanitizeSubtitleDisplayText(c.text),
       }));
       const upRepaired = repairCaptionTiming(upSanitizedCaps, upDurMs);
       const upCaps = upRepaired.captions.length > 0 ? upRepaired.captions : upRawCaps;
-      // Advisory A (T3 fix round 1): this upload job's own resolved design — the web
-      // upload route (jobs/route.ts, mode "upload") never resolves/persists
-      // subtitleDesign/subtitleCardLen the way the MCP route does for T4, and there is no
-      // editSnapshot this early (that only exists on a later export), so
-      // resolvedSubtitleCardLen/cardBudgetSize deterministically fall back to
-      // DEFAULT_V2_SUB's size (80) + input.subtitleMode ?? "sentence" here — still the
-      // best available answer, and these captions skip T1's enforceCardLineBudget entirely
-      // (ASR output straight from /api/videos/transcribe), so they are structurally more
-      // likely to carry an over-budget card than the main TTS path.
+      // Validate the upload against the same resolved design used above.
+      // Legacy requests without a saved preset retain their original fallback.
       const uploadSubtitleQa = validateSubtitleQuality({
         script: upCaps.map((caption) => caption.text).join(""),
         captions: upCaps,
@@ -2711,7 +2773,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         autoMixWeights: input.autoMixWeights,
         autoMixProviders: input.autoMixProviders,
       });
-      const upWindows = brollDisabled
+      const upPlannedWindows = brollDisabled
         ? capFillYourselfBrollWindows(
             upWindowsRaw,
             upCaptionWindowsInput,
@@ -2723,6 +2785,58 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               { enforcePacingWindow: true },
             )
           : upWindowsRaw;
+      const upHeadlineHook = resolveInitialHeadlineHookFromJobInput(
+        input as unknown as Record<string, unknown>,
+        upDurMs,
+        resolvedSubtitleDesign.verticalPos,
+        upFullText,
+      );
+      const upExplicitHookDisabled =
+        typeof input.headlineHook === "object"
+        && input.headlineHook !== null
+        && input.headlineHook.enabled === false;
+      const upHeadlineHookEndMs = upHeadlineHook?.enabled
+        ? upHeadlineHook.durationMs
+        : upExplicitHookDisabled ? 0 : titleToComeMs(input, upFullText, upDurMs, !!clipStyleSlug);
+      const upLook = directionFor([currentLook && input.title, ...upCaps.map(c => c.text)].filter(Boolean).join(" "), resolvedSubtitleDesign.fontFamily);
+      // Only the news split recipe pairs the speaker with its first real
+      // cutaway. Keep this intent on the preview so subsequent edits re-plan
+      // the intro using the new footage rather than the original shot.
+      const splitScreenNews = currentLook && clipStyleSlug === "clip-split-screen-news-take"
+        && input.cutawayLayout !== "fillYourself" && input.presenterFit !== "contain"
+        && input.brollSource !== "external" && !brollDisabled;
+      const upStylePlan = styleMotionPlan({
+        automaticTimeline: input.brollSource !== "external" && input.cutawayLayout !== "fillYourself"
+          && upManualWindowCount === 0,
+        brollDisabled, snapshot: motionSnapshot, explicitOverrides: input.styleCommunityWindowOverrides,
+      });
+      const upStyleCard = upStylePlan.picked || !currentLook ? null : planPresenterCard({
+        card: upStylePlan.card,
+        clock: inJobLook(() => phraseClock({ script: upFullText, captions: upCaptionWindowsInput, words: upWords, audioEndMs: upDurMs })),
+        captions: upCaptionWindowsInput,
+        windows: upPlannedWindows,
+        headlineEndMs: upHeadlineHookEndMs,
+        headlineOnTop: (upHeadlineHook?.topPercent ?? 20) <= 45,
+        title: upHeadlineHook?.enabled ? upHeadlineHook.headline
+          : upHeadlineHookEndMs > 0 ? scriptHeadline(upFullText).headline : undefined,
+        clipLook: upLook,
+        keepFirstPiece: splitScreenNews && upPlannedWindows.length > 1,
+      });
+      const upWindows = upStyleCard?.windows ?? upPlannedWindows;
+      const upCardOverrides = upStyleCard ? placeStyleMotionCard({
+        card: upStylePlan.card,
+        at: upStyleCard.at,
+        clipLook: upLook,
+        windows: upWindows,
+        headlineEndMs: upHeadlineHookEndMs,
+        brandPalette: motionPalette,
+        fontFamily: resolvedSubtitleDesign.fontFamily,
+        accentColor: resolvedSubtitleDesign.accentColor,
+      }) : undefined;
+      // Stock counts only the pieces away from the presenter.
+      const upStockCard = upStyleCard && upCardOverrides
+        ? { [String(Math.floor(upStyleCard.at.index / 2))]: upCardOverrides[String(upStyleCard.at.index)] }
+        : undefined;
       // Plan the final composite before any provider request. The uploaded presenter
       // covers every `person` range, so media generated for those ranges can never be
       // seen and must not consume image credits.
@@ -2744,7 +2858,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const visibleBrollRanges = new Set(
         upCutawayPlan.broll.map((range) => `${range.startMs}:${range.endMs}`),
       );
-      const upVisibleWindows = upWindows.filter((window) =>
+      // In a clip too short for footage the card is the only piece away from the presenter,
+      // and it is drawn, so nothing is looked up or paid for.
+      const upVisibleWindows = upStyleCard && upPlannedWindows.length === 1 ? [] : upWindows.filter((window) =>
         visibleBrollRanges.has(`${window.startMs}:${window.endMs}`),
       );
       const upBrollUnits = brollWindowCaptions(upVisibleWindows);
@@ -2868,23 +2984,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const upTotalDur = upAligned.windows.length > 0
         ? Math.round(upDurMs / 1000)
         : (upKw.sceneDurations ?? []).reduce((a, b) => a + b, 0) || Math.round(upDurMs / 1000);
-      const upHeadlineHook = resolveInitialHeadlineHookFromJobInput(
-        input as unknown as Record<string, unknown>,
-        upDurMs,
-        resolvedSubtitleDesign.verticalPos,
-      );
-      const upExplicitHookDisabled =
-        typeof input.headlineHook === "object"
-        && input.headlineHook !== null
-        && input.headlineHook.enabled === false;
-      const upHeadlineHookEndMs = upHeadlineHook?.enabled
-        ? upHeadlineHook.durationMs
-        : !upExplicitHookDisabled && input.previewMode && upDurMs >= 8_000
-          ? 3_000
-          : 0;
       const upStock = (!motionThemeId && upAligned.windows.length > 0)
         ? await fetchStockWithHeroProviderRetry<{ results: unknown[] }>(
             {
+              ...lookField(input.look),
               ...buildStockPayload(upAligned.keywords, upTotalDur, upStockSource, upAligned.units, upKw.visualDirection, upAligned.alternatives, upKw.relevanceSpec, {
                 brollRegionPreference: input.brollRegionPreference,
                 brollVisualStyle: input.brollVisualStyle,
@@ -2892,6 +2995,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               }, true, upAligned.windows, {
                 fullScript: upCaps.map((caption) => caption.text).join("\n"),
               }),
+              ...(clipStyleSlug && !externalOwnershipPlan ? { stockNarrativeStyleSlug: clipStyleSlug } : {}),
               ...(!forceStockBroll && input.kieModel ? { kieModel: input.kieModel } : {}),
               ...(!forceStockBroll && input.imageEngine ? { imageEngine: input.imageEngine } : {}),
               ...(!forceStockBroll && input.imageModel ? { imageModel: input.imageModel } : {}),
@@ -2900,7 +3004,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               ...(!forceStockBroll && input.autoMixProviders?.length ? { autoMixProviders: input.autoMixProviders } : {}),
               ...(!forceStockBroll && input.autoMixWeights ? { autoMixWeights: input.autoMixWeights } : {}),
               ...(typeof input.maxAiImages === "number" && !forceStockBroll ? { maxAiImages: input.maxAiImages } : {}),
-              ...(typeof input.allowMotionBeats === "boolean"
+              ...(upLook?.narrative || upStyleCard ? { allowMotionBeats: false } : typeof input.allowMotionBeats === "boolean"
                 ? { allowMotionBeats: input.allowMotionBeats }
                 : externalOwnershipPlan
                   ? { allowMotionBeats: false }
@@ -2913,6 +3017,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               ...(resolvedSubtitleDesign.accentColor ? { motionAccentColor: resolvedSubtitleDesign.accentColor } : {}),
               ...(resolvedSubtitleDesign.fontFamily ? { motionFontFamily: resolvedSubtitleDesign.fontFamily } : {}),
               ...(input.stockProviders?.length ? { stockProviders: input.stockProviders } : {}),
+              ...(upStockCard ? { styleCommunityWindowOverrides: upStockCard } : {}),
             },
             !forceStockBroll && input.stockSource === "kie-image" && input.imageEngine === "runpod",
             upAiGen,
@@ -2937,7 +3042,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const upBackgroundTimeline = buildCutawayBackgroundTimeline({
         windows: upWindows.map((window) => ({ startMs: window.startMs, endMs: window.endMs })),
         brollRanges: upCutawayPlan.broll,
-        brollAssets: (upStock.results ?? []) as Record<string, unknown>[],
+        brollAssets: stockWithCards(upStock.results ?? [], upStockCard, upVisibleWindows) as Record<string, unknown>[],
         presenterAsset: {
           videoUrl: input.clipUrl,
           keyword: "uploaded presenter clip",
@@ -2947,7 +3052,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       });
       const upCfg = await caller.post<{ config: Record<string, unknown> }>(
         "/api/videos/generate-config",
-        buildConfigPayload(
+        { ...lookField(input.look), ...buildConfigPayload(
           upCaps, upBackgroundTimeline.assets, input.clipUrl, upDurMs, upCaps.map((c) => c.text),
           upKw.keywordsPerScene ?? 5, upScc, upKw.sceneDurations ?? [],
           upBackgroundTimeline.windows,
@@ -2955,7 +3060,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           upShouldCapAuto
             ? { minSec: AUTO_BROLL_MIN_WINDOW_MS / 1000, maxSec: AUTO_BROLL_MAX_WINDOW_MS / 1000 }
             : false,
-        ),
+        ) },
       );
 
       await step("render", 75);
@@ -2991,16 +3096,16 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             const segMidMs = ((Number(seg.start) || 0) + (Number(seg.end) || 0)) * 500;
             const matchedWin = upWindows.find((w) => segMidMs >= w.startMs && segMidMs < w.endMs) ?? upWindows[idx];
             const winText = matchedWin?.text ?? String(seg.keyword ?? "");
-            const planned = planMotionSceneForWindow({
+            const planned = inJobLook(() => planMotionSceneForWindow({
               themeId: motionThemeId,
               allowedTemplateIds: motionLayouts,
               windowIndex: idx,
               totalWindows: arr.length,
               spokenText: winText,
               clipTitle: input.title,
-              brandCi: upMotionBrandCi,
+              brandCi: (currentLook ? upLook : undefined) ?? upMotionBrandCi,
               mascot: motionMascot,
-            });
+            }));
             return {
               ...seg,
               src: buildMotionBrollUri(planned.templateId),
@@ -3017,32 +3122,41 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           : undefined);
       // An insert the customer picked but never edited still carries the catalog's sample
       // text; it is written from what is said in its window, exactly as on the script path.
-      const upWindowOverrides = writePickedInsertsFromScript(
-        normalizeStyleCommunityWindowOverrides(input.styleCommunityWindowOverrides),
+      const upWindowOverrides = upCardOverrides ?? inJobLook(() => writePickedInsertsFromScript(
+        wholeStarter
+          ? Object.fromEntries(upWindows.flatMap((window, i) =>
+              visibleBrollRanges.has(`${window.startMs}:${window.endMs}`) ? [[String(i), wholeStarter]] : []))
+          : placeUnplacedInsert(input.styleCommunityWindowOverrides,
+              upWindows.findIndex((window) => visibleBrollRanges.has(`${window.startMs}:${window.endMs}`))),
         upWindows,
-      );
+      ));
       const upPlacedBgVideos =
         upBaseBgVideos && upWindowOverrides
           ? applyStyleCommunityWindowOverridesToBgVideos(
-              upBaseBgVideos,
+              upStyleCard ? upBaseBgVideos.map((segment, i) => i === upStyleCard.at.index
+                ? { ...segment, timelineAligned: false } : segment) : upBaseBgVideos,
               upWindowOverrides,
             )
           : upConfiguredBgVideos;
       // A motion card in the opening seconds gives up its own header to the headline.
+      const upTitle = titleOver(upHeadlineHook ?? titleToCome(upFullText, upHeadlineHookEndMs, input.look, resolvedSubtitleDesign.look), timeCards(upPlacedBgVideos, upWords, upCaps) ?? [], resolvedSubtitleDesign.verticalPos, upCaps, upWords);
       const effectiveUpConfiguredBgVideos =
-        upPlacedBgVideos && (upHeadlineHook?.topPercent ?? 20) <= 45
-          ? yieldMotionHeadersToHeadline(upPlacedBgVideos, upHeadlineHookEndMs)
+        upPlacedBgVideos && upTitle.topPercent <= 45
+          ? yieldMotionHeadersToHeadline(upPlacedBgVideos, upTitle.endMs ?? upHeadlineHookEndMs)
           : upPlacedBgVideos;
       const upBgmDuckSegments = input.bgmFile
         ? speechSegments({ words: upWords, captions: upCaps })
         : [];
-      const upLook = directionFor(upCaps.map(c => c.text).join(" "), resolvedSubtitleDesign.fontFamily);
       const upBaseConfig = {
         ...rawUpConfig,
+        ...lookField(input.look),
+        ...(splitScreenNews ? { splitScreenNews: true } : {}),
         ...(upLook ? { motionLook: upLook, motionLookTemplateId: input.templateSnapshot?.id ?? input.templateId } : {}),
         ...(effectiveUpConfiguredBgVideos || (upLook && upBaseBgVideos)
-          ? { bgVideos: directMotionWindows(effectiveUpConfiguredBgVideos ?? upBaseBgVideos, upLook) } : {}),
+          ? { bgVideos: timeCards(
+              directMotionWindows(effectiveUpConfiguredBgVideos ?? upBaseBgVideos, upLook), upWords, upCaps) } : {}),
         keywordPopups: [] as unknown[],
+        ...(currentLook ? captionTrackField(effectiveUpConfiguredBgVideos ?? upBaseBgVideos, upCaps) : {}),
         ...(input.bgmFile
           ? {
               bgmFile: input.bgmFile,
@@ -3074,6 +3188,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       else if (upDurMs > 0) personRanges.push({ start: 0, end: upDurMs / 1000 });
       const upCutawayDissolveLeadInSec =
         (upBaseConfig as { brollTransition?: unknown }).brollTransition === "cut" ? 0 : 8 / 30;
+      const upSplitIntro = planSplitIntro(
+        splitScreenNews, upBaseConfig.bgVideos, personRanges, input.clipUrl, upCutawayDissolveLeadInSec,
+      );
       const comp = await caller.post<{ videoUrl: string }>("/api/heygen/composite", {
         mode: "cutaway",
         avatarVideoUrl: input.clipUrl,
@@ -3081,6 +3198,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         personRanges,
         cutawayAudioFromBackground: Boolean(input.bgmFile) || effectiveSfxMode(input.sfxMode) === "subtle",
         cutawayDissolveLeadInSec: upCutawayDissolveLeadInSec,
+        ...(upSplitIntro ? { cutawaySplitIntro: upSplitIntro } : {}),
         ...(input.punchZoom === true
           ? { punchZoom: true, punchZoomCuesSec }
           : {}),
@@ -3393,11 +3511,11 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       // 1. The provider clock always renders unless something better is proven. It is exact
       //    by arithmetic for ElevenLabs and deterministic for Gemini/Hero AI Voice.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      capRes = captionsFromTtsTiming(tts.timing as any, audioDurationMs, maxCardCharsFor(cardBudgetSize), viralCards);
+      capRes = inLook(() => captionsFromTtsTiming(tts.timing as any, audioDurationMs, maxCardCharsFor(cardBudgetSize), viralCards));
       if (!capRes || capRes.captions.length === 0) {
         // The provider returned no usable timing (the tts-gemini single-call fallback):
         // spread the exact narration over the measured duration instead of refusing the clip.
-        capRes = captionsFromSpokenScript(narrationText, audioDurationMs, maxCardCharsFor(cardBudgetSize));
+        capRes = inLook(() => captionsFromSpokenScript(narrationText, audioDurationMs, maxCardCharsFor(cardBudgetSize)));
         subtitleTimingSource = "avatar_script_clock";
       }
       if (!capRes || capRes.captions.length === 0) {
@@ -3444,7 +3562,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const acousticStarted = Date.now();
       const acousticAttempt = acousticMode !== "off"
         ? (deps.acousticWorker ?? runAcousticSubtitleWorker)({ audioUrl: tts.voiceUrl, text: narrationText,
-            audioDurationMs, mode: acousticMode,
+            audioDurationMs, mode: acousticMode, design: resolvedSubtitleDesign,
             budgetMs: acousticBudgetMs(audioDurationMs, Number(process.env.SUBTITLE_ACOUSTIC_BUDGET_MS) || 45_000,
               Math.min(verifyBudgetMs, ACOUSTIC_BUDGET_CEILING_MS)) })
           .catch(() => ({ evidence: {
@@ -3463,6 +3581,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           budgetMs: verifyBudgetMs,
           audioDurationMs,
           ttsCaptions,
+          design: resolvedSubtitleDesign,
         });
         emitTelemetry({
           name: "subtitle_verification_done",
@@ -3493,13 +3612,15 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         }
       }
       if (acousticAttempt) {
-        const selection = selectAcousticSubtitleClock({ text: narrationText,
+        const acousticResult = await acousticAttempt;
+        const existingWords = subtitleTimingSource === "forced_alignment" ? capRes.words : undefined;
+        const selection = inLook(() => selectAcousticSubtitleClock({ text: narrationText,
           maxCardChars: maxCardCharsFor(cardBudgetSize), existingTimingSource: subtitleTimingSource,
           silenceIntervals: timingForCards?.silenceIntervals,
-          result: await acousticAttempt,
+          result: acousticResult,
           // Measure the remote alignment against the acoustic clock; telemetry-only in
           // shadow mode, and gates disagreement-proven partial overrides in apply mode.
-          ...(subtitleTimingSource === "forced_alignment" ? { existingWords: capRes.words } : {}) });
+          ...(existingWords ? { existingWords } : {}) }));
         const persistedAcousticEvidence = { ...selection.evidence };
         delete persistedAcousticEvidence.phaseTimingsMs;
         delete persistedAcousticEvidence.timeoutPhase;
@@ -3566,8 +3687,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       subtitleVerification = subtitleVerificationEvidence(verification);
 
       const baseCaptions = capRes.captions as OrchCaption[];
+      const { words: clockWords, fullText: clockText } = capRes;
       const rawWordModeCaptions = resolvedSubtitleCardLen !== "sentence"
-        ? cardsByWordCount(capRes.words, parseInt(resolvedSubtitleCardLen), capRes.fullText, cardBudgetSize)
+        ? inLook(() => cardsByWordCount(clockWords, parseInt(resolvedSubtitleCardLen), clockText, cardBudgetSize))
         : baseCaptions;
       // Word mode rebuilds the cards from scratch. Use uncertainty from the
       // clock that actually won, including when CTC was off or unavailable.
@@ -3585,8 +3707,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       durMs = capRes.audioDurationMs || audioDurationMs;
       // 2b. Card Line Budget, once over the finished track (after LLM cards and merges): an
       //     over-budget card splits at Thai word boundaries; everything else is untouched.
-      const budgetedCaptions = enforceCardLineBudget(wordModeCaptions, capRes.words, capRes.fullText,
-        resolvedSubtitleCardLen, cardBudgetSize);
+      const budgetedCaptions = inLook(() => enforceCardLineBudget(wordModeCaptions, clockWords, clockText,
+        resolvedSubtitleCardLen, cardBudgetSize));
       // 2c. Strip stray Markdown, raw ellipsis, and Thai spacing anomalies without altering
       //     spoken lexical tokens (preserving acoustic words[] alignment & Narration Master).
       const sanitizedCaptions = budgetedCaptions.map((c) => ({
@@ -3596,7 +3718,11 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       // 3. Deterministic timing repair: blank cards dropped, cards clamped inside the audio,
       //    monotonic, never shorter than the render floor.
       const repairedTiming = repairCaptionTiming(sanitizedCaptions, durMs);
-      captions = repairedTiming.captions;
+      // Fresh word groups have no tags. Mirror the editor's hook/CTA assignment
+      // after all splits and merges, without retagging edits or sentence cards.
+      captions = !wantsSentenceCards && motionStarter
+        ? tagRegroupedCaptions(repairedTiming.captions)
+        : repairedTiming.captions;
       subtitleQa = validateSubtitleQuality({
         script: capRes.fullText,
         captions,
@@ -3734,7 +3860,12 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     }
     const brollWindowMode = isInternalAiBetaEnabledFor(user, process.env.NEXT_PUBLIC_BROLL_WINDOW_MODE === "1");
     const brollWindowSec = Number(process.env.NEXT_PUBLIC_BROLL_WINDOW_SEC) || 4;
-    const pinnedBrandVisualWindows = effectiveContentPreflightId && job.projectVisualContextJson && job.projectId
+    // The web first-clip path can infer image beats while generating the preview.
+    // For a motion starter, keep caption-paced cuts unless a plan was already
+    // pinned at submission. Explicit counts, story timelines and templates win.
+    const useMotionCadence = motionStarter && !job.contentPreflightId && !input.templateId
+      && !input.targetClipCount && !input.storyBgVideos?.length && input.brollSource !== "external";
+    const pinnedBrandVisualWindows = !useMotionCadence && effectiveContentPreflightId && job.projectVisualContextJson && job.projectId
       ? await narrativeVisualWindowsForPreflight({
           userId,
           projectId: job.projectId,
@@ -3800,8 +3931,15 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // painted from the brand palette by the composition instead.
     // HERO-44: the windows are still planned — always, even where window mode is off —
     // because they are the empty slots the customer fills in the editor afterwards.
+    // A picked insert needs an indexed window even on accounts without the
+    // optional window-mode flag. Preserve authored story/external timelines.
+    const automaticTimeline = input.brollSource !== "external" && !input.storyBgVideos?.length;
+    const stylePlan = styleMotionPlan({
+      automaticTimeline, brollDisabled, snapshot: motionSnapshot,
+      explicitOverrides: input.styleCommunityWindowOverrides,
+    });
     const brollWindowsRaw = (narrativeAlignedWindows
-      ?? (brollWindowMode || manualBrollCount > 0 || brollDisabled
+      ?? (brollWindowMode || manualBrollCount > 0 || brollDisabled || (currentLook && stylePlan.needsWindows)
         ? manualBrollCount > 0
         ? buildFixedCountBrollWindows(
             timedCaptionInput,
@@ -3842,9 +3980,50 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       && input.headlineHook.enabled === false;
     const scriptHeadlineHookEndMs = scriptInitialHook?.enabled
       ? scriptInitialHook.durationMs
-      : !scriptExplicitHookDisabled && input.previewMode && durMs >= 8_000
-        ? 3_000
-        : 0;
+      : scriptExplicitHookDisabled ? 0 : titleToComeMs(input, input.script ?? "", durMs, !!clipStyleSlug);
+    const scriptStockIsPaced = !brollDisabled && shouldCapAutoBrollWindows({
+      brollDisabled,
+      brollSource: input.brollSource,
+      stockSource: input.stockSource,
+      forceStockBroll,
+      hasManualCount: Boolean(input.targetClipCount && input.targetClipCount > 0),
+      hasNarrativePreflightWindows: false,
+      maxAiImages: input.maxAiImages,
+      autoMixWeights: input.autoMixWeights,
+      autoMixProviders: input.autoMixProviders,
+    });
+    // An AI picture is described for one exact window. Without any to draw the cuts can move.
+    const drawsPlannedPictures = Boolean(narrativeAlignedWindows) && !brollDisabled && !forceStockBroll
+      && (input.stockSource === "kie-image" || (input.stockSource === "auto-mix" && input.maxAiImages !== 0));
+    const cutsAreFixed = Boolean(input.targetClipCount && input.targetClipCount > 0) || drawsPlannedPictures;
+    // One card for the script when the starter's layout holds every phrase, otherwise the
+    // same layout again from where the last card stopped.
+    const starterWindows = wholeStarter && manualBrollCount === 0 && !narrativeAlignedWindows
+      ? planInsertWindows({
+          templateId: wholeStarter.motionTemplate.templateId,
+          script: input.script ?? "",
+          captions: timedCaptionInput,
+          words: capRes.words,
+          audioEndMs: durMs,
+        })
+      : null;
+    const look = directionFor([currentLook && input.title, input.script].filter(Boolean).join(" "), resolvedSubtitleDesign.fontFamily);
+    const scriptClock = inJobLook(() => phraseClock({
+      script: input.script ?? "", captions: timedCaptionInput, words: capRes.words, audioEndMs: durMs,
+    }));
+    const scriptTitle = scriptInitialHook?.enabled ? scriptInitialHook.headline
+      : scriptHeadlineHookEndMs > 0 ? scriptHeadline(input.script ?? "").headline : undefined;
+    const presenterSeconds = { mode: input.avatarMode, introSecs: input.avatarIntroSecs ?? 5, tailSecs: input.avatarTailSecs ?? 5 };
+    // With no time to read a card, the background or the footage carries the moment under the caption.
+    const cardsHaveRoom = !currentLook || hasRoomForCards(presenterSeconds, durMs);
+    const studyPlan = motionThemeId && automaticTimeline && !stylePlan.picked && !starterWindows && !cutsAreFixed
+      && look?.study && !look.narrative
+      ? inJobLook(() => planStudyCards({
+          study: look.study!, clock: scriptClock, captions: timedCaptionInput, audioEndMs: durMs, title: scriptTitle,
+          presenter: input.avatarMode?.startsWith("bookend") ? presenterSeconds : null,
+          numbers: resolvedSubtitleDesign.numberPoints !== false,
+        }))
+      : null;
     const scriptedMotionWindows = motionThemeId && manualBrollCount === 0
       && !narrativeAlignedWindows && Object.keys(input.styleCommunityWindowOverrides ?? {}).length === 0
       && !input.storyBgVideos?.length && input.brollSource !== "external"
@@ -3856,7 +4035,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           cadenceMultiplier: scriptCadenceMultiplier,
         })
       : null;
-    const rawBrollWindows = scriptedMotionWindows ?? (brollDisabled
+    const plannedWindows = starterWindows ?? studyPlan?.windows ?? scriptedMotionWindows ?? (brollDisabled
       ? capFillYourselfBrollWindows(brollWindowsRaw, timedCaptionInput)
       : scriptShouldCapAuto && brollWindowsRaw.length > 0
         ? capAutoBrollWindows(
@@ -3873,6 +4052,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             },
           )
         : brollWindowsRaw);
+    const rawBrollWindows = currentLook && motionThemeId && !starterWindows && !studyPlan && !cutsAreFixed
+      ? keepAmountsWhole(plannedWindows, scriptClock, timedCaptionInput) : plannedWindows;
     // A clip style's preview shows one motion card; applying the style never asked for
     // it, so the render adds it here from the snapshot frozen at apply time. An insert
     // the customer picked wins, and windows that are not ours to replace are left alone:
@@ -3881,37 +4062,54 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // every ai_image style on Hero AI Image renders that way, and fetch-stock skips the
     // image for the card's window exactly as it does for an insert the customer picked.
     // Fail-open: an unreadable project means no card, never a failed render.
-    const styleMotionCard =
-      motionThemeId
-      || brollDisabled
-      || input.brollSource === "external"
-      || (Array.isArray(input.storyBgVideos) && input.storyBgVideos.length > 0)
-      || !job.projectId
-        ? null
-        : await prisma.editorProject
-            .findFirst({
-              where: { id: job.projectId, userId },
-              select: { appliedStyleSnapshotJson: true },
-            })
-            .then((project) => styleMotionCardFromSnapshotJson(project?.appliedStyleSnapshotJson))
-            .catch(() => null);
-    const styleWindowOverrides = placeStyleMotionCard({
-      card: styleMotionCard,
+    const styleMotionCard = inJobLook(() => planStyleCard({
+      card: cardsHaveRoom ? stylePlan.card : null,
+      comparison: cardsHaveRoom && motionThemeId && !studyPlan?.copy.includes(null) ? stylePlan.comparison : null,
       windows: rawBrollWindows,
+      fixed: stylePlan.picked || cutsAreFixed,
+      clock: scriptClock,
+      captions: timedCaptionInput,
       headlineEndMs: scriptHeadlineHookEndMs,
-      explicitOverrides: input.styleCommunityWindowOverrides,
+      headlineOnTop: (scriptInitialHook?.topPercent ?? 20) <= 45,
+      title: scriptTitle,
+      clipLook: look,
+      cut: (partCaptions, endMs, text) => motionThemeId
+        ? buildScriptedMotionWindows({
+            script: text, captions: partCaptions, audioEndMs: endMs,
+            cadenceSec: brollWindowSec * 0.68, cadenceMultiplier: scriptCadenceMultiplier,
+          })
+        : scriptStockIsPaced
+          ? capAutoBrollWindows(
+              buildPacedAutoBrollWindows(partCaptions, brollWindowSec, endMs, { cadenceMultiplier: scriptCadenceMultiplier }),
+              partCaptions,
+              { cadenceMultiplier: scriptCadenceMultiplier, enforcePacingWindow: true },
+            )
+          : buildBrollWindows(partCaptions, brollWindowSec, endMs, { cadenceMultiplier: scriptCadenceMultiplier }),
+    }));
+    const styleWindowOverrides = inJobLook(() => placeStyleMotionCard({
+      card: styleMotionCard.card,
+      at: styleMotionCard.at,
+      clipLook: look,
+      windows: currentLook ? motionCopyWindows(styleMotionCard.windows, input.script) : styleMotionCard.windows,
+      headlineEndMs: scriptHeadlineHookEndMs,
+      explicitOverrides: wholeStarter
+        ? Object.fromEntries(rawBrollWindows.map((_, i) => [String(i), wholeStarter]))
+        : placeUnplacedInsert(input.styleCommunityWindowOverrides, styleMotionCard.windows.indexOf(firstClearWindow(
+            styleMotionCard.windows, input.avatarMode?.startsWith("bookend") ? presenterSpans(input, durMs) : [],
+          )!)),
       brandPalette: motionPalette,
       fontFamily: resolvedSubtitleDesign.fontFamily,
       accentColor: resolvedSubtitleDesign.accentColor,
-    });
+    }));
     const brollWindows = styleWindowOverrides
       ? enforceMotionOverrideWindowMinHoldMs(
-          rawBrollWindows,
+          styleMotionCard.windows,
           styleWindowOverrides,
           durMs,
           { minOpeningWindowMs: scriptHeadlineHookEndMs > 0 ? scriptHeadlineHookEndMs : 2_500 },
         )
       : rawBrollWindows;
+    const studyCopy = studyPlan && styleMotionCard.windows === rawBrollWindows ? studyPlan.copy : undefined;
     const brollUnits = brollWindows.length > 0 ? brollWindowCaptions(brollWindows) : captions;
 
     // 3. Keywords
@@ -3948,6 +4146,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const effectiveStockSource = forceStockBroll ? DEFAULT_STOCK_SOURCE : (input.stockSource ?? DEFAULT_STOCK_SOURCE);
     const stock = brollDisabled ? { results: [] as unknown[] } : await fetchStockWithHeroProviderRetry<{ results: unknown[] }>(
       {
+        ...lookField(input.look),
         ...buildStockPayload(aligned.keywords, totalDur, effectiveStockSource, aligned.units, kw.visualDirection, aligned.alternatives, kw.relevanceSpec, {
           brollRegionPreference: input.brollRegionPreference,
           brollVisualStyle: input.brollVisualStyle,
@@ -3959,15 +4158,15 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         ...(!forceStockBroll && input.kieModel ? { kieModel: input.kieModel } : {}),
         ...(!forceStockBroll && input.imageEngine ? { imageEngine: input.imageEngine } : {}),
         ...(!forceStockBroll && input.imageModel ? { imageModel: input.imageModel } : {}),
-        // Only the automatic script path has a frozen style card here. No
-        // presenter, external, pre-authored story or manual replacement jobs.
-        ...(styleMotionCard ? { stockNarrativeStyleSlug: styleMotionCard.itemSlug } : {}),
+        // Direction applies even if this recipe has no featured motion card.
+        ...(clipStyleSlug && automaticTimeline ? { stockNarrativeStyleSlug: clipStyleSlug } : {}),
         videoJobId: jobId,
         pipelineRunId,
         ...(!forceStockBroll && input.autoMixProviders?.length ? { autoMixProviders: input.autoMixProviders } : {}),
         ...(!forceStockBroll && input.autoMixWeights ? { autoMixWeights: input.autoMixWeights } : {}),
         ...(typeof input.maxAiImages === "number" && !forceStockBroll ? { maxAiImages: input.maxAiImages } : {}),
-        ...(typeof input.allowMotionBeats === "boolean"
+        // One card per clip: a second one in another layout would not look like the same style.
+        ...(look?.narrative || styleMotionCard.at ? { allowMotionBeats: false } : typeof input.allowMotionBeats === "boolean"
           ? { allowMotionBeats: input.allowMotionBeats }
           : input.brollSource === "external"
             ? { allowMotionBeats: false }
@@ -4005,6 +4204,11 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         select: { brandProfileRevision: { select: { visualRecipeJson: true } } },
       });
       const raw = project?.brandProfileRevision?.visualRecipeJson;
+      // Web creates a neutral first-clip brand. Use the same backdrop for
+      // unpinned starters without creating a brand or overriding a saved one.
+      if (motionStarter && !project?.brandProfileRevision && !job.projectVisualContextJson) {
+        return createBlankBrandProfileSeed().visual.palette;
+      }
       if (!raw) return [];
       try {
         const parsed = JSON.parse(raw) as { brandVisualLanguage?: { palette?: unknown } | null };
@@ -4017,8 +4221,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
 
     // 5. Config
     await step("config", 65);
+    const backdropPalette = currentLook ? motionPalette : input.brandPalette;
     const resolvedBrandPalette = brollDisabled
-      ? (input.brandPalette && input.brandPalette.length > 0 ? input.brandPalette : await resolveBrandPalette())
+      ? (backdropPalette?.length ? [...backdropPalette] : await resolveBrandPalette())
       : [];
     // Window mode → empty sceneClipCounts so generate-config takes the window branch (one clip
     // per window) instead of per-caption cycling; brollWindows below carries the spans (mirrors
@@ -4032,23 +4237,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // (preserving `isProtectedBrollSegment` on AI/motion/upload slots) so a short probed
     // Pexels clip swaps cleanly instead of trimming a 2.2s flash or compacting a 5.3s hold.
     const scriptShouldForwardPacingWindow =
-      scriptShouldCapAuto
-      || (
-        Boolean(narrativeAlignedWindows)
-        && shouldCapAutoBrollWindows({
-          brollDisabled,
-          brollSource: input.brollSource,
-          stockSource: input.stockSource,
-          forceStockBroll,
-          hasManualCount: Boolean(input.targetClipCount && input.targetClipCount > 0),
-          hasNarrativePreflightWindows: false,
-          maxAiImages: input.maxAiImages,
-          autoMixWeights: input.autoMixWeights,
-          autoMixProviders: input.autoMixProviders,
-        })
-      );
+      scriptShouldCapAuto || (Boolean(narrativeAlignedWindows) && scriptStockIsPaced);
     const scriptForwardedBrollPacingWindow: { minSec: number; maxSec: number } | false =
-      scriptShouldForwardPacingWindow
+      scriptShouldForwardPacingWindow && !starterWindows
         ? {
             minSec: (narrativeAlignedWindows ? narrativeMinWindowMs : AUTO_BROLL_MIN_WINDOW_MS) / 1000,
             maxSec: narrativeAlignedWindows
@@ -4061,11 +4252,12 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const cfgRes = await caller.post<{ config: Record<string, unknown> }>(
       "/api/videos/generate-config",
       {
+        ...lookField(input.look),
         ...(brollDisabled
           ? { brollDisabled: true, backgroundColors: resolvedBrandPalette }
           : {}),
         ...buildConfigPayload(
-        captions, stock.results ?? [], tts.voiceUrl || "__story_real_moments__", durMs, captions.map((c) => c.text),
+        captions, stockWithCards(stock.results ?? [], styleWindowOverrides, aligned.windows), tts.voiceUrl || "__story_real_moments__", durMs, captions.map((c) => c.text),
         kw.keywordsPerScene ?? 5, sceneClipCounts, kw.sceneDurations ?? [],
         aligned.windows.map((w) => ({ startMs: w.startMs, endMs: w.endMs })),
         // Task 5: when window mode is off (aligned.windows empty) and this is an AI-gen /
@@ -4094,25 +4286,33 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const rawScriptConfig = input.brollSource === "external"
       ? authorExternalMediaPlan(cfgRes.config)
       : cfgRes.config;
+    // A window that starts or ends inside a phrase, or holds one row of several sentences, shows its
+    // picture, and the captions say the words.
+    const tornWindows = currentLook ? motionCopyWindows(aligned.windows, input.script).map((window) => window.torn) : [];
     const scriptConfiguredBgVideos = motionThemeId && scriptMotionBrandCi && Array.isArray((rawScriptConfig as { bgVideos?: unknown }).bgVideos)
       ? ((rawScriptConfig as { bgVideos: Array<Record<string, unknown>> }).bgVideos).map((seg, idx, arr) => {
+          // The presenter is on screen here.
+          if (!cardsHaveRoom || studyCopy?.[idx] === null) return seg;
+          // The picked layout has no sure card for these words, so no other layout guesses one.
+          if (currentLook && starterWindows && !styleWindowOverrides?.[String(idx)]) return seg;
           const winText = aligned.windows[idx]?.text ?? captions[idx]?.text ?? String(seg.keyword ?? "");
-          const planned = planMotionSceneForWindow({
+          const planned = inJobLook(() => planMotionSceneForWindow({
             themeId: motionThemeId,
             allowedTemplateIds: motionLayouts,
+            propsOverride: studyCopy?.[idx] ?? undefined,
             windowIndex: idx,
             totalWindows: arr.length,
             spokenText: winText,
             clipTitle: input.title,
-            brandCi: scriptMotionBrandCi,
+            brandCi: (currentLook ? look : undefined) ?? scriptMotionBrandCi,
             mascot: motionMascot,
-          });
+          }));
           return {
             ...seg,
             src: buildMotionBrollUri(planned.templateId),
             provider: "motion" as const,
             brollEnabled: true,
-            motionTemplate: planned,
+            motionTemplate: tornWindows[idx] || currentLook && !studyCopy?.[idx] && planned.props?.items?.some(gluedRow) ? { ...planned, captionsSpeak: true } : planned,
           };
         })
       : undefined;
@@ -4134,9 +4334,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           )
         : scriptConfiguredBgVideos;
     // A motion card in the opening seconds gives up its own header to the headline.
+    const scriptTitleOver = titleOver(scriptInitialHook ?? titleToCome(input.script ?? "", scriptHeadlineHookEndMs, input.look, resolvedSubtitleDesign.look), timeCards(scriptPlacedBgVideos, capRes.words, captions) ?? [], resolvedSubtitleDesign.verticalPos, captions, capRes.words);
     const effectiveScriptConfiguredBgVideos =
-      scriptPlacedBgVideos && (scriptInitialHook?.topPercent ?? 20) <= 45
-        ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, scriptHeadlineHookEndMs)
+      scriptPlacedBgVideos && scriptTitleOver.topPercent <= 45
+        ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, scriptTitleOver.endMs ?? scriptHeadlineHookEndMs)
         : scriptPlacedBgVideos;
     const standaloneStoryOverlays = !storyScaled && Array.isArray(input.storyOverlays) && input.storyOverlays.length > 0
       ? normalizeStoryOverlays(input.storyOverlays, durMs)
@@ -4145,9 +4346,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // `baseConfig` so Step 8's `SubtitleOverlayComposition` burn renders transition SFX
     // cleanly ONCE instead of double-baking SFX across both `baseConfig` and `burn`.
     const bakeSfxIntoBase = Boolean(input.previewMode) && resolvedSfxMode === "subtle";
-    const look = directionFor(input.script ?? "", resolvedSubtitleDesign.fontFamily);
     const baseConfig = {
       ...rawScriptConfig,
+      ...lookField(input.look),
       ...(look ? { motionLook: look, motionLookTemplateId: input.templateSnapshot?.id ?? input.templateId } : {}),
       ...(realMomentsStoryMode ? { voiceFile: "" } : {}),
       ...(storyScaled
@@ -4158,11 +4359,14 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             ...(storyScaled.shotFaceZones.length > 0 ? { shotFaceZones: storyScaled.shotFaceZones } : {}),
           }
         : effectiveScriptConfiguredBgVideos || (look && scriptBaseBgVideos)
-          ? { bgVideos: directMotionWindows(effectiveScriptConfiguredBgVideos ?? scriptBaseBgVideos, look) }
+          ? { bgVideos: timeCards(
+              directMotionWindows(effectiveScriptConfiguredBgVideos ?? scriptBaseBgVideos, look),
+              capRes.words, captions) }
           : {}),
       ...(standaloneStoryOverlays.length > 0 ? { storyOverlays: standaloneStoryOverlays } : {}),
       ...(input.dualTikTokExport ? { dualTikTokExport: true } : {}),
       keywordPopups: [] as unknown[],
+      ...(currentLook ? captionTrackField(storyScaled?.bgVideos ?? effectiveScriptConfiguredBgVideos ?? scriptBaseBgVideos, captions) : {}),
       ...(input.bgmFile
         ? {
             bgmFile: input.bgmFile,
@@ -4357,7 +4561,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       durMs,
       heroSubtitleDesign,
       RENDER_FPS,
-      scriptHook,
+      scriptHook && titleForPreview(scriptHook, baseConfig, resolvedSubtitleDesign.verticalPos, captions, capRes.words),
       resolvedSfxMode,
       scriptSfxCues,
       capRes.words,
@@ -4370,6 +4574,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       ...(Array.isArray((baseConfig as { shotFaceZones?: unknown }).shotFaceZones)
         ? { shotFaceZones: (baseConfig as { shotFaceZones: unknown }).shotFaceZones }
         : {}),
+      ...(isCurrentLook(resolvedSubtitleDesign.look) ? motionCardsField(baseConfig, { presenter: input }) : {}),
       ...(input.dualTikTokExport ? { dualTikTokExport: true } : {}),
     };
     const r2 = await caller.post<{ jobId: string }>("/api/videos/render", {

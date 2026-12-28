@@ -24,7 +24,7 @@ import { useMcpConnection } from "./use-mcp-connection";
 import "./connect.css";
 
 type Tab = "claude" | "chatgpt" | "grok" | "tech";
-type Rows = { rows: [string, string]; sub: string };
+type Rows = { rows: [string, string]; sub?: string };
 
 const TABS: { id: Tab; label: string; note?: string }[] = [
   { id: "claude", label: "Claude", note: "ใช้ได้แล้ว" },
@@ -32,12 +32,11 @@ const TABS: { id: Tab; label: string; note?: string }[] = [
   { id: "grok", label: "Grok", note: "กำลังทดสอบ" },
   { id: "tech", label: "สายเทคนิค" },
 ];
-const PROMISE = "เชื่อม HERO กับ AI ที่คุณใช้อยู่ครั้งเดียว แล้วพิมพ์สั่งได้ทุกวัน";
 const HEADS: Record<"claude" | "any" | "connected" | "error", Rows> = {
-  claude: { rows: ["สั่งทำคลิป", "ใน Claude ได้เลย"], sub: PROMISE },
-  any: { rows: ["สั่งทำคลิป", "ในแชทได้เลย"], sub: PROMISE },
-  connected: { rows: ["เชื่อมแล้ว", "สั่งได้เลย"], sub: "" },
-  error: { rows: ["อีกนิดเดียว", "ก็เชื่อมได้แล้ว"], sub: "เชื่อมไม่สำเร็จ ส่วนใหญ่มาจาก 3 เรื่องนี้" },
+  claude: { rows: ["สั่งทำคลิป", "ใน Claude"] },
+  any: { rows: ["เชื่อม HERO", "กับ AI"] },
+  connected: { rows: ["เชื่อมแล้ว", "สั่งได้เลย"] },
+  error: { rows: ["เชื่อมไม่สำเร็จ", "ลองเช็ก 3 จุด"] },
 };
 
 const openOutside = (url: string) => window.open(url, "_blank", "noopener");
@@ -46,7 +45,7 @@ function Head({ head }: { head: Rows }) {
   return (
     <>
       <h1 className="pk-tt cx-ttl" aria-label={head.rows.join(" ")}><Lettering rows={[head.rows[0], { text: head.rows[1], k: 1.06 }]} /></h1>
-      <p className="cx-sub">{head.sub.includes("|") ? <Phrases text={head.sub} /> : head.sub}</p>
+      {head.sub && <p className="cx-sub"><Phrases text={head.sub} /></p>}
     </>
   );
 }
@@ -300,7 +299,7 @@ function Known({ me, paid, canOrder, access, connection }: {
   const byHand = refusals > 0 ? howToCopyByHand("ลิงก์") : null;
   const reason = whyLocked(me, Boolean(trial?.isStarterTrialPlan && trial.usedClips >= trial.limitClips));
   const head = view === "connected" && lastOrder ? { ...HEADS.connected, sub: `Claude สั่งงานล่าสุดเมื่อ| ${thaiMoment(lastOrder)}` }
-    : view === "claude" || view === "free" ? HEADS.claude
+    : view === "claude" ? HEADS.claude
     : view === "error" ? HEADS.error
     : HEADS.any;
   const who = view === "tech" ? "เครื่องของคุณ" : view === "chatgpt" ? "ChatGPT" : view === "grok" ? "Grok" : "Claude";
@@ -351,7 +350,7 @@ function Known({ me, paid, canOrder, access, connection }: {
             {view === "claude" && (
               <p className="cx-nx">
                 <span className={cn("cx-bd", !copied && "cx-now")}>{copied ? <ConnectIcon name="ok" /> : "1"}</span>
-                <span>{copied ? "คัดลอกแล้ว ต่อไปกด + Add ใน Claude" : byHand ?? "จาก 4 ขั้น ต่อไปวางใน Claude"}</span>
+                <span>{copied ? "คัดลอกแล้ว ต่อไปกด + Add ใน Claude" : byHand ?? "จาก 4 ขั้น · วางลิงก์ใน Claude"}</span>
               </p>
             )}
             {button}

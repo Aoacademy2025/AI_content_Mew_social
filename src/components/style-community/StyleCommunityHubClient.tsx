@@ -1,6 +1,7 @@
 "use client";
 
-import { Fragment } from "react";
+import { GuestCatalog } from "./guest-catalog";
+import { Fragment, lazy, Suspense, useContext, type ComponentProps } from "react";
 import Link from "next/link";
 import { collections, matchesCollection } from "@/lib/style-showcase";
 import { useStyleLibrary, type StyleLibraryFilters } from "./use-style-library";
@@ -39,7 +40,15 @@ import { MotionThemesShowcaseStrip } from "@/components/style-community/MotionTh
 import { cn } from "@/lib/utils";
 import { libraryTabs, matchesLibraryTab, startingLabels } from "./style-discovery";
 
-export function StyleCommunityHubClient({
+const GuestStyles = lazy(() => import("./paper/styles-page"));
+
+export function StyleCommunityHubClient(props: ComponentProps<typeof ClassicHub>) {
+  const guest = useContext(GuestCatalog);
+  if (guest && !props.viewer.authenticated) return <Suspense fallback={<div role="status">กำลังเปิดสไตล์</div>}><GuestStyles {...props} /></Suspense>;
+  return <ClassicHub {...props} />;
+}
+
+function ClassicHub({
   initialItems,
   initialRequests = [],
   popularSlugs = [],

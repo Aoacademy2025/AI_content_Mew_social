@@ -37,6 +37,21 @@ const allowanceHtml = renderToStaticMarkup(createElement(RenderReceiptDialog, { 
 assert.match(allowanceHtml, /ใช้สิทธิ์ทดลองภาพ AI ครบแล้ว/);
 assert.equal((allowanceHtml.match(/disabled=""/g) ?? []).length, 1, "exhausted image allowance blocks new generation with either credit flag");
 
+// Check the actual confirmation button independently of the back button.
+function renderButton(markup: string) {
+  const button = markup.match(/<button\b[^>]*>[^<]*เริ่มเรนเดอร์[^<]*<\/button>/u);
+  assert.ok(button, "the receipt has a render button");
+  return button[0];
+}
+assert.doesNotMatch(renderButton(html), /disabled=""/);
+assert.match(renderButton(allowanceHtml), /disabled=""/);
+const missingAvatar = renderToStaticMarkup(createElement(RenderReceiptDialog, {
+  ...props, p: { ...p, useAvatar: true, avatarId: "" },
+}));
+assert.match(renderButton(missingAvatar), /disabled=""/);
+assert.match(renderButton(missingAvatar), /เลือกอวตาร/);
+assert.doesNotMatch(missingAvatar, /href="\/pricing\?from=editor"/, "an incomplete avatar alone never prompts a top-up");
+
 const fillYourselfHtml = renderToStaticMarkup(createElement(RenderReceiptDialog, { ...props, regeneration: false, p: {
   ...p, mode: "upload", clipDurationSec: 47, mixPreset: "recommended", brollSource: "none", targetClipCount: 0,
 } as unknown as V2Project }));

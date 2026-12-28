@@ -28,6 +28,8 @@ export type StudioRequest = { method: string; path: string; query: string; body:
 export type StudioAnswer = { status: number; body: unknown };
 
 export type StudioClipOptions = {
+  example?: "ayutthaya";
+  title?: string;
   /** The lines of the clip, one picture each. */
   lines: string[];
   durationMs: number;
@@ -186,7 +188,7 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
   let people = 0;
   await prisma.music.create({ data: { title: "Calm", filename: "calm.mp3" } });
 
-  async function clip({ lines, durationMs, uploaded = false, as, draft, windows: different = [], config = {} }: StudioClipOptions) {
+  async function clip({ lines, durationMs, uploaded = false, as, draft, windows: different = [], config = {}, example, title = "แมวขี้เกียจ" }: StudioClipOptions) {
     const userId = `person-${people += 1}`;
     const mine = people;
     await prisma.user.create({ data: { id: userId, name: userId, email: `${userId}@example.test`, plan: "PRO", minutesLimit: 80 } });
@@ -198,8 +200,9 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
       start: seconds(place), end: seconds(place + 1), sourceIndex: place, clipDuration: 5, keyword: TILES[place % TILES.length], ...different[place],
     }));
     const videoUrl = newRender(`base-${mine}.mp4`);
+    if (example) cpSync(join(ROOT, "public/create", example, "small.mp4"), join(PUBLIC, "renders", `base-${mine}.mp4`));
     const project = await prisma.editorProject.create({
-      data: { userId, title: "แมวขี้เกียจ", ...(draft ? { draftJson: JSON.stringify(draft), draftRevision: 1 } : {}) },
+      data: { userId, title, ...(draft ? { draftJson: JSON.stringify(draft), draftRevision: 1 } : {}) },
     });
     const preflight = await prisma.contentPreflight.create({
       data: {
@@ -295,7 +298,11 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
       }),
       "/api/user/video-settings": () => ({ ttsProvider: "gemini", geminiVoiceName: "Kore" }),
       "/api/user/editor-style-presets": () => ({ presets: [] }),
-      "/api/videos/usage": () => ({ plan: "PRO", clipsUsed: 3, clipsLimit: 100 }),
+      "/api/videos/usage": () => ({
+        plan: "PRO", used: 3, limit: 100, remaining: 97,
+        resetAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+        minutes: { used: 3, limit: 80, remaining: 77 },
+      }),
       "/api/credits/balance": () => ({ granted: 0, promotional: 0, purchased: credits, total: credits, reserved: 0, live: true }),
       "/api/music": () => ({ tracks: [{ id: "calm", title: "Calm", filename: "calm.mp3", path: "/music/calm.mp3", url: "/music/calm.mp3" }], userTracks: [] }),
       "/api/thai-loanwords": () => ({ words: [], compounds: [], denylist: [] }),

@@ -2,8 +2,8 @@
 
 import React, { memo, useEffect, useRef, useState } from "react";
 import {
-  STAT_CARD_DEFAULT_TOP_PERCENT,
   findActiveStatCard,
+  statCardTop,
   type StatCardItem,
   type StatCardToggleStatus,
 } from "@/lib/stat-cards";
@@ -25,7 +25,7 @@ export const StatCardPreview = memo(function StatCardPreview({
   timeMs,
   playing,
   fontFamily,
-  topPercent = STAT_CARD_DEFAULT_TOP_PERCENT,
+  topPercent,
 }: {
   cards: readonly StatCardItem[];
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -59,14 +59,15 @@ export const StatCardPreview = memo(function StatCardPreview({
 
   const currentMs = rafVideoMs ?? timeMs;
   const active = findActiveStatCard(cards, currentMs);
-  if (!active) {
+  const shownMs = active ? active.startMs + (active.waitMs ?? 0) : 0;
+  if (!active || playing && currentMs < shownMs) {
     return <div ref={rootRef} className="hidden" aria-hidden="true" />;
   }
 
-  const elapsedMs = Math.max(0, currentMs - active.startMs);
-  const durationMs = Math.max(1, active.endMs - active.startMs);
-  const previewElapsed = statCardPreviewElapsedMs(elapsedMs, durationMs, playing);
-  const motion = statCardMotionAt(previewElapsed, durationMs);
+  const elapsedMs = Math.max(0, currentMs - shownMs);
+  const durationMs = Math.max(1, active.endMs - shownMs);
+  const previewElapsed = statCardPreviewElapsedMs(elapsedMs, durationMs, playing, active.look);
+  const motion = statCardMotionAt(previewElapsed, durationMs, active.look);
 
   return (
     <div
@@ -78,7 +79,7 @@ export const StatCardPreview = memo(function StatCardPreview({
       style={{
         left: "6%",
         right: "6%",
-        top: `${topPercent}%`,
+        top: `${topPercent ?? statCardTop(active)}%`,
         transform: "translateY(-50%)",
         display: "flex",
         justifyContent: "center",

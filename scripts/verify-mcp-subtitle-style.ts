@@ -27,6 +27,7 @@ import {
 import { DEFAULT_V2_SUB, V2_QUICK_STYLES } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
 import type { SubtitleStylePresetConfig } from "../src/lib/editor-style-preset-contract";
 import { getVideoOptions } from "../src/lib/mcp/video-options";
+import { MOTION_THEME_IDS } from "../src/lib/motion-broll-catalog";
 import type { PipelineCaller } from "../src/lib/mcp/pipeline-client";
 
 let passed = 0;
@@ -76,7 +77,7 @@ console.log("B) resolveMcpSubtitleDesign resolution order");
 
   const noArgsNoBrand = resolveMcpSubtitleDesign({}, null);
   check("no args, no brand → DEFAULT_V2_SUB, cardLen sentence",
-    JSON.stringify(noArgsNoBrand.design) === JSON.stringify(DEFAULT_V2_SUB) && noArgsNoBrand.cardLen === "sentence");
+    JSON.stringify(noArgsNoBrand.design) === JSON.stringify({ ...DEFAULT_V2_SUB, look: 2 }) && noArgsNoBrand.cardLen === "sentence");
 
   const brandOnly = resolveMcpSubtitleDesign({}, brandStyle);
   check("brand only (no explicit args) → brand's design + brand's cardLen",
@@ -125,6 +126,19 @@ console.log("B) resolveMcpSubtitleDesign resolution order");
   const unknownStyleId = resolveMcpSubtitleDesign({ subtitleStyle: "not-a-real-style" }, null);
   check("an unrecognized subtitleStyle id is ignored (schema already rejects it; defensive here too)",
     unknownStyleId.design.preset === DEFAULT_V2_SUB.preset && unknownStyleId.design.effect === DEFAULT_V2_SUB.effect);
+
+  const lookOf = (args: Parameters<typeof resolveMcpSubtitleDesign>[0], style: SubtitleStylePresetConfig | null = brandStyle) =>
+    resolveMcpSubtitleDesign(args, style).design.look;
+  check("a saved brand style keeps its drawing while only size, colour, place, card length or switches are asked for",
+    [{}, { subtitleSize: 100 }, { subtitleColor: "#111111", subtitleAccentColor: "#222222" }, { subtitlePosition: "top" as const },
+      { subtitleMode: "3" as const }, { highlightKeywords: false, statCards: true }, { motionThemeId: "apple-bento-glass" as const }]
+      .every((args) => lookOf(args) === undefined));
+  check("a style named in the request is today's, also for a title or motion style and for the brand's own style named again",
+    [{ subtitleStyle: "viral" }, { subtitleStyle: "clean", subtitleSize: 100 }, { styleChosen: true }].every((args) => lookOf(args) === 2));
+  const onBoard = (args: Parameters<typeof resolveMcpSubtitleDesign>[0]) => resolveMcpSubtitleDesign({ ...args, motionThemeId: "cue-step-board" }, brandStyle).design.verticalPos;
+  check("a brand style saved before today's look keeps the step board's old caption height, until a style is chosen",
+    onBoard({}) === 55 && onBoard({ styleChosen: true }) === 82);
+  check("no brand style, or one saved in today's look, is today's", lookOf({}, null) === 2 && lookOf({}, { ...brandStyle, look: 2 }) === 2);
 }
 
 // ── C. resolvedMcpSubtitleDesignFromInput: read-back for a persisted job ───────────────
@@ -142,6 +156,20 @@ console.log("C) resolvedMcpSubtitleDesignFromInput read-back (T3's QA helper)");
   const emptyJob = resolvedMcpSubtitleDesignFromInput({});
   check("a job with neither field falls back to DEFAULT_V2_SUB + sentence",
     JSON.stringify(emptyJob.design) === JSON.stringify(DEFAULT_V2_SUB) && emptyJob.cardLen === "sentence");
+
+  check("a job without a stored design is drawn in the look the job carries",
+    resolvedMcpSubtitleDesignFromInput({ look: 2 }).design.look === 2
+    && resolvedMcpSubtitleDesignFromInput({ motionThemeId: "apple-bento-glass", look: 2 }).design.look === 2
+    && resolvedMcpSubtitleDesignFromInput({ motionThemeId: "apple-bento-glass" }).design.look === undefined);
+  const heightOf = (motionThemeId: string, look?: 2) => resolvedMcpSubtitleDesignFromInput({ motionThemeId, look }).design.verticalPos;
+  check("an older job of the step board keeps its captions at 55 %, one in today's look has them below the board",
+    heightOf("cue-step-board") === 55 && heightOf("cue-step-board", 2) === 82);
+  check("the other motion themes have one height, with and without a look",
+    MOTION_THEME_IDS.filter((id) => id !== "cue-step-board").every((id) => heightOf(id) === heightOf(id, 2)));
+  check("numbers that are off stay off in the design the renderer gets",
+    v2SubConfigToHeroDesign({ ...DEFAULT_V2_SUB, numberPoints: false }).numberPoints === false
+    && v2SubConfigToHeroDesign({ ...DEFAULT_V2_SUB, numberPoints: true }).numberPoints === true
+    && !("numberPoints" in v2SubConfigToHeroDesign(DEFAULT_V2_SUB)));
 }
 
 // ── C2. brandSubtitleStyleMissingWarning (T7 Part B): fires only when a brand WAS

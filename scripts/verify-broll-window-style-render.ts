@@ -3,7 +3,7 @@
 //  - dissolve (default) blends two windows at their boundary; "cut" shows only the next one;
 //    the config-level `brollTransition` applies to every window without its own value and a
 //    window's own value overrides it.
-//  - the default ends on the 0.4 s fade to black; a last window set to "cut" does not.
+//  - the default ends on the short fade to black; a last window set to "cut" does not.
 //  - fit "contain" shows the whole 16:9 picture with darkened, blurred bands above and below;
 //    the default "cover" fills the frame.
 // No paid provider, no network beyond 127.0.0.1.

@@ -49,14 +49,9 @@ export default function MinutesCreditsDoc() {
       </Section>
 
       <DocScreenshot
-        src="/docs/screenshots/settings-credits-hub.webp"
-        alt="หน้าตั้งค่าบัญชี & กระเป๋า Hero Credits — สแกนจ่าย PromptPay QR หรือบัตรเครดิต"
-        caption="โฉมใหม่หน้า ตั้งค่าบัญชี & เครดิต: แสดงยอดเครดิตแยก 3 กระเป๋าชัดเจน แปลงเป็นจำนวนรูป AI/คลิปที่ทำได้ พร้อมปุ่มสแกนจ่าย PromptPay QR เข้าทันที"
-        highlights={[
-          "แยกยอด โควต้าแถม · โปรโมชัน · เครดิตที่ซื้อสะสม (ไม่หมดอายุ)",
-          "เลือกสแกน PromptPay QR หรือตัดบัตรเครดิต/เดบิตได้ทันที",
-          "ประวัติใบเสร็จแสดงจำนวนเครดิตที่ได้รับจริงทุกรายการ",
-        ]}
+        src="/docs/screenshots/studio-billing.webp"
+        alt="หน้าแพ็กและนาที แสดงนาทีคงเหลือ รอบถัดไป และทางไปเติมเครดิต"
+        caption="ตัวเลขในภาพเป็นตัวอย่าง ตรวจยอดจริงที่หน้าตั้งค่าของคุณ เลือกเครดิตเพื่อดูยอดและแพ็กเติมเงิน"
       />
 
       <Section title="เครดิตถูกใช้กับงานไหนบ้าง? (อัตราชัดเจน)" icon={<Wallet className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
@@ -153,7 +148,7 @@ export default function MinutesCreditsDoc() {
           <QrCode className="h-5 w-5 text-violet-300 shrink-0" />
           <div>
             <p className="text-sm font-bold" style={{ color: "var(--ui-text-primary)" }}>เช็กยอดคงเหลือ เติมเครดิตด่วน หรือดูใบเสร็จย้อนหลัง</p>
-            <p className="text-xs" style={{ color: "var(--ui-text-muted)" }}>เปิดหน้าตั้งค่า → แพ็กเกจ & เครดิต เพื่อสแกน PromptPay QR ได้ทันที</p>
+            <p className="text-xs" style={{ color: "var(--ui-text-muted)" }}>เปิดเมนูเครดิตในหน้าตั้งค่า แล้วตรวจจำนวนเครดิต ยอดชำระ และวิธีจ่ายก่อนยืนยัน</p>
           </div>
         </div>
         <Link

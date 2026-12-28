@@ -23,6 +23,7 @@ import {
   type HeadlineHookFontWeight,
   type HeadlineHookPreset,
 } from "@/lib/headline-hook";
+import { lookField, type Look } from "@/lib/look";
 
 export const EDITOR_STYLE_PRESET_KINDS = ["subtitle", "headline", "logo"] as const;
 export type EditorStylePresetKind = (typeof EDITOR_STYLE_PRESET_KINDS)[number];
@@ -47,6 +48,10 @@ export type SubtitleStylePresetConfig = {
   outlineSize: number;
   verticalPos: number;
   highlightKeywords?: boolean;
+  /** Number the captions of a list the script announces ("สามจุด"). */
+  numberPoints?: boolean;
+  /** The drawing it was saved with, see `look.ts`. */
+  look?: Look;
   statCards?: boolean;
   sfxMode?: "none" | "subtle";
 };
@@ -71,7 +76,11 @@ export type LogoEditorStylePreset = {
 
 export type HeadlineStylePresetConfig = {
   preset: HeadlineHookPreset;
+  /** Somebody picked the preset, so its colour stays, whatever cards the next clip has. */
+  presetChosen?: true;
+  look?: Look;
   durationMs: number;
+  timeChosen?: true;
   topPercent: number;
   fontFamily?: HeadlineHookFontFamily;
   fontSize?: number;
@@ -202,6 +211,7 @@ export function normalizeSubtitleStylePresetConfig(
     || !isFiniteNumberInRange(value.outlineSize, 1, 8)
     || !isFiniteNumberInRange(value.verticalPos, 10, 95)
     || (value.highlightKeywords !== undefined && typeof value.highlightKeywords !== "boolean")
+    || (value.numberPoints !== undefined && typeof value.numberPoints !== "boolean")
     || (value.statCards !== undefined && typeof value.statCards !== "boolean")
     || (value.sfxMode !== undefined && value.sfxMode !== "none" && value.sfxMode !== "subtle")
   ) {
@@ -225,6 +235,10 @@ export function normalizeSubtitleStylePresetConfig(
     ...(typeof value.highlightKeywords === "boolean"
       ? { highlightKeywords: value.highlightKeywords }
       : {}),
+    ...(typeof value.numberPoints === "boolean"
+      ? { numberPoints: value.numberPoints }
+      : {}),
+    ...lookField(value.look),
     ...(typeof value.statCards === "boolean"
       ? { statCards: value.statCards }
       : {}),
@@ -271,7 +285,10 @@ export function normalizeHeadlineStylePresetConfig(
 
   return {
     preset: value.preset as HeadlineHookPreset,
+    ...(value.presetChosen === true ? { presetChosen: true as const } : {}),
+    ...lookField(value.look),
     durationMs: Math.round(value.durationMs),
+    ...(value.timeChosen === true ? { timeChosen: true as const } : {}),
     topPercent: Math.round(value.topPercent),
     ...(fontFamily !== undefined ? { fontFamily: fontFamily as HeadlineHookFontFamily } : {}),
     ...(fontSize !== undefined ? { fontSize: Math.round(fontSize as number) } : {}),

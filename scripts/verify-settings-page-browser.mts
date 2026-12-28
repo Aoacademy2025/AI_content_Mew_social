@@ -178,11 +178,19 @@ const STATES: { name: string; world?: World; at?: string; main: number; has: str
   { name: "billing-ending", world: { me: ENDING }, main: 0, has: ["แพ็ก PRO จะยกเลิกวันที่", "ใช้ PRO ต่อ"], not: ["ยกเลิกการต่ออายุอัตโนมัติ"] },
   { name: "billing-nothing-read", world: { usage: null, wallet: null, history: null }, main: 0, has: ["ยังอ่านจำนวนนาทีไม่ได้", "ยังอ่านประวัติการชำระเงินไม่ได้"], not: ["ยังไม่มีประวัติการชำระเงิน"], netErrors: true },
   { name: "credits-pro", at: "/settings?tab=billing#credits", main: 1, has: ["640 เครดิต", "320 รูป", "แถมเดือนนี้", "กันไว้", "550 เครดิต", "฿499", "จ่ายครั้งเดียว ไม่ตัดอัตโนมัติ", "สแกนจ่าย ฿499"], not: ["ไม่ปลดล็อกฟีเจอร์แผน PRO"], before: (page) => press(page, "ประวัติการใช้และเติมเครดิตล่าสุด (2)") },
-  { name: "credits-free", world: { me: FREE, wallet: { ...FREE_WALLET, postTrialFree: true } }, at: "/settings#credits", main: 1, has: ["ยังไม่มีเครดิต", "สิทธิ์ทดลอง PRO สิ้นสุดแล้ว", "ไม่ปลดล็อกฟีเจอร์แผน PRO", "อัปเกรดเป็น PRO", "ทำคลิปเกินโควต้าได้ประมาณ 275 นาที"], not: ["คลิปเกินโควต้าในอัตรา 2 เครดิต = 1 นาที สร้างรูป"] },
+  { name: "credits-free", world: { me: FREE, wallet: { ...FREE_WALLET, postTrialFree: true } }, at: "/settings#credits", main: 1, has: ["ยังไม่มีเครดิต", "สิทธิ์ทดลอง PRO สิ้นสุดแล้ว", "ไม่ปลดล็อกฟีเจอร์แผน PRO", "2 เครดิต = 1 นาที", "ไม่เกิน 2 นาทีและยังมีลายน้ำ", "อัปเกรดเป็น PRO", "ทำคลิปเกินโควต้าได้ประมาณ 275 นาที"], not: ["คลิปเกินโควต้าในอัตรา 2 เครดิต = 1 นาที สร้างรูป"] },
   { name: "credits-not-read", world: { wallet: null }, at: "/settings#credits", main: 0, has: ["ยังอ่านจำนวนเครดิตไม่ได้", "ลองใหม่"], netErrors: true },
   { name: "profile", at: "/settings?tab=profile", main: 1, has: ["ชื่อที่แสดง", "person@example.com", "เลือกรูปโปรไฟล์"] },
   { name: "keys-managed", at: "/settings?tab=api-keys", main: 1, has: ["พร้อมสร้างวิดีโอแล้ว", "ElevenLabs", "ตั้งแล้ว", "HeyGen", "ยังไม่ได้ตั้ง", "คลังวิดีโอของคุณเอง (ไม่บังคับ)"], not: ["Gemini API", "ผู้ดูแล"], before: async (page) => { await press(page, "ลบคีย์ ElevenLabs API Key"); await type(page, "#se-key-heygen", "typed-by-hand"); } },
-  { name: "keys-own", world: { status: {}, keys: {}, me: { ...PRO, role: "ADMIN" } }, at: "/settings?tab=api-keys", main: 1, has: ["ยังขาด คีย์ Gemini และ คีย์ Pexels หรือ Pixabay", "เห็นเฉพาะผู้ดูแล"], before: (page) => press(page, "วิธีตั้งค่า Gemini ให้พร้อมใช้") },
+  { name: "keys-own", world: { status: {}, keys: {}, me: { ...PRO, role: "ADMIN" } }, at: "/settings?tab=api-keys", main: 1, has: ["ยังขาด คีย์ Gemini และ คีย์ Pexels หรือ Pixabay", "เห็นเฉพาะผู้ดูแล"], before: async (page) => {
+    assert.equal(await page.$eval(".se-guide", (guide) => guide.hasAttribute("open")), false);
+    await press(page, "วิธีตั้งค่า Gemini ให้พร้อมใช้");
+    await says(page, "Google Cloud Console", "Enable ที่ Generative Language API", "แบบเสียเงิน");
+    await saysNot(page, "Error 403");
+    await press(page, "แก้ปัญหาเมื่อเชื่อมต่อไม่ได้");
+    await says(page, "Error 403");
+    await press(page, "แก้ปัญหาเมื่อเชื่อมต่อไม่ได้");
+  } },
   { name: "keys-not-read", world: { keys: null }, at: "/settings?tab=api-keys", main: 0, has: ["ยังอ่านไม่ได้ว่าตั้งคีย์อะไรไว้แล้ว"], not: ["ยังไม่ได้ตั้ง"], netErrors: true },
   { name: "mcp-free", world: { me: FREE }, at: "/settings?tab=mcp", main: 1, has: ["ใช้ได้กับแพ็กเกจ PRO และ BUSINESS", "ไปหน้าเชื่อมต่อ"] },
 ];

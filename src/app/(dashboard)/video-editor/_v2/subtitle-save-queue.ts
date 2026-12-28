@@ -63,7 +63,8 @@ export function subtitleSaveBody(request: SubtitleSaveRequest): string {
     expectedRevision: request.expectedRevision,
     captions,
     captionOverrides: overrides,
-    subtitleConfig: cfg,
+    // No look is said as well: a page that says nothing about it is older than the looks.
+    subtitleConfig: { ...cfg, look: cfg.look ?? null },
     cardLen,
     tailHoldMs,
     ...request.additions,

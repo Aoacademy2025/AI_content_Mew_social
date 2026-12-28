@@ -195,6 +195,8 @@ jobs:
 
       - name: Verify stat cards preview parity and live match count (HERO-117)
         run: npm run verify:stat-cards-preview
+      - name: Verify clip titles, subtitles, motion and B-roll
+        run: npm run verify:clip-art-direction
 
       - name: Verify editor job runtime (idempotency + project recovery)
         run: npm run verify:editor-job-runtime

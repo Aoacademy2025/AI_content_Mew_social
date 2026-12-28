@@ -541,7 +541,7 @@ async function main() {
       `top=${JSON.stringify(containTop)}, mid=${JSON.stringify(containMid)}`,
     );
     check(
-      "default closing transition applies 12-frame fade-to-black on tail",
+      "default closing transition applies the fade-to-black on tail",
       endFadePx.r < 45 && endFadePx.g < 45 && endFadePx.b < 45,
       `frame179=${JSON.stringify(endFadePx)}`,
     );

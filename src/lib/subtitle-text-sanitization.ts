@@ -19,8 +19,10 @@
  */
 
 import { DEFAULT_CARD_SUBTITLE_SIZE, baseGraphemeCount, maxCardCharsFor } from "./card-line-budget";
+import { isCurrentLook, isFirstLookText, withLookText } from "./look";
 import { getActiveCompounds } from "./thai-compounds";
 import { getActiveLoanwords, loanwordSpans } from "./thai-loanwords";
+import { motionQuantities } from "./thai-quantities";
 import { cardCutBoundaries } from "./tts-timing";
 
 const THAI_SCRIPT_CHAR = /[\u0E00-\u0E7F]/u;
@@ -37,6 +39,13 @@ export const THAI_DISPLAY_NO_BREAK_TERMS = [
   "ผลกระทบ",
   "ต่อเนื่อง",
   "ทุกเรื่อง",
+  "ทุกวัน",
+  "วันนี้",
+  "พรุ่งนี้",
+  "สูตรต้นตำรับ",
+  "ต้นตำรับ",
+  "ไม่ได้",
+  "พ่ายแพ้",
   "มองไม่เห็น",
   "หลงทาง",
   "ครีเอเตอร์",
@@ -66,6 +75,9 @@ export const THAI_DISPLAY_NO_BREAK_TERMS = [
   "หน้าร้าน",
   "การทำงาน",
 ] as const;
+
+/** Added after `look` existed, so a design saved before it still breaks these where it did. */
+const LATER_NO_BREAK_TERMS: ReadonlySet<string> = new Set(["ทุกวัน", "วันนี้", "พรุ่งนี้", "สูตรต้นตำรับ", "ต้นตำรับ", "ไม่ได้", "พ่ายแพ้"]);
 
 // ── Cached Intl.Segmenter instances ──────────────────────────────────────────
 
@@ -125,8 +137,9 @@ export function sanitizeSubtitleDisplayText(raw: string): string {
   // 5. Normalize stray/leading/trailing ellipsis artifacts (`...`, `....`, `…`).
   //    Single decimal/abbreviation periods (1.5, 08.30, น., พ.ศ., กม./ชม.) are untouched.
   s = s.replace(/(^|\n)[ \t\u00A0]*(?:\.{3,}|…+)[ \t\u00A0]*/gu, "$1");
-  s = s.replace(/[ \t\u00A0]*(?:\.{3,}|…+)(?=[ \t\u00A0]*(?:\n|$))/gu, "");
-  s = s.replace(/[ \t\u00A0]*(?:\.{3,}|…+)[ \t\u00A0]*/gu, " ");
+  //    A run of spaces or dots is read from its first one only, else a long run would be read once per sign.
+  s = s.replace(/(?:(?<![ \t\u00A0])[ \t\u00A0]+)?(?:(?<!\.)\.{3,}|(?<!…)…+)(?=[ \t\u00A0]*(?:\n|$))/gu, "");
+  s = s.replace(/(?:(?<![ \t\u00A0])[ \t\u00A0]+)?(?:\.{3,}|…+)[ \t\u00A0]*/gu, " ");
 
   // 6. Normalize horizontal whitespace (NBSP / tabs -> space) and repair Thai spacing anomalies:
   //    - stray space before Thai combining vowels / tone marks / sara am / thanthakhat
@@ -141,7 +154,9 @@ export function sanitizeSubtitleDisplayText(raw: string): string {
     .map((line) => line.replace(/ {2,}/g, " ").trim())
     .filter((line) => line.length > 0);
 
-  return lines.join("\n");
+  // A mark can meet its letter only now, when what stood between them is gone. A clip from before keeps its text.
+  const clean = lines.join("\n");
+  return isFirstLookText() ? clean : clean.normalize("NFC");
 }
 
 // ── 2. Protected Spans & Thai Widow-Safe Balanced Line Break ─────────────────
@@ -163,6 +178,11 @@ export function computeProtectedSubtitleSpans(value: string): ProtectedSpan[] {
     if (end > start) spans.push({ start, end });
   };
 
+  const firstLook = isFirstLookText();
+  if (!firstLook) {
+    for (const match of motionQuantities(value)) addSpan(match.index!, match.index! + match[0].length);
+  }
+
   for (const match of value.matchAll(/[^\s]+/gu)) {
     const token = match[0];
     const start = match.index;
@@ -175,6 +195,7 @@ export function computeProtectedSubtitleSpans(value: string): ProtectedSpan[] {
   }
 
   for (const term of THAI_DISPLAY_NO_BREAK_TERMS) {
+    if (firstLook && LATER_NO_BREAK_TERMS.has(term)) continue;
     let from = 0;
     let index: number;
     while ((index = value.indexOf(term, from)) !== -1) {
@@ -204,6 +225,23 @@ function widthOf(value: string): number {
   return baseGraphemeCount(value.replace(/\s+/gu, " ").trim());
 }
 
+/** `widthOf` of every beginning of the text, counted in one pass; the index is the length in code units. */
+function widthsFromStart(chars: readonly string[]): number[] {
+  const widths = [0];
+  let width = 0, seen = false, gap = false;
+  for (const char of chars) {
+    if (/\s/u.test(char)) gap = seen;
+    else {
+      if (gap) width += 1;
+      gap = false;
+      seen = true;
+      if (!/\p{Mn}/u.test(char)) width += 1;
+    }
+    for (let unit = 0; unit < char.length; unit += 1) widths.push(width);
+  }
+  return widths;
+}
+
 function thaiWordLikeCount(line: string): number {
   const seg = getSegmenter("th", "word");
   if (!seg) return line.trim() ? line.trim().split(/\s+/).length : 0;
@@ -225,8 +263,7 @@ export function isThaiWidowSplit(line1: string, line2: string): boolean {
   if (!prev || !last || !THAI_SCRIPT_CHAR.test(last)) return false;
   const prevBase = baseGraphemeCount(prev);
   const lastBase = baseGraphemeCount(last);
-  const lastWords = thaiWordLikeCount(last);
-  return prevBase >= 6 && (lastBase <= 3 || (lastWords <= 1 && lastBase <= 4));
+  return prevBase >= 6 && (lastBase <= 3 || (lastBase <= 4 && thaiWordLikeCount(last) <= 1));
 }
 
 /**
@@ -243,12 +280,14 @@ export function chooseBalancedLineBreak(text: string, oneLineBudget: number): nu
   const candidates = boundaries.filter((b) => !protectedSpans.some((s) => b > s.start && b < s.end));
   if (candidates.length === 0) return null;
 
-  const diffAt = (b: number) => Math.abs(widthOf(text.slice(0, b)) - widthOf(text.slice(b)));
-  const fitsBoth = candidates.filter((b) => (
-    widthOf(text.slice(0, b)) <= oneLineBudget && widthOf(text.slice(b)) <= oneLineBudget
-  ));
+  const chars = Array.from(text);
+  const fromStart = widthsFromStart(chars), fromEnd = widthsFromStart(chars.reverse());
+  const before = (b: number) => fromStart[b], after = (b: number) => fromEnd[text.length - b];
+  const diffAt = (b: number) => Math.abs(before(b) - after(b));
+  const fitsBoth = candidates.filter((b) => before(b) <= oneLineBudget && after(b) <= oneLineBudget);
   const budgetPool = fitsBoth.length > 0 ? fitsBoth : candidates;
-  const nonWidowPool = budgetPool.filter((b) => !isThaiWidowSplit(text.slice(0, b), text.slice(b)));
+  // Only a last line of up to 4 letters can be a widow.
+  const nonWidowPool = budgetPool.filter((b) => after(b) > 4 || !isThaiWidowSplit(text.slice(0, b), text.slice(b)));
   const pool = nonWidowPool.length > 0 ? nonWidowPool : budgetPool;
 
   const minDiff = Math.min(...pool.map(diffAt));
@@ -344,7 +383,7 @@ function ensureWrapCacheFresh(): void {
  * Balance a subtitle card to at most two Thai-widow-free lines at `subtitleSize`.
  * - Single-line text that fits `maxCardCharsFor(subtitleSize)` is returned untouched.
  * - Single-line text exceeding one line gets a balanced, widow-free `\n` at a safe
- *   word/loanword boundary.
+ *   word/loanword boundary. Text for more than two lines is left to the browser's balanced wrap.
  * - Manual multi-line text is preserved UNLESS it is a 2-line card with a Thai
  *   single-syllable widow on line 2, in which case it is rebalanced cleanly.
  */
@@ -354,7 +393,7 @@ export function balanceThaiTwoLineWrap(
 ): string {
   if (!text) return text;
   ensureWrapCacheFresh();
-  const cacheKey = `${subtitleSize}\u0000${text}`;
+  const cacheKey = `${isFirstLookText() ? "first" : ""}${subtitleSize}\u0000${text}`;
   const cached = balancedWrapCache.get(cacheKey);
   if (cached !== undefined) return cached;
 
@@ -367,12 +406,15 @@ export function balanceThaiTwoLineWrap(
       const rebalanced = rebalanceExplicitWidowTwoLine(lines[0], lines[1], budget);
       if (rebalanced !== null) result = rebalanced;
     }
-  } else {
+  } else if (isFirstLookText() || widthOf(text) <= 2 * budget + 1) {
     const cut = chooseBalancedLineBreak(text, budget);
     if (cut !== null) {
       const before = text.slice(0, cut).replace(/\s+$/u, "");
       const after = text.slice(cut).replace(/^\s+/u, "");
-      if (before && after) result = `${before}\n${after}`;
+      // More than two lines: one break in the middle would leave a short line there. The check
+      // above says the same for a text that cannot fit, whatever the cut.
+      const isLonger = !isFirstLookText() && Math.max(widthOf(before), widthOf(after)) > budget;
+      if (before && after && !isLonger) result = `${before}\n${after}`;
     }
   }
 
@@ -398,6 +440,14 @@ export function formatSubtitleCardDisplayText(
   return balanceThaiTwoLineWrap(cleaned, subtitleSize);
 }
 
+/** A caption as the file draws it. `source`: its text without the line break that was put in for display. */
+export function subtitleCardText(raw: string, size: number | undefined, look: unknown): { text: string; source?: string } {
+  return withLookText(look, () => {
+    const text = formatSubtitleCardDisplayText(raw, size), source = sanitizeSubtitleDisplayText(raw);
+    return { text, ...(isCurrentLook(look) && source !== text ? { source } : {}) };
+  });
+}
+
 // ── 3. Safe Flash-Card (<400ms) Timing Smoothing ─────────────────────────────
 
 type TimedWordFrameLike = {
@@ -412,17 +462,33 @@ type PopupTimingLike = {
   words?: TimedWordFrameLike[];
 };
 
-function clampPopupWordsToSpan(
-  words: TimedWordFrameLike[] | undefined,
-  start: number,
-  end: number,
-): TimedWordFrameLike[] | undefined {
-  if (!Array.isArray(words) || words.length === 0) return words;
+/** Changes the words in place. Give it words of its own. */
+function clampPopupWordsToSpan({ words, start, end }: PopupTimingLike): void {
+  if (!Array.isArray(words)) return;
   const maxStart = Math.max(start, end - 1);
-  return words.map((w) => {
+  for (const w of words) {
     const ws = Math.min(maxStart, Math.max(start, Math.round(w.startFrame)));
-    const we = Math.min(end, Math.max(ws + 1, Math.round(w.endFrame)));
-    return { ...w, startFrame: ws, endFrame: we };
+    w.endFrame = Math.min(end, Math.max(ws + 1, Math.round(w.endFrame)));
+    w.startFrame = ws;
+  }
+}
+
+/**
+ * Puts captions one after another inside the clip: each starts when the one before it is over and
+ * lasts at least a frame, with room kept for the ones that follow. `null` = no room left for this one.
+ */
+export function queuePopupTimings(
+  times: readonly { start: number; end: number }[],
+  durationInFrames: number,
+): ({ start: number; end: number } | null)[] {
+  const keepsRoom = durationInFrames >= times.length;
+  let cursor = 0;
+  return times.map((time, i) => {
+    if (cursor >= durationInFrames) return null;
+    const maxEnd = keepsRoom ? durationInFrames - (times.length - 1 - i) : durationInFrames;
+    const start = Math.min(Math.max(cursor, time.start), Math.max(cursor, maxEnd - 1));
+    cursor = Math.min(Math.max(time.end, start + 1), maxEnd);
+    return { start, end: cursor };
   });
 }
 
@@ -456,7 +522,7 @@ export function smoothFlashPopupTimings<T extends PopupTimingLike>(
   ));
   if (allOk) return popups.map((p) => ({ ...p }));
 
-  const out: T[] = popups.map((p) => ({ ...p }));
+  const out: T[] = popups.map((p) => (Array.isArray(p.words) ? { ...p, words: p.words.map((w) => ({ ...w })) } : { ...p }));
 
   // Pass 1: Extend short cards into free trailing / leading gaps (zero neighbor impact).
   for (let i = 0; i < out.length; i += 1) {
@@ -484,13 +550,28 @@ export function smoothFlashPopupTimings<T extends PopupTimingLike>(
 
   // Pass 2: Borrow bounded slack from earlier cards (shifting any intervening run
   // left) first so following speech onsets stay on beat, then from later cards if needed.
+  // No card before `dry` has a gap or slack left.
+  let dry = 0;
+  // A card can move thousands of times. Of several moves in one direction only the first and the last
+  // one decide where its words end up, and the last one of all is made up for below.
+  const moved: ("left" | "right" | undefined)[] = [];
+  const move = (card: number, to: "left" | "right", start: number, end: number) => {
+    const isNewWay = moved[card] !== to;
+    if (isNewWay && moved[card]) clampPopupWordsToSpan(out[card]);
+    out[card].start += start;
+    out[card].end += end;
+    if (isNewWay) clampPopupWordsToSpan(out[card]);
+    moved[card] = to;
+  };
   for (let i = 0; i < out.length; i += 1) {
     const p = out[i];
     let deficit = minFrames - (p.end - p.start);
     if (deficit <= 0) continue;
+    if (moved[i]) clampPopupWordsToSpan(p);
+    moved[i] = undefined;
 
     // 2a. Reclaim free gap or slack backwards across earlier cards (preserving >= minFrames on every donor).
-    for (let j = i - 1; j >= 0 && deficit > 0; j -= 1) {
+    for (let j = i - 1; j >= dry && deficit > 0; j -= 1) {
       const donor = out[j];
       const freeGap = Math.max(0, out[j + 1].start - donor.end);
       const slack = Math.max(0, (donor.end - donor.start) - minFrames);
@@ -498,18 +579,13 @@ export function smoothFlashPopupTimings<T extends PopupTimingLike>(
       if (avail <= 0) continue;
       const take = Math.min(deficit, avail);
       const fromDonor = Math.max(0, take - freeGap);
-      if (fromDonor > 0) {
-        donor.end -= fromDonor;
-        if (donor.words) donor.words = clampPopupWordsToSpan(donor.words, donor.start, donor.end);
-      }
-      for (let k = j + 1; k < i; k += 1) {
-        out[k].start -= take;
-        out[k].end -= take;
-        if (out[k].words) out[k].words = clampPopupWordsToSpan(out[k].words, out[k].start, out[k].end);
-      }
+      if (fromDonor > 0) move(j, "left", 0, -fromDonor);
+      for (let k = j + 1; k < i; k += 1) move(k, "left", -take, -take);
       p.start -= take;
       deficit -= take;
     }
+
+    if (deficit > 0) dry = i;
 
     // 2b. If still short (e.g. near clip start), reclaim free gap or slack forwards from later cards.
     for (let j = i + 1; j < out.length && deficit > 0; j += 1) {
@@ -520,25 +596,17 @@ export function smoothFlashPopupTimings<T extends PopupTimingLike>(
       if (avail <= 0) continue;
       const take = Math.min(deficit, avail);
       const fromDonor = Math.max(0, take - freeGap);
-      if (fromDonor > 0) {
-        donor.start += fromDonor;
-        if (donor.words) donor.words = clampPopupWordsToSpan(donor.words, donor.start, donor.end);
-      }
-      for (let k = j - 1; k > i; k -= 1) {
-        out[k].start += take;
-        out[k].end += take;
-        if (out[k].words) out[k].words = clampPopupWordsToSpan(out[k].words, out[k].start, out[k].end);
-      }
+      if (fromDonor > 0) move(j, "right", fromDonor, 0);
+      for (let k = j - 1; k > i; k -= 1) move(k, "right", take, take);
       p.end += take;
       deficit -= take;
     }
+    // Both ways were read to the end: no later card finds anything either.
+    if (deficit > 0) break;
   }
 
   // Clamp any adjusted words arrays and verify monotonic bounds.
-  for (let i = 0; i < out.length; i += 1) {
-    const p = out[i];
-    if (p.words) p.words = clampPopupWordsToSpan(p.words, p.start, p.end);
-  }
+  for (const p of out) clampPopupWordsToSpan(p);
 
   return out;
 }
@@ -554,6 +622,8 @@ export function sanitizeSubtitleOverlayPopups<T extends Record<string, unknown>>
   durationInFrames: number,
   fps = 30,
   defaultSize = DEFAULT_CARD_SUBTITLE_SIZE,
+  /** The design's `look`. Left out: the current word rules. */
+  design?: { look?: unknown },
 ): T[] {
   if (!Array.isArray(rawPopups) || rawPopups.length === 0) return [];
   const totalFrames = Math.max(1, Math.round(Number(durationInFrames) || 1));
@@ -568,7 +638,7 @@ export function sanitizeSubtitleOverlayPopups<T extends Record<string, unknown>>
     const rawSize = typeof item.size === "number" && Number.isFinite(item.size) && item.size > 0
       ? item.size
       : defaultSize;
-    const text = formatSubtitleCardDisplayText(rawText, rawSize);
+    const text = design ? withLookText(design.look, () => formatSubtitleCardDisplayText(rawText, rawSize)) : formatSubtitleCardDisplayText(rawText, rawSize);
     if (!text) continue;
 
     const rawStart = Number(item.start);

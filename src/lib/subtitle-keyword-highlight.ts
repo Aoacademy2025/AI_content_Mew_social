@@ -1,4 +1,10 @@
+import { readValues } from "./caption-holds";
+import { OBJECT_MODIFIERS, OBJECT_WORDS, RESULT_WORDS } from "./caption-word-lists";
 import { baseGraphemeCount } from "./card-line-budget";
+import { isFirstLookText } from "./look";
+import { phraseBreaks } from "./phrase-breaks";
+import { compoundSpans } from "./thai-word-pieces";
+import { isSpelledInitials } from "./tts-timing";
 
 /**
  * EP5/S2 Backlog #2 — Auto-Highlight Keywords in Subtitles (`highlightKeywords: boolean`).
@@ -6,14 +12,17 @@ import { baseGraphemeCount } from "./card-line-budget";
  * Pure, deterministic keyword selector shared by the Remotion subtitle renderer
  * (`renderSubtitle.tsx`) and the browser preview (`V2CaptionOverlay`).
  *
- * Rules:
- * - Highlights at most 1–2 salient word-like tokens per caption card using `accentColor`
- *   so key numbers, stats, power words, or primary content words pop without turning the
- *   entire card into a wall of accent color.
- * - Priority 1: Numeric / stat / currency / percentage / multiplier tokens (`3`, `10x`, `50%`, `฿990`, Thai digits).
- * - Priority 2: High-impact Thai/English power & emphasis words (`ฟรี`, `ลับ`, `ด่วน`, `สำคัญ`, `ห้าม`, `ต้อง`, `หยุด`, `ระวัง`, `เพิ่ม`, `ลด`, `รวย`, `พัง`, `ไวรัล`, `ทะลุ`, `ล้าน`, `เท่า`, `ทันที`, `ง่าย`, `จริง`, `AI`, etc.) or English acronyms/loanwords (`/[A-Za-z]{2,}/`).
- * - Priority 3: Longest content word (`baseGraphemeCount >= 3`) that is not a common Thai function/stop word.
- * - Short cards (≤ 2 word-like tokens total) highlight at most 1 token so the card keeps contrast.
+ * One focal point per card, in `accentColor`, chosen by what the card is about:
+ * 1. A value as a whole: a quantity with its unit (`20 บาท`, `สิบวัน`, `50%`, `10x`), a date, a time,
+ *    a telephone number, an address. Quantities of one kind on a card light up together or not at
+ *    all; two of different kinds may, because then the comparison is the message.
+ * 2. A result, turning point, warning or benefit (`สำเร็จ`, `ล้มเหลว`, `ฟรี`, `พกพา`), or a
+ *    Latin name. A negation in front belongs to it: `ไม่ยอมแพ้` never lights up as `ยอมแพ้`.
+ * 3. The thing the card names (`กุญแจ`, `สถานีรถไฟ`), when other words are left to contrast.
+ *    A vague thing (`มุม`, `เวลา`) needs the rest of its name first, and a short word that may be
+ *    half of a longer one (`ครู|แอน`, `ห้อง|แถว`) stays plain.
+ * Anything else stays plain. A connector is never lit, and no word is chosen for its length.
+ * A word that names a colour (`สีเขียว`) is lit in that colour or not at all (`tintNamedColors`).
  */
 
 export type HighlightableToken = {
@@ -197,7 +206,6 @@ const POWER_WORDS = new Set([
   "หมื่น",
   "พัน",
   "เปอร์เซ็นต์",
-  "เท่า",
   "ทันที",
   "กำไร",
   "ขาดทุน",
@@ -246,6 +254,45 @@ const POWER_WORDS = new Set([
   "วินัย",
 ]);
 
+// The colours a card can name, each with the tone that shows it on a dark card.
+// An empty tone is a colour that text on a dark card cannot show.
+const COLOR_TONES = new Map(Object.entries({
+  แดง: "#FF5C5C", ส้ม: "#FB923C", เหลือง: "#FACC15", เขียว: "#4ADE80", ฟ้า: "#7DD3FC", น้ำเงิน: "#60A5FA", คราม: "#818CF8",
+  ม่วง: "#C084FC", ชมพู: "#F9A8D4", ทอง: "#EAB308", ทองคำ: "#EAB308", น้ำตาล: "", เทา: "", ดำ: "", ขาว: "", เงิน: "", ครีม: "",
+}));
+const FULL_COLORS = new Set([...COLOR_TONES.keys()].map((name) => `สี${name}`));
+for (const name of FULL_COLORS) OBJECT_WORDS.add(name);
+// These are colours without สี in front too. The others also name a thing (ส้ม ฟ้า น้ำตาล ทอง เงิน ครีม).
+const BARE_COLORS = new Set("แดง เขียว เหลือง น้ำเงิน ม่วง ชมพู ดำ ขาว เทา".split(" "));
+// Before these the word is no colour: เขียว|หวาน, แดง|เดือด, ดำ|น้ำ.
+const NOT_A_COLOR_BEFORE = new Set("หวาน เดือด น้ำ นา".split(" "));
+
+/** True for a thing and the word that ends its name: ชา + ร้อน, สถานี + รถไฟ. */
+export function isThingWithModifier(thing: string, next: string): boolean {
+  return OBJECT_WORDS.has(thing) && (OBJECT_MODIFIERS.has(next) || OBJECT_WORDS.has(thing + next));
+}
+
+// Things that say nothing alone (อีกมุมที่คนไม่ค่อยเห็น). They count only when their name goes on
+// (มุมร่มไม้, แสงแดด); otherwise the card stays plain.
+const VAGUE_WORDS = new Set("มุม พื้น หน้า เวลา สี แสง ภาพ รูป เสียง ลม กลิ่น ข้อมูล แผน ประเด็น ทีม ผม".split(" "));
+
+// After or before these a word stands by itself.
+const SETS_APART = new Set((
+  "ไม่ ไม่ได้ ยัง ก็ จะ ต้อง ควร อยาก กำลัง เคย ถูก โดน แล้ว อยู่ ไว้ ไป มา ขึ้น ลง ออก เข้า กลับ หาย พัง มี เป็น คือ ใช้ เปิด ปิด เดิน วิ่ง บอก พูด ถาม เจอ เห็น กิน ขาย ซื้อ "
+  + "เรา ผม เขา คุณ หนู เธอ มัน ฉัน นี้ นั้น ทุก แรก เดียว ก่อน หลัง ไหม มั้ย บน ใต้ ริม ใกล้ ข้าง หน้า เมื่อ ถ้า เพราะ จน แค่ แถม พร้อม และ หรือ แต่ กี่ อีก เอง ทั้ง ตอน แบบ ซึ่ง ล่ะ สิ อะไร ไหน ใคร ยังไง ทำไม เงียบ เต็ม หมด ว่าง"
+).split(" "));
+// Before a name these are no word of their own: แม่|แอน, บ้าน|เชียง, ตลาด|น้อย.
+const TAKES_NAME = new Set("แม่ พ่อ พี่ น้อง คุณ ครู หมอ ลุง ป้า บ้าน วัด ตลาด ซอย ถนน ร้าน เกาะ เมือง ปาก บ่อ บึง ห้าง ห้อง".split(" "));
+const TASTES = new Set("หอม กรอบ นุ่ม หวาน เผ็ด เค็ม".split(" "));
+/** In an English caption a word is no focal point for being English. */
+const STRONG_ENGLISH = new Set("free stop never secret sale warning danger win best worst mistake money profit".split(" "));
+/** "คำตอบคือ…": what comes after is what the viewer waited for. */
+const TELLS_NEXT = new Set("คำตอบ คำถาม เหตุผล สาเหตุ ความลับ ความจริง เคล็ดลับ สรุป หลักฐาน เบื้องหลัง ชื่อ".split(" "));
+const ONE_SYLLABLE_RE = /^[เแโใไ]?(?:ห[งญนมยรลว]|อย|[กขคตปผพจซทศส]ร|[กขคปผพ]ล|[กขค]ว|[ก-ฮ])[ัิ-ู็-๋]*[ยวอ]?[ะาำ]?[่-๋]?(?:[ก-ฮ](?:[ิุ]?์)?)?(?:[ก-ฮ]์)?$/u;
+
+const NEGATION_RE = /^(?:ไม่|อย่า|ห้าม)(?:เคย|มี|ได้|ต้อง|ค่อย|ยอม|ควร|เพิ่ง|พึ่ง)?$/u;
+const NEGATION_LINK_RE = /^(?:เคย|มี|ได้|ต้อง|ค่อย|ใช่|ให้|ยอม|ควร|เพิ่ง|พึ่ง)$/u;
+
 const COMPOUND_POWER_ROOTS = [
   "ยอดขาย",
   "ยอดวิว",
@@ -277,11 +324,11 @@ const COMPOUND_POWER_ROOTS = [
 
 const NUMERIC_TOKEN_RE = /[\d\u0E50-\u0E59]+(?:[.,][\d\u0E50-\u0E59]+)*(?:%|x|X|เท่า|บาท|วิ|วินาที|นาที|ชั่วโมง|ชม\.?|วัน|สัปดาห์|เดือน|ปี|คน|ข้อ|ขั้นตอน|แอป|คลิก|ซีน|เฟรม|แบบ|ล้าน|แสน|หมื่น|พัน)?|[฿$€¥]\s*[\d\u0E50-\u0E59]+/u;
 const THAI_SPOKEN_QUANTITY_RE = /^(?:(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ยี่สิบ|สามสิบ|ห้าสิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)+(?:ชั่วโมง|ชม|นาที|วินาที|วิ|วัน|สัปดาห์|เดือน|ปี|เท่า|เปอร์เซ็นต์|บาท|แอป|คลิก|ขั้นตอน|ข้อ|ซีน|เฟรม|คลิป|หัวข้อ)|คลิกเดียว|ที่เดียว|คำต่อคำ)$/u;
-const UNIT_CLASSIFIER_RE = /^(?:ชั่วโมง|ชม\.?|นาที|วินาที|วิ|วัน|สัปดาห์|เดือน|ปี|บาท|เท่า|เปอร์เซ็นต์|แอป|คลิก|ขั้นตอน|ข้อ|ซีน|เฟรม|คลิป|คน|หัวข้อ)$/u;
-const PURE_NUMERIC_OR_THAI_NUM_RE = /^(?:[+-]?[\d\u0E50-\u0E59]+(?:[.,][\d\u0E50-\u0E59]+)*|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ยี่สิบ|สามสิบ|ห้าสิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)$/u;
+export const UNIT_CLASSIFIER_RE = /^(?:ชั่วโมง|ชม\.?|นาที|วินาที|วิ|วัน|สัปดาห์|เดือน|ปี|บาท|เท่า|เปอร์เซ็นต์|แอป|คลิก|ขั้นตอน|ข้อ|ซีน|เฟรม|คลิป|คน|หัวข้อ)$/u;
+export const NUMBER_WORD_RE = /^(?:[+-]?[\d\u0E50-\u0E59]+(?:[.,][\d\u0E50-\u0E59]+)*|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ยี่สิบ|สามสิบ|ห้าสิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)$/u;
 const LATIN_ACRONYM_OR_TERM_RE = /^[A-Za-z][A-Za-z0-9+-]{1,}$/u;
 
-function cleanToken(raw: string): string {
+export function cleanToken(raw: string): string {
   return raw
     .replace(/[\u2060\u200B\uFEFF]/gu, "")
     .replace(/^[^\p{L}\p{M}\p{N}฿$€¥%]+|[^\p{L}\p{M}\p{N}%]+$/gu, "")
@@ -313,7 +360,9 @@ export function scoreSubtitleTokenForHighlight(rawToken: string): number {
     return 0;
   }
 
-  if (POWER_WORDS.has(token) || POWER_WORDS.has(lower)) {
+  // Alone it has no number, so it is only lit in a design saved when it still was.
+  const firstLook = isFirstLookText();
+  if (POWER_WORDS.has(token) || POWER_WORDS.has(lower) || firstLook && token === "เท่า") {
     return 85 + Math.min(10, baseGraphemeCount(token));
   }
 
@@ -321,7 +370,7 @@ export function scoreSubtitleTokenForHighlight(rawToken: string): number {
     return 80 + Math.min(10, baseGraphemeCount(token));
   }
 
-  if (LATIN_ACRONYM_OR_TERM_RE.test(token) && token.length >= 2) {
+  if (LATIN_ACRONYM_OR_TERM_RE.test(token) && token.length >= 2 || !firstLook && isSpelledInitials(token)) {
     return 78 + Math.min(10, token.length);
   }
 
@@ -329,6 +378,121 @@ export function scoreSubtitleTokenForHighlight(rawToken: string): number {
   // terms, or curated high-salience domain keywords receive 0 so cards never highlight
   // arbitrary words just because they are 3+ characters long.
   return 0;
+}
+
+type WordAt = { text: string; clean: string; partIdx: number };
+
+function wordsOf(parts: readonly HighlightableToken[]): WordAt[] {
+  return parts.flatMap((part, partIdx) => (
+    part.isWordLike ? [{ text: part.text, clean: cleanToken(part.text), partIdx }] : []
+  ));
+}
+
+const touches = (left: WordAt | undefined, right: WordAt | undefined) => (
+  Boolean(left && right && right.partIdx === left.partIdx + 1)
+);
+
+/** Longest run of touching words from `at` that spells an entry of `list`; 0 when none does. */
+function runLength(words: readonly WordAt[], at: number, list: ReadonlySet<string>): number {
+  let joined = "", found = 0;
+  for (let i = at; i < words.length && i < at + 4; i++) {
+    if (i > at && !touches(words[i - 1], words[i])) break;
+    joined += words[i]!.clean;
+    if (list.has(joined)) found = i - at + 1;
+  }
+  return found;
+}
+
+type WordValue = { first: number; last: number; kind: string; weight: number; size: number };
+type Reading = { text: string; starts: number[]; values: WordValue[]; /** Words written as several, as word indices. */ compounds: [number, number][] };
+
+const CLOSES_RE = /^(?:นะ|ครับ|ค่ะ|คะ|นะครับ|นะคะ|จ้า|จ้ะ|แล้ว|เลย)$/u;
+/** Anything can count in Thai ("86 ครก"): a plain word after a number that ends the phrase is its unit. */
+function countsWith(parts: readonly HighlightableToken[], words: readonly WordAt[], at: number): boolean {
+  const { clean, partIdx } = words[at]!, after = words[at + 1];
+  const gap = (from: number, to: number) => parts.slice(from + 1, to).map(({ text }) => text).join("").replace(/[\u2060\u200B\uFEFF]/gu, "");
+  return /^[ก-๎]{2,}$/u.test(clean) && /^[^\S\r\n]?$/u.test(gap(words[at - 1]!.partIdx, partIdx))
+    && !/(?:นี้|หน้า|ที่แล้ว)$/u.test(clean) && ![THAI_STOP_WORDS, STANDALONE_FUNCTION_WORDS, SETS_APART, POWER_WORDS, RESULT_WORDS].some((set) => set.has(clean)) && !CLOSES_RE.test(clean)
+    && (!after || CLOSES_RE.test(after.clean) || /[\r\n,.!?…]/u.test(gap(partIdx, after.partIdx)));
+}
+
+/** The card as plain text, where each word starts in it, and its values as word indices. */
+function readCard(parts: readonly HighlightableToken[], words: readonly WordAt[]): Reading {
+  let text = "";
+  const edges = new Set<number>([0]);
+  const partAt = parts.map((part) => {
+    const at = text.length;
+    text += part.text.replace(/[\u2060\u200B\uFEFF]/gu, "");
+    edges.add(at).add(text.length);
+    return at;
+  });
+  const starts = words.map((word) => partAt[word.partIdx]!);
+  const within = (start: number, end: number) => starts.flatMap((at, i) => at + words[i]!.text.replace(/[\u2060\u200B\uFEFF]/gu, "").length > start && at < end ? [i] : []);
+  const compounds = compoundSpans(text, (at) => edges.has(at)).flatMap(([start, end]): [number, number][] => {
+    const inside = within(start, end);
+    return inside.length > 1 ? [[inside[0]!, inside[inside.length - 1]!]] : [];
+  });
+  for (const [first, last] of compounds) for (let i = first + 1; i <= last; i++) edges.delete(starts[i]!);
+  const values = readValues(text, edges).flatMap(({ start, end, kind, weight }) => {
+    const inside = within(start, end);
+    return inside.length ? [{ first: inside[0]!, last: inside[inside.length - 1]!, kind, weight, size: end - start }] : [];
+  }).map((value) => {
+    const unit = value.kind === "number" ? words[value.last + 1] : undefined;
+    return unit && countsWith(parts, words, value.last + 1) ? { ...value, last: value.last + 1, kind: `count ${unit.clean}`, size: value.size + unit.clean.length } : value;
+  });
+  return { text, starts, values, compounds };
+}
+
+/** "กาแฟ|แก้ว|เดียว", "ก๋วยเตี๋ยวเรือ|ชาม|แรก": the word counts the thing and is no part of its name. */
+const COUNT_WORD_RE = /^(?:แก้ว|ชาม|จาน|ถ้วย|ขวด|ถุง|กล่อง|ห่อ|ใบ|ลูก|ตัว|คู่|เล่ม|คัน|หลัง|ห้อง|เครื่อง)$/u;
+/** "ปั๊มน้ำ|ทำงาน" says what it does, "โต๊ะ|ทำงาน" what it is. */
+const FOR_WORK_RE = /^(?:โต๊ะ|ห้อง|ชุด|เวลา|วัน|เพื่อน|บ้าน)$/u;
+const WHICH_ONE_RE = /^(?:แรก|เดียว|หนึ่ง|สุดท้าย|นี้|นั้น|ละ|ไหน)/u;
+
+/** The last word of a thing's name that starts at `from` and is known up to `end` (แผนที่|เก่า). */
+function nameEnd(words: readonly WordAt[], end: number, from: number): number {
+  while (end - from < 3 && touches(words[end], words[end + 1])) {
+    const tail = Math.max(runLength(words, end + 1, OBJECT_MODIFIERS), runLength(words, end + 1, OBJECT_WORDS));
+    if (!tail || words[end + 1]!.clean === "ทำงาน" && !FOR_WORK_RE.test(words[end]!.clean)
+      || tail === 1 && COUNT_WORD_RE.test(words[end + 1]!.clean) && touches(words[end + 1], words[end + 2]) && WHICH_ONE_RE.test(words[end + 2]!.clean)) break;
+    end += tail;
+  }
+  return end;
+}
+
+const isApart = ({ clean }: WordAt) => SETS_APART.has(clean) || STANDALONE_FUNCTION_WORDS.has(clean) || THAI_STOP_WORDS.has(clean) || /[0-9๐-๙A-Za-z]/u.test(clean);
+
+/** Whether a short word stands by itself here, so that it is no half of a longer word or name. */
+function standsAlone(words: readonly WordAt[], first: number, last: number, reading: Reading, breaks: ReadonlySet<number>): boolean {
+  for (const [from, to] of reading.compounds) if (from <= last && to >= first) { first = Math.min(first, from); last = Math.max(last, to); }
+  const before = words[first - 1], after = words[last + 1];
+  const short = first === last && ONE_SYLLABLE_RE.test(words[first]!.clean);
+  const right = !after || !touches(words[last], after) || isApart(after) || breaks.has(reading.starts[last + 1]!)
+    || !(short || TAKES_NAME.has(words[last]!.clean));
+  const left = !short || !before || !touches(before, words[first]) || isApart(before) || breaks.has(reading.starts[first]!)
+    || ONE_SYLLABLE_RE.test(before.clean) || OBJECT_WORDS.has(before.clean);
+  return right && left;
+}
+
+const QUANTITY = 4, RESULT = 3, CHANGE = 2, OBJECT = 1;
+// These need the word after them (ลดต้นทุน, เพิ่มยอดขาย), so any other result beats them.
+const CHANGE_WORDS = new Set(["ลด", "เพิ่ม"]);
+/** More amounts than this in one caption are a list, and no focal point. */
+const MOST_ALIKE = 4;
+
+/** "คำตอบคือ จิ๋นซีฮ่องเต้": the words that are the answer, when the caption ends with them. */
+function answerRun(words: readonly WordAt[]): { at: number; length: number } | undefined {
+  const at = words.findIndex((word, i) => word.clean === "คือ" && i > 0 && TELLS_NEXT.has(words[i - 1]!.clean)) + 1;
+  if (!at || at >= words.length) return undefined;
+  const rest = words.slice(at).map(({ clean }) => clean);
+  if (baseGraphemeCount(rest.join("")) > 14 || rest.some((word) => SETS_APART.has(word) || STANDALONE_FUNCTION_WORDS.has(word) || THAI_STOP_WORDS.has(word))) return undefined;
+  return { at, length: rest.length };
+}
+
+/** What stands between two values. */
+function between(parts: readonly HighlightableToken[], words: readonly WordAt[], a: { at: number; first?: number; last?: number }, b: { at: number; first?: number; last?: number }): string {
+  const [left, right] = a.at < b.at ? [a, b] : [b, a];
+  return parts.slice(words[left.last ?? left.at]!.partIdx + 1, words[right.first ?? right.at]!.partIdx).map(({ text }) => text).join("").replace(/[\u2060\u200B\uFEFF]/gu, "");
 }
 
 /**
@@ -340,76 +504,192 @@ export function selectHighlightedTokenIndices(
   tokens: readonly (HighlightableToken | string)[],
   maxHighlights = 2,
 ): Set<number> {
-  const wordTokens: { wordIdx: number; text: string; score: number }[] = [];
-  let wordIdx = 0;
-  for (const rawPart of tokens) {
-    const part: HighlightableToken = typeof rawPart === "string"
-      ? { text: rawPart, isWordLike: rawPart.trim().length > 0 }
-      : rawPart;
-    if (!part.isWordLike) continue;
-    const score = scoreSubtitleTokenForHighlight(part.text);
-    wordTokens.push({ wordIdx, text: part.text, score });
-    wordIdx += 1;
+  const parts = tokens.map((part): HighlightableToken => (
+    typeof part === "string" ? { text: part, isWordLike: part.trim().length > 0 } : part
+  ));
+  const words = wordsOf(parts);
+  if (words.length === 0 || maxHighlights <= 0) return new Set();
+
+  const reading = readCard(parts, words);
+  const breaks = new Set(phraseBreaks(reading.text).flatMap(({ index, cost }) => cost < 4 ? [index] : []));
+  const candidates: { at: number; length: number; rank: number; score: number; kind?: string; first?: number; last?: number }[] = [];
+  const answer = answerRun(words);
+  const english = !/[ก-๙]/u.test(reading.text);
+  if (answer) candidates.push({ ...answer, rank: RESULT, score: 100 });
+  for (let at = 0; at < words.length; at++) {
+    const value = reading.values.find(({ first, last }) => at >= first && at <= last);
+    if (value) {
+      const digits = words.findIndex((word, i) => i >= value.first && i <= value.last && NUMBER_WORD_RE.test(word.clean));
+      if (value.weight > 0) candidates.push({ at: digits < 0 ? value.first : digits, length: 1, rank: QUANTITY, score: value.weight * 100 + value.size, kind: value.kind, first: value.first, last: value.last });
+      at = value.last;
+      continue;
+    }
+    if (answer && TELLS_NEXT.has(words[at]!.clean)) continue;
+    let score = scoreSubtitleTokenForHighlight(words[at]!.text);
+    if (english && score > 0 && score < 100) {
+      const { clean } = words[at]!;
+      const name = /[0-9]|[A-Z].*[A-Z]|[a-z][A-Z]/u.test(clean) || (at > 0 || words.length === 1) && /^[A-Z][a-z]/u.test(clean) && !/[.!?]\s*$/u.test(reading.text.slice(0, reading.starts[at]));
+      if (!name && !STRONG_ENGLISH.has(clean.toLowerCase())) score = 0;
+    }
+    if (score >= 100) {
+      // A number that is no value of the card is part of a name (ม.1).
+      if (!/[0-9๐-๙]/u.test(words[at]!.clean)) candidates.push({ at, length: 1, rank: QUANTITY, score });
+      continue;
+    }
+    const result = Math.max(runLength(words, at, POWER_WORDS), runLength(words, at, RESULT_WORDS));
+    const length = result || (score > 0 ? 1 : 0);
+    if (length && (!TASTES.has(words[at]!.clean) || length > 1 || standsAlone(words, at, at, reading, breaks))) {
+      candidates.push({ at, length, rank: length === 1 && CHANGE_WORDS.has(words[at]!.clean) ? CHANGE : RESULT, score });
+      at += length - 1;
+      continue;
+    }
+    const thing = runLength(words, at, OBJECT_WORDS);
+    const named = !(thing === 1 && VAGUE_WORDS.has(words[at]!.clean)) || (touches(words[at], words[at + 1])
+      && Math.max(runLength(words, at + 1, OBJECT_MODIFIERS), runLength(words, at + 1, OBJECT_WORDS)) > 0);
+    // "ไม่เคยพร้อมหรอกลูก": after the last word of a sentence it is who one talks to.
+    const spokenTo = touches(words[at - 1], words[at]) && /^(?:หรอก|นะ|จ้า|จ้ะ|ครับ|ค่ะ|คะ)$/u.test(words[at - 1]!.clean);
+    if (thing && named && !spokenTo && thing < words.length && standsAlone(words, at, nameEnd(words, at + thing - 1, at), reading, breaks)) {
+      candidates.push({ at, length: thing, rank: OBJECT, score: 0 });
+      at += thing - 1;
+    }
   }
-
-  if (wordTokens.length === 0 || maxHighlights <= 0) {
-    return new Set();
+  // "แถมเสื้อฟรี 1 ตัว": one of something is no news, what it costs is.
+  if (candidates.some((item) => item.rank === RESULT && item.score > 0)) {
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const { rank, kind, at } = candidates[i]!;
+      if (rank === QUANTITY && kind?.startsWith("count") && /^(?:1|๑|หนึ่ง)$/u.test(words[at]!.clean)) candidates.splice(i, 1);
+    }
   }
+  // Strong words go before plain results. Among equals the first one wins: in Thai the thing
+  // comes before the place it is in.
+  candidates.sort((a, b) => b.rank - a.rank
+    || (a.rank === QUANTITY ? b.score - a.score : Number(b.score > 0) - Number(a.score > 0))
+    || a.at - b.at);
 
-  const candidates = wordTokens
-    .filter((item) => item.score > 0 && (wordTokens.length > 1 || item.score >= 75))
-    .sort((a, b) => b.score - a.score || a.wordIdx - b.wordIdx);
-
-  if (candidates.length === 0) return new Set();
-
-  // Highlight up to 2 tokens only when comparing two numeric/quantity anchors (score >= 100,
-  // e.g. "300% ใน 7 วัน" or "สามชั่วโมง เหลือ สิบนาที"); for non-numeric power words, cap at 1
-  // focal keyword per card so the subtitle never looks like random multi-colored patchwork.
-  const hasMultipleNumericStats = candidates.filter((item) => item.score >= 100).length >= 2;
-  const baseCap = wordTokens.length <= 2
-    ? 1
-    : Math.min(maxHighlights, Math.max(1, Math.floor(wordTokens.length / 2)));
-  const effectiveCap = hasMultipleNumericStats ? baseCap : Math.min(1, baseCap);
-
+  // Two focal points only when two quantities are being compared ("300% ใน 7 วัน") or stand on one
+  // scale ("50 30 20"); otherwise one, so the card never reads as patchwork.
+  const quantities = candidates.filter((item) => item.rank === QUANTITY);
   const chosen = new Set<number>();
-  for (const candidate of candidates) {
-    if (chosen.size >= effectiveCap) break;
-    chosen.add(candidate.wordIdx);
+  const light = ({ at, length }: { at: number; length: number }) => { for (let i = at; i < at + length; i++) chosen.add(i); };
+  if (!quantities.length) {
+    const [best] = candidates;
+    // "พ่อ แม่": of two things named side by side neither stands out.
+    if (!best || best.rank === OBJECT && words.length === 2 && best.length === 1 && !touches(words[0], words[1])) return chosen;
+    light(best);
+    // The same word again is the same thing again (ห้ามโอน ห้ามบอก).
+    if (best.length === 1 && best.rank === RESULT) candidates.filter(({ at, length }) => length === 1 && words[at]!.clean === words[best.at]!.clean).forEach(light);
+    return chosen;
   }
-
+  const best = quantities[0]!;
+  const alike = quantities.filter((item) => item === best || item.kind !== undefined && item.kind === best.kind);
+  if (alike.length <= MOST_ALIKE) alike.forEach(light);
+  const next = quantities.find((item) => !alike.includes(item));
+  const apart = next && !quantities.some((item) => item !== next && /^\s*$/u.test(between(parts, words, item, next)));
+  if (next && apart && alike.length === 1 && maxHighlights > 1 && words.length > 3
+    && quantities.filter((item) => item.kind === next.kind).length === 1) light(next);
   return chosen;
 }
 
 /**
- * Expands highlighted numeric word indices to include an immediately following unit/classifier
- * token (e.g. `3` + `ชั่วโมง`, `10` + `นาที`, `7` + `วัน`) when rendered visually on a caption card,
- * so numbers and their units read as a single cohesive semantic highlight.
+ * Grows a chosen word to the phrase it belongs to when it is drawn: a number takes its unit
+ * (`3` + `ชั่วโมง`), a word takes its negation (`ไม่` + `ยอมแพ้`), a thing takes the word that
+ * finishes its name (`แผนที่` + `เก่า`).
  */
 export function expandUnitCompanionIndices(
   parts: readonly HighlightableToken[],
   highlightedWordIndices: ReadonlySet<number>,
 ): Set<number> {
   if (highlightedWordIndices.size === 0) return new Set();
+  const words = wordsOf(parts);
   const expanded = new Set(highlightedWordIndices);
-  const wordPartIndices: { wordIdx: number; partIdx: number; clean: string }[] = [];
-  let wordIdx = 0;
-  for (let i = 0; i < parts.length; i++) {
-    if (!parts[i]!.isWordLike) continue;
-    wordPartIndices.push({ wordIdx, partIdx: i, clean: cleanToken(parts[i]!.text) });
-    wordIdx += 1;
-  }
-  for (let k = 0; k < wordPartIndices.length - 1; k++) {
-    const cur = wordPartIndices[k]!;
-    const nxt = wordPartIndices[k + 1]!;
-    if (!highlightedWordIndices.has(cur.wordIdx)) continue;
-    if (!PURE_NUMERIC_OR_THAI_NUM_RE.test(cur.clean)) continue;
-    if (!UNIT_CLASSIFIER_RE.test(nxt.clean)) continue;
-    const between = parts.slice(cur.partIdx + 1, nxt.partIdx).map((p) => p.text).join("");
-    if (/^\s*$/u.test(between)) {
-      expanded.add(nxt.wordIdx);
+  const { values, compounds } = readCard(parts, words);
+  const grow = (from: number, to: number) => {
+    for (let i = from; i <= to; i++) expanded.add(i);
+  };
+  /** Where the lit words start when a word before them turns them around: ไม่ควร|เกิน 1 ช้อนชา. */
+  const turnedFrom = (at: number) => {
+    let from = at;
+    while (from > 0 && touches(words[from - 1], words[from]) && NEGATION_LINK_RE.test(words[from - 1]!.clean)) from--;
+    return from > 0 && touches(words[from - 1], words[from]) && NEGATION_RE.test(words[from - 1]!.clean) ? from - 1 : at;
+  };
+  for (const at of highlightedWordIndices) {
+    const value = values.find(({ first, last }) => at >= first && at <= last);
+    if (value) {
+      grow(turnedFrom(value.first), value.last);
+      continue;
+    }
+    const word = words[at], next = words[at + 1];
+    if (!word) continue;
+    if (NUMBER_WORD_RE.test(word.clean)) {
+      const between = next ? parts.slice(word.partIdx + 1, next.partIdx).map((p) => p.text).join("") : "";
+      if (next && UNIT_CLASSIFIER_RE.test(next.clean) && /^\s*$/u.test(between.replace(/[\u2060\u200B\uFEFF]/gu, ""))) expanded.add(at + 1);
+      // A number that finishes a name: SPF 50, iPhone 15.
+      else if (at > 0 && LATIN_ACRONYM_OR_TERM_RE.test(words[at - 1]!.clean)) expanded.add(at - 1);
+      continue;
+    }
+    if (!highlightedWordIndices.has(at - 1)) grow(turnedFrom(at), at);
+    // "ห้ามหยุด".
+    if (word.clean === "ห้าม" && touches(word, next) && POWER_WORDS.has(next!.clean)) expanded.add(at + 1);
+    // "เสียเงินหมื่น": the money takes its amount along.
+    if (word.clean.endsWith("เงิน") && next && touches(word, next) && /^(?:ร้อย|พัน|หมื่น|แสน|ล้าน)$/u.test(next.clean)) expanded.add(at + 1);
+    // "จอดรถ", "เทียนหอม": a short word is lit with the one it is said with.
+    const joins = (i: number) => words[i] && touches(words[i], words[i + 1]) && !isApart(words[i]!);
+    if (words.length > 2 && !highlightedWordIndices.has(at - 1) && !highlightedWordIndices.has(at + 1) && ONE_SYLLABLE_RE.test(word.clean) && joins(at - 1) && !joins(at - 2)
+      && !(next && touches(word, next) && /^(?:ไหน|ใด|อะไร)$/u.test(next.clean)) && nameEnd(words, at, at) === at && !compounds.some(([first, last]) => at >= first && at <= last)
+      && (OBJECT_WORDS.has(word.clean) || TASTES.has(word.clean)) && ONE_SYLLABLE_RE.test(words[at - 1]!.clean)) grow(at - 1, at);
+    if (next && !highlightedWordIndices.has(at + 1) && touches(word, next)
+      && scoreSubtitleTokenForHighlight(word.text) === 0) {
+      let from = at;
+      while (highlightedWordIndices.has(from - 1)) from--;
+      if (runLength(words, from, OBJECT_WORDS) !== at - from + 1) continue;
+      const end = nameEnd(words, at, from);
+      if (end === at) continue;
+      grow(at + 1, end);
+      // The card is nothing but the name of the thing, so nothing would stand out.
+      if (expanded.size >= words.length) return new Set();
     }
   }
+  // Never a part of a word.
+  for (const [first, last] of compounds) {
+    for (let i = first; i <= last; i++) if (expanded.has(i)) { grow(first, last); break; }
+  }
   return expanded;
+}
+
+/**
+ * The tint of each lit word (counted like `tokenIdx`); undefined is the accent. A run that names a
+ * colour takes that colour: `show` gets its tone and answers with the tint to draw, or null when this
+ * card cannot show it. Then the colour's name stays plain and only the thing before it is lit.
+ */
+export function tintNamedColors(
+  parts: readonly HighlightableToken[],
+  lit: ReadonlySet<number>,
+  show: (tone: string) => string | undefined | null,
+): Map<number, string | undefined> {
+  const words = wordsOf(parts);
+  const tints = new Map<number, string | undefined>();
+  for (let first = 0; first < words.length; first++) {
+    if (!lit.has(first)) continue;
+    let last = first;
+    while (lit.has(last + 1) && touches(words[last], words[last + 1])) last++;
+    let from = -1, tone = "";
+    for (let at = first; at <= last; at++) {
+      const full = runLength(words, at, FULL_COLORS);
+      const length = full || (at > first ? runLength(words, at, BARE_COLORS) : 0);
+      const end = at + length - 1, next = words[end + 1];
+      if (!length || end > last || (!full && touches(words[end], next) && NOT_A_COLOR_BEFORE.has(next!.clean))) continue;
+      const name = words.slice(at, end + 1).map((word) => word.clean).join("");
+      const own = COLOR_TONES.get(full ? name.slice("สี".length) : name) ?? "";
+      tone = from < 0 || tone === own ? own : "";
+      // A vague thing says nothing without its colour (แสง|สีทอง).
+      if (from < 0) from = at === first + 1 && VAGUE_WORDS.has(words[first]!.clean) ? first : at;
+      at = end;
+    }
+    const tint = from < 0 ? undefined : tone ? show(tone) : null;
+    for (let i = first; i <= last && (tint !== null || i < from); i++) tints.set(i, tint ?? undefined);
+    first = last;
+  }
+  return tints;
 }
 
 /**
@@ -419,19 +699,21 @@ export function expandUnitCompanionIndices(
  */
 export function mergeNumericAffixTokens(parts: readonly HighlightableToken[]): HighlightableToken[] {
   const merged: HighlightableToken[] = [];
+  // Layout controls between a number and its sign do not part them.
+  const bare = (text: string) => text.replace(/[\u2060\u200B\uFEFF]/gu, "");
   for (let i = 0; i < parts.length; i++) {
     const cur = parts[i];
     const next = parts[i + 1];
     if (
       !cur.isWordLike
-      && /^[+$฿€¥]+$/u.test(cur.text)
+      && /^[+$฿€¥]+$/u.test(bare(cur.text))
       && next?.isWordLike
-      && /^[\d\u0E50-\u0E59]/u.test(next.text)
+      && /^[\d\u0E50-\u0E59]/u.test(bare(next.text))
     ) {
       let combinedText = cur.text + next.text;
       let skip = 1;
       const afterNext = parts[i + 2];
-      if (afterNext && !afterNext.isWordLike && /^%$/u.test(afterNext.text)) {
+      if (afterNext && !afterNext.isWordLike && /^%$/u.test(bare(afterNext.text))) {
         combinedText += afterNext.text;
         skip = 2;
       }
@@ -439,12 +721,19 @@ export function mergeNumericAffixTokens(parts: readonly HighlightableToken[]): H
       i += skip;
       continue;
     }
+    // "@shop" is one name.
+    if (!cur.isWordLike && /^@$/u.test(bare(cur.text)) && next?.isWordLike && /^[A-Za-z0-9]/u.test(bare(next.text))) {
+      merged.push({ text: cur.text + next.text, isWordLike: true });
+      i += 1;
+      continue;
+    }
     if (
       cur.isWordLike
-      && /[\d\u0E50-\u0E59]$/u.test(cur.text)
       && next
       && !next.isWordLike
-      && /^%$/u.test(next.text)
+      && (/[\d\u0E50-\u0E59]$/u.test(bare(cur.text)) && /^%$/u.test(bare(next.text))
+        // "24 ชม.", "28 ตร.ม.": the dot ends the short form.
+        || /^(?:[ก-ฮ]{1,3}\.)*[ก-ฮ]{1,3}$/u.test(bare(cur.text)) && /^\.$/u.test(bare(next.text)))
     ) {
       merged.push({ text: cur.text + next.text, isWordLike: true });
       i += 1;

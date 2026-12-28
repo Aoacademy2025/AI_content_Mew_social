@@ -1,4 +1,6 @@
 import type { RelevanceTerms } from "@/lib/relevance-spec";
+import { latinLetteringOnly } from "./image-prompt-script";
+import { imageSceneDirection, VERTICAL_FOCUS, type SceneDirection } from "./broll-scene-direction";
 import {
   normalizeBrollRegionPreference,
   normalizeBrollVisualStyle,
@@ -7,7 +9,8 @@ import {
 } from "@/lib/broll-preferences";
 
 function sanitize(s: string): string {
-  return (s ?? "").replace(/\s+/g, " ").trim().slice(0, 240);
+  return latinLetteringOnly((s ?? "").replace(/\s+/g, " ").trim().slice(0, 240))
+    .replace(/\s*\(\s*\)/g, "").trim();
 }
 
 /**
@@ -23,8 +26,7 @@ function sanitize(s: string): string {
  * `region`/`style` are optional user preferences (see broll-preferences.ts): region
  * becomes an explicit, early people/setting clause (so it can't be truncated away and
  * survives even people-less scenes), and style swaps the opener + look line so the
- * chosen look actually changes the image instead of just appending hint words. Omitting
- * both keeps the original photorealistic template byte-compatible.
+ * chosen look actually changes the image instead of just appending hint words.
  */
 
 // Style controls the OPENER (what kind of image) and the LOOK line (lighting/finish).
@@ -50,17 +52,17 @@ const CREATIVE_BROLL_LOOK = {
 // not unrelated props, so the scene subject remains the semantic anchor.
 const CREATIVE_BROLL_DIRECTIONS = [
   "extreme macro viewpoint with tactile foreground detail, dramatic scale and luminous rim light",
-  "dynamic over-the-shoulder action with layered depth, purposeful hand movement and directional window light",
-  "bold sculptural tabletop arrangement using unexpected materials, precise shadows and rich color contrast",
-  "wide environmental storytelling frame with a clear human action, atmospheric depth and cinematic architecture",
-  "surreal yet believable visual metaphor with elegant symbolism, suspended elements and dreamlike volumetric light",
+  "dynamic three-quarter angle with layered depth, soft foreground separation and directional side light",
+  "tight study of surface texture, precise cast shadows and rich tonal contrast against the surroundings",
+  "wide environmental storytelling frame with atmospheric depth, strong perspective and clear spatial relationships",
+  "compressed telephoto perspective through softly layered planes with a narrow band of selective focus",
   "top-down editorial composition with rhythmic object placement, graphic color fields and crisp dimensional texture",
   "low-angle hero framing with monumental perspective, energetic diagonals and a strong illuminated focal point",
-  "intimate human close-up capturing a decisive gesture, expressive emotion and shallow-focus environmental clues",
+  "intimate close-up capturing a decisive change with shallow-focus environmental clues and fine surface detail",
   "symmetrical architectural scene with controlled geometry, reflective surfaces and a striking central narrative detail",
   "kinetic diagonal composition frozen at peak action, layered motion cues and vibrant cinematic color separation",
   "moody silhouette narrative with pools of colored light, deep negative space and one unmistakable story beat",
-  "vivid contemporary editorial scene with playful scale, premium set design and an unexpected visual twist",
+  "oblique observational angle with subtle scale contrast and a softly receding background",
 ] as const;
 
 // Region becomes an explicit, conditional people clause near the head of the prompt —
@@ -76,6 +78,7 @@ const REGION_CLAUSES: Record<Exclude<BrollRegionPreference, "auto">, string> = {
 export function buildKieImagePrompt(
   subject: string,
   opts?: {
+    direction?: SceneDirection;
     visualDirection?: string;
     terms?: RelevanceTerms | null;
     region?: string | null;
@@ -86,7 +89,7 @@ export function buildKieImagePrompt(
   const subj = sanitize(subject);
   const dir = sanitize(opts?.visualDirection ?? "");
   const terms = opts?.terms ?? null;
-  const region = normalizeBrollRegionPreference(opts?.region);
+  const region = normalizeBrollRegionPreference(opts?.region) ?? (opts?.direction?.thaiSetting ? "thai" : undefined);
   const style = normalizeBrollVisualStyle(opts?.style);
   const creativeSceneIndex = Number.isInteger(opts?.creativeBrollSceneIndex)
     && Number(opts?.creativeBrollSceneIndex) >= 0
@@ -100,13 +103,16 @@ export function buildKieImagePrompt(
   const concepts = (terms?.positive ?? [])
     .map(sanitize)
     .filter(Boolean)
-    .filter((concept) => !creativeBroll || (concept.toLowerCase().match(/[a-z0-9]+/g) ?? [])
-      .some((term) => subjectTerms.has(term)))
+    .filter((concept) => !subj || (concept.toLowerCase().match(/[a-z0-9]+/g) ?? [])
+      .some((term) => term.length > 2 && subjectTerms.has(term)))
     .slice(0, creativeBroll ? 1 : 2);
 
   const parts: string[] = [];
   parts.push(`${looks.opener} ${subj || domain || "a relevant scene"}`);
   if (region) parts.push(REGION_CLAUSES[region]);
+  const sceneLook = imageSceneDirection(opts?.direction);
+  if (sceneLook) parts.push(sceneLook);
+  parts.push(VERTICAL_FOCUS);
   if (domain && (!creativeBroll || !subj)) parts.push(`in a ${domain} setting`);
   if (concepts.length) parts.push(`featuring ${concepts.join(" and ")}`);
   if (dir) parts.push(dir.replace(/[.?!]+$/g, ""));

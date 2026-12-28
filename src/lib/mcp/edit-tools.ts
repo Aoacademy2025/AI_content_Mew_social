@@ -1,5 +1,7 @@
-import { writePickedInsertsFromScript } from "@/lib/style-motion-card";
-import { directionForInsert } from "@/lib/motion-direction";
+import { timeMotionCard } from "@/lib/motion-insert-copy";
+import { firstCardWindow, fontName, ownStyleCards, presenterWindows } from "@/lib/restyled-cards";
+import { motionWindowCopy, pickedMotionInsert } from "@/lib/picked-motion-insert";
+import { clipDirection, directionForInsert } from "@/lib/motion-direction";
 import { externalWindowStates, externalMediaPlan, previewWindowOwner, isPresenterHookWindow, firstUnlockedCutawayWindowIndex } from "@/lib/external-media";
 import { validateExternalMediaExport, ownedDraftImports, type ExternalMediaRefusal } from "@/lib/external-media.server";
 import { resolvePendingWindowMedia } from "@/lib/pending-broll-media";
@@ -55,6 +57,7 @@ import {
   mergeCaptionWithNext,
   regroupCaptions,
   resolveV2FontWeight,
+  subtitleLookAfter,
   type V2CardLen,
   type V2SubConfig,
 } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
@@ -63,7 +66,10 @@ import { normalizeSubtitleStylePresetConfig } from "@/lib/editor-style-preset-co
 import { shiftCaptionOverrides } from "@/lib/caption-card-editing";
 import {
   applyHeadlineHookPatchWithFallback,
+  directTemplateTitle,
   createDefaultHeadlineHook,
+  scriptHeadline,
+  SMART_DEFAULT_HEADLINE_DURATION_MS,
   HEADLINE_HOOK_ANCHORS,
   HEADLINE_HOOK_CANVAS_HEIGHT_PX,
   HEADLINE_HOOK_FONTS,
@@ -74,11 +80,15 @@ import {
   MIN_HEADLINE_HOOK_DURATION_MS,
   MIN_HEADLINE_HOOK_OFFSET_PERCENT,
   normalizeHeadlineHook,
+  timeOfStyle,
+  titleInLook,
   type HeadlineHookConfig,
   type HeadlineHookFontFamily,
   type HeadlineHookFontWeight,
   type HeadlineHookPreset,
 } from "@/lib/headline-hook";
+import { CURRENT_LOOK, lookField, withLookText } from "@/lib/look";
+import { keepNumbers, numbersStayOff } from "@/lib/numbered-points";
 import { parseVideoJobOutput, type VideoJobPreviewData } from "@/lib/mcp/video-job";
 import { clampTailHoldMs, TAIL_HOLD_MS_MAX, TAIL_HOLD_MS_MIN } from "@/lib/tail-hold";
 import { resolveTemplatePostEdit } from "@/lib/video-template-apply";
@@ -119,11 +129,12 @@ import {
   MOTION_TEMPLATE_IDS,
   MOTION_THEME_IDS,
   buildMotionBrollUri,
+  isMotionBrollUri,
+  fitCardCopy,
   isMotionMascotId,
   isMotionTemplateId,
   isMotionThemeId,
   motionTemplate,
-  markMotionCatalogSample,
   normalizeMotionTemplateConfig,
   planMotionSceneForWindow,
   type MotionMascotId,
@@ -137,7 +148,7 @@ import {
   buildMcpUpgradeNext,
   MCP_PRO_UPGRADE_OFFER,
 } from "@/lib/mcp/plan-upgrade-cta";
-import { brandSubtitleStyleToV2SubConfig } from "@/lib/mcp/orchestrator-steps";
+import { brandSubtitleStyleToV2SubConfig, resolvedMcpSubtitleDesignFromInput } from "@/lib/mcp/orchestrator-steps";
 import { evaluateStyleCommunityItemAccess } from "@/lib/style-community-access";
 import { resolveStyleCommunityViewerContext } from "@/lib/style-community-access.server";
 import {
@@ -232,6 +243,7 @@ export const setSubtitleStyleInputShape = {
   verticalPos: z.number().int().describe("ตำแหน่งแนวตั้งของซับ 10-95 (% จากขอบบน)").optional(),
   highlightKeywords: z.boolean().optional().describe("เปิด/ปิดไฮไลต์คำสำคัญหรือตัวเลขเด่น 1–2 คำต่อการ์ดซับอัตโนมัติด้วยสีเน้น (accentColor)"),
   statCards: z.boolean().optional().describe("เปิด/ปิดการ์ดสถิติแอนิเมชันมุมบนขวาอัตโนมัติในฉากที่มีตัวเลข/เปอร์เซ็นต์สำคัญ"),
+  numberPoints: z.boolean().optional().describe("เปิด/ปิดเลขลำดับบนซับ (1, 2, 3) — ขึ้นเฉพาะเมื่อสคริปต์บอกจำนวนข้อแล้วไล่ทีละข้อ"),
 } satisfies z.ZodRawShape;
 
 const HEADLINE_HOOK_FONT_VALUES = HEADLINE_HOOK_FONTS.map((font) => font.value);
@@ -368,6 +380,8 @@ export const batchEditVideoInputShape = {
     .describe("เปิด/ปิดไฮไลต์คำสำคัญหรือตัวเลขเด่นอัตโนมัติ"),
   statCards: z.boolean().optional()
     .describe("เปิด/ปิดการ์ดสถิติแอนิเมชันมุมบนขวาอัตโนมัติ"),
+  numberPoints: z.boolean().optional()
+    .describe("เปิด/ปิดเลขลำดับบนซับ (1, 2, 3) — ขึ้นเฉพาะเมื่อสคริปต์บอกจำนวนข้อแล้วไล่ทีละข้อ"),
   verticalPos: z.number().int().optional()
     .describe("ตำแหน่งแนวตั้งของซับ 10-95 (% จากขอบบน)"),
   headlineHookEnabled: z.boolean().optional()
@@ -615,6 +629,7 @@ function subtitleStyleView(config: V2SubConfig) {
     verticalPos: config.verticalPos,
     highlightKeywords: Boolean(config.highlightKeywords),
     statCards: Boolean(config.statCards),
+    numberPoints: Boolean(config.numberPoints),
   };
 }
 
@@ -1042,7 +1057,7 @@ export async function regroupCaptionsTool(userId: string, args: ShapeArgs<typeof
     // Exactly like the web's applyCardLen: regroup from the UNTOUCHED original captions (any
     // prior merge/split is discarded, same as usePostPhaseEditor.ts), and reset per-card colour
     // overrides (the card structure is entirely new).
-    draft.captions = regroupCaptions(draft.originalCaptions, cardLen, draft.words, draft.fullText, draft.subtitleConfig.fontSize);
+    draft.captions = regroupCaptions(draft.originalCaptions, cardLen, draft.words, draft.fullText, draft.subtitleConfig.fontSize, draft.subtitleConfig);
     draft.cardLen = cardLen;
     draft.captionOverrides = {};
     return { ok: true, draft };
@@ -1112,7 +1127,10 @@ export async function setSubtitleStyleTool(userId: string, args: ShapeArgs<typeo
       outlineSize: args.outlineSize !== undefined ? args.outlineSize : current.outlineSize,
       verticalPos: args.verticalPos !== undefined ? args.verticalPos : current.verticalPos,
       highlightKeywords: args.highlightKeywords !== undefined ? args.highlightKeywords : Boolean(current.highlightKeywords),
+      // Absent stays absent: a style saved before the numbers does not gain them.
+      numberPoints: args.numberPoints !== undefined ? args.numberPoints : current.numberPoints,
       statCards: args.statCards !== undefined ? args.statCards : Boolean(current.statCards),
+      ...subtitleLookAfter(current, { preset: args.preset }),
     };
     const normalized = normalizeSubtitleStylePresetConfig(candidate);
     if (!normalized) {
@@ -1144,10 +1162,14 @@ export async function setSubtitleStyleTool(userId: string, args: ShapeArgs<typeo
 function headlineHookPatchFields(args: ShapeArgs<typeof setHeadlineHookInputShape>): Record<string, unknown> {
   const fields: Record<string, unknown> = {};
   if (args.enabled !== undefined) fields.enabled = args.enabled;
-  if (args.headline !== undefined) fields.headline = args.headline;
+  if (args.headline !== undefined) Object.assign(fields, { headline: args.headline, typed: true });
   if (args.subheadline !== undefined) fields.subheadline = args.subheadline;
-  if (args.durationMs !== undefined) fields.durationMs = args.durationMs;
-  if (args.preset !== undefined) fields.preset = args.preset;
+  if (args.durationMs !== undefined) Object.assign(fields, { durationMs: args.durationMs, timeChosen: true });
+  if (args.preset !== undefined) {
+    fields.preset = args.preset;
+    fields.presetChosen = true;
+    fields.artDirection = undefined;
+  }
   if (args.topPercent !== undefined) fields.topPercent = args.topPercent;
   if (args.anchor !== undefined) fields.anchor = args.anchor;
   if (args.offsetPx !== undefined) fields.offsetPx = args.offsetPx;
@@ -1166,7 +1188,12 @@ export async function setHeadlineHookTool(userId: string, args: ShapeArgs<typeof
 
   const updated = await updatePendingEditDraft(userId, held.root, (draft, state) => {
     const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
-    const merged = { ...(draft.headlineHook ?? {}), ...headlineHookPatchFields(args) };
+    // A chosen title style brings the captions along: one clip has one look.
+    if (args.preset !== undefined) draft.subtitleConfig.look = CURRENT_LOOK;
+    const merged = {
+      ...titleInLook(draft.headlineHook, draft.subtitleConfig.look), ...headlineHookPatchFields(args),
+      ...(args.enabled === true && !draft.headlineHook?.enabled ? { asked: true } : {}),
+    };
     const normalized = normalizeHeadlineHook(merged, totalDurationMs, draft.subtitleConfig.verticalPos);
     if (!normalized) return { ok: false, code: "invalid_input", message: "ค่าพาดหัวไม่ถูกต้อง" };
     draft.headlineHook = normalized;
@@ -1579,11 +1606,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
   } else if (args.source === "motion-template") {
     if (await linkedRerenderInFlight(user.id, root, loaded.state.projectId)) return ORIGINAL_DURING_RERENDER;
     const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
-    const sceneText = loaded.state.draft.captions
-      .filter((c) => c.endMs > targetSpan.startMs && c.startMs < targetSpan.endMs)
-      .map((c) => c.text)
-      .join(" ")
-      .trim() || loaded.state.draft.captions[index]?.text || "";
+    const sceneText = inClipLook(base.preview, () => motionWindowCopy(spans, loaded.state.draft.captions, base.preview))[posIdx].text;
     const baseWindow = bgVideoAt(base.preview.config, index);
     const brandCi = directionForInsert(base.preview.config, null,
       loaded.state.draft.captions.map(c => c.text).join(" "), loaded.state.draft.subtitleConfig) ?? {
@@ -1593,7 +1616,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
     };
     const explicitTpl = args.motionTemplateId ? motionTemplate(args.motionTemplateId) : null;
     const themeId: MotionThemeId = explicitTpl?.themeId ?? args.motionThemeId ?? "doodle-explainer";
-    const autoPlanned = planMotionSceneForWindow({
+    const autoPlanned = inClipLook(base.preview, () => planMotionSceneForWindow({
       themeId,
       templateId: explicitTpl?.id,
       windowIndex: posIdx,
@@ -1602,12 +1625,29 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       keyword: typeof baseWindow?.keyword === "string" ? baseWindow.keyword : undefined,
       mascot: args.motionMascot,
       brandCi,
-    });
+    }));
     const finalTemplateId: MotionTemplateId = explicitTpl?.id ?? autoPlanned.templateId;
-    plannedMotion = normalizeMotionTemplateConfig({
+    plannedMotion = inClipLook(base.preview, () => explicitTpl || !sceneText ? pickedMotionInsert({
+      template: finalTemplateId,
+      captionText: sceneText,
+      index: posIdx,
+      count: spans.length,
+      brandCi,
+      mascot: args.motionMascot,
+      span: targetSpan,
+      speech: [loaded.state.draft.words, loaded.state.draft.captions],
+      typed: {
+        headerText: args.motionHeaderText,
+        title: args.motionTitle,
+        subtitle: args.motionSubtitle,
+        badgeText: args.motionBadgeText,
+        leftText: args.motionLeftText,
+        rightText: args.motionRightText,
+      },
+    }) : normalizeMotionTemplateConfig(fitCardCopy({
       ...autoPlanned.props,
       templateId: finalTemplateId,
-      themeId,
+      themeId: autoPlanned.themeId,
       headerText: args.motionHeaderText ?? autoPlanned.headerText,
       title: args.motionTitle ?? autoPlanned.title,
       subtitle: args.motionSubtitle ?? autoPlanned.subtitle,
@@ -1616,8 +1656,15 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       rightText: args.motionRightText ?? autoPlanned.rightText,
       items: autoPlanned.items,
       mascot: args.motionMascot ?? autoPlanned.mascot,
-      brandCi,
-    });
+      brandCi: autoPlanned.brandCi,
+    })));
+    const untimed = plannedMotion;
+    if (untimed) plannedMotion = inClipLook(base.preview, () => timeMotionCard(
+      untimed, targetSpan, loaded.state.draft.words, loaded.state.draft.captions,
+    ));
+    if (!plannedMotion) return editToolFailure(
+      "invalid_input", "ช่วงนี้ไม่มีคำพูดสำหรับทำการ์ด", "ระบุ motionTitle หรือเลือกช่วงที่มีคำพูด",
+    );
     source = "motion-template";
     importStatus = "ready";
   } else {
@@ -1868,6 +1915,22 @@ const BAD_INCLUDE_MUSIC = editToolFailure(
   "ส่ง includeMusic: true หรือ false",
 );
 
+/** A card is written by the rules of the clip that will draw it. */
+const inClipLook = <T>(preview: Pick<VideoJobPreviewData, "config">, plan: () => T): T =>
+  withLookText((preview.config as { look?: unknown } | null | undefined)?.look, plan);
+
+/** The windows whose picture the customer chose in an earlier export: it is not the clip's first one. */
+function windowsChosenInBase(root: McpChainRow, preview: VideoJobPreviewData): Set<number> {
+  const first = rootPreviewOf(root)?.config;
+  return new Set(previewWindowSpans(preview).map(({ index }) => index).filter((index) => {
+    const now = bgVideoAt(preview.config, index), before = bgVideoAt(first, index);
+    if (!before || typeof now?.src !== "string" || !now.src || now.brollEnabled === false) return false;
+    // An export forgets which cards a style made. Only an insert from the catalog says it was picked.
+    return now.src !== before.src
+      && (!isMotionBrollUri(now.src) || normalizeMotionTemplateConfig(now.motionTemplate)?.catalogSample !== undefined);
+  }));
+}
+
 /**
  * Whole-clip Motion Theme lock: auto-plans every unlocked B-roll window in `preview` with the chosen
  * `motionThemeId` (`"doodle-explainer"` | `"cue-step-board"` | `"hyperframe-kinetic"`) and the draft's
@@ -1879,13 +1942,32 @@ function applyMotionThemeAcrossDraftWindows(
   preview: VideoJobPreviewData,
   themeId: MotionThemeId,
   mascot?: MotionMascotId,
+  templateId?: string,
+  style?: { styleSlug: string; palette: string[]; lockPalette: boolean; layouts: MotionTemplateId[] },
 ): number {
   const spans = previewWindowSpans(preview);
-  const brandCi = directionForInsert(preview.config, null, draft.captions.map(c => c.text).join(" "), draft.subtitleConfig) ?? {
+  const rootInput = parseRecord(root.inputJson) ?? {};
+  // The clip's genre comes from its title and script, as when it was made. A caption never changes it.
+  const text = [rootInput.title, preview.fullText?.trim() || draft.captions.map(c => c.text).join(" ")].filter(Boolean).join(" ");
+  const brandCi = (style ? inClipLook(preview, () => clipDirection({
+    styleSlug: style.styleSlug, palette: style.palette, lockPalette: style.lockPalette,
+    templateId, text, motionThemeId: themeId, fontFamily: draft.subtitleConfig.fontFamily,
+  })) : directionForInsert(preview.config, templateId, text, draft.subtitleConfig)) ?? {
     primaryColor: draft.subtitleConfig.accentColor,
     accentColor: draft.subtitleConfig.textColor,
     fontFamily: draft.subtitleConfig.fontFamily,
   };
+  const madeIn = resolvedMcpSubtitleDesignFromInput(rootInput).design;
+  const presenter = presenterWindows(preview, spans, previewDurationMs(preview));
+  const own = ownStyleCards({
+    preview, spans, captions: draft.captions, themeId, brandCi, layouts: style?.layouts, mascot,
+    palette: style?.palette, accentColor: draft.subtitleConfig.accentColor, stylePalette: style && !style.lockPalette,
+    madeWithTheme: rootInput.motionThemeId === themeId
+      && (Boolean(style) || (!templateId || rootInput.templateId === templateId)
+        && madeIn.accentColor === draft.subtitleConfig.accentColor && madeIn.textColor === draft.subtitleConfig.textColor
+        && fontName(madeIn.fontFamily) === fontName(draft.subtitleConfig.fontFamily)),
+  });
+  const chosen = windowsChosenInBase(root, preview);
   const byIndex = new Map<number, PendingEditWindowEdit>(
     draft.windowEdits.map((e) => [e.index, { ...e }]),
   );
@@ -1893,14 +1975,29 @@ function applyMotionThemeAcrossDraftWindows(
   for (let posIdx = 0; posIdx < spans.length; posIdx += 1) {
     const span = spans[posIdx];
     if (presenterHookLocked(root, preview, span.index)) continue;
-    if (!byIndex.has(span.index) && byIndex.size >= MAX_DRAFT_WINDOW_EDITS) break;
+    const prev = byIndex.get(span.index);
+    const kept = presenter.has(span.index) ? "presenter" : chosen.has(span.index) ? "chosen" : own[posIdx];
+    if (kept === "stays" || kept === "chosen" || kept === "presenter") {
+      // Only a card from an earlier pass goes, never one picked by hand.
+      if (prev?.appliedMotionStyle) {
+        const windowStyle = windowEditStyle(prev);
+        if (Object.keys(windowStyle).length) {
+          byIndex.set(span.index, { index: span.index, src: null, replacementKind: STYLE_ONLY_REPLACEMENT_KIND, ...windowStyle });
+        } else byIndex.delete(span.index);
+      }
+      if (kept === "stays") plannedCount += 1;
+      continue;
+    }
+    if (!prev && byIndex.size >= MAX_DRAFT_WINDOW_EDITS) break;
     const sceneText = draft.captions
       .filter((c) => c.endMs > span.startMs && c.startMs < span.endMs)
       .map((c) => c.text)
       .join(" ")
-      .trim() || draft.captions[posIdx]?.text || "";
+      .trim();
+    if (!sceneText) continue;
+    if (prev && prev.replacementKind !== STYLE_ONLY_REPLACEMENT_KIND && (style || prev.replacementKind !== "motion")) continue;
     const baseWindow = bgVideoAt(preview.config, span.index);
-    const planned = planMotionSceneForWindow({
+    const planned = kept ?? inClipLook(preview, () => planMotionSceneForWindow({
       themeId,
       windowIndex: posIdx,
       totalWindows: spans.length,
@@ -1908,15 +2005,15 @@ function applyMotionThemeAcrossDraftWindows(
       keyword: typeof baseWindow?.keyword === "string" ? baseWindow.keyword : undefined,
       mascot,
       brandCi,
-    });
-    const prev = byIndex.get(span.index);
-    const style = prev ? windowEditStyle(prev) : {};
+      allowedTemplateIds: style?.layouts,
+    }));
     byIndex.set(span.index, {
       index: span.index,
       src: buildMotionBrollUri(planned.templateId),
       replacementKind: "motion",
       motionTemplate: planned,
-      ...style,
+      appliedMotionStyle: true as const,
+      ...(prev ? windowEditStyle(prev) : {}),
     });
     plannedCount += 1;
   }
@@ -1977,10 +2074,10 @@ export async function applyVideoTemplateTool(user: User, args: ShapeArgs<typeof 
       totalDurationMs,
     });
     const canonicalFont = canonicalizeFontFamily(resolved.subtitleConfig.fontFamily) ?? resolved.subtitleConfig.fontFamily;
-    draft.subtitleConfig = {
+    draft.subtitleConfig = numbersStayOff({
       ...(resolved.subtitleConfig as V2SubConfig),
       fontFamily: canonicalFont,
-    };
+    }, draft.subtitleConfig);
     if (draft.cardLen !== resolved.cardLen) {
       draft.captions = regroupCaptions(
         draft.originalCaptions,
@@ -1988,6 +2085,7 @@ export async function applyVideoTemplateTool(user: User, args: ShapeArgs<typeof 
         draft.words,
         draft.fullText,
         draft.subtitleConfig.fontSize,
+        draft.subtitleConfig,
       );
       draft.cardLen = resolved.cardLen;
       draft.captionOverrides = {};
@@ -2034,7 +2132,7 @@ export async function applyVideoTemplateTool(user: User, args: ShapeArgs<typeof 
         return [nextEdit];
       });
       if (args.motionThemeId !== undefined) {
-        motionWindowsPlanned = applyMotionThemeAcrossDraftWindows(root, draft, state.base.preview, args.motionThemeId, args.motionMascot);
+        motionWindowsPlanned = applyMotionThemeAcrossDraftWindows(root, draft, state.base.preview, args.motionThemeId, args.motionMascot, pack.id);
       }
     }
 
@@ -2189,9 +2287,16 @@ export async function applyStyleCommunityItemTool(
         }
         targetWindowIndex = args.windowIndex;
       } else {
-        const autoIdx = spans.find((span) => !presenterHookLocked(root, base.preview, span.index))?.index;
-        if (autoIdx === undefined) return windowLockedFailure(root, base.preview);
-        targetWindowIndex = autoIdx;
+        const open = spans.filter((span) => !presenterHookLocked(root, base.preview, span.index));
+        if (!open.length) return windowLockedFailure(root, base.preview);
+        const free = firstCardWindow(base.preview, open, previewDurationMs(base.preview));
+        // A bookend presenter covers the card. In an uploaded clip the card takes the speaker's place.
+        if (free === undefined && base.preview.avatarMode?.startsWith("bookend")) return editToolFailure(
+          "window_locked_presenter_hook",
+          "ทุกช่วงของคลิปนี้เป็นช่วงของพิธีกร การ์ดที่วางจะมองไม่เห็น",
+          "ระบุ windowIndex เองถ้าต้องการวางการ์ดในช่วงของพิธีกร",
+        );
+        targetWindowIndex = free ?? open[0].index;
       }
     }
 
@@ -2200,29 +2305,31 @@ export async function applyStyleCommunityItemTool(
       if (recipe.insertKind === "motion_broll" && targetWindowIndex !== undefined) {
         const previous = draft.windowEdits.find((candidate) => candidate.index === targetWindowIndex);
         const style = previous ? windowEditStyle(previous) : {};
-        const span = previewWindowSpans(base.preview).find(s => s.index === targetWindowIndex)!;
-        const captionText = draft.captions.filter(c => c.endMs > span.startMs && c.startMs < span.endMs)
-          .map(c => c.text).join(" ");
-        const look = directionForInsert(base.preview.config, null, draft.captions.map(c => c.text).join(" "), draft.subtitleConfig);
-        const picked = writePickedInsertsFromScript({
-          [String(targetWindowIndex)]: {
-            motionTemplate: markMotionCatalogSample({
-              ...recipe.motionTemplate, brandCi: look ?? recipe.motionTemplate.brandCi,
-            }),
-          },
-        }, Array.from({ length: targetWindowIndex + 1 }, (_, index) => ({
-          text: index === targetWindowIndex ? captionText : "",
-        })));
+        const spans = previewWindowSpans(state.base.preview);
+        const position = spans.findIndex(s => s.index === targetWindowIndex);
+        const span = spans[position];
+        if (!span) return { ok: false, code: "invalid_input", message: "ไม่พบช่วงที่เลือก กรุณาตรวจสอบช่วงอีกครั้ง" };
+        const captionText = inClipLook(state.base.preview, () => motionWindowCopy(spans, draft.captions, state.base.preview))[position].text;
+        const look = directionForInsert(state.base.preview.config, null, draft.captions.map(c => c.text).join(" "), draft.subtitleConfig);
+        const picked = inClipLook(state.base.preview, () => pickedMotionInsert({
+          template: recipe.motionTemplate,
+          captionText,
+          index: position,
+          count: spans.length,
+          brandCi: look ?? recipe.motionTemplate.brandCi,
+          span,
+          speech: [draft.words, draft.captions],
+          fit: true,
+        }));
+        if (!picked) return {
+          ok: false, code: "invalid_input",
+          message: "ช่วงนี้ไม่มีคำพูดสำหรับทำการ์ด กรุณาเลือกช่วงที่มีคำพูดหรือเพิ่มข้อความก่อน",
+        };
         const edit: PendingEditWindowEdit = {
           index: targetWindowIndex,
-          src: buildMotionBrollUri(recipe.motionTemplate.templateId),
+          src: buildMotionBrollUri(picked.templateId),
           replacementKind: "motion",
-          motionTemplate: picked?.[String(targetWindowIndex)]?.motionTemplate
-            ?? normalizeMotionTemplateConfig({
-              templateId: recipe.motionTemplate.templateId,
-              brandCi: look ?? recipe.motionTemplate.brandCi,
-              props: { copySource: "script" },
-            })!,
+          motionTemplate: picked,
           ...style,
         };
         const others = draft.windowEdits.filter((candidate) => candidate.index !== targetWindowIndex);
@@ -2230,6 +2337,7 @@ export async function applyStyleCommunityItemTool(
       } else if (recipe.insertKind === "stat_card") {
         draft.subtitleConfig = {
           ...draft.subtitleConfig,
+          look: CURRENT_LOOK,
           statCards: true,
           accentColor: recipe.accentColor,
           fontFamily: canonicalizeFontFamily(recipe.fontFamily) ?? draft.subtitleConfig.fontFamily,
@@ -2238,24 +2346,25 @@ export async function applyStyleCommunityItemTool(
         const candidateHook: HeadlineHookConfig = {
           enabled: true,
           // Never the style's catalog title: fall back to the clip's own opening line.
-          headline: draft.headlineHook?.headline?.trim()
-            || createDefaultHeadlineHook(
-              draft.fullText?.trim() || draft.captions.map((c) => c.text).join(" ").trim(),
-              totalDurationMs,
-            ).headline,
+          ...(draft.headlineHook?.headline?.trim()
+            ? { headline: draft.headlineHook.headline.trim(), leadText: draft.headlineHook.leadText, typed: draft.headlineHook.typed }
+            : scriptHeadline(draft.fullText?.trim() || draft.captions.map((c) => c.text).join(" ").trim())),
           ...(draft.headlineHook?.subheadline ? { subheadline: draft.headlineHook.subheadline } : {}),
           ...recipe.headline,
+          ...timeOfStyle(recipe.headline, draft.headlineHook),
+          presetChosen: true,
         };
         draft.headlineHook =
           normalizeHeadlineHook(candidateHook, totalDurationMs, draft.subtitleConfig.verticalPos)
           ?? candidateHook;
+        draft.subtitleConfig.look = CURRENT_LOOK;
       } else if (recipe.insertKind === "subtitle_style") {
         const converted = brandSubtitleStyleToV2SubConfig(recipe.subtitle);
         const canonicalFont = canonicalizeFontFamily(converted.fontFamily) ?? converted.fontFamily;
-        draft.subtitleConfig = {
+        draft.subtitleConfig = keepNumbers({
           ...converted,
           fontFamily: canonicalFont,
-        };
+        }, draft.subtitleConfig);
         if (draft.cardLen !== recipe.subtitle.cardLen) {
           draft.captions = regroupCaptions(
             draft.originalCaptions,
@@ -2263,6 +2372,7 @@ export async function applyStyleCommunityItemTool(
             draft.words,
             draft.fullText,
             draft.subtitleConfig.fontSize,
+            draft.subtitleConfig,
           );
           draft.cardLen = recipe.subtitle.cardLen;
           draft.captionOverrides = {};
@@ -2332,12 +2442,12 @@ export async function applyStyleCommunityItemTool(
 
     const convertedSub = brandSubtitleStyleToV2SubConfig(resolvedDefaults.subtitle);
     const canonicalFont = canonicalizeFontFamily(convertedSub.fontFamily) ?? convertedSub.fontFamily;
-    draft.subtitleConfig = {
+    draft.subtitleConfig = numbersStayOff({
       ...convertedSub,
       fontFamily: canonicalFont,
       highlightKeywords: resolvedDefaults.highlightKeywords,
       statCards: resolvedDefaults.statCards,
-    };
+    }, draft.subtitleConfig);
 
     if (draft.cardLen !== resolvedDefaults.subtitle.cardLen) {
       draft.captions = regroupCaptions(
@@ -2346,6 +2456,7 @@ export async function applyStyleCommunityItemTool(
         draft.words,
         draft.fullText,
         draft.subtitleConfig.fontSize,
+        draft.subtitleConfig,
       );
       draft.cardLen = resolvedDefaults.subtitle.cardLen;
       draft.captionOverrides = {};
@@ -2355,6 +2466,7 @@ export async function applyStyleCommunityItemTool(
       const patched = normalizeHeadlineHook(
         {
           ...draft.headlineHook,
+          ...directTemplateTitle(draft.headlineHook, resolvedDefaults.titleDirection, resolvedDefaults.headlineHookPreset),
           preset: resolvedDefaults.headlineHookPreset,
           enabled: true,
         },
@@ -2365,7 +2477,11 @@ export async function applyStyleCommunityItemTool(
     } else {
       const seededHook = applyHeadlineHookPatchWithFallback(
         createDefaultHeadlineHook(sourceText, totalDurationMs),
-        { preset: resolvedDefaults.headlineHookPreset, enabled: true },
+        {
+          ...directTemplateTitle(null, resolvedDefaults.titleDirection, resolvedDefaults.headlineHookPreset),
+          ...timeOfStyle(draft.headlineHook ?? { durationMs: SMART_DEFAULT_HEADLINE_DURATION_MS }),
+          preset: resolvedDefaults.headlineHookPreset, enabled: true,
+        },
         sourceText,
         totalDurationMs,
       );
@@ -2395,7 +2511,11 @@ export async function applyStyleCommunityItemTool(
       draft.windowEdits = draft.windowEdits.flatMap((edit) => {
         const baseWindow = bgVideoAt(state.base.preview.config, edit.index);
         const baseHasOwnTransition = isBrollTransition(baseWindow?.transition);
-        const nextEdit: PendingEditWindowEdit = { ...edit };
+        // Returning to a footage style restores the underlying preview. Only
+        // release generated cards from a previous pass, never hand-picked media.
+        const nextEdit: PendingEditWindowEdit = edit.appliedMotionStyle
+          ? { index: edit.index, src: null, replacementKind: STYLE_ONLY_REPLACEMENT_KIND, ...windowEditStyle(edit) }
+          : { ...edit };
         if (baseHasOwnTransition) nextEdit.transition = BROLL_TRANSITION_FOLLOW_DEFAULT;
         else delete nextEdit.transition;
         if (
@@ -2413,6 +2533,10 @@ export async function applyStyleCommunityItemTool(
           draft,
           state.base.preview,
           resolvedDefaults.motionThemeId,
+          undefined,
+          resolvedDefaults.stylePackId ?? undefined,
+          { styleSlug: detail.slug, palette: resolvedDefaults.palette, lockPalette: resolvedDefaults.useBrandColorsOverride,
+            layouts: recipe.featuredMotionTemplateIds },
         );
       }
     }
@@ -2515,6 +2639,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
     || args.outlineSize !== undefined
     || args.highlightKeywords !== undefined
     || args.statCards !== undefined
+    || args.numberPoints !== undefined
     || args.verticalPos !== undefined;
 
   const hasHeadlinePatch =
@@ -2693,6 +2818,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
     ["outline", args.outline],
     ["highlightKeywords", args.highlightKeywords],
     ["statCards", args.statCards],
+    ["numberPoints", args.numberPoints],
   ] as const) {
     if (flag !== undefined && typeof flag !== "boolean") {
       return editToolFailure("invalid_input", `ตั้งค่า ${label} ต้องเป็น true หรือ false`, NEXT_BATCH);
@@ -2920,10 +3046,10 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
         totalDurationMs,
       });
       const canonicalFont = canonicalizeFontFamily(resolved.subtitleConfig.fontFamily) ?? resolved.subtitleConfig.fontFamily;
-      nextDraft.subtitleConfig = {
+      nextDraft.subtitleConfig = numbersStayOff({
         ...(resolved.subtitleConfig as V2SubConfig),
         fontFamily: canonicalFont,
-      };
+      }, nextDraft.subtitleConfig);
       if (nextDraft.cardLen !== resolved.cardLen) {
         nextDraft.captions = regroupCaptions(
           nextDraft.originalCaptions,
@@ -2931,6 +3057,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
           nextDraft.words,
           nextDraft.fullText,
           nextDraft.subtitleConfig.fontSize,
+          nextDraft.subtitleConfig,
         );
         nextDraft.cardLen = resolved.cardLen;
         nextDraft.captionOverrides = {};
@@ -2980,6 +3107,9 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
       ops.push(`template:${pack.id}`);
     }
 
+    // A style chosen for the captions or the title is the look of both, and the cards are cut for it.
+    if (args.subtitlePreset !== undefined || args.headlineHookPreset !== undefined) nextDraft.subtitleConfig.look = CURRENT_LOOK;
+
     // (b) Explicit regroupCardLen
     if (args.regroupCardLen !== undefined) {
       const cardLen = args.regroupCardLen as V2CardLen;
@@ -2989,6 +3119,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
         nextDraft.words,
         nextDraft.fullText,
         nextDraft.subtitleConfig.fontSize,
+        nextDraft.subtitleConfig,
       );
       nextDraft.cardLen = cardLen;
       nextDraft.captionOverrides = {};
@@ -3059,7 +3190,9 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
         outlineSize: args.outlineSize !== undefined ? args.outlineSize : current.outlineSize,
         verticalPos: args.verticalPos !== undefined ? args.verticalPos : current.verticalPos,
         highlightKeywords: args.highlightKeywords !== undefined ? args.highlightKeywords : Boolean(current.highlightKeywords),
+        numberPoints: args.numberPoints !== undefined ? args.numberPoints : current.numberPoints,
         statCards: args.statCards !== undefined ? args.statCards : Boolean(current.statCards),
+        ...lookField(current.look),
       });
       if (!normalized) {
         const message = "ค่าสไตล์ซับที่ส่งไม่ถูกต้อง — เช็คช่วง fontSize (30-160), outlineSize (1-8), verticalPos (10-95) หรือรูปแบบสี #RRGGBB";
@@ -3074,7 +3207,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
 
     // (d.2) Whole-clip Motion Theme lock (after subtitle style so Brand CI colors/fonts are up to date)
     if (args.motionThemeId !== undefined && canRerenderBroll) {
-      motionWindowsPlanned = applyMotionThemeAcrossDraftWindows(root, nextDraft, state.base.preview, args.motionThemeId, args.motionMascot);
+      motionWindowsPlanned = applyMotionThemeAcrossDraftWindows(root, nextDraft, state.base.preview, args.motionThemeId, args.motionMascot, pack?.id);
       ops.push(`motion_theme:${args.motionThemeId}(${motionWindowsPlanned})`);
     }
 
@@ -3084,17 +3217,21 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
       const patch: Record<string, unknown> = {};
       if (args.headlineHookEnabled !== undefined) patch.enabled = args.headlineHookEnabled;
       if (args.headlineHookText !== undefined) {
-        patch.headline = args.headlineHookText;
+        Object.assign(patch, { headline: args.headlineHookText, typed: true });
         // When headline text is supplied without an explicit enabled flag and no prior hook was active, enable it by default.
         if (args.headlineHookEnabled === undefined && nextDraft.headlineHook?.enabled === undefined && args.headlineHookText.trim()) {
           patch.enabled = true;
         }
       }
       if (args.headlineHookSubtext !== undefined) patch.subheadline = args.headlineHookSubtext;
-      if (args.headlineHookPreset !== undefined) patch.preset = args.headlineHookPreset;
-      if (args.headlineHookDurationMs !== undefined) patch.durationMs = args.headlineHookDurationMs;
+      if (args.headlineHookPreset !== undefined) Object.assign(patch, { preset: args.headlineHookPreset, presetChosen: true });
+      if (args.headlineHookDurationMs !== undefined) Object.assign(patch, { durationMs: args.headlineHookDurationMs, timeChosen: true });
 
-      const merged = { ...(nextDraft.headlineHook ?? {}), ...patch };
+      const merged: Partial<HeadlineHookConfig> = {
+        ...titleInLook(nextDraft.headlineHook, nextDraft.subtitleConfig.look),
+        ...patch,
+      };
+      if (patch.preset) delete merged.artDirection;
       const normalized = normalizeHeadlineHook(merged, totalDurationMs, nextDraft.subtitleConfig.verticalPos);
       if (!normalized) {
         const message = "ค่าพาดหัวไม่ถูกต้อง";

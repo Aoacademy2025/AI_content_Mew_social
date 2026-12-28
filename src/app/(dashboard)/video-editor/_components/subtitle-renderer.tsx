@@ -1,5 +1,7 @@
 import type { SubPreset, SubTextEffect } from "./types";
 import { renderSubtitle } from "@/remotion/renderSubtitle";
+import type { RelativeWordTiming } from "@/remotion/renderSubtitle";
+import type { Look } from "@/lib/look";
 
 /**
  * Render subtitle text with a given preset style for the editor preview.
@@ -33,6 +35,10 @@ export function renderSubEl(
   outline = false,
   outlineSize = 2,
   highlightKeywords = false,
+  // When each word is said, in frames from the start of this caption, as the burn gets it.
+  wordTimings?: readonly RelativeWordTiming[],
+  pointNumber?: number,
+  look?: Look,
 ): React.ReactNode {
   // The Remotion renderer expects the final pixel size; scale it here so the
   // preview overlay (e.g. 260/1080 phone frame) matches what gets rendered at 1080.
@@ -53,6 +59,6 @@ export function renderSubEl(
     captionDurFrames,
     textEffect,
     accentColor,
-    { shadow, outline, outlineSize, lineBudgetSize: fontSizePx, highlightKeywords },
+    { shadow, outline, outlineSize, lineBudgetSize: fontSizePx, highlightKeywords, wordTimings, pointNumber, look },
   );
 }

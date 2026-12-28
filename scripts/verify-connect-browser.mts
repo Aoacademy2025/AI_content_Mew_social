@@ -232,7 +232,8 @@ async function assertRules(page: Page, mains: number) {
   const found = await page.evaluate(() => {
     const root = document.querySelector<HTMLElement>(".cx")!;
     const wrong: string[] = [];
-    const shown = (node: Element) => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !node.closest(".cx-sr, .cx-live:not(.cx-show), .pk-tt .b, .pk-tt .m");
+    const painted = (node: Element) => node.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    const shown = (node: Element) => painted(node) && !node.closest(".cx-sr, .cx-live:not(.cx-show), .pk-tt .b, .pk-tt .m");
     const name = (node: Element) => `${node.tagName.toLowerCase()}.${String(node.getAttribute("class"))} "${(node.textContent ?? "").trim().slice(0, 40)}"`;
     if (document.documentElement.scrollWidth > window.innerWidth) wrong.push("the page moves sideways");
     // An open dialog is what is looked at then.
@@ -277,14 +278,14 @@ async function assertRules(page: Page, mains: number) {
       const style = getComputedStyle(node);
       if (parseFloat(style.fontSize) < 16) wrong.push(`${style.fontSize}: ${name(node)}`);
       if (node.closest(":disabled")) continue;
-      // The headline: its face lies on its own thick edge, not on the paper.
+      // Flat headings keep the edge layer for sizing but show the paper behind the text.
       const edge = node.closest(".pk-tt")?.querySelector(".b");
       const under = controls.find((one) => {
         const other = one.getBoundingClientRect();
         return !one.contains(node) && one.closest(".cx-pan") === node.closest(".cx-pan") && Math.min(box.right, other.right) - Math.max(box.left, other.left) > 2 && Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top) > 12;
       });
       if (under && node.closest(".cx-pan")) wrong.push(`${name(node)} runs under ${name(under)}`);
-      const [a, b] = [light(read(style.color)), light(edge ? read(getComputedStyle(edge).color) : behind(node))];
+      const [a, b] = [light(read(style.color)), light(edge && painted(edge) ? read(getComputedStyle(edge).color) : behind(node))];
       const contrast = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
       if (contrast < 4.5) wrong.push(`contrast ${contrast.toFixed(2)}: ${name(node)}`);
       if (/render|export|b-roll|preview|upload|workspace|เรนเดอร์|อัปโหลด|พรีวิว|ส่งออก|\p{Extended_Pictographic}/iu.test(text.textContent) && !node.closest(".cx-recipes, code, pre")) wrong.push(`not plain: ${name(node)}`);
@@ -465,6 +466,11 @@ check("the tabs by keyboard", async () => {
     await page.keyboard.press("ArrowRight");
     await has(`.cx[data-s=${next}]`);
     assert.equal(await page.evaluate(() => document.activeElement?.id), `cx-t-${next}`);
+    if (next === "chatgpt" || next === "grok") {
+      const name = next === "chatgpt" ? "ChatGPT" : "Grok";
+      assert.ok((await opened.text("#cx-sheet")).includes(`ยังเชื่อม ${name} ไม่ได้`));
+      assert.match(await opened.text(mainButton), /ดูวิธีเชื่อม Claude/);
+    }
     assert.deepEqual(await page.$$eval("[role=tab]", (all) => all.filter((one) => one.getAttribute("aria-selected") === "true" && (one as HTMLElement).tabIndex === 0).length), 1);
   }
   await page.keyboard.press("ArrowLeft");

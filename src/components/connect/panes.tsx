@@ -31,7 +31,7 @@ function LinkText({ at }: { at: RefObject<HTMLElement | null> }) {
 }
 
 function FirstTime() {
-  return <p className="cx-web"><b><Phrases text="ครั้งแรกเชื่อมในเว็บ Claude| หรือบนคอม" /></b> <Phrases text="แล้วค่อยสั่งจากแอปมือถือได้เลย" /></p>;
+  return <p className="cx-web"><b><Phrases text="เชื่อมครั้งแรกบนเว็บ Claude| หรือคอม" /></b> <Phrases text="จากนั้นสั่งผ่านมือถือได้" /></p>;
 }
 
 export function ClaudePane({ step, copied, refused, link, main, notes, onCopied, onRefused, onHelp }: {
@@ -55,7 +55,7 @@ export function ClaudePane({ step, copied, refused, link, main, notes, onCopied,
         <li>
           <span className={cn("cx-bd", !copied && "cx-now")}>{copied ? <ConnectIcon name="ok" /> : "1"}</span>
           <div>
-            <b>คัดลอกลิงก์นี้</b>
+            <b>ลิงก์สำหรับ Claude</b>
             <div className="cx-url">
               <LinkText at={link} />
               {step === 1 && <CopyButton text={MCP_ENDPOINT_URL} what="ลิงก์" from={() => link.current} did={copied} onCopied={onCopied} onRefused={onRefused} />}
@@ -75,7 +75,7 @@ export function ClaudePane({ step, copied, refused, link, main, notes, onCopied,
         <li><span className="cx-bd">3</span><b className="cx-one"><span className="cx-ph">วางลิงก์ กด <mark>Continue</mark></span> <span className="cx-ph">แล้วกด <mark>Add</mark></span></b></li>
         <li>
           <span className="cx-bd">4</span>
-          <div className="cx-one"><b><Phrases text="ล็อกอินด้วยบัญชี HERO ของคุณ" /></b><p><Phrases text="เสร็จแล้ว| พิมพ์สั่งคลิปแรกใน Claude ได้เลย" /></p></div>
+          <b className="cx-one">ล็อกอินด้วยบัญชี HERO</b>
         </li>
       </ol>
       <div className="cx-act"><div className="cx-links"><button type="button" className="pk-lk" onClick={onHelp}>เชื่อมไม่ติด ดูทางแก้</button></div></div>
@@ -87,9 +87,8 @@ export function TestPane({ name, main }: { name: string; main: ReactNode }) {
   return (
     <div className="cx-pan" data-p="test">
       <div className="cx-half">
-        <p className="cx-big cx-ph">{name} กำลังทดสอบอยู่</p>
-        <p className="cx-say"><Phrases text="เรากำลังลองให้แน่ใจก่อนว่า| สั่งแล้วได้คลิปจริงทุกครั้ง| จึงยังไม่มีขั้นตอน|ให้ทำตามตรงนี้" /></p>
-        <p className="cx-say"><b className="cx-ph">ตอนนี้ใช้ Claude ไปก่อนได้เลย</b></p>
+        <p className="cx-big">ยังเชื่อม {name} ไม่ได้</p>
+        <p className="cx-say">ระหว่างทดสอบ ใช้ Claude ได้ก่อน</p>
       </div>
       <div className="cx-act">{main}</div>
     </div>
@@ -107,7 +106,7 @@ export function ConnectedPane({ lastClip, main, notes, onAgain, onDisconnect }: 
   return (
     <div className="cx-pan" data-p="connected">
       {notes}
-      <p className="cx-big">คัดลอกไปวางใน Claude ได้เลย</p>
+      <p className="cx-big">คำสั่งสำหรับ Claude</p>
       <ul className="cx-ords" ref={list}>
         {ORDERS.map((order, index) => (
           <li key={order}>
@@ -141,7 +140,7 @@ export function FreePane({ reason, main }: { reason: string; main: ReactNode }) 
     <div className="cx-pan" data-p="free">
       <p className="cx-big"><Phrases text="สั่งผ่านแชทใช้ได้|ในแผน Pro และ Business" /></p>
       <p className="cx-say"><Phrases text={reason} /> <span className="cx-later"><Phrases text="เลือกแผนก่อน| แล้วกลับมาเชื่อมที่หน้านี้" /></span></p>
-      <p className="cx-say cx-fr4"><b>เลือกแผนแล้ว เชื่อมต่อแค่ 4 ขั้น</b></p>
+      <p className="cx-say cx-fr4"><b>วิธีเชื่อม Claude</b></p>
       <ol className="cx-mini">
         {["คัดลอก|ลิงก์", "เพิ่มใน| Claude", "วางลิงก์", "ล็อกอิน| HERO"].map((words, index) => (
           <li key={words}><span className="cx-bd">{index + 1}</span><span><Phrases text={words} /></span></li>

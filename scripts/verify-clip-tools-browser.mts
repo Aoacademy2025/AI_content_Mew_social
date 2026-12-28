@@ -14,6 +14,7 @@ import {
   CLIP_SIZES, PATIENCE_MS, contrast, firstScreen, focusOrder, land, lettering, openHarness, shoot, sidewaysScroll, targets,
   type Answerer, type OpenClip, type OpenOptions,
 } from "./clip-browser-harness.mts";
+import { inView, withoutMore, wrong } from "./clip-edit-measures.mts";
 import type { ClipSampleName } from "./fixtures/clip-session";
 
 const PC = [1440, 900] as const;
@@ -127,11 +128,12 @@ const BARE = { preset: "shadow", effect: "fade", ...WHITE };
 
 state("ซับ: the three looks and the three sizes hand over exactly their values", "ready", "subtitle", async (clip) => {
   const { page } = clip;
-  // The clip was made in a look that is one of the three: there is nothing to add for "as the clip was made".
-  assert.deepEqual(await choices(page), ["ปกติ *", "เน้นคำ", "ไม่มีกรอบ", "เล็ก", "กลาง *", "ใหญ่"]);
+  const { session: { madeLook: made } } = await clip.now();
+  // The clip was made in ปกติ before the looks were redrawn: ปกติ here is today's, and its own can be had back.
+  assert.deepEqual(await choices(page), ["แบบของคลิปนี้ *", "ปกติ", "เน้นคำ", "ไม่มีกรอบ", "เล็ก", "กลาง *", "ใหญ่"]);
   assert.deepEqual(await heads(page), ["หน้าตาซับ", "ขนาด กลาง"]);
-  assert.equal(await now(page, "subtitle"), "ปกติ");
-  for (const [word, look] of [["เน้นคำ", WORDS], ["ไม่มีกรอบ", BARE], ["ปกติ", PLAIN]] as const) {
+  assert.equal(await now(page, "subtitle"), "แบบของคลิปนี้");
+  for (const [word, look] of [["ปกติ", { ...PLAIN, look: 2 }], ["เน้นคำ", { ...WORDS, look: 2 }], ["ไม่มีกรอบ", { ...BARE, look: 2 }], ["แบบของคลิปนี้", { ...PLAIN, accentColor: made.accentColor }], ["ปกติ", { ...PLAIN, look: 2 }]] as const) {
     const before = (await handed(clip, "setLook")).length;
     await pick(page, word);
     assert.deepEqual(await handed(clip, "setLook", before), [look], word);
@@ -149,6 +151,17 @@ state("ซับ: the three looks and the three sizes hand over exactly their va
   await pick(page, "กลาง");
   await pick(page, "ปกติ");
   assert.deepEqual(await handed(clip, "setLook", before), []);
+  // An older clip put on ปกติ before the looks were redrawn: ปกติ again is today's.
+  const older = { ...made, preset: "beast" as const, effect: "pop" as const };
+  await clip.change({ session: { look: made, madeLook: older } });
+  assert.equal(await now(page, "subtitle"), "ปกติ");
+  const pressed = (await handed(clip, "setLook")).length;
+  await pick(page, "ปกติ");
+  assert.deepEqual(await handed(clip, "setLook", pressed), [{ ...PLAIN, look: 2 }]);
+  // A clip of today in one of the three has nothing to add for "as the clip was made".
+  const today = { ...made, look: 2 as const };
+  await clip.change({ session: { look: today, madeLook: today } });
+  assert.deepEqual(await choices(page), ["ปกติ *", "เน้นคำ", "ไม่มีกรอบ", "เล็ก", "กลาง *", "ใหญ่"]);
 });
 
 state("ซับ: a look and a size of none of the choices stay, and the look of the clip can be had back", "ready", "subtitle", async (clip) => {
@@ -169,6 +182,12 @@ state("ซับ: a look and a size of none of the choices stay, and the look of
   await clip.change({ session: { look: { ...made, textColor: "#FF0000" } } });
   assert.deepEqual(await choices(page), ["แบบของคลิปนี้", "ปกติ", "เน้นคำ", "ไม่มีกรอบ", "เล็ก", "กลาง", "ใหญ่"]);
   assert.equal(await now(page, "subtitle"), "");
+  // A clip of today has its own look back as today's.
+  const today = { ...made, look: 2 as const };
+  await clip.change({ session: { look: { ...today, ...PLAIN }, madeLook: today } });
+  const before = (await handed(clip, "setLook")).length;
+  await pick(page, "แบบของคลิปนี้");
+  assert.deepEqual(await handed(clip, "setLook", before), [{ preset: "beast", effect: "pop", textColor: "#FFFFFF", accentColor: "#FFE500", highlightKeywords: true, look: 2 }]);
 });
 
 // ── พาดหัว ─────────────────────────────────────────────────────────────────
@@ -214,9 +233,9 @@ state("พาดหัว: the words and how long it stands", "ready", "headline
   assert.deepEqual(again[0], { enabled: true, headline: "ใ" });
   assert.deepEqual(again.at(-1), { headline: "ใหม่" });
   for (const [word, patch] of [
-    ["ตลอดคลิป", { enabled: true, durationMs: 18_700 }],
+    ["ตลอดคลิป", { enabled: true, durationMs: 18_700, timeChosen: true }],
     ["ไม่ใส่พาดหัว", { enabled: false }],
-    ["แค่ช่วงแรก", { enabled: true, durationMs: FIRST }],
+    ["แค่ช่วงแรก", { enabled: true, durationMs: FIRST, timeChosen: true }],
   ] as const) {
     const before = (await handed(clip, "setHeadline")).length;
     await pick(page, word);
@@ -233,7 +252,7 @@ state("พาดหัว: long clips, a length of none of the choices, and no h
   assert.deepEqual(await choices(page), ["แค่ช่วงแรก", "20 วินาทีแรก *", "ไม่ใส่พาดหัว"]);
   assert.equal(await now(page, "headline"), "20 วินาทีแรก");
   await pick(page, "แค่ช่วงแรก");
-  assert.deepEqual((await handed(clip, "setHeadline")).at(-1), { enabled: true, durationMs: 10_000 });
+  assert.deepEqual((await handed(clip, "setHeadline")).at(-1), { enabled: true, durationMs: 10_000, timeChosen: true });
   await clip.change({ session: { headline: { ...headline, durationMs: 7_000 } } });
   assert.deepEqual(await choices(page), ["แค่ช่วงแรก", "20 วินาทีแรก", "ไม่ใส่พาดหัว"]);
   assert.equal(await now(page, "headline"), "");
@@ -422,34 +441,6 @@ state("a tool cannot be used while the page is not ready", "puttingPicturesIn", 
 /** The words over the film are the clip's own. */
 const skip = ".cl-layers";
 const AWAY = "[data-away]";
-/** Lines behind the edge of a list or under "เสร็จแล้ว": their contrast is read where they stand free. */
-async function withoutMore<Found>(page: Page, measures: () => Promise<Found>): Promise<Found> {
-  const away = await page.addStyleTag({ content: ".ed-more { display: none !important } .ed-row[data-cut] { opacity: 1 !important; pointer-events: auto !important }" });
-  await page.evaluate(() => {
-    for (const box of document.querySelectorAll(".ed-col, .ed-sheet")) {
-      const { top, bottom } = box.getBoundingClientRect();
-      for (const part of box.querySelectorAll("[data-row], p")) {
-        const stands = part.getBoundingClientRect();
-        if (stands.top < top - 1 || stands.bottom > bottom + 1) part.setAttribute("data-away", "");
-      }
-    }
-  });
-  const found = await measures();
-  await page.evaluate(() => { for (const part of document.querySelectorAll("[data-away]")) part.removeAttribute("data-away"); });
-  await away.evaluate((style) => (style as HTMLElement).remove());
-  return found;
-}
-const wrong = (found: Record<string, string[]>) => Object.fromEntries(Object.entries(found).filter(([, problems]) => problems.length));
-/** Stands wholly inside the window, and nothing lies over its middle. */
-const inView = (page: Page, selector: string) => page.evaluate((what) => {
-  const node = document.querySelector(what);
-  if (!node) return `${what} is not there`;
-  const box = node.getBoundingClientRect();
-  if (box.top < -1 || box.bottom > window.innerHeight + 1 || !box.height) return `${what} stands from ${Math.round(box.top)} to ${Math.round(box.bottom)}`;
-  const over = window.__look.over(node);
-  return over ? `${what} is covered by ${over}` : "";
-}, selector);
-
 /** `again`: brings back what is open. Going through the page with Tab reaches the words of a line, and that closes it. */
 async function measured(page: Page, name: string, again: () => Promise<void>) {
   for (const [width, height] of CLIP_SIZES) {
@@ -462,15 +453,25 @@ async function measured(page: Page, name: string, again: () => Promise<void>) {
     if (phone) assert.equal(await inView(page, ".ed-done"), "");
     // Colours and the order of the keyboard are the same in the two sizes of a computer and in those of a phone.
     const whole = height === PC[1] || height === LOW_PHONE[1];
+    const colors = () => contrast(page, `${skip}, ${AWAY}, :disabled, :disabled + *`);
     const found = await withoutMore(page, async () => ({
       first: await firstScreen(page, !phone),
       sideways: await sidewaysScroll(page),
       targets: await targets(page, skip),
       lettering: await lettering(page, skip),
-      contrast: whole ? await contrast(page, `${skip}, ${AWAY}, :disabled, :disabled + *`) : [],
+      contrast: whole ? await colors() : [],
       focus: whole ? (await focusOrder(page, skip)).problems : [],
     }));
     assert.deepEqual(wrong(found), {}, `${name} at ${width}x${height}`);
+    // A tall panel can put the lower tools behind the download bar. Read them after scrolling.
+    if (!phone && whole) {
+      await again();
+      if (!await page.$eval(".ed-tools", (box) => box.scrollHeight > box.clientHeight)) continue;
+      await page.$eval(".ed-tool:last-of-type", (tool) => tool.scrollIntoView({ block: "center", behavior: "instant" }));
+      await land(page);
+      assert.equal(await inView(page, ".ed-tool:last-of-type"), "", `last tool in ${name}`);
+      assert.deepEqual(await withoutMore(page, colors), [], `scrolled tools in ${name}`);
+    }
   }
 }
 const reopen = (page: Page, tool: string) => async () => { if (!await page.$(".ed-panel")) await press(page, `[data-tool=${tool}]`); };

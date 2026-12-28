@@ -11,6 +11,8 @@ import * as brollPlaceholders from "../src/lib/broll-placeholders";
 import * as headlineHook from "../src/lib/headline-hook";
 import * as subtitleTextSanitization from "../src/lib/subtitle-text-sanitization";
 import { resolveMediaBaseUrl } from "../src/lib/render/media-base-url";
+import * as clientConfig from "../src/lib/render/client-config";
+import { stripDangerousCss } from "../src/lib/sanitize-caption-style";
 import * as rerenderSkipBudget from "../src/lib/rerender-skip-budget";
 
 function compileRenderRoute(source: string): string {
@@ -24,7 +26,130 @@ function compileRenderRoute(source: string): string {
   }).outputText;
 }
 
+function checkClientConfig(): void {
+  const { clientRenderConfig, oversizedRenderList } = clientConfig;
+  const plain = { bgVideos: [{ src: "/api/renders/a.mp4", start: 0, end: 1 }], voiceFile: "/v.mp3", durationInFrames: 30 };
+  assert.deepEqual(clientRenderConfig(plain), plain, "a config from before the new fields stays as it was sent");
+  assert.equal(clientRenderConfig(undefined), undefined);
+  assert.equal(clientRenderConfig(null), null);
+
+  const address = "http://169.254.169.254/latest";
+  const sent = clientRenderConfig({
+    ...plain,
+    look: 2,
+    burn: { logoOverlay: { enabled: true, src: address } },
+    cardNeighbours: { cardsBefore: address },
+    cardDip: { in: { frames: 5, color: address } },
+    captionTrack: [
+      { text: "สวัสดี", startMs: 0, endMs: 900, src: address },
+      { text: "x".repeat(5_000), startMs: 0, endMs: 900 },
+      { text: "ไม่มีเวลา", startMs: 0, endMs: Infinity },
+      { text: "ไกลเกินไป", startMs: 0, endMs: 1e300 },
+      null, address,
+    ],
+    motionCards: [
+      { startMs: 0, endMs: 2_000, texts: [{ text: "หนึ่ง", fromMs: 0, toMs: 900, src: address }, { text: 5, fromMs: 0, toMs: 1 }], said: ["คำ", 7], captionTop: 71, goneMs: 2_266, drawnTo: 53, src: address },
+      { startMs: "0", endMs: 5, texts: [] },
+    ],
+    presenterTurns: [{ startMs: 0, endMs: 500, src: address }, { startMs: NaN, endMs: 5 }],
+  } as Record<string, unknown>);
+  assert.deepEqual(sent, {
+    ...plain,
+    look: 2,
+    captionTrack: [{ text: "สวัสดี", startMs: 0, endMs: 900 }],
+    motionCards: [{ startMs: 0, endMs: 2_000, texts: [{ text: "หนึ่ง", fromMs: 0, toMs: 900 }], said: ["คำ"], captionTop: 71, goneMs: 2_266, drawnTo: 53 }],
+    presenterTurns: [{ startMs: 0, endMs: 500 }],
+  }, "server-only layers are dropped and the new lists carry plain texts and times only");
+  assert.deepEqual(clientRenderConfig(sent), sent, "cleaning twice changes nothing, so the queued job may be cleaned again");
+  assert.ok(!("look" in clientRenderConfig<Record<string, unknown>>({ ...plain, look: "2" })), "an unknown look is no look");
+  const many = clientRenderConfig({ captionTrack: Array.from({ length: 200_000 }, () => ({ text: "a", startMs: 0, endMs: 1 })) });
+  assert.ok(many.captionTrack.length <= 10_000, "an endless list is cut");
+
+  // Half an hour, a new picture every 1.5 seconds and one word a caption.
+  const rows = (length: number, row: unknown) => Array.from({ length }, () => row);
+  const halfHour = {
+    bgVideos: rows(1_200, plain.bgVideos[0]), storyOverlays: rows(1_200, {}), thaiWordBreaks: { words: rows(8_000, "สวัสดี") },
+    keywordPopups: rows(7_200, { text: "สวัสดี", words: rows(12, "คำ") }),
+  };
+  assert.equal(oversizedRenderList(halfHour), null, "a long clip is rendered");
+  for (const value of [undefined, null, "x", {}, { bgVideos: "x", thaiWordBreaks: 5 }]) assert.equal(oversizedRenderList(value), null);
+  for (const [name, value] of Object.entries({
+    bgVideos: rows(5_001, {}), storyOverlays: rows(5_001, {}), thaiWordBreaks: { words: rows(20_001, "a") },
+    keywordPopups: rows(30_001, {}),
+  })) assert.equal(oversizedRenderList({ ...halfHour, [name]: value }), name, `${name} has no end`);
+  assert.equal(oversizedRenderList({ keywordPopups: [{ text: "ก".repeat(10_001) }] }), "keywordPopups");
+  // Sentences, titles and lists of words of a 10-minute clip, and the longest caption a saved draft may hold.
+  const caption = "วันนี้เราจะมาดูวิธีเลือกกล้องตัวแรกให้คุ้มกับเงินที่จ่ายไป ".repeat(3);
+  const tenMinutes = {
+    bgVideos: rows(120, { ...plain.bgVideos[0], motionTexts: rows(20, caption) }),
+    keywordPopups: rows(300, { text: caption, words: rows(60, { word: "สวัสดี", startFrame: 0, endFrame: 9 }) }),
+  };
+  assert.equal(oversizedRenderList(tenMinutes), null, "a full 10-minute clip is rendered");
+  assert.equal(oversizedRenderList({ keywordPopups: [{ text: "ก".repeat(4_000) }] }), null, "the longest saved caption is rendered");
+  for (const [why, popups] of Object.entries({
+    "one endless caption": [{ text: "ก".repeat(5_001) }],
+    "endless captions together": rows(101, { text: "ก".repeat(1_000) }),
+    "endless words together": rows(401, { text: "ก", words: rows(1, { word: "ก".repeat(1_000) }) }),
+    "empty words without end": rows(400, { text: "ก", words: rows(1_001, { word: "" }) }),
+    "captions without end": rows(8_001, { text: "ก" }),
+  })) assert.equal(oversizedRenderList({ keywordPopups: popups }), "keywordPopups", why);
+  // Every caption is held against every text of every card, so these have an end together.
+  const cards = (count: number, texts: number, said = 0) => ({ motionCards: rows(count, {
+    startMs: 0, endMs: 1_000, texts: rows(texts, { text: "คำ", fromMs: 0, toMs: 900 }), said: rows(said, "คำ"),
+  }) });
+  assert.equal(oversizedRenderList(cards(600, 12, 12)), null, "the cards of half an hour are rendered");
+  assert.equal(oversizedRenderList(cards(1_000, 60)), "motionCards", "card texts without end");
+  assert.equal(oversizedRenderList(cards(1_000, 1, 60)), "motionCards", "spoken words of cards without end");
+  // Captions and card texts that all stand together for the whole clip would each be held against all others.
+  const together = (count: number, texts: number, ms: number) => ({
+    keywordPopups: rows(count, { text: "คำ", start: 0, end: ms / 1_000 * 30 }),
+    motionCards: rows(texts / 10, { startMs: 0, endMs: ms, texts: rows(10, { text: "คำ", fromMs: 0, toMs: ms }) }),
+  });
+  assert.equal(oversizedRenderList(together(1_000, 1_000, 80_000_000)), "motionCards", "everything at once");
+  assert.equal(oversizedRenderList({
+    keywordPopups: Array.from({ length: 8_000 }, (_, i) => ({ text: "คำ", start: i * 6, end: i * 6 + 6 })),
+    motionCards: Array.from({ length: 600 }, (_, i) => ({ startMs: i * 2_600, endMs: i * 2_600 + 2_600, texts: rows(12, { text: "คำ", fromMs: i * 2_600, toMs: i * 2_600 + 2_600 }) })),
+  }), null, "half an hour with one word a caption is rendered");
+  // A config nested without end is cut, and does not use up the call stack.
+  const nested = JSON.parse(`${'{"a":'.repeat(6_000)}{"color":"url(x)"}${"}".repeat(6_000)}`) as Record<string, unknown>;
+  assert.ok(JSON.stringify(clientRenderConfig(nested)).length < 1_000, "what lies too deep is dropped");
+
+  // A colour goes into CSS, where anything more than a colour could open an address.
+  const colours = ["#fff", "#ffff", "#8b5cf6", "#8b5cf6cc", "rgb(1, 2, 3)", "rgba(1,2,3,.5)", "rgb(1 2 3 / 50%)",
+    "hsl(120, 50%, 50%)", "hsla(120deg 50% 50% / 0.4)", "transparent", "White", ""];
+  const coloured = (colour: unknown) => ({
+    subtitleAccentColor: colour,
+    keywordPopups: [{ text: "url(คำของลูกค้า)", color: colour, accentColor: colour }],
+    headlineHook: { headline: "url(x)", accent: colour, paperInk: colour, strokeColor: colour },
+    bgVideos: [{ src: "/a.mp4", motionTemplate: { palette: { colors: [colour, "#000000"] }, textColour: colour } }],
+  });
+  for (const colour of colours) {
+    const config = coloured(colour);
+    assert.deepEqual(clientRenderConfig(config), config, `${colour} is a colour`);
+    assert.equal(clientRenderConfig(config).bgVideos, config.bgVideos, "a list with nothing to drop is the same list");
+  }
+  for (const colour of ["url(http://127.0.0.1:1/x.png)", "#fff url(//x)", "image-set('//x' 1x)", "\\75rl(//x)", "u/**/rl(//x)",
+    "linear-gradient(red, url(//x))", "red;background:url(//x)", "rgb(1,2,3),url(//x)", "var(--x)", "#12345", "#fff\n url(//x)"]) {
+    assert.deepEqual(clientRenderConfig(coloured(colour)), {
+      keywordPopups: [{ text: "url(คำของลูกค้า)" }],
+      headlineHook: { headline: "url(x)" },
+      bgVideos: [{ src: "/a.mp4", motionTemplate: { palette: { colors: ["#000000"] } } }],
+    }, `${colour} is dropped, the words stay`);
+  }
+
+  const box = { boxBackground: "linear-gradient(90deg, #000, rgba(0,0,0,.4))", fontFamily: "'Kanit', sans-serif" };
+  assert.deepEqual(stripDangerousCss(box), box);
+  for (const background of ["url(//x)", "\\75rl(//x)", "image-set('//x' 1x)", "-webkit-image-set('//x' 1x)"]) {
+    assert.equal(stripDangerousCss({ boxBackground: background }).boxBackground, "", background);
+  }
+
+  const worker = readFileSync("src/lib/render/run-render.ts", "utf8");
+  assert.match(worker, /const resolvedShortConfig = clientRenderConfig\(givenShortConfig\)/u);
+  assert.match(worker, /const resolvedSubtitleConfig = clientRenderConfig\(givenSubtitleConfig\)/u);
+}
+
 async function main(): Promise<void> {
+  checkClientConfig();
   const previousQueueMode = process.env.RENDER_VIA_QUEUE;
   const previousMinuteQuota = process.env.MINUTE_QUOTA;
   const previousCreditsLive = process.env.CREDITS_LIVE;
@@ -185,6 +310,7 @@ async function main(): Promise<void> {
     if (specifier === "@/lib/render/run-render") return { runRender: async () => { throw new Error("must not render"); }, SupersededError };
     if (specifier === "@/lib/render/remotion-public-dir") return { prepareRemotionBundlePublicDir: () => "/tmp/public" };
     if (specifier === "@/lib/render/media-base-url") return { resolveMediaBaseUrl };
+    if (specifier === "@/lib/render/client-config") return clientConfig;
     if (specifier === "@/lib/render/job-store") {
       return {
         enqueueRenderJob: async () => { enqueueCount += 1; return { id: "unexpected" }; },
@@ -260,6 +386,15 @@ async function main(): Promise<void> {
       uncoveredTailSec: 1,
       coverageRejected: true,
     });
+
+    const tooLarge = await POST(new Request("https://example.test/api/videos/render", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fps: 30, shortVideoConfig: { bgVideos: Array.from({ length: 5_001 }, () => ({})), keywordPopups: [], voiceFile: "/v.mp3", durationInFrames: 30 } }),
+    }));
+    assert.equal(tooLarge.status, 400);
+    assert.equal((await tooLarge.json()).error, "render_config_too_large");
+    assert.equal(refundCount, 1, "nothing was reserved for it");
 
     console.log("All broll render route checks passed.");
   } finally {

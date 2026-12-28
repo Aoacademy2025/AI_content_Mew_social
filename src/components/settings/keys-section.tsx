@@ -12,11 +12,11 @@ type Keys = ReturnType<typeof useApiKeys>;
 
 /** What the key is for, and what stops working without it. */
 const SAYS: Record<KeyId, { gives: string; gone: string }> = {
-  elevenlabs: { gives: "เสียงพากย์โคลนหรือเสียงพรีเมียมจาก ElevenLabs ไม่ใส่ก็ใช้เสียง Gemini ได้ตามปกติ", gone: "คลิปที่ใช้เสียง ElevenLabs จะทำไม่ได้จนกว่าจะใส่คีย์ใหม่" },
-  heygen: { gives: "พิธีกร AI พูดในคลิปของคุณ ผ่าน HeyGen ไม่ใส่ก็ทำคลิปได้ เป็นเสียงกับภาพประกอบ", gone: "คลิปที่มีพิธีกร AI จะทำไม่ได้จนกว่าจะใส่คีย์ใหม่" },
+  elevenlabs: { gives: "ใช้เสียงโคลนหรือเสียงพรีเมียม ถ้าใช้ Gemini ไม่ต้องใส่", gone: "คลิปที่ใช้เสียง ElevenLabs จะทำไม่ได้จนกว่าจะใส่คีย์ใหม่" },
+  heygen: { gives: "ใส่เมื่อใช้พิธีกร AI ในคลิป", gone: "คลิปที่มีพิธีกร AI จะทำไม่ได้จนกว่าจะใส่คีย์ใหม่" },
   pexels: { gives: "คลังวิดีโอฟรีสำหรับภาพประกอบ", gone: "ระบบจะไม่ค้นหาวิดีโอด้วยคีย์นี้อีก" },
-  pixabay: { gives: "คลังวิดีโอฟรีอีกแหล่ง มี Pexels หรือ Pixabay อย่างน้อย 1 ก็พอ", gone: "ระบบจะไม่ค้นหาวิดีโอด้วยคีย์นี้อีก" },
-  gemini: { gives: "เขียนและวิเคราะห์สคริปต์ เสียงพากย์ AI และหาคำค้นภาพประกอบ", gone: "จะทำคลิปไม่ได้จนกว่าจะใส่คีย์ใหม่" },
+  pixabay: { gives: "คลังวิดีโอฟรีอีกแหล่ง", gone: "ระบบจะไม่ค้นหาวิดีโอด้วยคีย์นี้อีก" },
+  gemini: { gives: "ช่วยเขียนบท พากย์เสียง และหาคำค้นภาพ", gone: "จะทำคลิปไม่ได้จนกว่าจะใส่คีย์ใหม่" },
   kie: { gives: "รูปและวิดีโอจาก kie.ai ผู้ใช้จ่ายเครดิตเอง", gone: "ภาพจากแหล่งนี้จะใช้ไม่ได้" },
   unsplash: { gives: "แหล่งภาพสำรอง", gone: "ภาพจากแหล่งนี้จะใช้ไม่ได้" },
   flickr: { gives: "แหล่งภาพสำรอง ภาพแบบ Creative Commons", gone: "ภาพจากแหล่งนี้จะใช้ไม่ได้" },
@@ -77,7 +77,7 @@ function SpeechModel({ keys }: { keys: Keys }) {
   return (
     <fieldset className="se-models" disabled={!keys.speechLoaded || keys.speechSaving}>
       <legend>รุ่นเสียง ElevenLabs</legend>
-      <p>ใช้กับคลิปถัดไป ทั้งตัวอย่างเสียงและคลิปที่สร้างใหม่</p>
+      <p>ใช้กับตัวอย่างเสียงและคลิปใหม่</p>
       {MODELS.map((model) => (
         <label key={model.id} className="se-way">
           <input type="radio" name="se-model" value={model.id} checked={keys.speechModel === model.id} onChange={() => void keys.chooseSpeechModel(model.id)} />
@@ -94,13 +94,16 @@ const GOOGLE_API = "https://console.cloud.google.com/apis/library/generativelang
 function GeminiGuide() {
   return (
     <details className="se-guide">
-      <summary>วิธีตั้งค่า Gemini ให้พร้อมใช้</summary>
+      <summary>วิธีตั้งค่า Gemini ให้พร้อมใช้<KitIcon name="chev" /></summary>
       <ol>
         <li>สร้างคีย์ที่ <a className="se-word" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer">aistudio.google.com</a></li>
-        <li>เปิด <a className="se-word" href={GOOGLE_API} target="_blank" rel="noreferrer">Google Cloud Console</a> แล้วกด Enable ต้องทำครบทั้ง 2 ขั้นตอนเพื่อป้องกัน Error 403</li>
-        <li>ถ้าจะทำหลายคลิปต่อเนื่อง ให้ผูกบัตร Google ใน project เดียวกับคีย์ เพราะโควต้าฟรีมีจำกัดและอาจหมดระหว่างทำเสียงหรือซับ</li>
+        <li>เปิด <a className="se-word" href={GOOGLE_API} target="_blank" rel="noreferrer">Google Cloud Console</a> แล้วกด Enable ที่ Generative Language API</li>
       </ol>
-      <p>ถ้าทดสอบแล้วขึ้น &quot;Generative Language API ยังไม่ได้เปิด&quot; ให้กด Enable ตามข้อ 2 รอ 1-2 นาที แล้วทดสอบใหม่</p>
+      <details>
+        <summary>แก้ปัญหาเมื่อเชื่อมต่อไม่ได้<KitIcon name="chev" /></summary>
+        <p>ถ้าขึ้น Error 403 ให้ตรวจว่าเปิด API ตามข้อ 2 แล้ว รอ 1–2 นาทีแล้วลองอีกครั้ง</p>
+      </details>
+      <p>โควตาฟรีอาจหมดระหว่างทำเสียงหรือซับ หากต้องการใช้ต่อแบบเสียเงิน ให้ผูกบัตรกับโปรเจกต์เดียวกับคีย์</p>
       <p>บัญชี PRO และ BUSINESS ใช้ Hero AI Voice พากย์ไทยได้ทันที ไม่ต้องใส่คีย์เสียงเพิ่ม</p>
     </details>
   );
@@ -121,9 +124,9 @@ export default function KeysSection() {
     <form className="se-form" onSubmit={(event) => { event.preventDefault(); if (dirty && !loading) void keys.handleSave(); }}>
       <p className="se-lead">
         {managed && managedStock
-          ? <><b>พร้อมสร้างวิดีโอแล้ว ไม่ต้องใส่คีย์ใด ๆ</b> เสียงพากย์ ซับไทย และคลังวิดีโอมีให้แล้ว ใส่คีย์เพิ่มเฉพาะเมื่ออยากใช้เสียงโคลนหรือพิธีกร AI</>
+          ? <><b>พร้อมสร้างวิดีโอแล้ว</b> มีเสียงพากย์ ซับไทย และคลังวิดีโอให้ ไม่ต้องใส่คีย์เพิ่ม</>
           : list.render
-            ? <><b>ยังขาด {missing.join(" และ ")}</b> ใส่ให้ครบเพื่อเริ่มสร้างวิดีโอ</>
+            ? <b>ยังขาด {missing.join(" และ ")}</b>
             : <b>พร้อมสร้างวิดีโอ</b>}
       </p>
       {!managed && <><KeyField id="gemini" keys={keys} /><GeminiGuide /></>}
@@ -134,7 +137,7 @@ export default function KeysSection() {
         <button type="button" className="pk-lk se-more" aria-expanded={stockOpen} onClick={() => setStockOpen(!stockOpen)}>คลังวิดีโอของคุณเอง{managedStock && " (ไม่บังคับ)"}<KitIcon name="chev" /></button>
         {stockOpen && (
           <>
-            <p className="se-quiet">{managedStock ? "ระบบมีคลังกลางให้แล้ว ใส่คีย์ของคุณเองถ้าอยากได้โควต้าค้นหาแยกของตัวเอง" : "ภาพประกอบอัตโนมัติต้องมี Pexels หรือ Pixabay อย่างน้อย 1 ตัว"}</p>
+            <p className="se-quiet">{managedStock ? "ใส่คีย์หากต้องการโควตาค้นหาแยกจากคลังกลาง" : "ภาพประกอบอัตโนมัติต้องมี Pexels หรือ Pixabay อย่างน้อย 1 ตัว"}</p>
             <KeyField id="pexels" keys={keys} />
             <KeyField id="pixabay" keys={keys} />
           </>

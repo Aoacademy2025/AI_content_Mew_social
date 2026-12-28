@@ -46,7 +46,7 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 
 console.log("switch");
-check("only STUDIO_NEW_LOOK=team opens it, and only for the team", () => {
+check("team keeps its scope and unknown modes stay off", () => {
   assert.equal(isNewLookAvailable("team", true), true);
   assert.equal(isNewLookAvailable(" team ", true), true);
   for (const value of [undefined, "", "off", "0", "1", "all", "public", "TEAM"]) {
@@ -59,7 +59,8 @@ check("the server answers per account and the browser never sees the switch itse
   assert.match(route, /newLookAvailable: canSeeNewLook\(authUser\)/);
   // The one place that reads the switch; `npm run verify:create-first-clip` asks the real route.
   const access = read("src/lib/studio-look.server.ts");
-  assert.match(access, /isNewLookAvailable\(process\.env\.STUDIO_NEW_LOOK, isInternalAiTester\(user\)\)/);
+  assert.match(access, /process\.env\.STUDIO_NEW_LOOK\?\.trim\(\)/);
+  assert.match(access, /isInternalAiTester\(user\) \|\| isNamedTestAccount\(user\.id\)/);
   for (const source of [route, access]) assert.doesNotMatch(source, /NEXT_PUBLIC_STUDIO_NEW_LOOK/);
 });
 
@@ -116,6 +117,31 @@ check("the off switch wins over the list", () => {
       assert.equal(canSeeNewLook(person("account-1")), false, `STUDIO_NEW_LOOK=${look}`);
     });
   }
+});
+
+check("signup cutoff is inclusive and applies only to signups, with a separate full rollout", () => {
+  const since = "2026-12-28T17:00:00Z";
+  const user = { ...person("ordinary"), createdAt: new Date(since) };
+  const earlier = { ...user, createdAt: new Date(Date.parse(since) - 1) };
+  for (const mode of ["signups", "customers", "team", "off", "all", undefined]) {
+    withServer({ ...server(mode, "tester"), STUDIO_NEW_LOOK_SINCE: since }, () => {
+      assert.equal(canSeeNewLook(user), mode === "signups" || mode === "customers");
+      assert.equal(canSeeNewLook(earlier), mode === "customers");
+      assert.equal(canSeeNewLook(person("tester")), ["team", "signups", "customers"].includes(mode ?? ""));
+    });
+  }
+});
+check("invalid cohort settings cannot activate customers", () => {
+  for (const since of [undefined, "", "2026-01-01", "2026-02-31T00:00:00Z", "not-a-date"]) {
+    withServer({ ...server("signups", "tester"), STUDIO_NEW_LOOK_SINCE: since }, () => {
+      assert.equal(canSeeNewLook({ ...person("customer"), createdAt: new Date("2027-01-01") }), false);
+      assert.equal(canSeeNewLook(person("tester")), true);
+    });
+  }
+  withServer({ ...server("signups", undefined), STUDIO_NEW_LOOK_SINCE: "2026-01-01T00:00:00.000Z" }, () => {
+    assert.equal(canSeeNewLook(person("unknown")), false);
+    assert.equal(canSeeNewLook({ ...person("customer"), createdAt: new Date("2026-01-02") }), true);
+  });
 });
 
 console.log("redrawn pages");

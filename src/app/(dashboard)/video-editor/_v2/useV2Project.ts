@@ -814,7 +814,7 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
   }, [setMusicTrackRaw, setMusicTrackKindRaw, setMusicMoodDefaultHintRaw]);
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/music").then(r => r.json()).then(data => {
+    authenticatedFetch("/api/music").then(r => r.json()).then(data => {
       if (cancelled) return;
       musicMoodTracksRef.current = Array.isArray(data?.tracks) ? data.tracks : [];
       applyMusicMoodDefaultIfPending();

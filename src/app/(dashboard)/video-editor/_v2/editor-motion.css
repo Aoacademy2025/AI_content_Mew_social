@@ -1,0 +1,275 @@
+/* The full editor in the new look. Cream paper on top and round the clip, ink for the dense tools and the timeline.
+   `tokens.ts` reads the --v2-* values; the classic editor never sets them and keeps its own colours.
+   <html> carries the look for menus and dialogs outside the editor's root, and before React has taken over the page. */
+html:is([data-editor-look], [data-look-pending~="poster"]) {
+  --detail-paper: #fff8ec;
+  --detail-sand: #f3e9d6;
+  --detail-ink: #121110;
+  --detail-mint: #00d5c8;
+  --detail-red: #ff4528;
+
+  --v2-bg0: #121110;
+  --v2-bg1: #1b1917;
+  --v2-bg-timeline: #161412;
+  --v2-card-bg: rgb(255 248 236 / .05);
+  --v2-card-border: rgb(255 248 236 / .2);
+  --v2-text: #fff8ec;
+  --v2-text-secondary: #ddd3c4;
+  --v2-text-faint: #c2b7a6;
+  --v2-text-faintest: #b3a897;
+  --v2-primary: var(--detail-mint);
+  --v2-primary-fill: var(--detail-mint);
+  --v2-on-primary: #121110;
+  --v2-primary-shadow: none;
+  --v2-focus-ring: 0 0 0 3px rgb(0 213 200 / .28);
+  --v2-active-fill: #fff8ec;
+  --v2-on-active: #121110;
+  --v2-accent-text: #7ff0e7;
+  --v2-link: #7ff0e7;
+  --v2-selected-bg: rgb(0 213 200 / .13);
+  --v2-selected-border: rgb(0 213 200 / .6);
+  --v2-selected-border-strong: rgb(0 213 200 / .75);
+  --v2-tint-faint: rgb(0 213 200 / .08);
+  --v2-tint: rgb(0 213 200 / .12);
+  --v2-tint-border: rgb(0 213 200 / .5);
+  --v2-info: #7ff0e7;
+  --v2-info-text: #7ff0e7;
+  --v2-danger: #ff9a86;
+  --v2-danger-text: #ffb9aa;
+  --v2-track-avatar: #f3dfb8;
+  --v2-clip-selected: #fff8ec;
+  --v2-clip-selected-border: #fff8ec;
+  --v2-clip-selected-text: #121110;
+
+  /* Shared parts inside the editor name Tailwind's violet themselves. */
+  --color-violet-300: #7ff0e7;
+  --color-violet-400: #7ff0e7;
+  --color-violet-500: #b9301a;
+  --color-violet-600: #9c2615;
+  --color-purple-400: #7ff0e7;
+}
+
+/* What stands on the cream paper: the same names, for dark letters. */
+html:is([data-editor-look], [data-look-pending~="poster"]) :is([data-editor-topbar], [data-editor-quota-row], [data-desktop-export-bar], [data-mobile-opening-review], main:has(> * > [data-video-preview-frame])) {
+  --v2-bg0: #fff8ec;
+  --v2-bg1: #fff8ec;
+  --v2-card-bg: transparent;
+  --v2-card-border: rgb(18 17 16 / .28);
+  --v2-text: #121110;
+  --v2-text-secondary: #37332e;
+  --v2-text-faint: #595248;
+  --v2-text-faintest: #595248;
+  --v2-primary: #121110;
+  --v2-accent-text: #121110;
+  --v2-link: #121110;
+  --v2-active-fill: #121110;
+  --v2-on-active: #fff8ec;
+  --v2-selected-bg: #f3e9d6;
+  --v2-selected-border: #121110;
+  --v2-success: #0b6b51;
+  --v2-warning: #8a4b00;
+  --v2-warning-text: #8a4b00;
+  --ui-sidebar-text: #121110;
+  background: var(--detail-paper) !important;
+  color: var(--detail-ink);
+}
+
+[data-editor-look] {
+  /* ── Violet written out in parts that do not read the tokens ── */
+  [data-clip-detail], [role="dialog"], [role="alertdialog"], [role="menu"] {
+    [style*="139,92,246"], [style*="139, 92, 246"],
+    [style*="124,92,255"], [style*="124, 92, 255"],
+    [style*="167,139,250"], [style*="167, 139, 250"] {
+      background-image: none !important;
+      background-color: rgb(0 213 200 / .12) !important;
+      border-color: rgb(0 213 200 / .5) !important;
+    }
+    [style*="#8B66F8"], [style*="139, 102, 248"],
+    [style*="linear-gradient(135deg,#8B5CF6"], [style*="linear-gradient(135deg, rgb(139, 92, 246)"],
+    [class~="bg-[#8B5CF6]"] {
+      background: var(--detail-mint) !important;
+      color: var(--detail-ink) !important;
+    }
+    [class*="text-[#C4B5FD]"], [class*="text-[#DDD6FE]"] { color: #7ff0e7; }
+    [class*="bg-[#8B5CF6]/20"] { background: rgb(0 213 200 / .14); }
+    [class*="accent-violet"], [class*="accent-[#8B5CF6]"] { accent-color: var(--v2-primary) !important; }
+    [style*="background: var(--v2-primary"], [style*="background:var(--v2-primary"], .preset-shelf__confirm { color: var(--detail-ink) !important; }
+
+    /* Blue-black grounds of the bars and the menus. */
+    [style*="18,18,29"], [style*="18, 18, 29"] { background: var(--detail-ink) !important; }
+    .preset-shelf__save-trigger { background: var(--v2-tint); font-size: 12px; }
+    .preset-shelf :is(span, label) { font-size: 12px; }
+
+    /* ── Letters: nothing to read is smaller than 12 px. The clip and the ruler keep their own sizes. ── */
+    :is(
+      [style*="font-size: 8"], [style*="font-size:8"], [style*="font-size: 9"], [style*="font-size:9"],
+      [style*="font-size: 10px"], [style*="font-size:10px"], [style*="font-size: 10.5px"], [style*="font-size:10.5px"],
+      [style*="font-size: 11"], [style*="font-size:11"],
+      [style*=" 9.5px var("], [style*=" 10px var("], [style*=" 10.5px var("], [style*=" 11px var("], [style*=" 11.5px var("],
+      [class*="text-[8"], [class*="text-[9"], [class*="text-[10"], [class*="text-[11"]
+    ):not([data-video-preview-frame] *, [data-mobile-video-preview-frame] *, [data-editor-timeline] *) {
+      font-size: 12px !important;
+    }
+  }
+
+  /* ── Timeline: only letters and colour, every measure stays ── */
+  [data-editor-timeline] {
+    [data-clip] { font-size: 11px !important; font-weight: 600; }
+    .cursor-ew-resize.relative > span { font-size: 10px !important; color: #c2b7a6 !important; }
+    button { font-size: 12px !important; }
+    button:focus-visible { outline: 2px solid var(--detail-paper); outline-offset: 2px; }
+  }
+
+  /* ── Top: HERO's mark, the steps, minutes and credits ── */
+  [data-editor-topbar] [role="img"][aria-label$="rofile"] { background: var(--detail-ink) !important; color: var(--detail-paper) !important; }
+  [data-editor-mark] { background: none !important; border-radius: 0; }
+  [data-editor-steps] {
+    background: none !important;
+    border: 0 !important;
+    > button { border-radius: 3px !important; min-height: 32px; }
+  }
+  [data-editor-topbar] > div > button, [data-editor-topbar] .relative > button { background: none !important; color: var(--detail-ink) !important; }
+  :is([data-editor-topbar], [data-editor-quota-row]) :is(a, div)[class*="rounded-full border"] {
+    background: var(--detail-ink);
+    border-color: var(--detail-ink);
+    color: var(--detail-paper);
+    font-size: 12px !important;
+    * { color: inherit; }
+  }
+  [data-editor-topbar] :is(a, button, input):focus-visible { outline: 2px solid var(--detail-ink); outline-offset: 2px; }
+
+  /* ── The offer to keep this look as a brand: a strip of paper, not a second main button ── */
+  [data-clip-detail] div:has(> a[href^="/brands?new=1&projectId="]) {
+    margin: 0;
+    border: 0 !important;
+    border-radius: 0;
+    background: var(--detail-sand) !important;
+    p, svg { color: var(--detail-ink) !important; }
+    svg { stroke: currentColor; }
+    > a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      border-radius: 3px;
+      background: none !important;
+      color: var(--detail-ink) !important;
+      text-decoration: underline;
+      text-underline-offset: 4px;
+      &:focus-visible { outline: 2px solid var(--detail-ink); }
+    }
+  }
+
+  /* ── The clip on its paper, outside the exported frame ── */
+  :is([data-video-preview-frame], [data-mobile-video-preview-frame]) {
+    box-shadow: 0 0 0 2px var(--detail-ink), -5px 4px var(--detail-red);
+    background: var(--detail-ink);
+  }
+  [data-video-preview-frame] { border-radius: 0 !important; }
+  :has(> [data-video-preview-frame]) { padding-block: 6px; }
+  [data-mobile-preview] { background: var(--detail-paper) !important; }
+
+  /* ── Choosing: paper for the open tab, red where the person works ── */
+  [data-caption-card] { border-radius: 4px !important; }
+  [data-caption-card="selected"] {
+    background: rgb(255 248 236 / .12) !important;
+    border-color: transparent !important;
+    box-shadow: inset 5px 0 var(--detail-red) !important;
+  }
+  :is([data-editor-function-tabs] [role="tab"], [data-mobile-editor-action]) {
+    border-radius: 3px !important;
+    font-weight: 700 !important;
+  }
+  [data-editor-presets] {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    > button {
+      border: 0 !important;
+      border-bottom: 1px solid var(--v2-card-border) !important;
+      border-radius: 0 !important;
+      min-height: 44px;
+    }
+    > button[aria-pressed="false"] { background: transparent !important; }
+    > button[aria-pressed="true"] { box-shadow: inset 4px 0 var(--detail-mint); }
+    .truncate { white-space: normal; overflow-wrap: anywhere; font-size: 13px !important; line-height: 1.5 !important; }
+  }
+  [data-mobile-editor-action] { color: var(--v2-text) !important; font-size: 13px !important; border: none !important; }
+  [data-clip-detail] [data-switch-track="on"], [role="dialog"] [data-switch-track="on"] { background: var(--detail-mint) !important; }
+  /* Phone: all six tools in sight, none behind the edge. */
+  [data-mobile-editor-actions] {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    > button { min-width: 0; width: 100%; padding-inline: 6px !important; gap: 6px !important; justify-content: center; }
+    [data-logo-enabled-indicator] { font-size: 0 !important; svg { width: 12px; height: 12px; } }
+  }
+  [data-mobile-status] { > button { min-height: 44px; margin-left: auto; } > [hidden] { display: none; } }
+  [data-mobile-editor-action][aria-expanded="true"] { background: var(--detail-paper) !important; color: var(--detail-ink) !important; }
+  [data-clip-detail] :is([data-mobile-editor-action], [role="tab"]):focus-visible { outline: 2px solid var(--detail-paper) !important; outline-offset: 2px; }
+
+  /* ── One main button ── */
+  [data-v2-primary] {
+    border-radius: 3px !important;
+    font-weight: 700 !important;
+    font-size: 14px !important;
+    min-height: 44px;
+    white-space: nowrap;
+    color: var(--detail-ink) !important;
+    &:enabled { box-shadow: -4px 4px #000 !important; }
+    &:focus-visible { outline: 2px solid var(--detail-paper); outline-offset: 3px; }
+  }
+  [data-desktop-export-bar] [data-v2-primary] {
+    &:enabled { box-shadow: -4px 4px var(--detail-ink) !important; }
+    &:focus-visible { outline-color: var(--detail-ink); }
+  }
+  /* New pictures go into the clip first. Until then the bar below holds the main button. */
+  [data-desktop-export-bar][data-pictures-waiting] [data-v2-primary] {
+    background: none !important;
+    box-shadow: inset 0 0 0 1px var(--detail-ink) !important;
+    font-weight: 500 !important;
+  }
+  [data-mobile-export-footer][data-pictures-waiting] { display: none; }
+
+  /* ── Phone: the column scrolls as a whole, so the tools and the cards are never squeezed away ── */
+  [data-mobile-editor-column] {
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scroll-padding-bottom: 130px;
+  }
+  [data-mobile-editor-list] { flex: none; overflow: visible; }
+  [data-mobile-export-footer] { position: sticky; bottom: 0; z-index: 30; background: #121110 !important; backdrop-filter: none !important; }
+  [data-mobile-sheet-size] { background: #1b1917 !important; border-radius: 6px 6px 0 0 !important; }
+  @media (max-width: 1023px) {
+    [data-mobile-video-preview-frame] { height: clamp(190px, 34vh, 320px) !important; margin-block: 0 !important; }
+    [data-mobile-preview] { padding-top: 8px; > :not([data-mobile-video-preview-frame]), > [data-mobile-opening-review] > * { margin-top: 8px; } }
+    [data-mobile-opening-review] > * { padding-bottom: 8px; }
+  }
+  /* Phone: the offer to keep the look is one line. */
+  @media (max-width: 1023px) {
+    [data-clip-detail] div:has(> a[href^="/brands?new=1&projectId="]) {
+      flex-wrap: nowrap;
+      gap: 8px;
+      padding: 0 14px;
+      svg, p + p { display: none; }
+      p { white-space: nowrap; }
+      > a { flex: none; padding-inline: 0; }
+    }
+  }
+  @media (max-width: 1023px) and (min-height: 760px) {
+    [data-mobile-editor-column] { scroll-padding-top: calc(clamp(190px, 34vh, 320px) + 130px); }
+    [data-mobile-preview] { position: sticky; top: 0; z-index: 20; }
+  }
+}
+
+/* Keep drag targets and the video frame fixed while the tools arrive. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-clip-detail] :is([data-editor-function-tabs] [role="tab"], [data-mobile-editor-action]) {
+    animation: v2-tool-enter 475ms cubic-bezier(.18,.92,.24,1.24) var(--v2-delay, 50ms) backwards;
+    transition: scale .14s ease-out;
+    &:nth-child(2) { --v2-delay: 94ms; }
+    &:nth-child(3) { --v2-delay: 138ms; }
+    &:nth-child(n+4) { --v2-delay: 182ms; }
+  }
+  @keyframes v2-tool-enter { from { translate: -14px 0; scale: .96; } }
+  [data-clip-detail] :is([data-mobile-editor-action], [data-v2-primary], [role="tab"]):enabled:active {
+    scale: .96;
+  }
+}

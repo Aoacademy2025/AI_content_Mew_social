@@ -7,7 +7,7 @@
 
 import React, { useState } from "react";
 import { Check } from "lucide-react";
-import { color, radius, shadow, glass, font, fx } from "./tokens";
+import { color, radius, shadow, glass, font, fx, themed } from "./tokens";
 
 type DivProps = React.HTMLAttributes<HTMLDivElement>;
 type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement>;
@@ -24,11 +24,12 @@ export function BtnPrimary({ style, onMouseEnter, onMouseLeave, ...rest }: BtnPr
   return (
     <button
       {...rest}
+      data-v2-primary=""
       onMouseEnter={(e) => { setHover(true); onMouseEnter?.(e); }}
       onMouseLeave={(e) => { setHover(false); onMouseLeave?.(e); }}
       style={mergeStyle({
         padding: "12px 24px", borderRadius: radius.control + 1, border: "none",
-        background: color.gradientPrimary, color: "#fff",
+        background: color.gradientPrimary, color: color.onPrimary,
         font: `600 14px ${font.heading}`, cursor: "pointer",
         boxShadow: shadow.primaryBtn, transition: fx.transition,
         filter: hover ? fx.hoverBrightness : undefined,
@@ -83,7 +84,7 @@ export function BtnDashed({ style, onMouseEnter, onMouseLeave, ...rest }: BtnPro
       onMouseLeave={(e) => { setHover(false); onMouseLeave?.(e); }}
       style={mergeStyle({
         padding: "12px 24px", borderRadius: radius.control + 1, background: "none",
-        border: `1px dashed ${hover ? "#A78BFA" : "rgba(255,255,255,.18)"}`,
+        border: `1px dashed ${hover ? themed("accent-text", "#a78bfa") : "rgba(255,255,255,.18)"}`,
         color: hover ? color.primary300 : color.textSecondary,
         font: `400 13px ${font.body}`, cursor: "pointer", transition: fx.transition,
       }, style)}
@@ -233,11 +234,11 @@ export function Segmented<T extends string>({ options, value, onChange, style, o
             style={{
               padding: optionPadding ?? "6px 14px", borderRadius: radius.control - 3, border: "none",
               background: active
-                ? color.gradientPrimary
+                ? color.activeFill
                 : o.featured
                   ? "rgba(245,158,11,.08)"
                   : "none",
-              color: active ? "#fff" : o.featured ? "#FDE68A" : color.textSecondary,
+              color: active ? color.onActive : o.featured ? "#FDE68A" : color.textSecondary,
               font: `${active ? 500 : 400} 12.5px ${font.body}`,
               cursor: o.disabled ? "not-allowed" : "pointer", transition: fx.transition,
               opacity: o.disabled ? 0.62 : 1,
@@ -248,7 +249,7 @@ export function Segmented<T extends string>({ options, value, onChange, style, o
             <span className="flex min-w-0 flex-col items-center justify-center leading-tight">
               <span className="max-w-full truncate">{o.label}</span>
               {o.badge && (
-                <span className="mt-0.5 text-[9px] font-medium" style={{ color: active ? "#FFF3BF" : color.warning }}>
+                <span className="mt-0.5 text-[9px] font-medium" style={{ color: active ? themed("on-active", "#fff3bf") : color.warning }}>
                   {o.badge}
                 </span>
               )}
@@ -270,13 +271,13 @@ export function Toggle({ on, onChange, ariaLabel }: { on: boolean; onChange: (v:
       onClick={() => onChange(!on)}
       style={{
         width: 40, height: 23, borderRadius: radius.pill, border: "none", padding: 0,
-        background: on ? "linear-gradient(135deg,#A78BFA,#6C4CF4)" : "rgba(255,255,255,.10)",
+        background: on ? themed("primary-fill", "linear-gradient(135deg,#a78bfa,#6c4cf4)") : "rgba(255,255,255,.10)",
         position: "relative", cursor: "pointer", transition: fx.transition,
       }}
     >
       <span style={{
         position: "absolute", top: 2, left: on ? 19 : 2, width: 19, height: 19,
-        borderRadius: "50%", background: "#fff", transition: "left 150ms ease",
+        borderRadius: "50%", background: on ? color.onPrimary : "#fff", transition: "left 150ms ease",
       }} />
     </button>
   );
@@ -333,6 +334,7 @@ export function StepIndicator({ active = 0, done = [] as number[], onStepClick, 
 }) {
   return (
     <div
+      data-editor-steps=""
       style={{
         display: "flex", alignItems: "center", gap: 4, borderRadius: radius.pill,
         padding: 5, background: "rgba(255,255,255,.04)", border: `1px solid ${color.cardBorder}`,
@@ -347,12 +349,14 @@ export function StepIndicator({ active = 0, done = [] as number[], onStepClick, 
             key={s.num}
             type="button"
             disabled={!clickable}
+            aria-current={isActive ? "step" : undefined}
+            aria-label={compact ? `${s.num} ${s.label}${isDone ? " เสร็จแล้ว" : ""}` : undefined}
             onClick={() => clickable && onStepClick(i)}
             title={clickable ? `กลับไป ${s.label}` : undefined}
             style={{
               display: "flex", alignItems: "center", gap: 6, borderRadius: radius.pill,
               padding: "4px 12px", border: "none",
-              background: isActive ? color.gradientPrimary : "none",
+              background: isActive ? color.activeFill : "none",
               cursor: clickable ? "pointer" : "default",
               transition: fx.transition,
             }}
@@ -362,12 +366,12 @@ export function StepIndicator({ active = 0, done = [] as number[], onStepClick, 
             {isDone ? (
               <Check size={12} strokeWidth={2.5} color={color.success} />
             ) : (
-              <span style={{ font: `600 10.5px ${font.heading}`, color: isActive ? "rgba(255,255,255,.75)" : color.textFaintest }}>
+              <span style={{ font: `600 10.5px ${font.heading}`, color: isActive ? themed("on-active", "rgba(255,255,255,.75)") : color.textFaintest }}>
                 {s.num}
               </span>
             )}
             {!compact && (
-              <span style={{ font: `500 12px ${font.heading}`, color: isActive ? "#fff" : isDone ? color.textSecondary : color.textFaintest }}>
+              <span style={{ font: `500 12px ${font.heading}`, color: isActive ? color.onActive : isDone ? color.textSecondary : color.textFaintest }}>
                 {s.label}
               </span>
             )}

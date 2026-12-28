@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { brollTimelineLabel } from "@/lib/broll-window-ux";
 import { Eye, EyeOff, Play, Pause, Magnet, Redo2, ZoomIn, ZoomOut, Undo2 } from "lucide-react";
-import { color, font } from "./tokens";
+import { color, font, themed, withAlpha } from "./tokens";
 import type { V2Caption } from "./subtitle-style";
 import { useAudioPeaks } from "../_components/useAudioPeaks";
 import { WaveformCanvas } from "../_components/WaveformCanvas";
@@ -52,10 +52,13 @@ function brollSpansFromConfig(config: Record<string, unknown> | null | undefined
   return [{ index: 0, startMs: 0, endMs: durMs, label: "บีโรลอัตโนมัติ", src: "" }];
 }
 
+/** Give short captions room for Thai words, keeping long clips at the usual 24 px/s. */
+const openingZoom = (durationMs: number) => Math.round(Math.max(24, Math.min(58, 1_044_000 / durationMs)));
+
 export function TimelinePanel({
   captions, onCaptionsChange, onUndo, onRedo, canUndo, canRedo,
   selected, onSelect, onEditCaption,
-  videoRef, timeMs, durationMs, onScrub,
+  videoRef, timeMs, durationMs, onScrub, newLook,
   config, hasAvatar, isUploadedPresenter = false, avatarMode, avatarIntroMs, avatarTailMs, avatarFadeApplies,
   voiceUrl, brollTimelineSpans, onSelectBrollWindow, onBrollBoundaryChange,
   editedWindowIndices, disabledWindowIndices, selectedWindowIndex,
@@ -111,8 +114,11 @@ export function TimelinePanel({
   /** EP5 U7: the music changed in the Post phase (null = the video's own music, as before). */
   musicChange?: { present: boolean; label: string } | null;
   onHeadlineHookDurationChange?: (durationMs: number) => void;
+  /** Use the Studio labels and open short clips wide enough to read the captions. */
+  newLook?: boolean;
 }) {
   const [pxPerSec, setPxPerSec] = useState(24);
+  const [zoomChosen, setZoomChosen] = useState(!newLook);
   const [snap, setSnap] = useState(true);
   const [playing, setPlaying] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -155,6 +161,11 @@ export function TimelinePanel({
   }, []);
 
   const durMs = Math.max(durationMs, 1000);
+  // Once, when the length is known: a later change of it, as in a drag, never moves the scale under the hand.
+  if (!zoomChosen && durationMs > 0) {
+    setZoomChosen(true);
+    setPxPerSec(openingZoom(durationMs));
+  }
   const widthPx = (durMs / 1000) * pxPerSec;
   const toPx = (ms: number) => (ms / 1000) * pxPerSec;
   const bgmFile = (config as { bgmFile?: string } | null)?.bgmFile;
@@ -379,9 +390,9 @@ export function TimelinePanel({
 
   const clipStyle = (c: string, isSelected = false): React.CSSProperties => ({
     position: "absolute", top: 3, bottom: 3, borderRadius: 6,
-    background: isSelected ? "rgba(139,92,246,.14)" : `${c}26`,
-    border: `1px solid ${isSelected ? "rgba(167,139,250,.65)" : `${c}59`}`,
-    color: isSelected ? color.primary300 : `${c}E6`,
+    background: isSelected ? themed("clip-selected", "rgb(139 92 246 / .14)") : withAlpha(c, "26"),
+    border: `1px solid ${isSelected ? themed("clip-selected-border", "rgb(167 139 250 / .65)") : withAlpha(c, "59")}`,
+    color: isSelected ? themed("clip-selected-text", "#b9a6ff") : withAlpha(c, "E6"),
     fontSize: 9.5, lineHeight: `${TRACK_H - 8}px`, padding: "0 6px",
     overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis",
     cursor: "pointer", userSelect: "none",
@@ -417,7 +428,7 @@ export function TimelinePanel({
   ) : null;
 
   return (
-    <div className="flex shrink-0 flex-col" style={{ height: (peaks && peaks.length > 0 ? 226 : 192) + (headlineHook?.enabled ? TRACK_H : 0), background: color.bgTimeline, borderTop: `1px solid ${color.cardBorder}` }}>
+    <div data-editor-timeline="" className="flex shrink-0 flex-col" style={{ height: (peaks && peaks.length > 0 ? 226 : 192) + (headlineHook?.enabled ? TRACK_H : 0), background: color.bgTimeline, borderTop: `1px solid ${color.cardBorder}` }}>
       {/* Transport 38px */}
       <div className="flex h-[38px] shrink-0 items-center gap-3 px-3" style={{ borderBottom: `1px solid ${color.cardBorder}` }}>
         <button onClick={togglePlay} className="flex h-[24px] w-[24px] items-center justify-center rounded-full" style={{ background: "rgba(255,255,255,.07)", border: `1px solid ${color.cardBorder}`, color: color.text, cursor: "pointer" }} aria-label="เล่น/หยุด">
@@ -434,7 +445,7 @@ export function TimelinePanel({
           <Redo2 size={12} /> ทำซ้ำ
         </button>
         <button onClick={() => setSnap(!snap)} title="Snap กับจังหวะเสียง" className="flex items-center gap-1" style={{ background: "none", border: "none", color: snap ? color.primary300 : color.textFaintest, cursor: "pointer", fontSize: 10.5 }}>
-          <Magnet size={12} /> Snap
+          <Magnet size={12} /> {newLook ? "ดูดติดขอบ" : "Snap"}
         </button>
         <div className="flex items-center gap-1">
           <button onClick={() => setPxPerSec((z) => Math.max(10, z - 6))} style={{ background: "none", border: "none", color: color.textSecondary, cursor: "pointer" }} aria-label="ซูมออก"><ZoomOut size={13} /></button>
@@ -511,7 +522,7 @@ export function TimelinePanel({
 
           {/* บีโรล */}
           <div className="relative flex items-center" style={{ height: TRACK_H }}>
-            {trackLabel("บีโรล", color.trackBroll)}
+            {trackLabel(newLook ? "ภาพประกอบ" : "บีโรล", color.trackBroll)}
             <div className="relative flex-1" style={{ height: TRACK_H }}>
               {brollSpans.map((s, i) => {
                 const enabled = !disabledWindowIndices?.has(s.index);
@@ -578,7 +589,7 @@ export function TimelinePanel({
                           padding: 0,
                           border: 0,
                           borderRight: `2px solid ${color.primary300}`,
-                          background: "rgba(167,139,250,.14)",
+                          background: themed("tint", "rgb(167 139 250 / .14)"),
                           touchAction: "none",
                         }}
                       />

@@ -20,6 +20,9 @@ import {
   planMotionSceneForWindow,
   resolveMotionBrandCiFromPalette,
 } from "@/lib/motion-broll-catalog";
+import { narrativeMotionDirection } from "@/lib/motion-narrative";
+import { clipArtSubject } from "@/remotion/clip-art-subject";
+import { isCurrentLook, withLookText } from "@/lib/look";
 import { recordTelemetryEvent } from "@/lib/telemetry";
 
 export const maxDuration = 120; // 2 min â€” 100+ captions config generation
@@ -773,6 +776,7 @@ export async function POST(req: Request) {
   }
   // HERO-44: with auto B-roll off the planned windows survive as empty slots the customer
   // fills in the editor. No windows (legacy callers) still means an empty timeline.
+  const storyDirection = withLookText(body?.look, () => narrativeMotionDirection(popupCaptions.map(c => c.text).join(" ")));
   bgVideos = brollDisabled
     ? buildPlaceholderBgVideos(brollWindows, audioDurationSec)
     : process.env.DEDUPE_CLIP_BROLL !== "0"
@@ -789,13 +793,16 @@ export async function POST(req: Request) {
               fontFamily,
               accentColor,
             });
-            const planned = planMotionSceneForWindow({
+            const spokenText = overlappingCap?.text || seg.keyword || scenes[0] || "";
+            // A story card without a picture of its words is worse than the same footage once more.
+            if (storyDirection && isCurrentLook(body?.look) && !clipArtSubject(storyDirection, spokenText)) return null;
+            const planned = withLookText(body?.look, () => planMotionSceneForWindow({
               themeId: "hyperframe-kinetic",
               windowIndex: idx,
               totalWindows: total,
-              spokenText: overlappingCap?.text || seg.keyword || scenes[0] || "",
-              brandCi,
-            });
+              spokenText,
+              brandCi: storyDirection ? { ...brandCi, direction: storyDirection, narrative: true } : brandCi,
+            }));
             return {
               ...seg,
               src: buildMotionBrollUri(planned.templateId),

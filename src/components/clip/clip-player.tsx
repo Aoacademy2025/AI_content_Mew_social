@@ -90,6 +90,8 @@ export function ClipPlayer({ session, autoPlay, children }: ClipPlayerProps) {
             <V2CaptionOverlay
               captions={player.layerVisibility.subtitles ? shown.captions : NO_WORDS} overrides={shown.overrides} cfg={look}
               videoRef={videoRef} playing={playing} onVerticalPos={fixed} suppressUntilMs={player.subtitleSuppressionEndMs}
+              statCards={player.plannedStatCards} headlineHook={session.headline} motionCards={player.motionCards} words={player.words}
+              clipMs={session.durationMs}
             />
           </div>
         </div>

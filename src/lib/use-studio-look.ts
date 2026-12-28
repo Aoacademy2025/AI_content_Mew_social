@@ -64,10 +64,11 @@ function showPage() {
   root.removeAttribute("data-look-shown");
 }
 
-export function useStudioLook(): StudioLook {
+export function useStudioLook(checkAccount = true): StudioLook {
   const look = useSyncExternalStore<StudioLook>(subscribe, currentStudioLook, () => "classic");
 
   useEffect(() => {
+    if (!checkAccount) return;
     void fetchMe().then((me) => {
       // No answer (offline, signed out) is not a "no": keep what we knew.
       if (!me) return;
@@ -75,7 +76,7 @@ export function useStudioLook(): StudioLook {
       if (available === (browserStorage()?.getItem(LOOK_AVAILABLE_KEY) === "1")) return;
       change(() => rememberLookAvailable(browserStorage(), available));
     }).catch(() => {}).finally(() => change(() => { answered = true; }));
-  }, []);
+  }, [checkAccount]);
 
   useEffect(() => {
     // Hydration starts from the shared HTML ("classic") and corrects itself right after.

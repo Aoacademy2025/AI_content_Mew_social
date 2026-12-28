@@ -1,0 +1,26 @@
+.guest-catalog {
+  --ui-card-bg-3: #fff8ee;
+  --ui-nav-bg: #fff8ee;
+  --ui-nav-border: #0b0b0b26;
+  --ui-text-primary: #0b0b0b;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.guest-catalog > main { display: flex; min-height: 0; }
+.guest-catalog > header { flex: none; }
+.guest-catalog > header > nav { display: none; }
+.guest-catalog > header a[aria-current] { color: inherit; text-decoration: underline #ff3d1f 4px; text-underline-offset: 5px; }
+.guest-catalog > header a[href="/"] > span:first-child { background: #ff3d1f; color: #0b0b0b; transform: rotate(-5deg); }
+.guest-catalog > header :is(button, a):is(.bg-violet-600, .border) {
+  color: #0b0b0b;
+  border: 1px solid #0b0b0b;
+  border-radius: 2px;
+}
+.guest-catalog > header .bg-violet-600 { background: #00d5c8; box-shadow: -2px 2px #0b0b0b; }
+.guest-catalog > header :is(button,a):hover { color: #0b0b0b; background: #f6ead9; }
+.guest-catalog .pk { --foot: env(safe-area-inset-bottom, 0px); margin-bottom: 0; min-width: 0; }
+@media (max-width: 390px) {
+  .guest-catalog > header a[href="/"] { gap: 5px; }
+  .guest-catalog > header a[href="/"] > span:first-child { display: none; }
+}

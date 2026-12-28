@@ -34,6 +34,8 @@ import { parseAutoMixWeights } from "@/lib/automix-weights";
 import { parseAutoMixReceiptImageCeiling } from "@/lib/automix-plan";
 import { normalizeBrollRegionPreference, normalizeBrollVisualStyle } from "@/lib/broll-preferences";
 import { assertEditorProjectOwner } from "@/lib/editor-projects";
+import { normalizeSubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
+import { resolveMcpSubtitleDesign, type McpSubtitleStyleArgs } from "@/lib/mcp/orchestrator-steps";
 import { BrandAssetError } from "@/lib/brand-assets.server";
 import { BrandProfileLibraryError } from "@/lib/brand-profile-library.server";
 import { normalizeStyleCommunityWindowOverrides } from "@/lib/style-community-window-overrides";
@@ -121,6 +123,7 @@ import {
   TIGHTEN_MIN_SPEED,
 } from "@/lib/presenter-tighten";
 import { isBrollTransition } from "@/lib/broll-window-style";
+import { CURRENT_LOOK } from "@/lib/look";
 import { isActiveStylePackId, stylePack } from "@/lib/style-pack-catalog";
 import { stylePackSnapshotOf } from "@/lib/style-pack-snapshot";
 import { isSfxMode } from "@/lib/transition-sfx";
@@ -150,6 +153,7 @@ type Body = {
   imageEngine?: unknown; imageModel?: unknown;
   brollRegionPreference?: unknown; brollVisualStyle?: unknown; sceneContentPolicy?: unknown;
   subtitleMode?: unknown; subtitlePosition?: unknown; idempotencyKey?: unknown; projectId?: unknown;
+  subtitlePreset?: unknown;
   confirmedMeteredMinutes?: unknown;
   // "create" = the project was made on the Create page (ADR 0072); any other value counts as missing
   startedFrom?: unknown;
@@ -1094,6 +1098,13 @@ export async function POST(req: Request) {
 
     const subtitleMode = typeof body.subtitleMode === "string" && SUB_MODES.has(body.subtitleMode) ? body.subtitleMode : undefined;
     const subtitlePosition = typeof body.subtitlePosition === "string" && SUB_POSITIONS.has(body.subtitlePosition) ? body.subtitlePosition : undefined;
+    const subtitlePreset = projectId && !hasStoryBgVideos
+      ? normalizeSubtitleStylePresetConfig(body.subtitlePreset)
+      : null;
+    const subtitle = subtitlePreset ? resolveMcpSubtitleDesign({
+      subtitleMode: subtitleMode as McpSubtitleStyleArgs["subtitleMode"],
+      subtitlePosition: subtitlePosition as McpSubtitleStyleArgs["subtitlePosition"],
+    }, subtitlePreset) : null;
     const bgmFile = str(body.bgmFile, 300);
     const templateSnapshot = templateId ? stylePackSnapshotOf(stylePack(templateId)) : undefined;
     const motionThemeId = isMotionThemeId(body.motionThemeId) ? body.motionThemeId : undefined;
@@ -1162,6 +1173,7 @@ export async function POST(req: Request) {
               }
             : {}),
           previewMode: true,
+          look: CURRENT_LOOK,
           ...(voiceProvider ? { voiceProvider } : {}),
           ...(voiceId ? { voiceId } : {}),
           ...(geminiVoiceName ? { geminiVoiceName } : {}),
@@ -1203,6 +1215,7 @@ export async function POST(req: Request) {
           ...(stockProviders?.length ? { stockProviders } : {}),
           ...(subtitleMode ? { subtitleMode } : {}),
           ...(subtitlePosition ? { subtitlePosition } : {}),
+          ...(subtitle ? { subtitleDesign: subtitle.design, subtitleCardLen: subtitle.cardLen } : {}),
           ...(ttsSpeed !== undefined ? { ttsSpeed } : {}),
           ...(targetDurationSec !== undefined ? { targetDurationSec } : {}),
           ...(tighten !== undefined ? { tighten } : {}),

@@ -55,10 +55,23 @@ export function Sitter({ clip, label, shrug }: { clip: string; label?: string; s
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const saving = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData === true;
-    if (!video.current || saving || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const film = video.current;
+    if (!film || saving) return;
+    const motion = matchMedia("(prefers-reduced-motion: no-preference)");
     // The small file is enough for a phone, at a quarter of the weight.
-    video.current.src = `/create/${clip}/${matchMedia("(max-width: 760px)").matches ? "small" : "big"}.mp4`;
-    video.current.play().catch(() => {}); // a browser that refuses keeps the picture
+    const sync = () => {
+      if (!motion.matches || document.hidden) return film.pause();
+      if (!film.src) film.src = `/create/${clip}/${matchMedia("(max-width: 760px)").matches ? "small" : "big"}.mp4`;
+      film.play().catch(() => {}); // a browser that refuses keeps the picture
+    };
+    sync();
+    motion.addEventListener("change", sync);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      motion.removeEventListener("change", sync);
+      document.removeEventListener("visibilitychange", sync);
+      film.pause();
+    };
   }, [clip]);
   return (
     <div className="dr-sit" data-shrug={shrug || undefined}>

@@ -394,8 +394,20 @@ async function main() {
         assert.equal(answer.newLookAvailable, open && isTeam, `STUDIO_NEW_LOOK=${JSON.stringify(value)}, team ${isTeam}`);
       }
     }
+    actingUserId = customer;
+    const { createdAt } = await prisma.user.findUniqueOrThrow({ where: { id: customer } });
+    process.env.STUDIO_NEW_LOOK = "signups";
+    for (const offset of [1, 0, -1]) {
+      process.env.STUDIO_NEW_LOOK_SINCE = new Date(createdAt.getTime() + offset).toISOString();
+      const answer = await (await me.GET()).json();
+      assert.deepEqual([answer.newLookAvailable, answer.internalAiTester], [offset <= 0, false]);
+    }
+    delete process.env.STUDIO_NEW_LOOK_SINCE;
+    process.env.STUDIO_NEW_LOOK = "customers";
+    const answer = await (await me.GET()).json();
+    assert.deepEqual([answer.newLookAvailable, answer.internalAiTester], [true, false]);
     process.env.STUDIO_NEW_LOOK = "team";
-    console.log("PASS /api/user/me: only the team, and only with STUDIO_NEW_LOOK=team");
+    console.log("PASS /api/user/me: team, signup cutoff and customers, without granting internal access");
   }
 
   // -- A named test account: the menu and the jobs route give the same answer ----------------------

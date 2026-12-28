@@ -46,7 +46,7 @@ export default function HomePage({ prices, founding, proof, managed, trialMinute
   return (
     <div className={cx("pk hm", createFonts, anuphan.variable)}>
       <main>
-        <FirstScreen ref={stage} />
+        <FirstScreen ref={stage} trialMinutes={trialMinutes} />
         <div className="hm-more">
           <ScriptToClip />
           <Works />

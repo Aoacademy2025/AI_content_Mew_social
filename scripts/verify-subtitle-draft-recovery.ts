@@ -24,7 +24,12 @@ import {
   type StorageLike,
   type SubtitleDraftState,
 } from "../src/app/(dashboard)/video-editor/_v2/subtitle-draft-storage";
-import { DEFAULT_V2_SUB, type V2SubConfig } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
+import {
+  DEFAULT_V2_SUB, buildV2BurnConfig, resolveSmartDefaultV2Sub, restyleSubtitles, type V2SubConfig,
+} from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { sameStyle, swapStyle } from "../src/app/(dashboard)/video-editor/_v2/style-step";
+import { createEditorExportSnapshot, parseEditorExportSnapshot } from "../src/lib/editor-export-snapshot";
+import { normalizeSubtitleStylePresetConfig } from "../src/lib/editor-style-preset-contract";
 
 function makeState(overrides: Partial<SubtitleDraftState> = {}): SubtitleDraftState {
   return {
@@ -66,6 +71,74 @@ let checks = 0;
 function pass(label: string) {
   checks += 1;
   console.log(`  PASS  ${label}`);
+}
+
+console.log("0) The look of a caption design");
+{
+  const old: V2SubConfig = { ...DEFAULT_V2_SUB };
+  for (const patch of [{ fontSize: 60 }, { textColor: "#FFFFFF" }, { verticalPos: 40 }, { statCards: true }, { effect: old.effect }, { effect: "karaoke" as const }]) {
+    assert.ok(!("look" in restyleSubtitles(old, patch)), `${Object.keys(patch)[0]} keeps the saved drawing`);
+  }
+  const today = restyleSubtitles(old, { preset: old.preset === "box" ? "news" : "box" });
+  assert.equal(today.look, 2);
+  assert.equal(restyleSubtitles(old, { preset: old.preset }).look, 2, "the preset it has, chosen again, is asked for as well");
+  assert.equal(restyleSubtitles(today, { fontSize: 60 }).look, 2);
+  assert.ok(!("look" in restyleSubtitles(today, { ...old, look: undefined })), "undo and an older saved style bring their own drawing back");
+  pass("a chosen preset is a new design, everything else keeps the drawing");
+
+  // Undo and Redo of a chosen style, with things changed by hand in between.
+  const words = { enabled: true, headline: "ร้านเปิดแล้ววันนี้", preset: "viral" as const, durationMs: 5_000, topPercent: 12 };
+  const before = { cfg: old, title: words, templateId: null };
+  const after = { cfg: restyleSubtitles(old, { preset: "news" }), title: { ...words, look: 2 as const }, templateId: null };
+  assert.ok(sameStyle(before, { ...before, cfg: { ...old } }) && !sameStyle(before, after));
+  assert.deepEqual(swapStyle(after, after, before), before, "the look that was there, with no new field");
+  assert.deepEqual(swapStyle(before, before, after), after);
+  const edited = { ...after, cfg: { ...after.cfg, fontSize: 61, textColor: "#123456" }, title: { ...after.title, headline: "ร้านปิดแล้ว" } };
+  const undone = swapStyle(edited, after, before);
+  assert.deepEqual(undone, { cfg: { ...old, fontSize: 61, textColor: "#123456" }, title: { ...words, headline: "ร้านปิดแล้ว" }, templateId: null }, "only the style goes back");
+  assert.deepEqual(swapStyle(undone, before, after), edited);
+  assert.equal(swapStyle({ ...after, title: undefined }, after, before).title, undefined, "a title taken off stays off");
+  pass("Undo of a chosen style brings the former look back, and keeps later words, sizes and colours");
+
+  // A clip without a saved title shows one from its script. That one comes back too.
+  const shownBefore = { ...words, headline: "ปิดปลั๊กก่อนนอน" };
+  const none = { cfg: old, title: undefined, shown: shownBefore, templateId: null };
+  const chosenTitle = { ...shownBefore, preset: "banner" as const, look: 2 as const };
+  const chosen = { cfg: { ...old, look: 2 as const }, title: chosenTitle, shown: { ...chosenTitle, topPercent: 17, anchor: "top" as const, offsetPercent: 17 }, templateId: null };
+  assert.deepEqual(swapStyle(chosen, chosen, none), { cfg: old, title: undefined, templateId: null }, "nothing was saved, so nothing is again");
+  const typedOver = { ...chosen, title: { ...chosen.shown, headline: "ร้านปิดแล้ว" } };
+  const back = swapStyle(typedOver, chosen, none);
+  assert.deepEqual(back.title, { ...shownBefore, headline: "ร้านปิดแล้ว" }, "the former style and place, with the typed words");
+  assert.deepEqual(swapStyle({ ...none, title: back.title }, none, chosen).title, { ...chosenTitle, headline: "ร้านปิดแล้ว" }, "and the chosen style again");
+  pass("without a saved title Undo brings the former title style back and keeps the typed words");
+
+  const store = new MemoryStorage();
+  for (const cfg of [old, today]) {
+    const { captions } = makeState();
+    const snapshot = createEditorExportSnapshot({
+      draft: { version: 1, captions, originalCaptions: captions, subtitleConfig: cfg, cardLen: "sentence", captionOverrides: {} },
+      sourcePreview: { captions, config: {}, voiceUrl: "voice.mp3", audioDurationMs: 4_500 }, videoUrl: "base.mp4",
+    });
+    const scope = { accountId: "u", projectId: "p", jobId: `job-${cfg.look ?? 1}` };
+    assert.ok(writeSubtitleDraft(store, scope, makeState({ cfg })));
+    for (const [where, kept] of [
+      ["burn", buildV2BurnConfig("base.mp4", captions, 4_500, cfg, 30)],
+      ["export", parseEditorExportSnapshot(JSON.parse(JSON.stringify(snapshot)))?.subtitleConfig],
+      ["browser copy", readSubtitleDraft(store, scope)?.cfg],
+      ["saved style", normalizeSubtitleStylePresetConfig({ ...cfg, cardLen: "sentence" })],
+    ] as const) {
+      assert.ok(kept, where);
+      assert.equal(kept.look, cfg.look, where);
+      assert.equal("look" in kept, "look" in cfg, `${where}: an old design gets no new field`);
+    }
+  }
+  pass("burn, export snapshot, saved style and browser copy keep it");
+
+  const opened = (firstLook: boolean, id = "thai-history", statCards = false) =>
+    resolveSmartDefaultV2Sub({ firstLook, enabledByEnv: true, activeStylePack: { id, highlightKeywords: true, statCards, sfxMode: "none" } });
+  assert.ok(!("look" in opened(true)) && opened(false).look === 2);
+  assert.deepEqual([opened(true).statCards, opened(false).statCards, opened(true, "thai-ghost").statCards], [true, false, false]);
+  pass("a clip from before opens with the defaults it had");
 }
 
 console.log("1) Dirty detection across captions, overrides, cfg, cardLen, tailHoldMs");

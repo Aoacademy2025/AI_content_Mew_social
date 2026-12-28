@@ -28,7 +28,7 @@ import {
 } from "../src/app/(dashboard)/video-editor/_v2/create-job-body";
 import { PRESET_WEIGHTS } from "../src/app/(dashboard)/video-editor/_v2/mix-presets";
 import { EDITOR_DEFAULT_DRAFT } from "../src/lib/editor-default-draft";
-import { MAX_AUTO_HEADLINE_HOOK_CHARS } from "../src/lib/headline-hook";
+import { createDefaultHeadlineHook, MAX_AUTO_HEADLINE_HOOK_CHARS, truncateAtWordBoundary } from "../src/lib/headline-hook";
 import { STYLE_BATCH_1_ITEMS } from "../src/lib/style-community-batch1-data";
 import { FOUNDING_STYLE_ITEMS } from "../src/lib/style-community-seed-data";
 import FIXTURE from "./fixtures/create-example-styles.json";
@@ -85,6 +85,26 @@ function headline() {
   assert.equal(createHeadline(""), "");
   assert.equal(createHeadline(" \n\t\n"), "");
   assert.equal(createHeadline("ใครก็ทำได้ และ\nบรรทัดสอง"), "ใครก็ทำได้ และ", "a line that fits is not changed");
+  // The project name keeps up to 44 characters; the title on the clip stops at the first complete thought.
+  for (const [source, expected, title = expected] of [
+    ["ร้านขนมเก่าแก่ในย่านชุมชนเมืองที่ส่งต่อสูตรต้นตำรับมาหลายชั่วอายุคน", "ร้านขนมเก่าแก่ในย่านชุมชนเมือง"],
+    ["อาณาจักรที่ยิ่งใหญ่ที่สุดในโลกโบราณไม่ได้พ่ายแพ้ในสงครามเพียงคืนเดียว", "อาณาจักรที่ยิ่งใหญ่ที่สุดในโลกโบราณ"],
+    ["ช่างแอร์ขอตอบ 3 เรื่องที่ลูกค้าถามเข้ามาทุกวันครับ", "ช่างแอร์ขอตอบ 3 เรื่องที่ลูกค้าถามเข้ามา", "ช่างแอร์ขอตอบ 3 เรื่องที่ลูกค้าถามเข้ามาทุกวันครับ"],
+    ["อยากเปิดร้านใน Bio ให้ขายของและรับ PromptPay ได้เลยไหม?", "อยากเปิดร้านใน Bio ให้ขายของ", "อยากเปิดร้านใน Bio ให้ขายของและรับ PromptPay ได้เลยไหม?"],
+    ["รับ PromptPay ได้แล้ว", "รับ PromptPay ได้แล้ว"],
+    ["วันนี้ออกไปข้างนอกไม่ได้", "วันนี้ออกไปข้างนอกไม่ได้"],
+  ]) {
+    const script = source + "\nข้อความต่อมา";
+    assert.equal(createHeadline(script), expected, "the name ends at a readable phrase");
+    assert.equal(createDefaultHeadlineHook(script, 12_000).headline, title, "the title ends at a complete thought");
+  }
+  for (const [base, rest, clipped] of [
+    ["ลองชิมขนม", "สูตรต้นตำรับ", "สูตรต้น"],
+    ["สมัครวันนี้", "รับ PromptPay ได้เลย", "รับ"],
+    ["ยอดรวม", " 1,250.50 บาท", " 1,250.50"],
+    ["ได้คะแนน", " 5 ดาว", " 5"],
+    ["ใช้เวลา", " 3 วิ", " 3"],
+  ]) assert.equal(truncateAtWordBoundary(base + rest, Array.from(base + clipped).length), base);
   const long = "วันนี้เราจะมาเล่าเรื่องการเก็บเงินของคนทำงานที่ไม่เคยเก็บเงินได้เลยแม้แต่บาทเดียวตลอดสิบปีที่ผ่านมา";
   const cut = createHeadline(`${long}\nบรรทัดสอง`);
   assert.ok(long.startsWith(cut) && cut.length > 10 && Array.from(cut).length <= MAX_AUTO_HEADLINE_HOOK_CHARS, "cut at a word");
@@ -238,20 +258,20 @@ function line() {
     return [answer.button, answer.press, answer.bold, answer.rest].join(" | ");
   };
   const trial = data({ minutes: { limit: 15, left: 12 }, aiImages: { paidBy: "trial", left: 8, limit: 8 }, credits: { left: 0, reserved: 0 } });
-  assert.equal(say({}), "สร้างคลิป | create | ใช้ประมาณ 1 นาที | จากที่เหลือ 47 นาที");
+  assert.equal(say({}), "สร้างคลิป | create | ใช้โควตาประมาณ 1 นาที | จากที่เหลือ 47 นาที");
   const images = createReceipt({ data: trial, tile: tile(AI_ONLY), script: short, adjust: {} }).aiImages;
-  assert.equal(say({ data: trial, tile: tile(AI_ONLY) }), `สร้างคลิป | create | ใช้ประมาณ 1 นาที และภาพ AI ${images} ภาพ | เหลือ 12 นาที ภาพ AI 8 ภาพ`);
-  assert.equal(say({ data: trial, tile: tile(STOCK) }), "สร้างคลิป | create | ใช้ประมาณ 1 นาที | จากที่เหลือ 12 นาที", "a trial without AI pictures");
-  assert.equal(say({ tile: tile(AI_ONLY) }), `สร้างคลิป | create | ใช้ประมาณ 1 นาที และ ${images * 2} เครดิต | เหลือ 47 นาที 120 เครดิต`);
-  assert.equal(say({ tile: tile(AI_ONLY), data: data({ credits: null }) }), "สร้างคลิป | create | ใช้ประมาณ 1 นาที | จากที่เหลือ 47 นาที", "credits are not live");
-  assert.equal(say({ data: data({ minutes: { limit: 80, left: 0 } }) }), "สร้างคลิป | create | ใช้ประมาณ 1 นาที และ 2 เครดิต | เหลือ 0 นาที 120 เครดิต");
+  assert.equal(say({ data: trial, tile: tile(AI_ONLY) }), `สร้างคลิป | create | ใช้โควตาประมาณ 1 นาที และภาพ AI ${images} ภาพ | เหลือ 12 นาที ภาพ AI 8 ภาพ`);
+  assert.equal(say({ data: trial, tile: tile(STOCK) }), "สร้างคลิป | create | ใช้โควตาประมาณ 1 นาที | จากที่เหลือ 12 นาที", "a trial without AI pictures");
+  assert.equal(say({ tile: tile(AI_ONLY) }), `สร้างคลิป | create | ใช้โควตาประมาณ 1 นาที และ ${images * 2} เครดิต | เหลือ 47 นาที 120 เครดิต`);
+  assert.equal(say({ tile: tile(AI_ONLY), data: data({ credits: null }) }), "สร้างคลิป | create | ใช้โควตาประมาณ 1 นาที | จากที่เหลือ 47 นาที", "credits are not live");
+  assert.equal(say({ data: data({ minutes: { limit: 80, left: 0 } }) }), "สร้างคลิป | create | ใช้โควตาประมาณ 1 นาที และ 2 เครดิต | เหลือ 0 นาที 120 เครดิต");
   const trialOver = { ...trial, minutes: { limit: 15, left: 0 }, credits: { left: 12, reserved: 0 } };
   assert.equal(
     say({ data: trialOver, tile: tile(AI_ONLY) }),
-    `สร้างคลิป | create | ใช้ประมาณ 1 นาที ภาพ AI ${images} ภาพ และ 2 เครดิต | เหลือ 0 นาที ภาพ AI 8 ภาพ 12 เครดิต`,
+    `สร้างคลิป | create | ใช้โควตาประมาณ 1 นาที ภาพ AI ${images} ภาพ และ 2 เครดิต | เหลือ 0 นาที ภาพ AI 8 ภาพ 12 เครดิต`,
     "a trial over its minutes: its pictures are named beside the credits",
   );
-  assert.equal(say({ data: trialOver, tile: tile(STOCK) }), "สร้างคลิป | create | ใช้ประมาณ 1 นาที และ 2 เครดิต | เหลือ 0 นาที 12 เครดิต", "over its minutes without AI pictures");
+  assert.equal(say({ data: trialOver, tile: tile(STOCK) }), "สร้างคลิป | create | ใช้โควตาประมาณ 1 นาที และ 2 เครดิต | เหลือ 0 นาที 12 เครดิต", "over its minutes without AI pictures");
   assert.equal(say({ tile: tile(AI_ONLY), data: data({ credits: { left: 12_300, reserved: 0 } }) }).endsWith("เหลือ 47 นาที 12,300 เครดิต"), true);
   assert.equal(say({ script: " \n " }), "สร้างคลิป | write | ยังไม่มีสคริปต์ | เหลือ 47 นาที");
   assert.equal(say({ script: "", pressedEmpty: true }), "สร้างคลิป | write | ใส่สคริปต์ก่อนนะ | แล้วกดสร้างคลิปได้เลย");

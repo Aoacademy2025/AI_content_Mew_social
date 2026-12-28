@@ -159,7 +159,7 @@ const receiptDialog = readFileSync(receiptDialogPath, "utf8");
 check("the render CTA disables on a credit deficit (reuses the receipt's own insufficient line)",
   /const insufficientCredits = disclosedLines\.some\(\(l\) => l\.key === "insufficient" \|\| l\.key === "allowance-insufficient"\)/.test(receiptDialog)
     && /const disclosedLines = CREDITS_LIVE_CLIENT \? model\.lines : model\.lines\.filter/.test(receiptDialog)
-    && /disabled=\{submitting \|\| insufficientCredits\}/.test(receiptDialog));
+    && /disabled=\{submitting \|\| insufficientCredits \|\| !!avatarProblem\}/.test(receiptDialog));
 check("the disabled render CTA carries the deficit tooltip copy",
   receiptDialog.includes('"เครดิตไม่พอ — เติมเครดิตก่อนเริ่มเรนเดอร์"'));
 check("a top-up CTA links to /pricing?from=editor when insufficient",

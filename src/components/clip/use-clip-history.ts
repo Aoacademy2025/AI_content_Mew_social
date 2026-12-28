@@ -19,9 +19,12 @@ const same = (one: unknown, two: unknown): boolean => {
   const [left, right] = [one as Record<string, unknown>, two as Record<string, unknown>];
   return [...new Set([...Object.keys(left), ...Object.keys(right)])].every((key) => same(left[key], right[key]));
 };
-/** A setter takes what changes. This takes away as well what was not there before. */
-const whole = <Value extends object>(before: Value, now: Value): Value =>
-  ({ ...Object.fromEntries(Object.keys(now).map((key) => [key, undefined])), ...before });
+/**
+ * A setter takes what changes. This takes away as well what was not there before.
+ * `look` is always named: a style without it would count as chosen today, and an older clip would change its look.
+ */
+const whole = <Value extends { look?: unknown }>(before: Value, now: Value): Value =>
+  ({ look: undefined, ...Object.fromEntries(Object.keys(now).map((key) => [key, undefined])), ...before });
 const changesNothing = <Value extends object>(now: Value, patch: Partial<Value>) =>
   Object.entries(patch).every(([key, value]) => same(now[key as keyof Value], value));
 
@@ -90,7 +93,7 @@ export function useClipHistory(session: ClipSession): ClipHistory & {
         const typing = open?.in === "row" && open.rowIndex === rowIndex ? open : null;
         const before = typing?.before ?? words;
         const rows = typing?.rows ?? (words.captions === now.captions ? now.rows : clipRows({ ...now, captions: words.captions }));
-        const next = applyRowText({ ...before, rows, rowIndex, text });
+        const next = applyRowText({ ...before, rows, rowIndex, text, wordLook: now.wordLook });
         if (next.captions === words.captions) return;
         if (!typing) remember({ kind: "words", rowIndex, before }, { in: "row", rowIndex, before, rows });
         // Typed back to how it was: nothing is left to go back to.

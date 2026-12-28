@@ -256,7 +256,7 @@ async function main() {
       let renderedAll = true;
       try {
         for (const p of [0, 0.5, 1]) {
-          paintMotionBrollCanvas(canvas, config!, p);
+          paintMotionBrollCanvas(canvas, config!, p, { look: 2 });
         }
       } catch (err) {
         renderedAll = false;

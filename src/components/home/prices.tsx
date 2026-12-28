@@ -1,6 +1,7 @@
 "use client";
 
 /** 5: the prices on a cinema screen. With a campaign it is the campaign's own yellow hall; without one, no word of it is left. */
+import Link from "next/link";
 import { useRef } from "react";
 import { Hall, Rays, Star, seatsOf, starParts } from "@/components/cinema/cinema";
 import type { HomeData, HomePrice } from "./home-words";
@@ -14,7 +15,7 @@ function Price({ price, className }: { price: HomePrice; className: string }) {
   return (
     <div className={cx("hm-pl", className, price.month.length > 4 && "hm-long")}>
       <h3 className="hm-pn">{price.name}</h3>
-      <Title as="b" className="red" text={price.month} rows={[price.month]} />
+      <Title as="b" className="flat" text={price.month} rows={[price.month]} />
       {price.byMonth && <span className="hm-per"> ต่อเดือน <span className="hm-yr">จ่ายปีละครั้ง</span></span>}
       <p>{price.holds}{price.byMonth && <><i className="hm-sls"> / </i><span className="hm-in-w">รายเดือน {price.byMonth}</span></>}</p>
     </div>
@@ -37,9 +38,9 @@ export function Prices({ prices, founding }: Pick<HomeData, "prices" | "founding
       <div className="hm-bx">
         {founding ? (
           <>
-            <Title className="hm-mark" text="ราคาผู้ก่อตั้ง" rows={["ราคาผู้ก่อตั้ง"]} />
-            <p className="hm-off"><span>รายปีลด</span> <Title as="b" className="red" text={`${founding.percentOff}%`} rows={[`${founding.percentOff}%`]} /></p>
-            <p className="cn-left">เหลือ {founding.remaining} จาก {founding.total} ที่นั่ง</p>
+            <Title className="hm-mark flat" text="ราคาผู้ก่อตั้ง" rows={["ราคาผู้ก่อตั้ง"]} />
+            <p className="hm-off"><span>รายปีลด</span> <Title as="b" className="flat red" text={`${founding.percentOff}%`} rows={[`${founding.percentOff}%`]} /></p>
+            <Link href="/founding" className="cn-left">เหลือ {founding.remaining} จาก {founding.total} ที่นั่ง</Link>
           </>
         ) : <Title className="hm-mark" text="ราคา" rows={["ราคา"]} />}
         <div className="hm-scrn">

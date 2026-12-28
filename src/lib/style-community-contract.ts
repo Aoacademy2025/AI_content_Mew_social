@@ -14,6 +14,8 @@ import {
 import { HEADLINE_HOOK_PRESETS, type HeadlineHookPreset } from "@/lib/headline-hook";
 import { normalizeHexColor } from "@/lib/hex-color";
 import type { LogoOverlayConfig } from "@/lib/logo-overlay";
+import { CURRENT_LOOK } from "@/lib/look";
+import { takesPointNumbers } from "@/lib/numbered-points";
 import {
   MOTION_TEMPLATE_IDS,
   normalizeMotionTemplateConfig,
@@ -293,6 +295,7 @@ export const appliedStyleSnapshotSchema = z.object({
   version: z.string().trim().min(1).max(32),
   accessTier: z.enum(STYLE_ACCESS_TIERS),
   useBrandColorsOverride: z.boolean(),
+  motionThemeFromStyle: z.boolean().optional(),
   recipe: styleCommunityRecipeSchema,
   appliedAt: z.string().datetime(),
 });
@@ -303,6 +306,8 @@ export type AppliedStyleSnapshot = {
   version: string;
   accessTier: StyleAccessTier;
   useBrandColorsOverride: boolean;
+  /** False for a separately selected theme, even when it matches the style's default. */
+  motionThemeFromStyle?: boolean;
   recipe: StyleCommunityRecipe;
   appliedAt: string;
 };
@@ -684,10 +689,41 @@ export function toPublicStyleCommunityDetail(
   });
   const starter = starterParsed?.success ? starterParsed.data : null;
   const editorial = clipEditorialUpgradeFor(row);
+  const recipe = recipeParsed.data as StyleCommunityRecipe;
+  // Upgrade only the original published tour defaults when applying a fresh
+  // style. Existing snapshots, authored recipes and later overrides stay intact.
+  if (editorial?.whiteCapsule && recipe.kind === "clip_style"
+    && recipe.subtitle.preset === "box-rounded" && recipe.subtitle.effect === "quick"
+    && recipe.subtitle.fontFamily === "Kanit" && recipe.subtitle.textColor === "#FFFFFF"
+    && recipe.subtitle.accentColor === "#38BDF8") {
+    recipe.subtitle = {
+      ...recipe.subtitle,
+      preset: "box-white", textColor: "#111827", accentColor: "#075985", shadow: false,
+    };
+  }
+  // List and how-to styles number the points a script announces. A style applied before
+  // this keeps what it saved.
+  if (recipe.kind === "clip_style" && summary.fitTags.narrativeStructures.includes("numbered_list")
+    && takesPointNumbers(recipe.subtitle)) {
+    recipe.subtitle = { ...recipe.subtitle, numberPoints: true };
+  }
+  // A published karaoke caption insert was stored with the bounce effect, which
+  // moves the whole card and lights no word. Rows that are out keep their old
+  // recipe, so read them as the word by word highlight they are sold as, at its size.
+  if (recipe.kind === "motion_insert" && recipe.insertKind === "subtitle_style"
+    && recipe.subtitle?.preset === "karaoke-box" && recipe.subtitle.effect === "bounce") {
+    recipe.subtitle = { ...recipe.subtitle, effect: "karaoke", fontSize: Math.max(recipe.subtitle.fontSize ?? 0, 84) };
+  }
+  // A style applied now gets today's drawing. One applied before is read from its own snapshot.
+  if (recipe.kind === "clip_style" || recipe.insertKind === "subtitle_style") {
+    recipe.subtitle = { ...recipe.subtitle, look: CURRENT_LOOK };
+  } else if (recipe.insertKind === "headline_hook") {
+    recipe.headline = { ...recipe.headline, look: CURRENT_LOOK };
+  }
 
   return {
     ...summary,
-    recipe: recipeParsed.data as StyleCommunityRecipe,
+    recipe,
     anatomy: anatomyParsed.success ? anatomyParsed.data : [],
     starterScriptBlueprint: starter && editorial
       ? { ...starter, cueNotes: [...new Set([...starter.cueNotes, ...editorial.cueNotes])].slice(0, 8) }
@@ -735,6 +771,7 @@ export type ResolvedClipStyleProjectDefaults = {
   /** Voice speed the style's pacing asks for (1 = normal: nothing to set). */
   ttsSpeed: number;
   musicMood: MusicMood;
+  titleDirection?: ActiveStylePackId;
   stylePackId?: ActiveStylePackId;
   /** Voice tone of the style's template; absent for a style built on no template. */
   geminiVoiceStyle?: GeminiVoiceStyleId;
@@ -744,6 +781,26 @@ export type ResolvedClipStyleProjectDefaults = {
   logoOverlay?: LogoOverlayConfig;
   useBrandColorsOverride: boolean;
 };
+
+export function styleTitleDirection(slug?: string, fallback?: ActiveStylePackId): ActiveStylePackId | undefined {
+  switch (slug) {
+    case "clip-2d-myth-folklore-twist": return "thai-ghost";
+    case "clip-3d-diorama-ancient-mystery": return "true-crime";
+    case "clip-3d-diorama-world-history":
+    case "clip-2d-chronicle-legend":
+    case "clip-2d-biography-turning-point":
+    case "clip-era-comparison-split":
+    case "clip-timeline-fast-recap": return "thai-history";
+    case "clip-ai-news-60s-radar":
+    case "clip-split-screen-news-take": return "news-fast";
+    case "clip-faceless-doodle-explainer": return "comic-story";
+    case "clip-salaryman-wealth-formula": return "finance-clear";
+    case "clip-tiktok-affiliate-unboxing":
+    case "clip-value-vs-price-battle": return "shop-review";
+    case "clip-technician-3-tips-authority": return "listicle-fast";
+    default: return fallback;
+  }
+}
 
 function normalizeValidBrandPalette(
   palette: [string, string, string] | null | undefined,
@@ -761,7 +818,7 @@ function normalizeValidBrandPalette(
  * inherit from แบรนด์ของฉัน without ever mutating the saved Brand Profile.
  */
 export function resolveAppliedClipStyleProjectDefaults(input: {
-  snapshot: Pick<AppliedStyleSnapshot, "recipe" | "useBrandColorsOverride">;
+  snapshot: Pick<AppliedStyleSnapshot, "recipe" | "useBrandColorsOverride"> & { itemSlug?: string };
   brandChannelDefaults?: BrandChannelInheritanceInput | null;
 }): ResolvedClipStyleProjectDefaults {
   const { snapshot, brandChannelDefaults } = input;
@@ -814,6 +871,9 @@ export function resolveAppliedClipStyleProjectDefaults(input: {
       ? { ...brandChannelDefaults.logoOverlay }
       : undefined;
 
+  // Title art is independent of the render pack. A history or folklore style
+  // can have its own art without inheriting another pack's B-roll or voice.
+  const titleDirection = styleTitleDirection(snapshot.itemSlug, recipe.stylePackId);
   const firstMotionTheme = recipe.featuredMotionTemplateIds[0]
     ? normalizeMotionTemplateConfig(undefined, recipe.featuredMotionTemplateIds[0])?.themeId
     : undefined;
@@ -827,6 +887,7 @@ export function resolveAppliedClipStyleProjectDefaults(input: {
     palette: effectivePalette,
     subtitle: effectiveSubtitle,
     headlineHookPreset: recipe.headlineHookPreset,
+    ...(titleDirection ? { titleDirection } : {}),
     highlightKeywords: recipe.highlightKeywords,
     statCards: recipe.statCards,
     sfxMode: recipe.sfxMode,

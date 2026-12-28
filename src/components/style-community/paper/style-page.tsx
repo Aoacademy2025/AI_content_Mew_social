@@ -3,13 +3,17 @@
 /** One style in full: the clip, what it does, how it is cut, and using it. */
 import Link from "next/link";
 import { useState } from "react";
-import { KitIcon } from "@/components/create/kit";
+import { featuredStylePreview, styleTypeSample } from "@/lib/style-showcase";
+import { KitIcon, Lettering } from "@/components/create/kit";
+import { PaperTabs } from "../paper-tabs";
+import { LibraryStage } from "../library-stage";
 import { resourceBadgeLabel } from "../style-community-labels";
 import type { StyleCommunityDetailClient } from "../StyleCommunityDetailClient";
 import { useStyleDetail } from "../use-style-detail";
 import { ExampleVideo } from "./example-video";
 import { LockedSheet, NextButton, planLine, Poster, StyleIcon, StylePaper } from "./parts";
 import { Sample } from "./sample";
+import { studyCopy } from "./study-copy";
 import { PARTS, PRESENTERS, TECHNIQUES, TOPICS } from "./words";
 
 type Props = Parameters<typeof StyleCommunityDetailClient>[0];
@@ -23,7 +27,22 @@ function clock(at: number): string {
 
 export default function StylePage({ item, constituents, viewer, autoApply = false, initialExample }: Props) {
   const one = useStyleDetail({ item, viewer, autoApply, initialExample, look: "poster" });
-  const { example, examples, applying } = one;
+  const { examples, applying } = one;
+  const featured = featuredStylePreview(item);
+  const study = studyCopy(item, featured.exampleId);
+  const typeSample = styleTypeSample(item);
+  const previews = [
+    ...(featured.exampleId === "study" ? [{ id: "study", title: "ตัวอย่างสไตล์", media: featured.media }] : []),
+    ...(typeSample ? [{ id: "typography", title: "พาดหัวและซับ", label: "ตัวอย่างพาดหัวและซับ ไม่มีเสียง", media: typeSample }] : []),
+    ...(item.previewVideoUrl || item.previewPosterUrl ? [{
+      id: "original", title: item.previewVideoUrl ? "ต้นฉบับ" : "ภาพต้นฉบับ", label: "ตัวอย่างต้นฉบับ", media: item,
+    }] : []),
+  ];
+  const choices = [...examples, ...previews];
+  const selected = choices.find((clip) => clip.id === one.selected)?.id ?? featured.exampleId;
+  const example = examples.find((clip) => clip.id === selected);
+  const preview = previews.find((clip) => clip.id === selected);
+  const silent = selected === "typography";
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const script = item.starterScriptBlueprint;
   const [from, to] = item.fitTags.recommendedDurationSec;
@@ -39,6 +58,10 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
   return (
     <StylePaper>
       <div className="st-single">
+        <div className="lib-mast">
+          <span className="pk-tt red sm" aria-hidden="true"><Lettering rows={["ดูสไตล์"]} /></span>
+          <PaperTabs here="styles" />
+        </div>
         <div className="st-back">
           <Link className="st-word" href="/styles"><KitIcon name="back" />สไตล์ทั้งหมด</Link>
           <button type="button" className="st-word" aria-pressed={one.bookmarked} disabled={one.bookmarkBusy} onClick={() => void one.handleToggleBookmark()}>
@@ -47,35 +70,35 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
         </div>
 
         <div className="st-clip">
-          <div className="st-print st-big">
-            {example || item.previewVideoUrl ? (
+          <LibraryStage><div className="st-print st-big">
+            {example || preview?.media.previewVideoUrl ? (
               <ExampleVideo
-                key={example?.id ?? item.slug}
+                key={`${item.slug}:${selected}`}
                 example={example}
                 slug={item.slug}
                 surface="detail"
-                original={item.previewVideoUrl ? { video: item.previewVideoUrl, poster: item.previewPosterUrl } : undefined}
+                preview={preview}
               />
             ) : <Poster item={item} />}
-          </div>
-          {examples.length > 0 && (
-            <>
-              <div className="st-grp" role="group" aria-label="เลือกตัวอย่างของสไตล์นี้">
-                {[{ id: "", title: "ต้นฉบับ" }, ...examples].map((clip) => (
-                  <button key={clip.id} type="button" aria-pressed={(example?.id ?? "") === clip.id} onClick={() => one.setSelected(clip.id)}>
-                    {clip.title}
-                  </button>
-                ))}
-              </div>
-              {example && <p className="st-soft">เสียง Gemini · {example.note}</p>}
-              <Link className="pk-lk" href={example ? `/styles/showcase?example=${example.id}` : "/styles/showcase"}>ดูคลิปอื่นที่สร้างด้วย HERO AI</Link>
-            </>
+          </div></LibraryStage>
+          {silent && <p className="st-soft">ตัวอย่างพาดหัวและซับ · ไม่มีเสียง</p>}
+          {selected === "study" && study && <p className="st-soft">{study.caption}</p>}
+          {choices.length > 1 && (
+            <div className="st-grp" role="group" aria-label="เลือกตัวอย่างของสไตล์นี้">
+              {choices.map((clip) => (
+                <button key={clip.id} type="button" aria-pressed={selected === clip.id} onClick={() => one.setSelected(clip.id)}>
+                  {clip.title}
+                </button>
+              ))}
+            </div>
           )}
+          {example && <p className="st-soft">เสียง Gemini · {example.note}</p>}
+          {examples.length > 0 && <Link className="pk-lk" href={example ? `/styles/showcase?example=${example.id}` : "/styles/showcase"}>ดูคลิปอื่นที่สร้างด้วย HERO AI</Link>}
         </div>
 
         <div className="st-about">
           <h1>{item.thaiTitle}</h1>
-          <p className="st-lead">{item.tagline}</p>
+          <p className="st-lead">{study?.source ?? item.tagline}</p>
 
           <div className="st-use">
             {!one.canApply ? (
@@ -99,7 +122,7 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
                 {one.existingProjects.length > 0 && (
                   <div className="st-put">
                     <label>
-                      <span>หรือใส่ในคลิปที่ทำค้างไว้ บทเดิมอยู่ครบ</span>
+                      <span>{study?.motion ? "หรือเลือกคลิปเดิม" : "หรือใส่ในคลิปที่ทำค้างไว้ บทเดิมอยู่ครบ"}</span>
                       <select className="st-in" value={one.selectedProjectId} onChange={(event) => one.setSelectedProjectId(event.target.value)}>
                         {one.existingProjects.map((project) => (
                           <option key={project.id} value={project.id}>{project.title} ({PROJECT_STATUS[project.status] ?? project.status})</option>
@@ -108,7 +131,7 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
                     </label>
                     {one.isMotionBrollInsert && (
                       <label>
-                        <span>ใส่ตรงไหน</span>
+                        <span>{study?.motion ? "เลือกแทรก 1 ช่วงที่มีคำพูด" : "ใส่ตรงไหน"}</span>
                         <select className="st-in" value={one.targetWindowIndex} onChange={(event) => one.setTargetWindowIndex(Number(event.target.value))}>
                           {Array.from({ length: 8 }, (_, at) => <option key={at} value={at}>ภาพช่วงที่ {at + 1}</option>)}
                         </select>

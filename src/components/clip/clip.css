@@ -51,6 +51,8 @@
 .cl-wrap { --x: max(0px, min(100vw, 1640 * var(--u)) - 1440 * var(--u)); position: relative; z-index: 2; display: flex; justify-content: space-between; width: calc(1440 * var(--u) + var(--x)); min-height: 100cqh; margin: 0 auto; padding: 0 calc(16 * var(--u)) 0 calc(48 * var(--u)); }
 .cl-side { display: flex; flex-direction: column; align-items: flex-start; width: calc(580 * var(--u) + var(--x) * .7); padding: calc(20 * var(--u)) 0 max(22px, 24 * var(--u)); }
 .cl .cl-head { margin: 0 0 0 calc(-4 * var(--u)); font-size: calc(92 * var(--u)); }
+/* On one wide line the tilt lifts the last tone mark toward the header. */
+.cl-wrap[data-stage=wide] .cl-head:not([data-two], [data-long]) { margin-top: .16em; }
 .cl .cl-head[data-long] { margin-top: calc(30 * var(--u)); font-size: calc(62 * var(--u)); }
 .cl .cl-head:focus { outline: 0; box-shadow: none; }
 .cl-head i { animation: cl-land .42s cubic-bezier(.2, 1.5, .45, 1) calc(var(--i) * 26ms + .1s) both; }
@@ -65,7 +67,7 @@
 .cl-act .pk-go { font-size: max(30px, 49 * var(--u)); }
 .cl-keep, .cl-note { display: flex; gap: .5em; margin: calc(24 * var(--u)) 0 0; font-size: max(17px, 20 * var(--u)); line-height: 1.5; text-wrap: pretty; }
 .cl-keep .pk-ic { margin-top: .12em; }
-.cl-row { display: flex; flex-wrap: wrap; gap: calc(22 * var(--u)); margin-top: calc(24 * var(--u)); }
+.cl-row { display: flex; align-items: center; flex-wrap: wrap; gap: calc(22 * var(--u)); margin-top: calc(24 * var(--u)); }
 .cl-row .pk-b2 { min-height: max(48px, 54 * var(--u)); padding: 0 calc(22 * var(--u)); font-size: max(17px, 20 * var(--u)); }
 .cl-words { width: 100%; margin-top: calc(34 * var(--u)); }
 .cl-words .cl-note { margin: 0 0 calc(18 * var(--u)); }
@@ -166,6 +168,7 @@
   .cl-act .pk-go { width: 100%; min-height: 56px; font-size: 30px; }
   .cl-keep { order: 6; margin: 0; padding: 10px 18px 0; font-size: 17px; }
   .cl-row { order: 7; flex-wrap: nowrap; gap: 16px; margin: 0; padding: 14px 16px 0 22px; }
+  .cl-row .pk-lk { flex: 1 1 auto; justify-content: center; }
   .cl-row .pk-b2 { flex: 1 1 auto; padding: 0 12px; font-size: 17px; }
   .cl-offer { order: 8; width: auto; max-width: none; margin: 0 16px 0 22px; }
   .cl-offer:has(> *) { margin-top: 34px; }
@@ -190,4 +193,10 @@
 @media (prefers-reduced-motion: reduce) {
   /* not in one :is(): it drops ::before and ::after without a word, and the site-wide .01ms makes an endless animation there flicker */
   .cl *, .cl *::before, .cl *::after { animation: none !important; transition: none !important; }
+}
+
+.cl-burst { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 5; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .cl-wrap:not([data-bare]) .cl-poster { animation: cl-arrive 475ms cubic-bezier(.18,.92,.24,1.24) 60ms backwards; }
+  @keyframes cl-arrive { from { translate: -18px 22px; rotate: -5deg; scale: .94; } }
 }

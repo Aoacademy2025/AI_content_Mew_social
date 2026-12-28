@@ -24,10 +24,11 @@ import {
   HERO_AI_SOCIAL_SCHEDULER_URL,
 } from "@/lib/social-post-handoff";
 import { OpeningReview } from "./OpeningReview";
-import { color, font, radius } from "./tokens";
+import { useStudioLook } from "@/lib/use-studio-look";
+import { color, font, radius, themed } from "./tokens";
 import { BtnPrimary, BtnSecondary, BtnGhost, Chip, GroupLabel, Segmented } from "./ui";
 import {
-  V2_QUICK_STYLES, PRESETS_DATA, EFFECTS_DATA, FONTS_LIST,
+  V2_QUICK_STYLES, PRESETS_DATA, EFFECTS_DATA, FONTS_LIST, subtitleFontOption,
   EDITABLE_EFFECT_PRESETS_DATA, BUILT_IN_EFFECT_PRESETS_DATA,
   V2_TEXT_COLORS, V2_ACCENT_COLORS,
   LOCKED_EFFECT_PRESETS, LOCKED_COLOR_PRESETS, LOCKED_ACCENT_PRESETS,
@@ -48,6 +49,7 @@ import { LayerVisibilityControls } from "./LayerVisibilityControls";
 import { HeadlineHookControls } from "./HeadlineHookControls";
 import { HeadlineHookPreview } from "./HeadlineHookPreview";
 import { StatCardPreview, StatCardToggleBadge, StatCardToggleHint } from "./StatCardPreview";
+import { findActiveStatCard } from "@/lib/stat-cards";
 import { MobileSheet } from "./MobileSheet";
 import {
   BrollWindowInspector,
@@ -212,6 +214,11 @@ export function PostPhaseMobile({
     autoExportOnReady,
     onAutoExportTriggered,
   });
+  const newLook = useStudioLook(false) === "poster";
+  const { plannedStatCards, headlineHook: previewTitle, timeMs: previewMs } = ed;
+  const activeStat = findActiveStatCard(plannedStatCards, previewMs);
+  const playButtonTop = !activeStat ? "50%" : (activeStat.topPercent ?? 50) > 50 ? "28%" : "72%";
+  const picturesWait = brollEditEnabled && ed.pendingBrollEditCount > 0;
   const [styleOpen, setStyleOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [headlineOpen, setHeadlineOpen] = useState(false);
@@ -476,7 +483,8 @@ export function PostPhaseMobile({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    // The new look scrolls the whole column (see editor-motion.css), the classic one only the list below.
+    <div data-mobile-editor-column="" onScroll={() => ed.onListScroll()} className="flex min-h-0 flex-1 flex-col">
       <SaveProjectLookPrompt projectId={projectId} videoJobId={job.jobId} brandLibraryAllowed={brandLibraryAllowed} />
       <SubtitleQaInlineBanner output={job.output} />
       {ed.pendingEditBanner && (
@@ -545,13 +553,18 @@ export function PostPhaseMobile({
             playing={ed.playing}
             onVerticalPos={(p) => ed.set("verticalPos", p)}
             suppressUntilMs={ed.subtitleSuppressionEndMs}
+            motionCards={ed.motionCards}
+            statCards={plannedStatCards}
+            headlineHook={previewTitle}
+            words={ed.preview?.words}
+            clipMs={ed.totalDurationMs}
           />
           {!ed.playing && !ed.adjustingAvatar && !busy && (
             <button
               onClick={togglePlay}
               aria-label="เล่น"
               className="absolute flex items-center justify-center"
-              style={{ top: "50%", left: "50%", transform: "translate(-50%,-50%)", width: 52, height: 52, borderRadius: "50%", background: "rgba(0,0,0,.42)", border: "1.5px solid rgba(255,255,255,.55)", cursor: "pointer", backdropFilter: "blur(3px)" }}
+              style={{ top: playButtonTop, left: "50%", transform: "translate(-50%,-50%)", width: 52, height: 52, borderRadius: "50%", background: "rgba(0,0,0,.42)", border: "1.5px solid rgba(255,255,255,.55)", cursor: "pointer", backdropFilter: "blur(3px)" }}
             >
               <Play size={20} fill="#fff" color="#fff" style={{ marginLeft: 3 }} />
             </button>
@@ -599,7 +612,7 @@ export function PostPhaseMobile({
             <div onClick={seekTrack} className="relative flex flex-1 items-center" style={{ height: 44, cursor: "pointer" }}>
               <div className="pointer-events-none absolute left-0 right-0" style={{ top: "50%", transform: "translateY(-50%)", height: 5, borderRadius: 999, background: "rgba(255,255,255,.10)" }}>
                 <div className="absolute left-0 top-0 bottom-0" style={{ width: `${pct}%`, borderRadius: 999, background: color.gradientPrimary }} />
-                <div className="absolute" style={{ top: "50%", left: `${pct}%`, transform: "translate(-50%,-50%)", width: 13, height: 13, borderRadius: "50%", background: "#fff", boxShadow: "0 0 0 3px rgba(139,92,246,.35)" }} />
+                <div className="absolute" style={{ top: "50%", left: `${pct}%`, transform: "translate(-50%,-50%)", width: 13, height: 13, borderRadius: "50%", background: "#fff", boxShadow: `0 0 0 3px ${themed("tint-border", "rgb(139 92 246 / .35)")}` }} />
               </div>
             </div>
             <span style={{ fontSize: 11, color: color.textSecondary, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{fmtMs(durationMs)}</span>
@@ -627,14 +640,16 @@ export function PostPhaseMobile({
           </div>
         )}
         {ed.previewVideoUrl && !ed.adjustingAvatar && !busy && (
-          <OpeningReview
-            key={ed.previewVideoUrl}
-            ed={ed}
-            onEdit={brollEditEnabled ? index => {
-              setMotionLaunch(null);
-              ed.setSelectedWindow(index);
-            } : undefined}
-          />
+          <div data-mobile-opening-review style={{ display: "contents" }}>
+            <OpeningReview
+              key={ed.previewVideoUrl}
+              ed={ed}
+              onEdit={brollEditEnabled ? index => {
+                setMotionLaunch(null);
+                ed.setSelectedWindow(index);
+              } : undefined}
+            />
+          </div>
         )}
       </div>
 
@@ -758,11 +773,12 @@ export function PostPhaseMobile({
       </div>
 
       {/* ── body: สถานะ + รายการ์ดซับ + สรุปคลิป ── */}
-      <div onScroll={ed.onListScroll} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden" style={{ WebkitOverflowScrolling: "touch" }}>
-        <div className="flex items-center justify-between gap-2 px-3.5 pt-3">
-          <span className="flex min-w-0 items-center gap-1.5">
+      <div data-mobile-editor-list="" onScroll={ed.onListScroll} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden" style={{ WebkitOverflowScrolling: "touch" }}>
+        <div data-mobile-status="" className="flex items-center justify-between gap-2 px-3.5 pt-3">
+          {/* While pictures wait, the bar below says what comes first. */}
+          <span className="flex min-w-0 items-center gap-1.5" hidden={newLook && picturesWait}>
             <span style={{ width: 7, height: 7, borderRadius: "50%", background: color.success, flex: "none" }} />
-            <span style={{ fontSize: 12, color: color.textSecondary, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>พรีวิวพร้อมแต่ง · แต่งเสร็จกดส่งออกวิดีโอเพื่อบันทึกเข้า Gallery</span>
+            <span style={{ fontSize: 12, color: color.textSecondary, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: newLook ? "normal" : "nowrap" }}>พรีวิวพร้อมแต่ง · แต่งเสร็จกดส่งออกวิดีโอเพื่อบันทึกเข้า Gallery</span>
           </span>
           <button onClick={ed.requestNewProject} style={{ fontSize: 12, color: color.link, background: "none", border: "none", cursor: "pointer", flex: "none" }}>เริ่มโปรเจกต์ใหม่</button>
         </div>
@@ -776,7 +792,7 @@ export function PostPhaseMobile({
         {/* บีโรล — ไม่มี timeline บนมือถือ ชิปแนวนอนนี้คือทางเข้าเลือกหน้าต่างแทน (Task 11) */}
         {brollEditEnabled && brollSpans.length > 0 && (
           <div className="px-3.5 pb-1 pt-3">
-            <GroupLabel style={{ display: "block", marginBottom: 8 }}>บีโรล ({brollSpans.length})</GroupLabel>
+            <GroupLabel style={{ display: "block", marginBottom: 8 }}>{newLook ? "ภาพประกอบ" : "บีโรล"} ({brollSpans.length})</GroupLabel>
             <div className="flex gap-2 overflow-x-auto pb-1">
               {brollSpans.map((s) => {
                 const edited = ed.windowEdits.has(s.index);
@@ -963,7 +979,7 @@ export function PostPhaseMobile({
             style={{
               minHeight: 44,
               borderRadius: radius.control,
-              background: "rgba(139,92,246,.08)",
+              background: color.tintFaint,
               border: `1px dashed ${color.selectedBorderStrong}`,
               color: color.primary300,
               font: `500 12.5px ${font.body}`,
@@ -1023,6 +1039,8 @@ export function PostPhaseMobile({
       {/* ── sticky footer ── */}
       {!ed.adjustingAvatar && (
         <div
+          data-mobile-export-footer=""
+          data-pictures-waiting={picturesWait ? "" : undefined}
           className="flex shrink-0 flex-col gap-1.5"
           style={{ padding: "10px 14px calc(12px + env(safe-area-inset-bottom))", borderTop: `1px solid ${color.cardBorder}`, background: "rgba(10,10,16,.92)", backdropFilter: "blur(12px)" }}
         >
@@ -1132,7 +1150,7 @@ export function PostPhaseMobile({
               <button
                 onClick={openAvatarAdjust}
                 className="flex items-center justify-center gap-2"
-                style={{ minHeight: 46, borderRadius: radius.control, background: "rgba(139,92,246,.10)", border: "1px solid rgba(139,92,246,.45)", color: color.primary300, fontSize: 13, cursor: "pointer" }}
+                style={{ minHeight: 46, borderRadius: radius.control, background: color.tint, border: `1px solid ${color.tintBorder}`, color: color.primary300, fontSize: 13, cursor: "pointer" }}
               >
                 <Move size={14} /> ปรับตำแหน่ง/ขนาดอวตาร (ฟรี)
               </button>
@@ -1216,7 +1234,7 @@ export function PostPhaseMobile({
                 return (
                   <button
                     key={s.key}
-                    onClick={() => ed.setCfg((c) => ({ ...c, preset: s.preset, effect: s.effect }))}
+                    onClick={() => ed.chooseSubtitles({ preset: s.preset, effect: s.effect })}
                     className="flex flex-col items-start gap-1 text-left"
                     style={{ borderRadius: radius.card, padding: "11px 12px", background: active ? color.selectedBg : color.cardBg, border: `1px solid ${active ? color.selectedBorder : color.cardBorder}`, cursor: "pointer" }}
                   >
@@ -1284,7 +1302,7 @@ export function PostPhaseMobile({
             <GroupLabel>ฟอนต์ · น้ำหนัก · ขนาด ({ed.cfg.fontSize}px)</GroupLabel>
             <div className="flex items-center gap-2">
               <select
-                value={ed.cfg.fontFamily}
+                value={subtitleFontOption(ed.cfg.fontFamily)}
                 onChange={(e) => ed.set("fontFamily", e.target.value)}
                 className="min-w-0 flex-1"
                 style={{ padding: "11px 12px", borderRadius: radius.control, fontSize: 13, background: "rgba(255,255,255,.05)", border: "1px solid rgba(255,255,255,.10)", color: color.text, fontFamily: font.body }}
@@ -1390,6 +1408,17 @@ export function PostPhaseMobile({
                   enabled={Boolean(ed.cfg.statCards)}
                 />
               </label>
+              {ed.hasPointNumbers && (
+                <label className="flex cursor-pointer items-center gap-1.5" style={{ minHeight: 30 }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(ed.cfg.numberPoints)}
+                    onChange={(e) => ed.set("numberPoints", e.target.checked)}
+                    style={{ accentColor: color.primary500, width: 18, height: 18 }}
+                  />{" "}
+                  เลขลำดับบนซับ
+                </label>
+              )}
               <label className="flex cursor-pointer items-center gap-1.5" style={{ minHeight: 30 }}>
                 <input
                   type="checkbox"
@@ -1501,7 +1530,7 @@ export function PostPhaseMobile({
         />
       </MobileSheet>
 
-      {brollEditEnabled && <WindowEditsBottomBar ed={ed} />}
+      {brollEditEnabled && <WindowEditsBottomBar ed={ed} newLook={newLook} />}
       {brollEditEnabled && <PendingBrollChangesDialog ed={ed} />}
 
       {brollEditEnabled && ed.selectedWindow != null && !ed.applyingWindows && (
@@ -1595,7 +1624,7 @@ const nudgeBtnStyle: React.CSSProperties = {
 
 const snapBtnStyle: React.CSSProperties = {
   width: "100%", marginTop: 10, minHeight: 42, borderRadius: 11,
-  border: "1px dashed rgba(167,139,250,.45)", background: "rgba(139,92,246,.06)",
+  border: `1px dashed ${color.selectedBorder}`, background: themed("tint-faint", "rgb(139 92 246 / .06)"),
   color: color.primary300, fontSize: 12.5, cursor: "pointer", fontFamily: font.body,
 };
 

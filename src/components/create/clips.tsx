@@ -2,7 +2,8 @@
 
 /** The clips of the Create page: the row to choose from, the pile with the chosen one, and its print on the ground. */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import type { CreateTileData } from "@/lib/create-page";
+import { createHeadline, type CreateTileData } from "@/lib/create-page";
+import { truncateAtWordBoundary } from "@/lib/headline-hook";
 import { useMedia } from "./use-calm";
 
 /** The seal on the chosen clip. */
@@ -113,6 +114,8 @@ export function ClipRow({ tiles, chosenId, playing, onChoose }: {
               type="button"
               role="radio"
               className="cr-pick"
+              data-catalog={tile.kind === "catalog" || undefined}
+              title={tile.kind === "catalog" ? tile.name : undefined}
               data-tile={tile.id}
               data-chosen={chosen || undefined}
               aria-checked={chosen}
@@ -129,8 +132,12 @@ export function ClipRow({ tiles, chosenId, playing, onChoose }: {
                 )}
               </span>
               {tile.locked && <span className="lk" aria-hidden="true">แผน Pro</span>}
-              <span className="n" aria-hidden="true"><span className="f">{tile.name}</span><span className="s">{tile.short}</span></span>
-              <Seal />
+              <span className="n" aria-hidden="true">
+                {tile.kind === "catalog" && <Seal />}
+                <span className="f">{tile.kind === "catalog" && wide ? tile.short : tile.name}</span>
+                <span className="s">{tile.short}</span>
+              </span>
+              {tile.kind !== "catalog" && <Seal />}
             </button>
           );
         })}
@@ -141,8 +148,35 @@ export function ClipRow({ tiles, chosenId, playing, onChoose }: {
 
 // ── The pile ───────────────────────────────────────────────────────────────
 
-function Sheet({ tile, place, mayPlay, onReady }: {
+/** A short excerpt of the person's own first line, never printed into the clip. */
+function CatalogHook({ script }: { script: string }) {
+  const text = truncateAtWordBoundary(createHeadline(script), 20);
+  const hook = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const node = hook.current;
+    const sheet = node?.parentElement;
+    const badge = sheet?.closest(".cr-stage")?.querySelector<HTMLElement>(".cr-pick[data-catalog][data-chosen]");
+    const seal = badge?.querySelector(".ok");
+    if (!node || !sheet || !badge || !seal) return;
+    const fit = () => {
+      // On narrow phones the check sits above the label, and the title may span multiple lines.
+      const gap = window.innerWidth <= 760 ? badge.offsetHeight + (getComputedStyle(seal).position === "absolute" ? 28 : 4) : 0;
+      node.style.setProperty("--badge", `${gap}px`);
+      node.style.visibility = node.offsetHeight + gap + 12 > sheet.offsetHeight || node.scrollWidth > node.clientWidth ? "hidden" : "";
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(badge);
+    observer.observe(node);
+    observer.observe(sheet);
+    return () => observer.disconnect();
+  }, [text]);
+  return text ? <span className="cr-hook" ref={hook}>{text}</span> : null;
+}
+
+function Sheet({ tile, place, script, mayPlay, onReady }: {
   tile: CreateTileData;
+  script: string;
   /** 0 = on top, 1 and 2 = the two under it. */
   place: number;
   mayPlay: boolean;
@@ -150,6 +184,7 @@ function Sheet({ tile, place, mayPlay, onReady }: {
 }) {
   const onTop = place === 0;
   const video = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
   // Only a clip that was chosen is loaded; it stays, so that going back to it is at once.
   const [opened, setOpened] = useState(onTop);
   if (onTop && !opened) setOpened(true);
@@ -170,17 +205,30 @@ function Sheet({ tile, place, mayPlay, onReady }: {
   return (
     <div className="cr-sheet" data-place={place} aria-hidden="true">
       {opened && <Still tile={tile} size="big" className="im" />}
+      {onTop && tile.kind === "catalog" && tile.media.bigPicture && (!clip || !playing) && <CatalogHook script={script} />}
+      {onTop && tile.kind === "catalog" && tile.name !== tile.short && tile.media.bigPicture && (!clip || !playing) && (
+        <span className="cr-style-name">{tile.name}</span>
+      )}
       {clip && (
-        <video ref={video} className="im" src={clip} preload="auto" muted loop playsInline onLoadedData={onReady} onError={onReady} />
+        <video ref={video} className="im" src={clip} preload="auto" muted loop playsInline onLoadedData={onReady}
+          onPlaying={() => setPlaying(true)} onPause={() => setPlaying(false)} onError={() => { setPlaying(false); onReady(); }} />
       )}
       <Still tile={tile} size="small" className="im cl" />
+      {onTop && (
+        <svg className="cr-rim" viewBox="0 0 90 160" preserveAspectRatio="none" focusable="false" aria-hidden="true">
+          {["mint", "ink", "red"].map((colour) => (
+            <path key={colour} className={colour} pathLength="100" d="M0 160V0H90V160Z" />
+          ))}
+        </svg>
+      )}
     </div>
   );
 }
 
 /** The chosen clip on top of the two before it. `children` are stuck on it. */
-export function ClipPile({ tiles, chosenId, mayPlay, onReady, children }: {
+export function ClipPile({ tiles, chosenId, script, mayPlay, onReady, children }: {
   tiles: CreateTileData[];
+  script: string;
   chosenId: string | null;
   mayPlay: boolean;
   onReady: () => void;
@@ -195,7 +243,7 @@ export function ClipPile({ tiles, chosenId, mayPlay, onReady, children }: {
     <div className="cr-pile">
       {tiles.length
         ? tiles.filter((tile) => pile.includes(tile.id)).map((tile) => (
-          <Sheet key={tile.id} tile={tile} place={pile.indexOf(tile.id)} mayPlay={mayPlay} onReady={onReady} />
+          <Sheet key={tile.id} tile={tile} place={pile.indexOf(tile.id)} script={script} mayPlay={mayPlay} onReady={onReady} />
         ))
         : [0, 1, 2].map((place) => <div key={place} className="cr-sheet" data-place={place} aria-hidden="true" />)}
       {children}

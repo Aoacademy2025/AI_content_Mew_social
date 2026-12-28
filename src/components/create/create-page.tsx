@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { anuphan } from "@/components/layout/poster/poster-font";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { trackEvent } from "@/lib/client-telemetry";
+import { isCatalogTile } from "@/lib/create-catalog";
 import {
   canUseAiImages,
   chosenPictures,
@@ -45,7 +46,7 @@ import { SoundButton, stopSound } from "./sound";
 import { ANSWER_WAIT_MS, newAttempt, readAccount, startClip, startedClip, type Attempt, type StartResult } from "./start-clip";
 import { clipOpened, tellStarted } from "./started-toast";
 import { clipStarted } from "@/lib/use-active-clips";
-import { Box, TILE_THINGS } from "./things";
+import { TILE_THINGS } from "./things";
 import { useClipsMayPlay, useMedia, useQuiet } from "./use-calm";
 import { geminiLabel, voiceSample, VoiceSheet } from "./voice-sheet";
 
@@ -55,9 +56,10 @@ const SHEET_TITLES = { "script-help": "ช่วยเขียนให้", "o
 const whole = (text: string) => text.replace(/ (?=\d)|(?<=\d) /g, "\u00a0");
 const drawnWord = { __html: HEADLINE_WORD };
 
-async function readPageData(from: string | null): Promise<CreatePageData | null> {
+async function readPageData(from: string | null, style: string | null): Promise<CreatePageData | null> {
   try {
-    const response = await authenticatedFetch(`/api/create-page${from ? `?from=${encodeURIComponent(from)}` : ""}`, {
+    const query = from ? `?from=${encodeURIComponent(from)}` : style ? `?style=${encodeURIComponent(style)}` : "";
+    const response = await authenticatedFetch(`/api/create-page${query}`, {
       cache: "no-store", signal: AbortSignal.timeout(ANSWER_WAIT_MS),
     });
     if (!response.ok) return null;
@@ -198,6 +200,11 @@ export default function CreatePage() {
       });
     }
     clipOpened(clip.jobId);
+    if (owner.current && clip.projectId) {
+      window.dispatchEvent(new CustomEvent("studio:clip-started", {
+        detail: { account: owner.current, project: clip.projectId },
+      }));
+    }
     attempt.current = newAttempt();
     setPressed(true);
     clip.notices.forEach((notice) => toast(notice));
@@ -208,8 +215,11 @@ export default function CreatePage() {
 
   /** `again`: the page is counted anew, so the account is asked for anew as well. */
   const load = useCallback(async (again: boolean) => {
-    const from = new URLSearchParams(window.location.search).get("from");
-    const [account, answer] = await Promise.all([readAccount(again), readPageData(from)]);
+    const query = new URLSearchParams(window.location.search);
+    const from = query.get("from");
+    const style = query.get("style");
+    const selected = isCatalogTile(style) ? style : null;
+    const [account, initial] = await Promise.all([readAccount(again), readPageData(from, selected)]);
     if (!alive.current) return;
     if (account?.id) {
       // Someone else has signed in: this page is loaded again as theirs.
@@ -217,14 +227,24 @@ export default function CreatePage() {
       owner.current = account.id;
       setMe(account);
     }
+    // Also when the account could not be read again: the page is still of the one it was opened for.
+    const id = owner.current;
+    const saved = id ? readInputs(id) : null;
+    const remembered = own.current?.tileId ?? saved?.tileId;
+    const answer = initial && !from && !selected && isCatalogTile(remembered)
+      ? await readPageData(null, remembered) : initial;
+    if (!alive.current) return;
     setData(answer);
     setLoadFailed(!answer);
     const firstTime = !opened.current;
     const back = firstTime ? answer?.resume : null;
-    // Also when the account could not be read again: the page is still of the one it was opened for.
-    const id = owner.current;
-    const kept = firstTime && id ? readInputs(id) : null;
+    const kept = firstTime ? saved : null;
     let earlier = kept;
+    if (answer?.catalogUnavailable) toast.error("ใช้สไตล์ที่เลือกไม่ได้แล้ว เลือกตัวอย่างอื่นได้เลย");
+    if (firstTime && selected && answer?.selectedId === selected) {
+      // Keep a person's own script, but not the previous example's words or picture settings.
+      earlier = { ...(kept?.ownWords ? kept : NO_INPUTS), tileId: selected, adjust: {}, stockForTile: false };
+    }
     if (back) {
       earlier = {
         ...NO_INPUTS,
@@ -243,13 +263,17 @@ export default function CreatePage() {
       return;
     }
     opened.current = true;
-    if (!back) own.current ??= kept;
+    if (firstTime && (selected || isCatalogTile(back?.tileId) || answer.catalogUnavailable)) {
+      own.current = fitInputs(earlier ?? NO_INPUTS, answer);
+      if (id) keepInputs(id, own.current);
+    } else if (!back) own.current ??= kept;
     setInputs((now) => fitInputs(earlier ?? now, answer));
     if (!firstTime) return;
-    if (from) {
+    if (from || selected) {
       // From now on what the person changes here wins, also after a reload.
       const address = new URL(window.location.href);
       address.searchParams.delete("from");
+      address.searchParams.delete("style");
       window.history.replaceState(window.history.state, "", address);
     }
     trackEvent("create_page_viewed", {
@@ -376,20 +400,6 @@ export default function CreatePage() {
     onLocked: () => setData((now) => now && { ...now, scriptHelp: { ...now.scriptHelp, allowed: false, left: 0 } }),
   });
 
-  // The button takes the weight of the parcel that lands on it.
-  const lands = Boolean(tile && TILE_THINGS[tile.id]?.[0] === Box);
-  useEffect(() => {
-    if (!lands || !mayPlay || window.innerWidth <= 760) return;
-    const dip = goPlace.current?.animate([
-      { translate: "0 0", rotate: "0deg" },
-      { translate: "0 9px", rotate: "-1.3deg", offset: .22 },
-      { translate: "0 -3px", rotate: ".4deg", offset: .55 },
-      { translate: "0 0", rotate: "0deg" },
-    ], { duration: 460, delay: first ? 890 : 490, easing: "ease-out" });
-    return () => dip?.cancel();
-    // `first` only changes together with the tile.
-  }, [lands, mayPlay, first, tile?.id]);
-
   // ── The press ────────────────────────────────────────────────────────────
 
   async function start(chosen: CreateInputs, agreed: { minutes: number; credits: number }, count: CreateReceipt | null) {
@@ -406,7 +416,7 @@ export default function CreatePage() {
     setStamp((times) => times + 1);
     trackEvent("editor_create_pressed", {
       properties: {
-        tile: request.tileId,
+        tile: isCatalogTile(request.tileId) ? "catalog" : request.tileId,
         aiImages: count ? count.aiImages > 0 : null,
         asksCredits: agreed.credits > 0 && data.credits !== null,
       },
@@ -492,11 +502,10 @@ export default function CreatePage() {
             <div className="cr-word" aria-hidden="true"><svg viewBox={HEADLINE_WORD_VIEW_BOX} dangerouslySetInnerHTML={drawnWord} /></div>
 
             <p className="cr-step" id="create-step-1">
-              <b><i className="cr-no" aria-hidden="true">1</i><span className="wide">เลือกตัวอย่างที่ชอบ</span><span className="nar">เลือกคลิป</span></b>
-              <span className="wide">คลิปของคุณจะออกมาแนวนี้</span><span className="nar">แนวที่ชอบ</span>
+              <b><i className="cr-no" aria-hidden="true">1</i><span className="wide">เลือกตัวอย่าง</span><span className="nar">เลือกคลิป</span></b>
             </p>
             <ClipRow tiles={data?.tiles ?? []} chosenId={tile?.id ?? null} playing={playing} onChoose={choose} />
-            <ClipPile tiles={data?.tiles ?? []} chosenId={tile?.id ?? null} mayPlay={mayPlay} onReady={onBigReady}>
+            <ClipPile tiles={data?.tiles ?? []} chosenId={tile?.id ?? null} script={inputs.script} mayPlay={mayPlay} onReady={onBigReady}>
               {data && <BrandSticker brand={data.brand} />}
             </ClipPile>
             {tile && TILE_THINGS[tile.id]?.map((Thing, index) => <Thing key={`${tile.id}-${index}`} className="cr-thing" />)}
@@ -505,8 +514,7 @@ export default function CreatePage() {
               <div className="cr-row">
                 <label htmlFor="create-script">
                   <i className="cr-no" aria-hidden="true">2</i>
-                  <span className="wide">สคริปต์ของคุณ{inputs.script && !undo && " แก้ได้เลย"}</span>
-                  <span className="nar">{inputs.script ? "แก้สคริปต์ได้" : "สคริปต์"}</span>
+                  <span>สคริปต์</span>
                 </label>
                 <button type="button" className="cr-act cr-help" disabled={!tile || pressed} onClick={(event) => openSheet("script-help", event.currentTarget)}>
                   <KitIcon name="pen" /><span>ช่วยเขียนให้</span>
@@ -522,7 +530,7 @@ export default function CreatePage() {
                       box.current?.focus();
                     }}
                   >
-                    <span>เอาของเดิมกลับมา</span>
+                    <span>ใช้ข้อความเดิม</span>
                   </button>
                 ) : (
                   <button type="button" className="cr-act cr-own" disabled={!tile || pressed} onClick={(event) => openSheet("own-clip", event.currentTarget)}>
@@ -533,14 +541,13 @@ export default function CreatePage() {
               <div className="cr-write">
                 <textarea
                   id="create-script"
-                  // On a narrow screen the way back takes the place of the label's words.
-                  aria-label={undo ? "สคริปต์ของคุณ" : undefined}
+                  aria-label="สคริปต์"
                   ref={box}
                   value={inputs.script}
                   maxLength={20_000}
                   spellCheck={false}
                   readOnly={pressed || state === "loading"}
-                  placeholder={state === "loading" ? "" : "วางสคริปต์ หรือเล่าเรื่องของคุณตรงนี้"}
+                  placeholder={state === "loading" ? "" : "พิมพ์หรือวางสคริปต์"}
                   onChange={(event) => {
                     const script = event.target.value;
                     const ownWords = script !== tile?.script;
@@ -558,7 +565,7 @@ export default function CreatePage() {
                       box.current?.focus();
                     }}
                   >
-                    ลองใช้สคริปต์ของคลิปนี้
+                    ใช้สคริปต์ตัวอย่าง
                   </button>
                 )}
                 {state === "loading" && <div className="cr-bars" aria-hidden="true"><i /><i /><i /></div>}
@@ -573,28 +580,27 @@ export default function CreatePage() {
                   <span>ปรับเพิ่ม</span><KitIcon name="chev" className="ch" />
                 </button>
               </div>
-            </div>
-
-            <div className="cr-launch">
-              <i className="cr-no last" aria-hidden="true">3</i>
-              <div className="cr-go" ref={goPlace}>
-                <GoButton
-                  aria-describedby="create-cost"
-                  // While the page loads the button only says that it does not work yet: a real `disabled` drops the focus.
-                  disabled={line.press === "wait" && state !== "loading" && !pressed}
-                  aria-disabled={pressed || state === "loading" || undefined}
-                  data-pressed={pressed || undefined}
-                  icon={line.press === "plans" ? "plus" : undefined}
-                  onClick={press}
-                >
-                  {line.button}
-                </GoButton>
+              <div className="cr-launch">
+                <i className="cr-no last" aria-hidden="true">3</i>
+                <div className="cr-go" ref={goPlace}>
+                  <GoButton
+                    aria-describedby="create-cost"
+                    // While the page loads the button only says that it does not work yet: a real `disabled` drops the focus.
+                    disabled={line.press === "wait" && state !== "loading" && !pressed}
+                    aria-disabled={pressed || state === "loading" || undefined}
+                    data-pressed={pressed || undefined}
+                    icon={line.press === "plans" ? "plus" : undefined}
+                    onClick={press}
+                  >
+                    {line.button}
+                  </GoButton>
+                </div>
+                <p className="cr-cost" id="create-cost" aria-live="polite">
+                  <b aria-hidden={line.full ? true : undefined}>{whole(line.bold)}</b>
+                  {line.rest && <> <span>{whole(line.rest)}</span></>}
+                  {line.full && <span className="sr-only">{line.full}</span>}
+                </p>
               </div>
-              <p className="cr-cost pk-pp" id="create-cost" aria-live="polite">
-                <b aria-hidden={line.full ? true : undefined}>{whole(line.bold)}</b>
-                {line.rest && <> <span>{whole(line.rest)}</span></>}
-                {line.full && <span className="sr-only">{line.full}</span>}
-              </p>
             </div>
           </div>
         </div>

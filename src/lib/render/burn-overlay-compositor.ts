@@ -19,7 +19,11 @@ import {
   type FaceBox,
 } from "@/lib/face-safe-placement";
 import { getFfmpegPath } from "@/lib/ffmpeg-path";
-import { headlineHookEndFrame } from "@/lib/headline-hook";
+import { headlineHookEndFrame, titleEnterMs } from "@/lib/headline-hook";
+import { settleCaptions } from "@/lib/overlay-caption-placement";
+import { positionOpeningTitle } from "@/lib/title-placement";
+import { isCurrentLook, type Look } from "@/lib/look";
+import { getFirstLookMotion, getSubtitleMotion } from "@/lib/subtitle-motion";
 import { logoOverlayFrame } from "@/lib/logo-overlay";
 import { findActiveStatCard, planStatCardsForCaptions } from "@/lib/stat-cards";
 import { normalizeStoryOverlays, planStoryOverlaySfxCues } from "@/lib/story-overlays";
@@ -42,129 +46,7 @@ const SYNTH_LOOKAHEAD_CARDS = 4;
 
 const transparentPngCache = new Map<string, Buffer>();
 
-// ─── Pure-TS Remotion-exact Spring & Subtitle 2D Transform Math (HERO-150) ───
-// Matches `remotion`'s `spring()` and `AnimatedSubtitle` (`ShortVideoComposition.tsx`)
-// without value-importing `remotion` in Next.js server bundles.
-
-type SpringPhysicsConfig = {
-  mass: number;
-  damping: number;
-  stiffness: number;
-};
-
-const SUBTITLE_SPRING_CONFIGS: Record<
-  "pop" | "bounce" | "quick" | "slide",
-  { config: SpringPhysicsConfig; durationInFrames: number }
-> = {
-  pop: { config: { mass: 0.6, damping: 10, stiffness: 180 }, durationInFrames: 12 },
-  bounce: { config: { mass: 0.5, damping: 6, stiffness: 220 }, durationInFrames: 18 },
-  quick: { config: { mass: 0.4, damping: 18, stiffness: 400 }, durationInFrames: 6 },
-  slide: { config: { mass: 0.7, damping: 14, stiffness: 140 }, durationInFrames: 16 },
-};
-
-const measuredSpringDurationCache = new Map<string, number>();
-
-function advanceSpringStep(
-  state: { lastTimestamp: number; current: number; velocity: number },
-  now: number,
-  config: SpringPhysicsConfig,
-): { lastTimestamp: number; current: number; velocity: number } {
-  const deltaTime = Math.min(now - state.lastTimestamp, 64);
-  const c = config.damping;
-  const m = config.mass;
-  const k = config.stiffness;
-  const v0 = -state.velocity;
-  const x0 = 1 - state.current;
-  const zeta = c / (2 * Math.sqrt(k * m));
-  const omega0 = Math.sqrt(k / m);
-  const t = deltaTime / 1000;
-
-  if (zeta < 1) {
-    const omega1 = omega0 * Math.sqrt(1 - zeta * zeta);
-    const sin1 = Math.sin(omega1 * t);
-    const cos1 = Math.cos(omega1 * t);
-    const env = Math.exp(-zeta * omega0 * t);
-    const frag1 = env * (sin1 * ((v0 + zeta * omega0 * x0) / omega1) + x0 * cos1);
-    return {
-      lastTimestamp: now,
-      current: 1 - frag1,
-      velocity:
-        zeta * omega0 * frag1 - env * (cos1 * (v0 + zeta * omega0 * x0) - omega1 * x0 * sin1),
-    };
-  }
-  const env = Math.exp(-omega0 * t);
-  return {
-    lastTimestamp: now,
-    current: 1 - env * (x0 + (v0 + omega0 * x0) * t),
-    velocity: env * (v0 * (t * omega0 - 1) + t * x0 * omega0 * omega0),
-  };
-}
-
-function rawSpringPosition(frame: number, fps: number, config: SpringPhysicsConfig): number {
-  let state = { lastTimestamp: 0, current: 0, velocity: 0 };
-  const clamped = Math.max(0, frame);
-  const floorFrame = Math.floor(clamped);
-  const frac = clamped % 1;
-  for (let f = 0; f <= floorFrame; f += 1) {
-    const sampleFrame = f === floorFrame ? f + frac : f;
-    state = advanceSpringStep(state, (sampleFrame / fps) * 1000, config);
-  }
-  return state.current;
-}
-
-function measureNaturalSpringFrames(fps: number, config: SpringPhysicsConfig): number {
-  const key = `${fps}:${config.mass}:${config.damping}:${config.stiffness}`;
-  const cached = measuredSpringDurationCache.get(key);
-  if (cached !== undefined) return cached;
-
-  const threshold = 0.005;
-  let frame = 0;
-  while (Math.abs(rawSpringPosition(frame, fps, config) - 1) >= threshold) {
-    frame += 1;
-  }
-  let finishedFrame = frame;
-  for (let i = 0; i < 20; i += 1) {
-    frame += 1;
-    if (Math.abs(rawSpringPosition(frame, fps, config) - 1) >= threshold) {
-      i = 0;
-      finishedFrame = frame + 1;
-    }
-  }
-  measuredSpringDurationCache.set(key, finishedFrame);
-  return finishedFrame;
-}
-
-/**
- * Pure-TS equivalent of Remotion's `spring({ frame, fps, config, durationInFrames })`
- * (`from=0, to=1`). Used by fast-burn synthetic 2D subtitle compositing.
- */
-export function evalSubtitleSpring(
-  frame: number,
-  fps: number,
-  config: SpringPhysicsConfig,
-  durationInFrames: number,
-): number {
-  if (frame > durationInFrames) return 1;
-  const naturalDuration = measureNaturalSpringFrames(fps, config);
-  const scaledFrame = frame / (durationInFrames / naturalDuration);
-  return rawSpringPosition(scaledFrame, fps, config);
-}
-
-function linearInterpolate(
-  value: number,
-  inStart: number,
-  inEnd: number,
-  outStart: number,
-  outEnd: number,
-  clampLeft = false,
-  clampRight = false,
-): number {
-  const span = inEnd - inStart;
-  let progress = span === 0 ? 1 : (value - inStart) / span;
-  if (clampLeft && progress < 0) progress = 0;
-  if (clampRight && progress > 1) progress = 1;
-  return outStart + progress * (outEnd - outStart);
-}
+export { evalSubtitleSpring } from "@/lib/subtitle-motion";
 
 export type SyntheticSubtitleEffect = "pop" | "bounce" | "quick" | "fade" | "slide";
 
@@ -204,66 +86,10 @@ export function evalSubtitleTransformAt(params: {
   fps: number;
   contiguousPrev?: boolean;
   contiguousNext?: boolean;
+  look?: Look;
 }): SubtitleTransform2D {
-  const { textEffect, localFrame, captionDurFrames, fps, contiguousPrev, contiguousNext } = params;
-  const fadeIn = contiguousPrev
-    ? 1
-    : linearInterpolate(localFrame, 0, 5, 0, 1, false, true);
-  const fadeOut = contiguousNext
-    ? 1
-    : linearInterpolate(localFrame, captionDurFrames - 4, captionDurFrames, 1, 0, true, false);
-  const baseFade = Math.max(0, Math.min(1, Math.min(fadeIn, fadeOut)));
-
-  if (textEffect === "pop") {
-    const spec = SUBTITLE_SPRING_CONFIGS.pop;
-    const s = evalSubtitleSpring(localFrame, fps, spec.config, spec.durationInFrames);
-    return {
-      scale: linearInterpolate(s, 0, 1, 0.76, 1.0),
-      translateY: linearInterpolate(s, 0, 1, 6, 0),
-      opacity: baseFade,
-    };
-  }
-  if (textEffect === "bounce") {
-    const spec = SUBTITLE_SPRING_CONFIGS.bounce;
-    const s = evalSubtitleSpring(localFrame, fps, spec.config, spec.durationInFrames);
-    return {
-      scale: linearInterpolate(s, 0, 1, 0.5, 1.0),
-      translateY: linearInterpolate(s, 0, 1, 14, 0),
-      opacity: baseFade,
-    };
-  }
-  if (textEffect === "quick") {
-    const spec = SUBTITLE_SPRING_CONFIGS.quick;
-    const s = evalSubtitleSpring(localFrame, fps, spec.config, spec.durationInFrames);
-    return {
-      scale: linearInterpolate(s, 0, 1, 0.6, 1.0),
-      translateY: linearInterpolate(s, 0, 1, 8, 0),
-      opacity: baseFade,
-    };
-  }
-  if (textEffect === "fade") {
-    const op = Math.min(
-      linearInterpolate(localFrame, 0, 8, 0, 1, false, true),
-      fadeOut,
-    );
-    return {
-      scale: 1,
-      translateY: 0,
-      opacity: Math.max(0, Math.min(1, op)),
-    };
-  }
-  // slide
-  const spec = SUBTITLE_SPRING_CONFIGS.slide;
-  const s = evalSubtitleSpring(localFrame, fps, spec.config, spec.durationInFrames);
-  const op = Math.min(
-    linearInterpolate(localFrame, 0, 8, 0, 1, false, true),
-    fadeOut,
-  );
-  return {
-    scale: 1,
-    translateY: linearInterpolate(s, 0, 1, 40, 0),
-    opacity: Math.max(0, Math.min(1, op)),
-  };
+  const { scale, translateY, opacity } = (isCurrentLook(params.look) ? getSubtitleMotion : getFirstLookMotion)(params);
+  return { scale, translateY, opacity };
 }
 
 export type FastBurnEligibility =
@@ -299,19 +125,8 @@ export function checkFastSubtitleBurnEligibility(
 }
 
 /**
- * Exact local frame index inside a subtitle `<Sequence>` at which `AnimatedSubtitle`
- * (`src/remotion/ShortVideoComposition.tsx`) becomes 100% stationary in both transform
- * and opacity (`1.0`).
- *
- * Remotion's `spring({ frame, durationInFrames })` returns exact `to` (`1`) strictly
- * when `frame > durationInFrames` (`frame >= durationInFrames + 1`):
- * - `pop`:    spring `durationInFrames: 12`, fade `[0, 5]` -> settles at local frame `13`
- * - `bounce`: spring `durationInFrames: 18`, fade `[0, 5]` -> settles at local frame `19`
- * - `quick`:  spring `durationInFrames: 6`,  fade `[0, 5]` -> settles at local frame `7`
- * - `fade`:   no spring,                     fade `[0, 8]` -> settles at local frame `8`
- * - `slide`:  spring `durationInFrames: 16`, fade `[0, 8]` -> settles at local frame `17`
- * - `flip`:   spring `durationInFrames: 14`, fade `[0, 6]` -> settles at local frame `15`
- * - `glow-pulse` / `highlight` / `karaoke` / `typewriter`: continuous / word-stepping -> `null`
+ * Conservative start of the static interval. Short cards can settle sooner.
+ * Keep these bounds in sync with subtitle-motion's capped spring and fade ramps.
  */
 export function staticSettleLocalFrameForEffect(
   textEffect: SubtitleTextEffect = "pop",
@@ -389,7 +204,13 @@ export function computeOverlayFrameSchedule(
         })),
         {
           enabled: true,
+          look: cfg.look,
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
+          totalDurationMs: ((totalFrames - (cfg.tailHoldFrames ?? 0)) / fps) * 1000,
+          shots: cfg.faceSafePlacement === false ? undefined : cfg.shotFaceZones,
+          motionCards: cfg.motionCards,
+          presenterTurns: cfg.presenterTurns,
+          titleTopPercent: cfg.headlineHook?.enabled ? cfg.headlineHook.topPercent : undefined,
           accentColor,
         },
       )
@@ -406,15 +227,17 @@ export function computeOverlayFrameSchedule(
     cfg.storyOverlays,
     (totalFrames / fps) * 1000,
   );
-  const coordinatedSubtitles = coordinateSubtitlePopups({
+  const coordinatedSubtitles = settleCaptions(coordinateSubtitlePopups({
     popups,
     fps,
     faceSafePlacement: cfg.faceSafePlacement !== false,
     resolveFaceBoxesAtMs,
-    headlineHook: cfg.headlineHook as { enabled?: boolean; topPercent?: number } | undefined,
+    headlineHook: cfg.headlineHook && cfg.faceSafePlacement !== false
+      ? positionOpeningTitle(cfg.headlineHook, shotFaceZones, popups.length ? popups[0]?.topPercent : null)
+      : cfg.headlineHook,
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
-  });
+  }), { fps, headlineHook: cfg.headlineHook, hookEndFrame, motionCards: cfg.motionCards, look: cfg.look });
 
   const leaderFrames = new Int32Array(totalFrames);
   const uniqueSet = new Set<number>();
@@ -466,8 +289,7 @@ export function computeOverlayFrameSchedule(
       const localFrame = f - sub.visibleStart;
       const capPreset = sub.popup.stylePreset ?? preset;
       const settleLocalFrame = staticSettleLocalFrameForEffect(textEffect, capPreset);
-      // `fadeOut` in AnimatedSubtitle is `interpolate(localFrame, [dur - 4, dur], [1, 0])`:
-      // at `localFrame === dur - 4` opacity is still exact `1.0`; fade begins at `dur - 3`.
+      // The shared motion curve reserves at most three exit frames.
       const staticEndExclusive = sub.popup.contiguousNext ? sub.dur : sub.dur - 3;
 
       if (
@@ -592,7 +414,13 @@ export function computeBurnRenderPlan(
         })),
         {
           enabled: true,
+          look: cfg.look,
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
+          totalDurationMs: ((totalFrames - (cfg.tailHoldFrames ?? 0)) / fps) * 1000,
+          shots: cfg.faceSafePlacement === false ? undefined : cfg.shotFaceZones,
+          motionCards: cfg.motionCards,
+          presenterTurns: cfg.presenterTurns,
+          titleTopPercent: cfg.headlineHook?.enabled ? cfg.headlineHook.topPercent : undefined,
           accentColor,
         },
       )
@@ -609,15 +437,17 @@ export function computeBurnRenderPlan(
     cfg.storyOverlays,
     (totalFrames / fps) * 1000,
   );
-  const coordinatedSubtitles = coordinateSubtitlePopups({
+  const coordinatedSubtitles = settleCaptions(coordinateSubtitlePopups({
     popups,
     fps,
     faceSafePlacement: cfg.faceSafePlacement !== false,
     resolveFaceBoxesAtMs,
-    headlineHook: cfg.headlineHook as { enabled?: boolean; topPercent?: number } | undefined,
+    headlineHook: cfg.headlineHook && cfg.faceSafePlacement !== false
+      ? positionOpeningTitle(cfg.headlineHook, shotFaceZones, popups.length ? popups[0]?.topPercent : null)
+      : cfg.headlineHook,
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
-  });
+  }), { fps, headlineHook: cfg.headlineHook, hookEndFrame, motionCards: cfg.motionCards, look: cfg.look });
 
   const actions: BurnFrameAction[] = new Array(totalFrames);
   const uniqueSet = new Set<number>();
@@ -688,7 +518,7 @@ export function computeBurnRenderPlan(
       !statActive &&
       !storyActive &&
       activeSubIndices.length === 0 &&
-      currentMs >= 240 &&
+      currentMs >= titleEnterMs(cfg.headlineHook) &&
       currentMs <= hookExitStartMs
     ) {
       if (hookPlateauLeader === null) {
@@ -721,6 +551,7 @@ export function computeBurnRenderPlan(
           fps,
           contiguousPrev: sub.popup.contiguousPrev,
           contiguousNext: sub.popup.contiguousNext,
+          look: cfg.look,
         });
 
         // Invisible frame (e.g. frame 0 fade-in when !contiguousPrev) -> 0 work!

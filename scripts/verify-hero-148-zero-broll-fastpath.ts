@@ -13,7 +13,7 @@
  *     canonical `1080x1920 @ 30fps h264 yuv420p` + `48kHz AAC`, exact frame count,
  *     solid black pixels, zero decode errors, fast execution.
  *  4. `backgroundColors` gradient backdrop (`linear-gradient(160deg, ...)` parity):
- *     verifies top-left / mid / bottom-right RGB match, 12-frame `<EndFade>` on tail,
+ *     verifies top-left / mid / bottom-right RGB match, `<EndFade>` on tail,
  *     short-clip single-pass path (< 2s), and `brollTransition: "cut"` on disabled windows.
  *  5. Production-scale 141.7s (4251-frame) 0-B-roll render benchmark: completes in < 10s
  *     (cutting 200-249s Remotion renders) with exact 4251 frames and zero decode errors.
@@ -458,7 +458,7 @@ async function main() {
       `tl=${JSON.stringify(gradTopLeft)}, mid=${JSON.stringify(gradMid)}, br=${JSON.stringify(gradBottomRight)}, ${gradRes.durationMs}ms`,
     );
     check(
-      "bgVideos=[] with backgroundColors applies 12-frame fade-to-black on tail matching ShortVideoComposition <EndFade>",
+      "bgVideos=[] with backgroundColors applies the fade-to-black on tail matching ShortVideoComposition <EndFade>",
       gradEndFade.r < 45 && gradEndFade.g < 45 && gradEndFade.b < 45,
       `frame179=${JSON.stringify(gradEndFade)}`,
     );

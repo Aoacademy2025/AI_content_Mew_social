@@ -130,6 +130,13 @@ async function main() {
     "headline preset never carries project-specific copy or layer state",
   );
 
+  const picked = await saveEditorStylePreset({
+    userId: owner.id, plan: owner.plan, kind: "headline", name: "พาดหัวข่าว",
+    config: { ...HEADLINE_CONFIG, presetChosen: true },
+  });
+  ok(headline.kind === "headline" && !("presetChosen" in headline.config), "an automatic preset is not saved as a choice");
+  ok(picked.kind === "headline" && picked.config.presetChosen === true, "a picked preset is saved as picked, so it keeps its own colour");
+
   await prisma.editorStylePreset.create({
     data: {
       userId: owner.id,
@@ -328,8 +335,9 @@ async function main() {
   ok(!!stylePresetsCallMatch, "usePostPhaseEditor wires useEditorStylePresets (M1/M2 source contract present)");
   const stylePresetsCall = stylePresetsCallMatch![0];
   ok(
-    /onApplySubtitle:\s*\(config,\s*presetCardLen\)\s*=>\s*\{\s*setCfg\(config\);\s*applyCardLen\(presetCardLen\);\s*\}/.test(stylePresetsCall),
-    "M1: apply(subtitle preset) restores card length through applyCardLen, which also clears stale per-card overrides",
+    /onApplySubtitle:\s*\(config,\s*presetCardLen\)\s*=>\s*chooseStyle\([^\n]*\bcfg: [^\n]*\bconfig\b[^\n]*\{\s*captions: regroupCaptions\([^\n]*\bpresetCardLen\b[^\n]*\),\s*cardLen: presetCardLen,/.test(stylePresetsCall)
+      && /if \(words\) commitCaptionChange\(words\.captions, \{\}, 0, words\.cardLen, next\);/.test(postPhaseEditorSource),
+    "M1: apply(subtitle preset) restores card length and clears stale per-card overrides, as one step of Undo with the style",
   );
   ok(
     /canApplyLogo:\s*canRunProjectOperation/.test(stylePresetsCall),
@@ -346,7 +354,7 @@ async function main() {
   const applyCardLenMatch = postPhaseEditorSource.match(/function applyCardLen\([\s\S]*?\n {2}\}/);
   ok(!!applyCardLenMatch, "usePostPhaseEditor still defines applyCardLen");
   ok(
-    /regroupCaptions\(originalCapsRef\.current, len, effectiveWords, effectiveFullText, cfg\.fontSize\)/.test(
+    /regroupCaptions\(originalCapsRef\.current, len, effectiveWords, effectiveFullText, cfg\.fontSize, cfg\)/.test(
       applyCardLenMatch![0],
     ),
     "A1: applyCardLen passes the editor's current subtitle size into regroupCaptions's Card Line Budget",
@@ -364,7 +372,7 @@ async function main() {
     stylePresetsHookSource.includes("input.onApplyHeadline(preset.config)"),
     "headline apply restores the saved style through the editor's headline mutation boundary",
   );
-  const applyFnMatch = stylePresetsHookSource.match(/function apply\(preset: EditorStylePreset\) \{[\s\S]*?\n  \}\n/);
+  const applyFnMatch = stylePresetsHookSource.match(/function apply\(preset: EditorStylePreset\) \{[\s\S]*?\n  \}\r?\n/);
   ok(!!applyFnMatch, "useEditorStylePresets exposes an apply() function to source-check (M2/M9 contract present)");
   const applyFn = applyFnMatch![0];
   ok(

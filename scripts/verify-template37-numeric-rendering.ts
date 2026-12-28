@@ -19,7 +19,7 @@ function draw(slug: string, text: string) {
   const canvas = createCanvas(540,960), ctx = canvas.getContext('2d'), lines: string[] = [];
   const fill = ctx.fillText.bind(ctx);
   ctx.fillText = (s,x,y,w) => { lines.push(s); fill(s,x,y,w); };
-  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .95);
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .95, { look: 2 });
   return {config, lines, text: lines.join('').replace(/\s/gu,'')};
 }
 for (const [text, quantities] of [

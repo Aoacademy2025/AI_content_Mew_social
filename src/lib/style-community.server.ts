@@ -1,5 +1,11 @@
 import "server-only";
-import { markMotionCatalogSample } from "@/lib/motion-broll-catalog";
+import { isSmartViralDefaultsEnabled, resolveSmartDefaultV2Sub } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
+import {
+  buildMotionBrollUri,
+  markMotionCatalogSample,
+  normalizeMotionTemplateConfig,
+} from "@/lib/motion-broll-catalog";
+import { motionThemeDefaultSubtitlePreset } from "@/lib/motion-subtitle-preset";
 
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { canUseLogoOverlay, getDefaultBrandPreference } from "@/lib/brand-assets.server";
@@ -17,6 +23,7 @@ import {
   type PersistedPinAdmissionFields,
 } from "@/lib/brand-visual-pin-admission.server";
 import { EDITOR_DEFAULT_DRAFT } from "@/lib/editor-default-draft";
+import type { SubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import {
   advanceEditorProjectBrandAsset,
   prepareEditorProjectBrandAsset,
@@ -26,11 +33,17 @@ import { sanitizeEditorProjectTitle } from "@/lib/editor-project-title";
 import { encodeEditorProjectDraft } from "@/lib/editor-projects";
 import {
   applyHeadlineHookPatchWithFallback,
+  directTemplateTitle,
   createDefaultHeadlineHook,
+  SMART_DEFAULT_HEADLINE_DURATION_MS,
   normalizeHeadlineHook,
+  scriptHeadline,
+  timeOfStyle,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
-import { buildMotionBrollUri } from "@/lib/motion-broll-catalog";
+import { CURRENT_LOOK } from "@/lib/look";
+import { keepNumbers, numbersStayOff } from "@/lib/numbered-points";
+import { normalizeStyleCommunityWindowOverrides } from "@/lib/style-community-window-overrides";
 import { prisma } from "@/lib/prisma";
 import { buildStylePackProjectLookSnapshot, type ProjectLookSnapshot } from "@/lib/project-look.server";
 import { isActiveStylePackId } from "@/lib/style-pack-catalog";
@@ -41,6 +54,7 @@ import {
 } from "@/lib/style-community-access";
 import { resolveStyleCommunityViewerContext } from "@/lib/style-community-access.server";
 import {
+  parseAppliedStyleSnapshot,
   resolveAppliedClipStyleProjectDefaults,
   styleCommunityRecipeSchema,
   toPublicStyleCommunityDetail,
@@ -532,6 +546,8 @@ export type ApplyStyleCommunityItemInput = {
   targetWindowIndex?: number;
   useBrandColorsOverride?: boolean;
   replaceScriptWithStarter?: boolean;
+  /** The captions saved for the clip the project holds. */
+  clipCaptions?: { numberPoints?: boolean } | null;
   /** Only for the Create page's fixed examples. See `evaluateStyleCommunityItemAccess`. */
   exampleClip?: boolean;
   now?: Date;
@@ -646,6 +662,25 @@ export async function openStyleToApply(input: {
   return { viewer, detail, snapshot };
 }
 
+export function statCardSubtitlePreset(insert: { fontFamily: string; accentColor: string }): SubtitleStylePresetConfig {
+  return {
+    preset: "box-rounded",
+    effect: "pop",
+    cardLen: "3",
+    fontFamily: insert.fontFamily,
+    bold: true,
+    fontWeight: 900,
+    fontSize: 62,
+    textColor: "#FFFFFF",
+    accentColor: insert.accentColor,
+    shadow: true,
+    outline: false,
+    outlineSize: 2,
+    verticalPos: 78,
+    look: CURRENT_LOOK,
+  };
+}
+
 export async function applyStyleCommunityItemToProject(
   input: ApplyStyleCommunityItemInput,
 ): Promise<ApplyStyleCommunityItemResult> {
@@ -659,6 +694,7 @@ export async function applyStyleCommunityItemToProject(
         select: {
           id: true,
           title: true,
+          activeJobId: true,
           draftJson: true,
           draftRevision: true,
           projectLookJson: true,
@@ -686,6 +722,14 @@ export async function applyStyleCommunityItemToProject(
     const nextDraft: Record<string, unknown> = { ...baseDraft };
     let replacedWindowIndex: number | undefined;
 
+    // Like MCP, put fresh insert SFX in the base render. Export then sees
+    // the preview's SFX mode and won't add a second layer on subtitle burn.
+    if (!existingProject && input.targetWindowIndex === undefined
+      && (snapshot.recipe.insertKind === "stat_card" || snapshot.recipe.insertKind === "headline_hook")
+      && nextDraft.sfxMode === undefined && isSmartViralDefaultsEnabled()) {
+      nextDraft.sfxMode = "subtle";
+    }
+
     if (snapshot.recipe.insertKind === "motion_broll") {
       const windowIndex =
         typeof input.targetWindowIndex === "number" && Number.isInteger(input.targetWindowIndex)
@@ -698,37 +742,32 @@ export async function applyStyleCommunityItemToProject(
         && !Array.isArray(nextDraft.styleCommunityWindowOverrides)
           ? { ...(nextDraft.styleCommunityWindowOverrides as Record<string, unknown>) }
           : {};
+      // Start a new clip with the chosen theme. In the editor an insert only
+      // owns its window, even when the drawer defaults to the first one.
+      const starter = !existingProject && input.targetWindowIndex === undefined;
+      snapshot.motionThemeFromStyle = starter;
       existingOverrides[String(windowIndex)] = {
         src: buildMotionBrollUri(snapshot.recipe.motionTemplate.templateId),
         motionTemplate: markMotionCatalogSample(snapshot.recipe.motionTemplate),
         itemSlug: detail.slug,
         version: detail.version,
+        scope: starter ? "starter" : "window",
       };
       nextDraft.styleCommunityWindowOverrides = existingOverrides;
-      if (input.targetWindowIndex === undefined) {
+      if (starter) {
         nextDraft.motionThemeId = snapshot.recipe.motionTemplate.themeId;
+        nextDraft.brandSubtitleDefault = {
+          ...motionThemeDefaultSubtitlePreset(snapshot.recipe.motionTemplate.themeId, null, CURRENT_LOOK), look: CURRENT_LOOK,
+        };
       }
     } else if (snapshot.recipe.insertKind === "stat_card") {
       const existingSub =
         nextDraft.brandSubtitleDefault && typeof nextDraft.brandSubtitleDefault === "object"
           ? (nextDraft.brandSubtitleDefault as Record<string, unknown>)
-          : {
-              preset: "box-rounded",
-              effect: "pop",
-              cardLen: "3",
-              fontFamily: snapshot.recipe.fontFamily,
-              bold: true,
-              fontWeight: 900,
-              fontSize: 62,
-              textColor: "#FFFFFF",
-              accentColor: snapshot.recipe.accentColor,
-              shadow: true,
-              outline: false,
-              outlineSize: 2,
-              verticalPos: 78,
-            };
+          : statCardSubtitlePreset(snapshot.recipe);
       nextDraft.brandSubtitleDefault = {
         ...existingSub,
+        look: CURRENT_LOOK,
         statCards: true,
         accentColor: snapshot.recipe.accentColor,
         fontFamily: snapshot.recipe.fontFamily,
@@ -746,23 +785,30 @@ export async function applyStyleCommunityItemToProject(
           : undefined;
       // Text order: the project's own headline, else the script's first line, else none yet
       // (the editor fills it once a script exists). Never the style's catalog title.
-      const headlineText =
-        existingHook?.headline?.trim()
-        || createDefaultHeadlineHook(
-          typeof nextDraft.script === "string" ? nextDraft.script : "",
-          60_000,
-        ).headline;
+      const title = existingHook?.headline?.trim()
+        ? { headline: existingHook.headline.trim(), leadText: existingHook.leadText, typed: existingHook.typed }
+        : scriptHeadline(typeof nextDraft.script === "string" ? nextDraft.script : "");
       const candidateHook: HeadlineHookConfig = {
         enabled: true,
-        headline: headlineText,
+        ...title,
         ...(existingHook?.subheadline ? { subheadline: existingHook.subheadline } : {}),
         ...snapshot.recipe.headline,
-        ...(headlineText ? {} : { headlineFromScript: true as const }),
+        ...timeOfStyle(snapshot.recipe.headline, existingHook),
+        presetChosen: true,
+        ...(title.headline ? {} : { headlineFromScript: true as const }),
       };
       nextDraft.headlineHook =
         normalizeHeadlineHook(candidateHook, 60_000, existingSubVertical) ?? candidateHook;
+      // The captions come along: one clip has one look.
+      if (nextDraft.brandSubtitleDefault && typeof nextDraft.brandSubtitleDefault === "object") {
+        nextDraft.brandSubtitleDefault = { ...nextDraft.brandSubtitleDefault, look: CURRENT_LOOK };
+      } else if (existingProject?.activeJobId) {
+        // The clip's own captions so far. Its sound effects stay the ones it was rendered with.
+        const { sfxMode: _sfx, ...captions } = resolveSmartDefaultV2Sub();
+        nextDraft.brandSubtitleDefault = { ...captions, cardLen: "sentence" };
+      }
     } else if (snapshot.recipe.insertKind === "subtitle_style") {
-      nextDraft.brandSubtitleDefault = { ...snapshot.recipe.subtitle };
+      nextDraft.brandSubtitleDefault = keepNumbers({ ...snapshot.recipe.subtitle }, input.clipCaptions ?? (baseDraft.brandSubtitleDefault as object | undefined));
     }
 
     const encodedDraft = encodeEditorProjectDraft(nextDraft);
@@ -825,6 +871,7 @@ export async function applyStyleCommunityItemToProject(
       ? parseJsonObject(existingProject.draftJson)
       : { ...EDITOR_DEFAULT_DRAFT, autoMixProviders: [...EDITOR_DEFAULT_DRAFT.autoMixProviders] },
     existingProject,
+    clipCaptions: input.clipCaptions,
     starterScript: !existingProject || input.replaceScriptWithStarter === true ? "always" : "when_empty",
     now,
   });
@@ -888,7 +935,38 @@ export function styleVoiceSpeed(stylePace: number, brandVoiceSpeed: number | nul
 }
 
 /** What a clip style is applied on: the columns the pin rules need, and the title the person may have given. */
-export type ClipStyleTargetProject = { title: string } & PersistedPinAdmissionFields;
+export type ClipStyleTargetProject = {
+  title: string;
+  appliedStyleSnapshotJson?: string | null;
+} & PersistedPinAdmissionFields;
+
+/** Remove only the previous recipe's defaults. A manually changed theme or
+ * authored window survives; otherwise an old full-clip theme would silently
+ * turn the new stock or AI footage off at submission. */
+function releaseStyleMotion(draft: Record<string, unknown>, previous: AppliedStyleSnapshot | null) {
+  if (!previous) return;
+  if (previous.recipe.kind === "clip_style") {
+    const defaults = resolveAppliedClipStyleProjectDefaults({ snapshot: previous });
+    if (previous.motionThemeFromStyle !== false && defaults.motionThemeId === draft.motionThemeId) delete draft.motionThemeId;
+    return;
+  }
+  if (previous.recipe.insertKind !== "motion_broll") return;
+  const template = previous.recipe.motionTemplate;
+  if (previous.motionThemeFromStyle !== false && draft.motionThemeId === template.themeId) delete draft.motionThemeId;
+  const first = normalizeStyleCommunityWindowOverrides(draft.styleCommunityWindowOverrides)?.["0"];
+  if (!first || first.scope === "window" || first.itemSlug !== previous.itemSlug || first.version !== previous.version) return;
+
+  // Drafts from before scope was recorded can still be identified by the
+  // exact frozen template, including colours, authored text and layout.
+  const expected = normalizeMotionTemplateConfig(first.motionTemplate.catalogSample
+    ? markMotionCatalogSample(template)
+    : template);
+  if (JSON.stringify(first.motionTemplate) !== JSON.stringify(expected)) return;
+  const windows = { ...(draft.styleCommunityWindowOverrides as Record<string, unknown>) };
+  delete windows["0"];
+  if (Object.keys(windows).length) draft.styleCommunityWindowOverrides = windows;
+  else delete draft.styleCommunityWindowOverrides;
+}
 
 /** One clip style worked out on one draft. Nothing is written yet. */
 export type ClipStyleProject = {
@@ -930,6 +1008,7 @@ export async function buildClipStyleProject(input: {
   baseDraft: Record<string, unknown>;
   /** null for a new project: its pin then takes the owner's admission of now, and no older one. */
   existingProject: ClipStyleTargetProject | null;
+  clipCaptions?: ApplyStyleCommunityItemInput["clipCaptions"];
   /** Whether the style's sample script goes in the draft. */
   starterScript: "always" | "when_empty" | "never";
   now: Date;
@@ -958,7 +1037,7 @@ export async function buildClipStyleProject(input: {
     useAvatar: resolvedDefaults.useAvatar,
     brollSource: resolvedDefaults.brollSource,
     mixPreset: resolvedDefaults.mixPreset,
-    brandSubtitleDefault: { ...resolvedDefaults.subtitle },
+    brandSubtitleDefault: numbersStayOff({ ...resolvedDefaults.subtitle }, input.clipCaptions ?? (input.baseDraft.brandSubtitleDefault as object | undefined)),
     pacing: resolvedDefaults.pacing,
     musicMoodDefault: resolvedDefaults.musicMood,
     sfxMode: resolvedDefaults.sfxMode,
@@ -975,6 +1054,7 @@ export async function buildClipStyleProject(input: {
   if (resolvedDefaults.stylePackId) nextDraft.templateId = resolvedDefaults.stylePackId;
   else delete nextDraft.templateId;
 
+  releaseStyleMotion(nextDraft, parseAppliedStyleSnapshot(existingProject?.appliedStyleSnapshotJson));
   if (resolvedDefaults.motionThemeId) nextDraft.motionThemeId = resolvedDefaults.motionThemeId;
 
   let inheritedVoiceProvider: string | undefined;
@@ -1024,7 +1104,6 @@ export async function buildClipStyleProject(input: {
     starterScriptApplied = true;
   }
 
-  const scriptForHook = typeof nextDraft.script === "string" ? nextDraft.script.trim() : "";
   const existingHook =
     nextDraft.headlineHook && typeof nextDraft.headlineHook === "object"
       ? (nextDraft.headlineHook as HeadlineHookConfig)
@@ -1033,6 +1112,10 @@ export async function buildClipStyleProject(input: {
     const patched = normalizeHeadlineHook(
       {
         ...existingHook,
+        ...directTemplateTitle(existingHook, resolvedDefaults.titleDirection, resolvedDefaults.headlineHookPreset),
+        // Create supplies the first line before the style, with no duration.
+        // Match MCP's opening beat, never the 60s placeholder clip length.
+        durationMs: existingHook.durationMs ?? SMART_DEFAULT_HEADLINE_DURATION_MS,
         preset: resolvedDefaults.headlineHookPreset,
         enabled: true,
       },
@@ -1041,9 +1124,20 @@ export async function buildClipStyleProject(input: {
     );
     if (patched) nextDraft.headlineHook = patched;
   } else {
+    // The starter is editable example copy. Let the editor fill this title from
+    // the final script or upload transcript, even after a palette change.
+    const scriptForHook = starterScriptApplied || existingHook?.headlineFromScript || nextDraft.mode === "upload"
+      ? ""
+      : existingScript;
     const seededHook = applyHeadlineHookPatchWithFallback(
       createDefaultHeadlineHook(scriptForHook, 60_000),
-      { preset: resolvedDefaults.headlineHookPreset, enabled: true },
+      {
+        ...directTemplateTitle(null, resolvedDefaults.titleDirection, resolvedDefaults.headlineHookPreset),
+        ...timeOfStyle({
+          durationMs: existingHook?.durationMs ?? SMART_DEFAULT_HEADLINE_DURATION_MS, timeChosen: existingHook?.timeChosen,
+        }),
+        preset: resolvedDefaults.headlineHookPreset, enabled: true,
+      },
       scriptForHook,
       60_000,
     );

@@ -7,7 +7,7 @@ import { getFfmpegPath } from "@/lib/ffmpeg-path";
 import {
   ACOUSTIC_SPOKEN_NORMALIZER_VERSION,
   THAI_CTC_VOCAB_CHARS,
-  buildSpokenSpansForAcousticAlignment,
+  spokenSpansForDesign,
   type AcousticSpokenSpan,
 } from "@/lib/acoustic-spoken-tokens";
 import {
@@ -550,6 +550,7 @@ export async function runRunpodSubtitleAlign(
     mode: "shadow" | "apply";
     budgetMs?: number;
     queueWaitBudgetMs?: number;
+    design?: { look?: unknown };
   },
   deps: RunpodSubtitleAlignDeps = {},
 ): Promise<{ evidence: AcousticEvidence; clock?: AcousticWorkerClock }> {
@@ -633,7 +634,7 @@ export async function runRunpodSubtitleAlign(
       return finish(cached);
     }
 
-    const spokenSpans = buildSpokenSpansForAcousticAlignment(args.text);
+    const spokenSpans = spokenSpansForDesign(args.text, args.design);
     if (!hasAnyAlignableToken(args.text, spokenSpans)) return finish();
 
     let payloadBytes = canonicalBytes;

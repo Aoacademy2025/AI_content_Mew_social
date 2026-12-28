@@ -14,7 +14,7 @@ export function HeadlineHookOverlay({
   const { fps } = useVideoConfig();
   const elapsedMs = (frame / fps) * 1_000;
   const durationMs = (durationInFrames / fps) * 1_000;
-  const motion = headlineHookMotionAt(elapsedMs, durationMs);
+  const motion = headlineHookMotionAt(elapsedMs, durationMs, hook);
 
   return (
     <AbsoluteFill style={{ pointerEvents: "none" }}>

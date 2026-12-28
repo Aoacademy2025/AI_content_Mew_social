@@ -6,7 +6,7 @@ import { recordChargedClip } from "@/lib/clip-charge";
 import { recordTelemetryEvent } from "@/lib/telemetry";
 import { clampAvatarLayout, shouldCropAvatarToVisibleCanvas, type AvatarLayout } from "@/lib/avatar-layout";
 import { buildEnableExpr } from "@/lib/cutaway-plan";
-import { buildCutawayCompositeFilter } from "@/lib/cutaway-composite";
+import { buildCutawayCompositeFilter, normalizeSplitIntro, splitIntroInputArgs, type SplitIntro } from "@/lib/cutaway-composite";
 import { assertSafeFetchUrl } from "@/lib/safe-fetch";
 import { resolveLocalMediaFile } from "@/lib/contained-path";
 import { admitUserMediaFile } from "@/lib/upload-media-probe";
@@ -40,7 +40,7 @@ import {
 import path from "path";
 import fs from "fs";
 import os from "os";
-import { execFile } from "child_process";
+import { execFile, execFileSync, spawn } from "child_process";
 
 export const maxDuration = 3600;
 export const runtime = "nodejs";
@@ -217,6 +217,7 @@ async function cutawayComposite(
   punchZoom = false,
   punchZoomCuesSec: readonly number[] = [],
   dissolveLeadInSec = 0,
+  splitIntro?: SplitIntro,
 ): Promise<void> {
   const ffmpeg = getFfmpegPath();
   if (!buildEnableExpr(personRangesSec)) {
@@ -225,13 +226,14 @@ async function cutawayComposite(
     // no person ranges must skip the composite and ship the base render instead.
     throw new Error("cutaway composite requires at least one valid person range");
   }
-  const hasOptions = punchZoom || dissolveLeadInSec > 0;
+  const hasOptions = punchZoom || dissolveLeadInSec > 0 || splitIntro;
   const filter = buildCutawayCompositeFilter(
     personRangesSec,
     hasOptions
       ? {
           ...(punchZoom ? { punchZoom: true, cueTimesSec: punchZoomCuesSec } : {}),
           ...(dissolveLeadInSec > 0 ? { dissolveLeadInSec } : {}),
+          ...(splitIntro ? { splitIntro } : {}),
         }
       : undefined,
   );
@@ -239,6 +241,7 @@ async function cutawayComposite(
   console.log("[cutaway-composite] filter:", filter);
   await runFfmpeg(ffmpeg, [
     "-y", "-i", bgPath, "-i", avatarPath,
+    ...splitIntroInputArgs(bgPath, splitIntro),
     "-filter_complex", filter,
     "-map", "[out]", "-map", audioFromBackground ? "0:a?" : "1:a?",
     "-c:v", "libx264", "-preset", compositePreset(), "-crf", compositeCrf(),
@@ -285,7 +288,6 @@ async function chromakeyComposite(
   }
 
   // Count avatar frames to estimate time
-  const { execFileSync } = require("child_process");
   const ffprobe = getFfprobePath();
   let frameCount = "?";
   try {
@@ -338,7 +340,6 @@ async function rembgComposite(bgPath: string, avatarPath: string, outPath: strin
   // Probe avatar duration to estimate timeout (min 120s, +10s per second of video)
   let timeoutMs = 300_000; // 5 min default
   try {
-    const { execFileSync } = require("child_process");
     const probe = execFileSync(getFfmpegPath(), ["-i", avatarPath], { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] }).toString();
     const m = probe.match(/Duration:\s*(\d+):(\d+):([\d.]+)/);
     if (m) {
@@ -349,7 +350,6 @@ async function rembgComposite(bgPath: string, avatarPath: string, outPath: strin
   } catch {}
 
   return new Promise((resolve, reject) => {
-    const { spawn } = require("child_process");
     const py = spawn("python", [scriptPath, avatarPath, bgPath, outPath, model], {
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -364,7 +364,7 @@ async function rembgComposite(bgPath: string, avatarPath: string, outPath: strin
       reject(new Error(`rembg timeout after ${timeoutMs/1000}s — try a shorter clip or use Green Screen mode`));
     }, timeoutMs);
 
-    py.on("close", (code: number) => {
+    py.on("close", (code) => {
       clearTimeout(timer);
       if (code === 0) { console.log("[rembg-composite] done"); resolve(); }
       else reject(new Error(`rembg composite failed (code ${code}):\n${stderr.slice(-800)}`));
@@ -731,6 +731,7 @@ export async function POST(req: Request) {
     punchZoom = false,
     punchZoomCuesSec = [],
     cutawayDissolveLeadInSec = 0,
+    cutawaySplitIntro,
   } = body ?? {};
 
   let layout = clampAvatarLayout(avatarLayout);
@@ -912,6 +913,7 @@ export async function POST(req: Request) {
         punchZoom === true,
         Array.isArray(punchZoomCuesSec) ? punchZoomCuesSec : [],
         safeLeadInSec,
+        normalizeSplitIntro(cutawaySplitIntro, personRanges),
       );
     } else if (mode === "rembg") {
       const rembgRawPath = path.join(rendersDir, `composite-${ts}-rembg-raw.mp4`);

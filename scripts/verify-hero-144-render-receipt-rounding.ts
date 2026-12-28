@@ -31,7 +31,10 @@ import * as cutawayPlanModule from "../src/lib/cutaway-plan";
 import { EDITOR_DEFAULT_DRAFT } from "../src/lib/editor-default-draft";
 import * as firstClipPathModule from "../src/lib/first-clip-path";
 import * as geminiVoiceStylesModule from "../src/lib/gemini-voice-styles";
+import * as editorStylePresetContract from "../src/lib/editor-style-preset-contract";
+import * as orchestratorSteps from "../src/lib/mcp/orchestrator-steps";
 import * as headlineHookModule from "../src/lib/headline-hook";
+import * as lookModule from "../src/lib/look";
 import * as mcpChainKeyModule from "../src/lib/mcp/chain-key";
 import { minutesFromSeconds } from "../src/lib/minute-round";
 import * as minuteRoundModule from "../src/lib/minute-round";
@@ -367,7 +370,10 @@ async function invokeRealJobsPostRoute(body: Record<string, unknown>) {
     if (specifier === "@/lib/motion-broll-catalog") return motionBrollCatalogModule;
     if (specifier === "@/lib/story-director-planner") return storyDirectorPlannerModule;
     if (specifier === "@/lib/headline-hook") return headlineHookModule;
+    if (specifier === "@/lib/look") return lookModule;
     if (specifier === "@/lib/broll-fill-yourself") return brollFillYourselfModule;
+    if (specifier === "@/lib/editor-style-preset-contract") return editorStylePresetContract;
+    if (specifier === "@/lib/mcp/orchestrator-steps") return orchestratorSteps;
     if (specifier === "@/lib/style-community-window-overrides") return styleCommunityWindowOverridesModule;
     throw new Error(`unhandled jobs route import in HERO-144 test: ${specifier}`);
   };
@@ -810,6 +816,8 @@ async function verifyUseV2JobAndShellRecovery(): Promise<void> {
         };
       }
       if (specifier === "@/components/layout/account-menu") return { AccountMenu: marker("AccountMenu") };
+      if (specifier === "@/components/layout/poster/studio-help") return { StudioHelp: marker("StudioHelp") };
+      if (specifier === "@/components/ui/support-modal") return { SupportModal: marker("SupportModal") };
       if (specifier === "@/components/layout/notification-bell") return { NotificationBell: marker("NotificationBell") };
       if (specifier === "@/components/quota-status") return { QuotaStatus: marker("QuotaStatus") };
       if (specifier === "@/components/ui/api-key-modal") return { ApiKeyModal: marker("ApiKeyModal") };
@@ -856,6 +864,7 @@ async function verifyUseV2JobAndShellRecovery(): Promise<void> {
         "./usePostPhaseEditor", "./pending-edit-view", "./subtitle-draft-storage", "./subtitle-style",
         "@/lib/broll-playback", "@/lib/credit-costs", "@/lib/mcp/subtitle-quality",
       ].includes(specifier)) return {};
+      if (specifier === "@/lib/look") return lookModule;
       if (specifier === "./useV2Project") return { useV2Project: () => shellProject };
       if (specifier === "./useV2Job") return { useV2Job: () => shellJobApi };
       if (specifier === "./usePendingEditDraft") {

@@ -5,11 +5,12 @@
  * visit is counted once, and a choice survives a change of look.
  */
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import type { GrantExpiryBannerData } from "@/components/billing/grant-expiry-banner";
 import { trackEvent } from "@/lib/client-telemetry";
 import { customerApiErrorMessage } from "@/lib/customer-api-error";
-import { hasLiveStripeSubscription, resolveTrialPreservation } from "@/lib/preserve-trial";
+import { hasLiveStripeSubscription, resolveTrialPreservation, trialDaysLeft } from "@/lib/preserve-trial";
 import { computeDisplayPrice, foundingMemberUpgradeEligible, getDefaultPricingSelection } from "@/lib/pricing-display";
 import {
   cancelBannerOffered,
@@ -76,7 +77,8 @@ export function usePricing({
   monthlyPromptpayOffered = NOT_OFFERED,
   promptpayMonthlyEnabledFlag = false,
   cancelReturn = NO_RETURN,
-}: PricingProps, { poster }: { poster: boolean }) {
+}: PricingProps, { poster, guest = false }: { poster: boolean; guest?: boolean }) {
+  const router = useRouter();
   const [loading, setLoading] = useState<PaidTier | null>(null);
   // Base default (no known subscription state yet) — #300, flag-gated.
   const [period, setPeriod] = useState<Period>(
@@ -109,7 +111,7 @@ export function usePricing({
   const [appliedCoupon, setAppliedCoupon] = useState<AppliedCoupon | null>(null);
   const [cancelBannerLoading, setCancelBannerLoading] = useState(false);
   const [me, setMe] = useState<PricingMe>(null);
-  const [userChecked, setUserChecked] = useState(false);
+  const [userChecked, setUserChecked] = useState(guest);
   /** The account did not answer. */
   const [unknown, setUnknown] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -131,7 +133,7 @@ export function usePricing({
     && cancelBannerOffered(cancelReturn, ctx)
     ? { plan: cancelReturn.plan, period: cancelReturn.period }
     : null;
-  const annualFallback = resolveAnnualCheckoutFallback({ paymentResult, acquisitionSource, preferredPeriod, cancelReturn }, ctx);
+  const annualFallback = guest ? null : resolveAnnualCheckoutFallback({ paymentResult, acquisitionSource, preferredPeriod, cancelReturn }, ctx);
   const trackedFallbackImpressionRef = useRef(false);
   useEffect(() => {
     if (!annualFallback || trackedFallbackImpressionRef.current) return;
@@ -149,6 +151,7 @@ export function usePricing({
   }, [annualFallback, acquisitionSource]);
 
   useEffect(() => {
+    if (guest) return;
     fetch("/api/user/me")
       // Only treat a real 401 as "signed out". A transient/non-401 failure must NOT collapse a
       // logged-in user to the signed-out CTA set (which would bounce them to /register on checkout).
@@ -190,7 +193,7 @@ export function usePricing({
       })
       // userChecked stays false → the buttons stay in their loading state, no wrong redirect.
       .catch(() => setUnknown(true));
-  }, [preferredPeriod, cancelReturn.period, cancelReturn.method, monthlyPromptpayOffered.PRO, monthlyPromptpayOffered.BUSINESS, promptpayMonthlyEnabledFlag, attempt]);
+  }, [guest, preferredPeriod, cancelReturn.period, cancelReturn.method, monthlyPromptpayOffered.PRO, monthlyPromptpayOffered.BUSINESS, promptpayMonthlyEnabledFlag, attempt]);
 
   // The browser's back button may bring this page back as it was when it left.
   useEffect(() => {
@@ -210,7 +213,7 @@ export function usePricing({
   }, [poster]);
 
   const currentPlan = me?.plan ?? null;
-  const daysLeft = me?.trialEndsAt ? Math.max(0, Math.ceil((new Date(me.trialEndsAt).getTime() - Date.now()) / 86400000)) : 0;
+  const daysLeft = me?.trialEndsAt ? trialDaysLeft(new Date(me.trialEndsAt), new Date()) : 0;
   const onTrial = currentPlan === "PRO" && daysLeft > 0;
 
   // pricing_viewed — fires once per mount for ALL acquisition sources (previously
@@ -313,8 +316,13 @@ export function usePricing({
   }
 
   async function handleUpgrade(plan: PaidTier, chosen?: PaymentMethod) {
+    if (guest) {
+      const back = `/pricing?period=${period}#plan-${plan.toLowerCase()}`;
+      router.push("/login?redirect_url=" + encodeURIComponent(back));
+      return;
+    }
     if (userChecked && !currentPlan) {
-      window.location.href = "/register";
+      router.push("/register");
       return;
     }
     const effectiveMethod = methodFor(plan, chosen);
@@ -397,7 +405,7 @@ export function usePricing({
   }
 
   return {
-    planConfig, founding, foundingMember, expiringGrant, paymentResult, acquisitionSource, minuteQuotaEnabled,
+    guest, planConfig, founding, foundingMember, expiringGrant, paymentResult, acquisitionSource, minuteQuotaEnabled,
     preserveTrialOnConvert, monthlyPromptpayOffered, monthlyPromptpayShown: monthlyPromptpayAvailable(monthlyPromptpayOffered),
     period, setPeriod, method, setMethod, monthlyMethod, setMonthlyMethod,
     appliedCoupon, setAppliedCoupon,

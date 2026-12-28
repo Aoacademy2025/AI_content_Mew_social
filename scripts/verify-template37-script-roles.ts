@@ -65,7 +65,7 @@ async function main() {
     import React from 'react'; import {createRoot} from 'react-dom/client'; import {flushSync} from 'react-dom';
     import {renderSubEl} from './src/app/(dashboard)/video-editor/_components/subtitle-renderer';
     const root=createRoot(document.getElementById('caption'));
-    window.roleCaption=text=>{flushSync(()=>root.render(text?renderSubEl(text,'#fff','#FFE500',false,'box-rounded','Kanit',62,700):null));return [...document.getElementById('caption').children].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(v=>v*375/1080);});};
+    window.roleCaption=text=>{flushSync(()=>root.render(text?renderSubEl(text,'#fff','#FFE500',false,'box-rounded','Kanit',62,700,1,'pop',-1,1,false,false,2,false,undefined,undefined,2):null));return [...document.getElementById('caption').children].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(v=>v*375/1080);});};
     window.roleApi={markMotionCatalogSample,normalizeMotionTemplateConfig,planMotionSceneForWindow,paintMotionBrollCanvas,writePickedInsertsFromScript,normalizeStyleCommunityWindowOverrides};
   `,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,format:'iife',platform:'browser',define:{'process.env.NODE_ENV':'"production"','process.env.NEXT_PUBLIC_SUBTITLE_FIT_V2':'"1"'},logLevel:'silent'});
   const chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -97,7 +97,7 @@ async function main() {
           const left=ctx.textAlign==='center'?x-m.width*squeeze/2:ctx.textAlign==='right'?x-m.width*squeeze:x;
           draws.push({text,effective:size*t.a*375/1080*squeeze,alpha:ctx.globalAlpha,rect:[(left*t.a+t.e)*375/1080,((y-m.actualBoundingBoxAscent)*t.d+t.f)*375/1080,m.width*squeeze*t.a*375/1080,(m.actualBoundingBoxAscent+m.actualBoundingBoxDescent)*t.d*375/1080]});original(text,x,y,max);
         };
-        a.paintMotionBrollCanvas(canvas,config,test.progress ?? .7,{coveredByCaptions:captions,suppressTopHeader:hidden});ctx.fillText=original;
+        a.paintMotionBrollCanvas(canvas,config,test.progress ?? .7,{ look: 2, coveredByCaptions:captions,suppressTopHeader:hidden});ctx.fillText=original;
         const captionRects=window.roleCaption(captions?test.text:'');
         return {name:test.name,text:test.text,captions,hidden,config,draws,captionRects,unchanged:JSON.stringify(config)===saved,caps:[capped.title?.length,capped.items?.[0].length]};
       },{test,captions,hidden});

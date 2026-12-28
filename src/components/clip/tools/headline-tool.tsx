@@ -43,7 +43,7 @@ function HeadlinePanel(props: HeadlineToolProps) {
       <Seg
         className="tl-seg tl-stack" labelledBy={shownTitle} chosen={chosen}
         choices={offered.map((value): SegChoice<Length> => ({ value, face: <span>{words[value]}</span> }))}
-        onChoose={(value) => onChange(value === "off" ? { enabled: false } : { enabled: true, durationMs: value === "first" ? first : full })}
+        onChoose={(value) => onChange(value === "off" ? { enabled: false } : { enabled: true, durationMs: value === "first" ? first : full, timeChosen: true })}
       />
     </div>
   );

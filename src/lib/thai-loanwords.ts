@@ -1,4 +1,5 @@
 // T2: relative import — see tts-timing.ts's own import comment (Remotion bundle-safety).
+import { isFirstLookText } from "./look";
 import { getActiveCompounds } from "./thai-compounds";
 
 // Thai loanwords / transliterations that Intl.Segmenter("th",{granularity:"word"})
@@ -85,7 +86,7 @@ export const THAI_LOANWORDS: string[] = [
   // real estate
   "ดูเพล็กซ์", "ฟาซิลิตี", "โลเคชัน", "อินทีเรีย", "เลย์เอาต์", "รีโนเวต", "พรีเซล", "เอสโครว์",
   // automotive
-  "ซับวูฟเฟอร์", "ซูเปอร์ชาร์จ", "อินเตอร์คูลเลอร์", "ไดชาร์จ", "ชาร์จเจอร์", "ออโตไพลอต", "ครูซคอนโทรล", "แอร์แบ็ก", "ดิฟเฟอเรนเชียล", "แชสซี", "ควอดคอปเตอร์", "เฮลิคอปเตอร์", "จิมบอล", "แบตเตอรี",
+  "ซับวูฟเฟอร์", "ซูเปอร์ชาร์จ", "อินเตอร์คูลเลอร์", "ไดชาร์จ", "ชาร์จเจอร์", "ออโตไพลอต", "ครูซคอนโทรล", "แอร์แบ็ก", "ดิฟเฟอเรนเชียล", "แชสซี", "ควอดคอปเตอร์", "เฮลิคอปเตอร์", "จิมบอล", "แบตเตอรี", "แบตเตอรี่", "แบต",
   // travel
   "โฮมสเตย์", "เช็คอิน", "เช็คเอาต์", "เช็กเอาต์", "ทรานสิต", "อิติเนอรารี", "ออลอินคลูซีฟ", "เฟอร์รี", "ลักชัวรี", "บูทีค", "ปิคนิก", "กาล่า", "ชินจูกุ", "ชินากาวะ", "คามาคุระ", "อุเอะโนะ", "โทบุ", "คาวาโกเอะ", "อิเคบุคุโระ", "กราสเมียร์", "กิออน", "ชิโจ", "ซันเนนซากะ", "ยาซากะ",
   // education
@@ -177,9 +178,12 @@ export function loanwordSpansForTerms(text: string, terms: Iterable<string>): Lo
   return spans;
 }
 
+const NOT_IN_FIRST_LOOK = new Set(["แบต", "แบตเตอรี่"]);
+
 // All non-overlapping occurrences of any loanword OR curated native compound in
 // `text`. Compounds (thai-compounds.ts) flow through this exact same merge so they
 // stay whole in wordBoundaries on both the MCP + web paths — see getActiveCompounds.
 export function loanwordSpans(text: string): LoanwordSpan[] {
-  return loanwordSpansForTerms(text, [...getActiveLoanwords(), ...getActiveCompounds()]);
+  const words = isFirstLookText() ? getActiveLoanwords().filter((word) => !NOT_IN_FIRST_LOOK.has(word)) : getActiveLoanwords();
+  return loanwordSpansForTerms(text, [...words, ...getActiveCompounds()]);
 }

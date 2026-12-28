@@ -1,11 +1,14 @@
 import { matchCaptionTimedWords } from "@/lib/caption-timed-words";
 import {
-  formatSubtitleCardDisplayText,
+  subtitleCardText,
   sanitizeSubtitleDisplayText,
+  queuePopupTimings,
   smoothFlashPopupTimings,
 } from "@/lib/subtitle-text-sanitization";
 import { groupTimedCaptionWords } from "@/lib/word-caption-groups";
-import { enforceCardLineBudget } from "@/lib/tts-timing";
+import { captionPointNumbers } from "@/lib/numbered-points";
+import { CURRENT_LOOK, isFirstLookText, lookField, withLookText, type Look } from "@/lib/look";
+import { enforceCardLineBudget, tokenizeWords } from "@/lib/tts-timing";
 /**
  * v2 subtitle styling (จอ 4b) — ใช้ preset/effect/font ชุดเดียวกับ v1 (import จาก
  * _components/constants — ห้าม hardcode ซ้ำ) + โปรไฟล์ด่วน 4 แบบตามดีไซน์
@@ -34,12 +37,18 @@ import {
 } from "@/lib/editor-layer-visibility";
 import {
   normalizeHeadlineHook,
+  titleInLook,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
 import { clampTailHoldMs } from "@/lib/tail-hold";
 import { effectiveSfxMode, type SfxMode } from "@/lib/transition-sfx";
 
 export { PRESETS_DATA, EFFECTS_DATA, FONTS_LIST };
+
+/** Older projects and style packs store a bare family; the picker uses a CSS stack. */
+export function subtitleFontOption(value: string): string {
+  return FONTS_LIST.find((font) => font.value === value || font.value.split("'")[1] === value)?.value ?? value;
+}
 
 /** โปรไฟล์ด่วน 4 แบบตามดีไซน์ 4b — ทางลัดไปยัง preset+effect จริง
  *  (เด้งไวรัล vs เงาเข้ม ต้องต่างกันทั้ง preset และ effect — QA 07-03) */
@@ -80,8 +89,12 @@ export interface V2SubConfig {
   verticalPos: number;
   /** EP5 #2: Auto-highlight 1–2 key words/numbers per caption card with accentColor */
   highlightKeywords?: boolean;
+  /** Number the captions of a list the script announces ("สามจุด"). Set by list and how-to styles. */
+  numberPoints?: boolean;
   /** EP5 #6: Animated Infographics / Stat Cards on scenes with salient numbers/stats */
   statCards?: boolean;
+  /** Set when the design is made or restyled. Without it the captions keep their former drawing. */
+  look?: Look;
   /** EP5 #3: Subtle transition sound effects ("none" | "subtle") */
   sfxMode?: SfxMode;
 }
@@ -103,6 +116,22 @@ export const DEFAULT_V2_SUB: V2SubConfig = {
   statCards: false,
 };
 
+/**
+ * The look after a change. Whoever chooses a preset, also the one that is already there, gets it
+ * as it is drawn today. Everything else, an effect included, keeps the drawing the captions have.
+ * A patch that names a look brings its own.
+ */
+export function subtitleLookAfter(current: V2SubConfig, patch: Partial<V2SubConfig>): { look?: Look } {
+  if ("look" in patch) return lookField(patch.look);
+  return lookField(patch.preset ? CURRENT_LOOK : current.look);
+}
+
+export function restyleSubtitles(current: V2SubConfig, patch: Partial<V2SubConfig>): V2SubConfig {
+  const next = { ...current, ...patch };
+  delete next.look;
+  return { ...next, ...subtitleLookAfter(current, patch) };
+}
+
 export function isSmartViralDefaultsEnabled(
   envValue: string | undefined = typeof process !== "undefined" && process.env
     ? process.env.NEXT_PUBLIC_SMART_VIRAL_DEFAULTS
@@ -111,6 +140,9 @@ export function isSmartViralDefaultsEnabled(
   return envValue !== "0";
 }
 
+/** Styles that showed stat cards by default before `look`; their older clips still do. */
+const FIRST_LOOK_STAT_CARD_PACKS: ReadonlySet<string> = new Set(["thai-history", "life-drama", "true-crime"]);
+
 export type ResolveSmartDefaultV2SubInput = {
   /** Saved Post-Phase subtitle config (`pendingDraft.subtitleConfig` / `editSnapshot.subtitleConfig`). Always wins verbatim. */
   savedSubtitleConfig?: V2SubConfig | null;
@@ -118,6 +150,7 @@ export type ResolveSmartDefaultV2SubInput = {
   brandSubtitleConfig?: SubtitleStylePresetConfig;
   /** Active Style Pack recipe when selected on the project/job (`thai-history`, `health-simple`, `shop-review`, etc.). */
   activeStylePack?: {
+    id?: string;
     highlightKeywords: boolean;
     statCards: boolean;
     sfxMode: SfxMode;
@@ -126,6 +159,9 @@ export type ResolveSmartDefaultV2SubInput = {
   previewSfxMode?: unknown;
   /** Override for `NEXT_PUBLIC_SMART_VIRAL_DEFAULTS !== "0"` (defaults to env). */
   enabledByEnv?: boolean;
+  /** The clip was made before designs carried `look`: its default captions keep that drawing.
+   *  A style chosen for the project since then brings its own. */
+  firstLook?: boolean;
 };
 
 /**
@@ -160,7 +196,7 @@ export function resolveSmartDefaultV2Sub(
       ?? config.fontFamily;
     baseCfg = { ...config, fontFamily: matchedFont };
   } else {
-    baseCfg = { ...DEFAULT_V2_SUB };
+    baseCfg = { ...DEFAULT_V2_SUB, look: CURRENT_LOOK };
   }
 
   const pack = input.activeStylePack ?? null;
@@ -175,7 +211,7 @@ export function resolveSmartDefaultV2Sub(
       : fallbackHighlight;
 
   const statCards = pack
-    ? pack.statCards
+    ? pack.statCards || Boolean(input.firstLook && FIRST_LOOK_STAT_CARD_PACKS.has(pack.id ?? ""))
     : typeof brand?.statCards === "boolean"
       ? brand.statCards
       : fallbackStatCards;
@@ -189,8 +225,10 @@ export function resolveSmartDefaultV2Sub(
     ?? (pack ? pack.sfxMode : undefined)
     ?? fallbackSfx;
 
+  const { look, ...design } = baseCfg;
   return {
-    ...baseCfg,
+    ...design,
+    ...lookField(input.firstLook && !brand ? undefined : look),
     highlightKeywords,
     statCards,
     ...(sfxMode !== undefined ? { sfxMode } : {}),
@@ -276,8 +314,25 @@ export const V2_CARD_LEN_OPTIONS: { value: V2CardLen; label: string }[] = [
 
 type V2TimedWord = { word: string; startMs: number; endMs: number; startChar: number; endChar: number };
 
-function tagCards(cards: V2Caption[]): V2Caption[] {
+export function tagRegroupedCaptions(cards: V2Caption[]): (V2Caption & { tag: "hook" | "body" | "cta" })[] {
   return cards.map((c, i) => ({ ...c, tag: i === 0 ? "hook" : i === cards.length - 1 ? "cta" : "body" }));
+}
+
+/** Before looks were numbered, an upload without word times was cut every `n` segmenter tokens. */
+function firstLookWordlessCards(original: V2Caption[], n: number): V2Caption[] {
+  const out: V2Caption[] = [];
+  for (const cap of original) {
+    const ws = segmentWords(cap.text.trim());
+    if (!ws.length) continue;
+    const dur = cap.endMs - cap.startMs;
+    for (let i = 0; i < ws.length; i += n) {
+      const chunk = ws.slice(i, i + n);
+      const s = cap.startMs + (i / ws.length) * dur;
+      const e = cap.startMs + (Math.min(i + n, ws.length) / ws.length) * dur;
+      out.push({ text: joinThaiWords(chunk), startMs: Math.round(s), endMs: Math.round(e), tag: "body" });
+    }
+  }
+  return out;
 }
 
 function segmentWords(text: string): string[] {
@@ -287,6 +342,17 @@ function segmentWords(text: string): string[] {
   } catch {
     return text.split(/\s+/).filter(Boolean);
   }
+}
+
+/** ต่อคำไทยไม่แทรกช่องว่าง แทรกเฉพาะรอยต่อที่มีละติน/ตัวเลข (เหมือน joinWords ของ v1) */
+function joinThaiWords(ws: string[]): string {
+  let out = "";
+  for (const w of ws) {
+    if (!out) { out = w; continue; }
+    const noSpace = isThaiCharacter(out[out.length - 1]) && isThaiCharacter(w[0]);
+    out += noSpace ? w : ` ${w}`;
+  }
+  return out;
 }
 
 /**
@@ -304,7 +370,10 @@ export function regroupCaptions(
   fullText?: string | null,
   /** Subtitle size for the one-line Card Line Budget (default 80, same as the pipeline). */
   subtitleSize?: number,
+  /** The caption design the cards are for: one without `look` is cut as it was before looks were numbered. */
+  design?: { look?: unknown },
 ): V2Caption[] {
+  if (design) return withLookText(design.look, () => regroupCaptions(original, len, words, fullText, subtitleSize));
   if (len === "sentence") return original.map((c) => ({ ...c }));
   const n = parseInt(len, 10);
   const budgetSize =
@@ -319,26 +388,38 @@ export function regroupCaptions(
     // HERO-187: Mirror orchestrator's final enforceCardLineBudget pass so join exceptions
     // (numericJoin / abbrevJoin / repetition) or oversized single tokens never escape past
     // the 1-line Card Line Budget at the active subtitleSize.
-    return tagCards(enforceCardLineBudget(grouped, words, fullText, len, budgetSize));
+    const budgeted = enforceCardLineBudget(grouped, words, fullText, len, budgetSize);
+    // A preview may already use this exact split. Replacing its repaired
+    // boundaries with raw word times can move or drop the first highlight.
+    const sameCards = !isFirstLookText() && budgeted.length === original.length && budgeted.every((card, i) => {
+      const source = original[i];
+      return source.text === card.text && Number.isFinite(source.endMs)
+        && source.startMs >= (i ? original[i - 1].endMs : 0) && source.endMs > source.startMs;
+    });
+    return tagRegroupedCaptions(sameCards ? original : budgeted);
   }
 
-  // fallback: interpolate เวลาในการ์ดเดิมตามสัดส่วนคำ (v1 page.tsx:3546-3561)
+  // Older uploads have only card timestamps. Interpolate within each source
+  // card, then use the same phrase cuts and original text slices as timed TTS.
   const out: V2Caption[] = [];
-  for (const cap of original) {
-    const ws = segmentWords(cap.text.trim());
-    if (!ws.length) continue;
+  for (const cap of isFirstLookText() ? [] : original) {
+    const tokens = tokenizeWords(cap.text);
+    if (!tokens.length) continue;
     const dur = cap.endMs - cap.startMs;
-    for (let i = 0; i < ws.length; i += n) {
-      const chunk = ws.slice(i, i + n);
-      const s = cap.startMs + (i / ws.length) * dur;
-      const e = cap.startMs + (Math.min(i + n, ws.length) / ws.length) * dur;
-      out.push({ text: joinThaiWords(chunk), startMs: Math.round(s), endMs: Math.round(e), tag: "body" });
+    const localWords = tokens.map((token, index) => ({
+      ...token,
+      startMs: Math.round(cap.startMs + index / tokens.length * dur),
+      endMs: Math.round(cap.startMs + (index + 1) / tokens.length * dur),
+    }));
+    for (const card of groupTimedCaptionWords(localWords, n, cap.text, budgetSize)) {
+      out.push({ ...card, tag: "body" });
     }
   }
+  if (isFirstLookText()) out.push(...firstLookWordlessCards(original, n));
   // HERO-187: Wordless fallback (upload_transcription / cutaway / legacy clips) must also
   // honor the active Card Line Budget so export never flags card_exceeds_line_budget.
   const fallbackFullText = fullText || out.map((c) => c.text).join(" ");
-  return tagCards(enforceCardLineBudget(out, [], fallbackFullText, len, budgetSize));
+  return tagRegroupedCaptions(enforceCardLineBudget(out, [], fallbackFullText, len, budgetSize));
 }
 
 /**
@@ -354,7 +435,13 @@ export function enforceV2ExportCardLineBudget(
   fullText: string | null | undefined,
   cardLen: V2CardLen,
   subtitleSize: number,
+  /** The caption design the cards are for, as in `regroupCaptions`. */
+  design?: { look?: unknown },
 ): { captions: V2Caption[]; overrides: V2CardOverrides } {
+  if (design) {
+    return withLookText(design.look, () =>
+      enforceV2ExportCardLineBudget(captions, overrides, words, fullText, cardLen, subtitleSize));
+  }
   if (captions.length === 0) return { captions, overrides };
   const budgetSize =
     typeof subtitleSize === "number" && Number.isFinite(subtitleSize) && subtitleSize > 0
@@ -389,17 +476,6 @@ export function enforceV2ExportCardLineBudget(
   return { captions: nextCaptions, overrides: nextOverrides };
 }
 
-/** ต่อคำไทยไม่แทรกช่องว่าง แทรกเฉพาะรอยต่อที่มีละติน/ตัวเลข (เหมือน joinWords ของ v1) */
-function joinThaiWords(ws: string[]): string {
-  let out = "";
-  for (const w of ws) {
-    if (!out) { out = w; continue; }
-    const noSpace = isThaiCharacter(out[out.length - 1]) && isThaiCharacter(w[0]);
-    out += noSpace ? w : ` ${w}`;
-  }
-  return out;
-}
-
 /** subtitleOverlayConfig — key ครบเท่ากับ burn ของ v1 (page.tsx burnSubtitlesCore) */
 export function buildV2BurnConfig(
   baseVideoUrl: string,
@@ -424,31 +500,33 @@ export function buildV2BurnConfig(
   const durMs = Math.max(audioDurationMs, lastEnd, 1000);
   const durationInFrames = Math.max(Math.round((durMs / 1000) * fps), fps);
   const fontWeight = resolveV2FontWeight(cfg);
-  let frameCursor = 0;
   const layers = normalizeEditorLayerVisibility(layerVisibility);
   const timedWords = Array.isArray(words) ? words : [];
+  const pointNumbers = captionPointNumbers(captions, cfg);
   const visibleCaptions = layers.subtitles
     ? captions
         .map((c, idx) => ({
           c,
           idx,
-          displayText: typeof c.text === "string" ? formatSubtitleCardDisplayText(c.text, cfg.fontSize) : "",
+          shown: subtitleCardText(typeof c.text === "string" ? c.text : "", cfg.fontSize, cfg.look),
         }))
-        .filter(({ displayText }) => displayText.length > 0)
+        .filter(({ shown }) => shown.text.length > 0)
     : [];
-  const canReserveTailFrames = durationInFrames >= visibleCaptions.length;
-  const rawPopups = visibleCaptions.flatMap(({ c, idx, displayText }, visibleIdx) => {
-    if (frameCursor >= durationInFrames) return [];
-    const remainingAfter = visibleCaptions.length - 1 - visibleIdx;
-    const maxEnd = canReserveTailFrames ? durationInFrames - remainingAfter : durationInFrames;
-    const maxStart = Math.max(frameCursor, maxEnd - 1);
+  const times = queuePopupTimings(visibleCaptions.map(({ c }) => ({
+    start: Math.round((c.startMs / 1000) * fps),
+    end: Math.round((c.endMs / 1000) * fps),
+  })), durationInFrames);
+  const rawPopups = visibleCaptions.flatMap(({ c, idx, shown }, visibleIdx) => {
+    const time = times[visibleIdx];
+    if (!time) return [];
+    const { start, end } = time;
     const ov = overrides[idx] ?? {};
     const textColor = ov.textColor ?? cfg.textColor;
     const accentColor = ov.accentColor ?? cfg.accentColor;
     const popup = {
-      text: displayText,
-      start: Math.round((c.startMs / 1000) * fps),
-      end: Math.round((c.endMs / 1000) * fps),
+      ...shown,
+      start,
+      end,
       tag: c.tag ?? "body",
       isHighlight: c.tag === "hook",
       color: cfg.preset === "karaoke-box" || cfg.highlightKeywords
@@ -462,11 +540,8 @@ export function buildV2BurnConfig(
       size: cfg.fontSize,
       stylePreset: cfg.preset,
     };
-    const start = Math.min(Math.max(frameCursor, popup.start), maxStart);
-    const end = Math.min(Math.max(popup.end, start + 1), maxEnd);
-    frameCursor = end;
     const matchedWords = matchCaptionTimedWords({
-      captionText: displayText,
+      captionText: shown.text,
       startMs: c.startMs,
       endMs: c.endMs,
       startFrame: start,
@@ -479,9 +554,8 @@ export function buildV2BurnConfig(
     }));
     return [{
       ...popup,
-      start,
-      end,
       ...(matchedWords.length > 0 ? { words: matchedWords } : {}),
+      ...(pointNumbers.has(idx) ? { pointNumber: pointNumbers.get(idx) } : {}),
     }];
   });
   const smoothedPopups = smoothFlashPopupTimings(rawPopups, durationInFrames, fps);
@@ -497,7 +571,7 @@ export function buildV2BurnConfig(
     };
   });
   const normalizedLogo = normalizeLogoOverlayConfig(logoOverlay);
-  const normalizedHeadlineHook = normalizeHeadlineHook(headlineHook, durMs, cfg.verticalPos);
+  const normalizedHeadlineHook = titleInLook(normalizeHeadlineHook(headlineHook, durMs, cfg.verticalPos), cfg.look);
   const tailHoldFrames = Math.round((clampTailHoldMs(tailHoldMs) / 1000) * fps);
   const resolvedSfxMode = effectiveSfxMode(sfxMode ?? cfg.sfxMode);
   return {
@@ -511,6 +585,7 @@ export function buildV2BurnConfig(
     subtitleShadow: cfg.shadow,
     subtitleOutline: cfg.outline,
     subtitleOutlineSize: cfg.outlineSize,
+    ...lookField(cfg.look),
     ...(cfg.highlightKeywords ? { subtitleHighlightKeywords: true } : {}),
     ...(cfg.statCards ? { subtitleStatCards: true } : {}),
     ...(resolvedSfxMode === "subtle" ? { sfxMode: "subtle" as const } : {}),

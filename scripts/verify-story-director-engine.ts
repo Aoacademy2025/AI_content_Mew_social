@@ -31,7 +31,7 @@ async function main() {
 
   const { prisma } = await import("../src/lib/prisma");
   const { getFfmpegPath } = await import("../src/lib/ffmpeg-path");
-  const { getFfprobePath, ffprobeVideoStreamMeta } = await import("../src/lib/upload-media-probe");
+  const { ffprobeVideoStreamMeta } = await import("../src/lib/upload-media-probe");
   const { normalizeForRemotion } = await import("../src/lib/broll-asset-lib");
   const {
     TRANSITION_SFX_KINDS,
@@ -585,7 +585,7 @@ async function main() {
 
     console.log(`\nverify-story-director-engine: ALL ${passed} CHECKS PASSED`);
   } finally {
-    await getFfprobePath(); // keep import used
+    await prisma.$disconnect(); // Release the SQLite file before removing the test directory on Windows.
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }

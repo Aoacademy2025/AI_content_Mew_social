@@ -34,8 +34,8 @@ export const PARTS: EditPageProps["parts"] = {
 /** Mounted once per project: the gate keys it. */
 export function EditClip({ projectId }: { projectId: string }) {
   const clip = useClipSession({ projectId, forClip: true, savePictures: true });
-  const { windows, captions, durationMs, presenterSpans } = clip;
-  const rows = useMemo(() => clipRows({ windows, captions, durationMs, presenterSpans }), [windows, captions, durationMs, presenterSpans]);
+  const { windows, captions, durationMs, presenterSpans, wordLook } = clip;
+  const rows = useMemo(() => clipRows({ windows, captions, durationMs, presenterSpans, wordLook }), [windows, captions, durationMs, presenterSpans, wordLook]);
   const session: ClipSession = { ...clip, rows };
   const history = useClipHistory(session);
   const surface = useMedia("(max-width: 760px)") ? "edit_mobile" : "edit_desktop";

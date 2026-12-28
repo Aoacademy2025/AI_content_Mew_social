@@ -112,11 +112,44 @@ check("the pictures have their real size, so nothing jumps while they load", asy
   await opened.close();
 });
 
+check("first clip: Create, My clips and both screenshots follow the device", async () => {
+  const { page, close } = await visit("/docs/getting-started");
+  for (const href of ["/dashboard", "/videos", "/video-editor"]) {
+    assert.ok(await page.$(`.gd-body a[href="${href}"]`), `a working route to ${href}`);
+  }
+  const copy = await page.$eval(".gd-body", (body) => body.textContent ?? "");
+  for (const action of ["เปลี่ยนเสียง", "สร้างคลิป", "คลิปของฉัน", "แก้คลิป", "ดาวน์โหลดคลิป"]) assert.ok(copy.includes(action), action);
+  for (const [width, height] of SIZES) {
+    await page.setViewport({ width, height });
+    await land(page);
+    assert.deepEqual(await page.$$eval('.gd-body a[href="/dashboard"]', (links) => links.map((link) =>
+      [link.textContent?.trim(), link.getBoundingClientRect().bottom <= innerHeight],
+    )), [["ไปสร้างคลิป", true]], `one visible start link before scrolling at ${width}×${height}`);
+    const example = await page.$eval(".gd-shot img", (image) => image.getBoundingClientRect().toJSON());
+    const stepsBox = await page.$eval(".gd-steps", (steps) => steps.getBoundingClientRect().toJSON());
+    if (width >= 820) assert.ok(example.left > stepsBox.right && example.top < stepsBox.top, "example beside steps");
+    if (width === 390) assert.ok(example.top + 240 < height, "example visible below the phone CTA");
+    const steps = await page.$$eval(".gd-steps li", (items) => items.map((item) => item.textContent));
+    assert.equal(steps.length, 3);
+    assert.match(steps[2]!, /นาที.*สร้างคลิป/);
+    const sources = await page.$$eval(".gd-shot img", async (pictures) => Promise.all(pictures.map(async (picture) => {
+      picture.loading = "eager";
+      await picture.decode();
+      return new URL(picture.currentSrc).pathname;
+    })));
+    assert.deepEqual(sources, ["create", "finished"].map((name) => `/docs/screenshots/studio-${name}${width <= 760 ? "-mobile" : ""}.webp`));
+  }
+  await close();
+});
+
 check("search: finds, opens with a press and with Enter, says when there is nothing, Esc closes", async () => {
   const opened = await visit("/docs");
   const { page } = opened;
   const field = ".gd-find input";
   const found = () => page.$$eval(".gd-found a b", (all) => all.map((one) => one.textContent));
+  await page.type(field, "แก้ซับ");
+  assert.ok((await found()).includes("แต่งซับไทย พาดหัว & ไทม์ไลน์"));
+  await page.$eval(field, (node) => (node as HTMLInputElement).select());
   await page.type(field, "avatar");
   assert.ok((await found()).includes("เสียงพากย์ AI & พิธีกร AI (Avatar)"));
   await shoot(page, "guide-search");
@@ -223,7 +256,11 @@ for (const path of ["/docs", ...slugs.map((slug) => `/docs/${slug}`)]) {
     for (const [width, height] of SIZES) {
       await page.setViewport({ width, height });
       await land(page);
-      if (process.env.CLIP_SHOTS) await page.screenshot({ path: `${process.env.CLIP_SHOTS}/guide-${path.slice(6) || "home"}-${width}.png`, fullPage: true });
+      if (process.env.CLIP_SHOTS) {
+        const file = `${process.env.CLIP_SHOTS}/guide-${path.slice(6) || "home"}-${width}`;
+        if (path === "/docs/getting-started") await page.screenshot({ path: `${file}-viewport.png` });
+        await page.screenshot({ path: `${file}.png`, fullPage: true });
+      }
       const found = {
         sideways: await sidewaysScroll(page, ".overflow-x-auto"),
         targets: await targets(page, IN_A_LINE),

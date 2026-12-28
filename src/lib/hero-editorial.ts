@@ -1,7 +1,9 @@
 import { matchCaptionTimedWords } from "@/lib/caption-timed-words";
 import type { HeadlineHookConfig } from "@/lib/headline-hook";
+import { lookField, type Look } from "@/lib/look";
+import { captionPointNumbers } from "@/lib/numbered-points";
 import {
-  formatSubtitleCardDisplayText,
+  subtitleCardText,
   sanitizeSubtitleDisplayText,
   smoothFlashPopupTimings,
 } from "@/lib/subtitle-text-sanitization";
@@ -32,7 +34,9 @@ export type HeroSubtitleDesign = {
   outline?: boolean;
   outlineSize?: number;
   highlightKeywords?: boolean;
+  numberPoints?: boolean;
   statCards?: boolean;
+  look?: Look;
 };
 
 export type HeroTimedWord = {
@@ -64,15 +68,19 @@ export function buildHeroSubtitleOverlayConfig(input: {
   const resolvedSfxMode = effectiveSfxMode(input.sfxMode);
   const timedWords = Array.isArray(input.words) ? input.words : [];
   const durationInFrames = Math.max(1, Math.round((durationMs / 1_000) * fps));
+  const pointNumbers = captionPointNumbers(input.captions, {
+    numberPoints: design.numberPoints, preset: design.stylePreset, effect: design.textEffect, fontSize: design.fontSize,
+  });
   const visibleCaptions = input.captions
-    .map((caption) => ({
+    .map((caption, index) => ({
       caption,
-      displayText: formatSubtitleCardDisplayText(caption.text.trim(), design.fontSize),
+      pointNumber: pointNumbers.get(index),
+      shown: subtitleCardText(caption.text.trim(), design.fontSize, design.look),
     }))
-    .filter(({ displayText }) => displayText.length > 0);
+    .filter(({ shown }) => shown.text.length > 0);
   const canReserveTailFrames = durationInFrames >= visibleCaptions.length;
   let frameCursor = 0;
-  const rawPopups = visibleCaptions.flatMap(({ caption, displayText }, visibleIdx) => {
+  const rawPopups = visibleCaptions.flatMap(({ caption, shown, pointNumber }, visibleIdx) => {
     if (frameCursor >= durationInFrames) return [];
     const remainingAfter = visibleCaptions.length - 1 - visibleIdx;
     const maxEnd = canReserveTailFrames ? durationInFrames - remainingAfter : durationInFrames;
@@ -84,7 +92,7 @@ export function buildHeroSubtitleOverlayConfig(input: {
     if (end <= start) return [];
     frameCursor = end;
     const matchedWords = matchCaptionTimedWords({
-      captionText: displayText,
+      captionText: shown.text,
       startMs: caption.startMs,
       endMs: caption.endMs,
       startFrame: start,
@@ -96,7 +104,7 @@ export function buildHeroSubtitleOverlayConfig(input: {
       word: sanitizeSubtitleDisplayText(w.word) || w.word,
     }));
     return [{
-      text: displayText,
+      ...shown,
       start,
       end,
       tag: caption.tag,
@@ -112,6 +120,7 @@ export function buildHeroSubtitleOverlayConfig(input: {
       size: design.fontSize,
       stylePreset: design.stylePreset,
       ...(matchedWords.length > 0 ? { words: matchedWords } : {}),
+      ...(pointNumber ? { pointNumber } : {}),
     }];
   });
   const smoothedPopups = smoothFlashPopupTimings(rawPopups, durationInFrames, fps);
@@ -140,6 +149,7 @@ export function buildHeroSubtitleOverlayConfig(input: {
     ...(design.outlineSize !== undefined ? { subtitleOutlineSize: design.outlineSize } : {}),
     ...(design.highlightKeywords ? { subtitleHighlightKeywords: true } : {}),
     ...(design.statCards ? { subtitleStatCards: true } : {}),
+    ...lookField(design.look),
     ...(resolvedSfxMode === "subtle" ? { sfxMode: "subtle" } : {}),
     ...(resolvedSfxMode === "subtle" && input.sfxCues?.length ? { sfxCues: input.sfxCues } : {}),
   };

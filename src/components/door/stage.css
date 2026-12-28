@@ -21,8 +21,8 @@
   @keyframes dr-leg { from { transform: rotate(13deg); } to { transform: rotate(-15deg); } }
   .dr-wave { animation: dr-wave .62s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: 4% 96%; }
   @keyframes dr-wave { from { transform: rotate(-7deg); } to { transform: rotate(12deg); } }
-  .dr-sit { animation: dr-sit .7s cubic-bezier(.2, 1.5, .4, 1) backwards; }
-  @keyframes dr-sit { from { translate: 0 -60px; opacity: 0; } 30% { opacity: 1; } }
+  .dr-sit { animation: dr-sit .475s cubic-bezier(.18,.92,.24,1.24) .1s backwards; }
+  @keyframes dr-sit { from { transform: translate(-22px,22px) rotate(-8deg) scale(.94); } }
 }
 
 /* The second kind of button stands on cream here: white, with an ink edge all round */

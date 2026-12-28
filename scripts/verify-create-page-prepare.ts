@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { User } from "@prisma/client";
 import { startCreatePageHarness, type AccountKind, type AccountOptions } from "./create-page-harness";
 import type { CreateAdjust, CreateNumbers, CreatePageData, CreateTileData } from "../src/lib/create-page";
+import type { HeadlineHookConfig } from "../src/lib/headline-hook";
 import type { Attempt, ClipRequest } from "../src/components/create/start-clip";
 
 type Draft = Record<string, unknown> & { headlineHook?: { headline?: string; enabled?: boolean; preset?: string; durationMs?: number; headlineFromScript?: boolean } };
@@ -36,11 +37,11 @@ async function main() {
   const harness = await startCreatePageHarness("create-prepare");
   const { prisma, state, makeAccount, getPage, postPrepare, postJob } = harness;
   const { CREATE_EXAMPLES, createHeadline, createReceipt, withNumbers } = await import("../src/lib/create-page");
+  const { scriptHeadline, titleInLook } = await import("../src/lib/headline-hook");
   const { buildCreateJobBody, createJobInputFromDraft } = await import("../src/app/(dashboard)/video-editor/_v2/create-job-body");
   const { EDITOR_DEFAULT_DRAFT } = await import("../src/lib/editor-default-draft");
   const { createJobKey } = await import("../src/lib/create-page.server");
   const { estimateScriptPacedDurationSec } = await import("../src/app/(dashboard)/video-editor/_v2/estimate");
-  const { autoHeadlineHookDurationMs } = await import("../src/lib/headline-hook");
   const { DEFAULT_AUTO_MIX_PROVIDERS } = await import("../src/app/(dashboard)/video-editor/_components/types");
   const { isInternalAiTester } = await import("../src/lib/internal-ai-access");
 
@@ -88,9 +89,14 @@ async function main() {
       isAdmin: user.role === "ADMIN" && isInternalAiTester(user),
     }));
   }
+  /** How the captions and the title of a new project are drawn: 1 is before looks were numbered. */
+  const looksOf = (draft: { brandSubtitleDefault?: unknown; headlineHook?: unknown }) => {
+    const captions = (draft.brandSubtitleDefault as { look?: number } | null | undefined)?.look;
+    return [captions ?? 1, (titleInLook(draft.headlineHook as HeadlineHookConfig | undefined, captions))?.look ?? 1];
+  };
   /** The whole way of one press: page, prepare, job. Compares what was shown with what was asked and accepted. */
   async function press(user: User, tileId: string, script: string, adjust: CreateAdjust = {}, more: Record<string, unknown> = {}) {
-    const { body: page } = await getPage(user);
+    const { body: page } = await getPage(user, undefined, tileId.includes(":") ? tileId : undefined);
     const tile = page.tiles.find((candidate) => candidate.id === tileId) as CreateTileData;
     assert.ok(tile, `${tileId} is on the page`);
     const shown = createReceipt({ data: page, tile, script, adjust });
@@ -103,13 +109,37 @@ async function main() {
       return [row.appliedStyleSlug, row.projectLookJson, row.draftJson, row.brandProfileRevisionId];
     };
     const before = await ofTheExample();
-    if (tileId in CREATE_EXAMPLES) assert.equal(before[0], CREATE_EXAMPLES[tileId as keyof typeof CREATE_EXAMPLES].styleSlug, `${tileId}: its own style`);
+    if (tileId in CREATE_EXAMPLES) {
+      assert.equal(before[0], CREATE_EXAMPLES[tileId as keyof typeof CREATE_EXAMPLES].styleSlug, `${tileId}: its own style`);
+      assert.deepEqual(looksOf(project.draft), [2, 2], `${tileId}: captions and title are drawn as today`);
+    }
     const answer = await postJob(user, body);
     assert.equal(answer.status, 200, `${tileId}: ${JSON.stringify(answer.body)}`);
     assert.deepEqual(await ofTheExample(), before, `${tileId}: the project keeps the look, subtitles and voice of its example`);
     const job = await prisma.videoJob.findUniqueOrThrow({ where: { id: answer.body.jobId } });
     const input = JSON.parse(job.inputJson) as Record<string, unknown>;
     return { page, tile, shown, project, body, job, input };
+  }
+
+  // Cuts are timed before export. Keep the saved design through the jobs route,
+  // honour explicit controls and never store an unchecked client object.
+  for (const scenario of ["preset", "explicit", "invalid"]) {
+    const user = await makeAccount("paid", { credits: 5_000 });
+    const request = requestOf("unboxing");
+    const project = await prepared(user, request);
+    project.draft.brandSubtitleDefault = { ...SUBTITLE, cardLen: "2", fontSize: 64 };
+    const body = jobBody(user, request.attemptId, project, 1, true);
+    assert.deepEqual(body.subtitlePreset, project.draft.brandSubtitleDefault);
+    if (scenario === "explicit") Object.assign(body, { subtitleMode: "1", subtitlePosition: "top" });
+    if (scenario === "invalid") body.subtitlePreset = { ...SUBTITLE, fontSize: 999 };
+    const answer = await postJob(user, body);
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    const job = await prisma.videoJob.findUniqueOrThrow({ where: { id: answer.body.jobId } });
+    const input = JSON.parse(job.inputJson);
+    assert.equal(input.subtitlePreset, undefined);
+    assert.deepEqual([input.subtitleCardLen, input.subtitleDesign?.fontSize, input.subtitleDesign?.verticalPos],
+      scenario === "invalid" ? [undefined, undefined, undefined]
+        : scenario === "explicit" ? ["1", 64, 12] : ["2", 64, 78]);
   }
 
   // -- 1. Who may ask, and requests the page does not send -----------------------------------------
@@ -175,6 +205,56 @@ async function main() {
     say(`PASS signed out, old look, suspended, and ${refused.length} malformed requests: refused, nothing written`);
   }
 
+  // Catalog handoff, using the same real application, preparation and job routes.
+  {
+    const { POST: apply } = await import("../src/app/api/style-community/apply/route");
+    const user = await makeAccount("paid");
+    state.actingUserId = user.id;
+    const slug = "clip-thai-history";
+    const applyFromCatalog = (extra: Record<string, unknown>) => apply(new Request("http://localhost/api/style-community/apply", {
+      method: "POST", body: JSON.stringify({ slug, ...extra }),
+    }));
+    const link = await applyFromCatalog({ target: "create", useBrandColorsOverride: true });
+    assert.equal(link.status, 200);
+    const id = `brand:${slug}`;
+    assert.equal((await link.json()).redirectUrl, `/dashboard?style=${encodeURIComponent(id)}`);
+    const news = "catalog:clip-news-fast";
+    const page = (await getPage(user, undefined, news)).body;
+    const featured = page.tiles.find((tile) => tile.id === news);
+    assert.equal(featured?.media.bigClip, "/style-examples/new-route.mp4");
+    assert.equal(featured?.media.bigPicture, "/style-examples/new-route.jpg");
+    const study = "catalog:clip-thai-ghost";
+    const studyPage = (await getPage(user, undefined, study)).body;
+    assert.equal(studyPage.selectedId, study);
+    assert.deepEqual(studyPage.tiles.find((tile) => tile.id === study)?.media, {
+      smallClip: null, bigClip: "/style-studies/clip-thai-ghost.mp4",
+      smallPicture: "/style-studies/clip-thai-ghost.jpg", bigPicture: "/style-studies/clip-thai-ghost.jpg",
+    });
+    assert.equal((await projectsOf(user)).length, 0);
+    const result = await press(user, id, "ประวัติศาสตร์ไทยในหนึ่งนาที");
+    assert.equal(result.tile.kind, "catalog");
+    assert.equal(result.page.selectedId, id);
+    assert.equal(result.project.draft.createTile, id);
+    const rows = await projectsOf(user);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].appliedStyleSlug, slug);
+    assert.equal(JSON.parse(rows[0].appliedStyleSnapshotJson!).useBrandColorsOverride, true);
+    assert.equal((await getPage(user, rows[0].id)).body.selectedId, id);
+    await prisma.editorProject.update({ where: { id: rows[0].id }, data: { status: "post" } });
+    const again = await prepared(user, requestOf("last"));
+    const next = await prisma.editorProject.findUniqueOrThrow({ where: { id: again.projectId } });
+    assert.deepEqual([next.appliedStyleSlug, JSON.parse(next.appliedStyleSnapshotJson!).useBrandColorsOverride], [slug, true], "the next clip keeps the colours of the brand");
+    state.actingUserId = user.id;
+    assert.match((await (await applyFromCatalog({})).json()).redirectUrl, /^\/video-editor\?/);
+    const trial = await makeAccount("trial");
+    const locked = `catalog:${CREATE_EXAMPLES.ayutthaya.styleSlug}`;
+    assert.equal((await getPage(trial, undefined, locked)).body.catalogUnavailable, true);
+    assert.equal((await postPrepare(trial, requestOf(locked, { exampleClip: true }))).status, 403);
+    assert.equal((await postPrepare(user, requestOf("catalog:../bad"))).status, 400);
+    assert.equal((await projectsOf(trial)).length, 0);
+    say("PASS catalog: one project, exact style and brand policy through the job, classic unaffected, trial exception denied");
+  }
+
   // -- 2. The ten examples, from the page to a started clip ----------------------------------------
   {
     const providers = [...DEFAULT_AUTO_MIX_PROVIDERS];
@@ -216,10 +296,10 @@ async function main() {
           if (page.aiImages.paidBy === "trial") assert.ok(shown.aiImages <= page.aiImages.left, `${label}: never above what is left`);
           assert.deepEqual([body.startedFrom, body.stockSource], ["create", { "kie-image": "kie-image", automix: "auto-mix", stock: "stock", drawn: "none" }[source]], label);
           if (source === "automix") assert.deepEqual(body.autoMixProviders, providers, label);
-          assert.equal(project.draft.headlineHook?.headline, createHeadline(script), label);
+          assert.equal(project.draft.headlineHook?.headline, scriptHeadline(script).headline, label);
           assert.equal(project.draft.headlineHook?.enabled, true, label);
           const clipMs = estimateScriptPacedDurationSec(script, { ttsSpeed: Number(project.draft.ttsSpeed ?? 1) }) * 1000;
-          assert.equal(project.draft.headlineHook?.durationMs, clipMs < 30_000 ? autoHeadlineHookDurationMs(clipMs) : 10_000, `${label}: the headline leaves room for the subtitles`);
+          assert.equal(project.draft.headlineHook?.durationMs, 3_000, `${label}: the clip style uses the same opening beat as MCP`);
           if (clipMs < 30_000) assert.ok(project.draft.headlineHook!.durationMs! <= Math.max(3_000, clipMs / 4 + 1), `${label}: a quarter of a short clip`);
           const { title } = await prisma.editorProject.findUniqueOrThrow({ where: { id: project.projectId } });
           assert.deepEqual([title, project.draft.projectTitle], [createHeadline(script), createHeadline(script)], `${label}: named after its own words`);
@@ -788,10 +868,10 @@ async function main() {
     const empty = await prepared(user, requestOf("unboxing", { script: "", target: "editor" }));
     assert.deepEqual([empty.draft.script, empty.draft.mode], ["", "script"], "the sample script of the style does not come in");
     assert.deepEqual([empty.draft.headlineHook?.headline, empty.draft.headlineHook?.headlineFromScript], ["", true], "and the headline is not from it");
-    assert.equal(empty.draft.headlineHook?.durationMs, 10_000, "nothing is known about its length");
+    assert.equal(empty.draft.headlineHook?.durationMs, 3_000, "an empty script keeps the clip style's opening beat");
     assert.ok(empty.draft.projectTitle && empty.draft.projectTitle !== SECRET, "without words it keeps the name of the style");
     const upload = await prepared(user, requestOf("ayutthaya", { script: SECRET, target: "upload" }));
-    assert.deepEqual([upload.draft.projectTitle, upload.draft.headlineHook?.durationMs], [EDITOR_DEFAULT_DRAFT.projectTitle, 10_000], "these are not the words of an own clip, and the name of the style is not its name");
+    assert.deepEqual([upload.draft.projectTitle, upload.draft.headlineHook?.durationMs], [EDITOR_DEFAULT_DRAFT.projectTitle, 3_000], "the upload keeps the style timing without copying the sample's name");
     assert.deepEqual([upload.draft.mode, upload.draft.script, upload.draft.targetClipCount, upload.draft.createTile], ["upload", SECRET, 0, "ayutthaya"], "an own clip has no number to count yet");
     const emptyUpload = await prepared(user, requestOf("doodle", { script: "", target: "upload", adjust: { pictures: "stock", pictureCount: 6 } }));
     assert.deepEqual([emptyUpload.draft.mode, emptyUpload.draft.script, emptyUpload.draft.targetClipCount], ["upload", "", 6]);
@@ -836,12 +916,31 @@ async function main() {
     );
     assert.deepEqual([draft.musicTrack, draft.musicTrackKind, input.bgmFile], ["own-last.mp3", "user", "/api/music/own-last.mp3"]);
     assert.deepEqual((draft.brandSubtitleDefault as typeof SUBTITLE).accentColor, "#12AB34");
+    assert.deepEqual(looksOf(draft), [1, 1], "captions saved before looks were numbered are drawn as then, and the title with them");
     assert.deepEqual(
       [draft.headlineHook?.headline, draft.headlineHook?.preset, (draft.headlineHook as { fontSize?: number })?.fontSize, "subheadline" in (draft.headlineHook ?? {})],
-      [createHeadline(LONG_SCRIPT), "banner", 88, false],
+      [scriptHeadline(LONG_SCRIPT).headline, "banner", 88, false],
       "the look of its headline with the new words",
     );
     assert.deepEqual([draft.createTile, draft.script], ["last", LONG_SCRIPT]);
+    await prisma.editorProject.update({
+      where: { id: applied.projectId }, data: { draftJson: JSON.stringify({ ...source, brandSubtitleDefault: { ...SUBTITLE, look: 2, numberPoints: false } }) },
+    });
+    const { draft: current } = await prepared(user, last());
+    assert.deepEqual([looksOf(current), (current.brandSubtitleDefault as { numberPoints?: boolean }).numberPoints], [[2, 2], false], "as chosen today, with its numbers off");
+    const typed = {
+      ...source.headlineHook, look: 2, leadText: "", typed: true, durationMs: 3_000, timeChosen: true, leaveAtMs: 2_000, shade: true, paperInk: "#7A3E00", accent: "#F59E0B",
+    };
+    await prisma.editorProject.update({
+      where: { id: applied.projectId }, data: { draftJson: JSON.stringify({ ...source, brandSubtitleDefault: { ...SUBTITLE, look: 2 }, headlineHook: typed }) },
+    });
+    const automatic = (await prepared(user, last())).draft.headlineHook as Partial<HeadlineHookConfig>;
+    assert.deepEqual(
+      [automatic.preset, automatic.durationMs, automatic.timeChosen, automatic.typed, automatic.leaveAtMs, automatic.shade, automatic.paperInk, automatic.accent],
+      ["banner", 3_000, true, undefined, undefined, undefined, undefined, undefined],
+      "the style and the time somebody chose; the new words are automatic and get their own place and ink",
+    );
+    await prisma.editorProject.update({ where: { id: applied.projectId }, data: { draftJson: JSON.stringify(source) } });
     assert.equal(input.maxAiImages, shown.aiImages);
     const row = await prisma.editorProject.findUniqueOrThrow({ where: { id: project.projectId } });
     assert.equal(row.appliedStyleSlug, "clip-tiktok-affiliate-unboxing", "the style is on the new project too");

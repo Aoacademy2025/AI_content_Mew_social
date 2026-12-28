@@ -3,7 +3,57 @@ import { planPunchZoomIntervals, type PunchZoomInterval } from "@/lib/presenter-
 
 export type CutawayPersonRange = { start: number; end: number };
 
+export type SplitIntro = { startSec: number; durationSec: number };
+
+/** Resolve the first actual cutaway from the final edit. This also runs on a
+ * re-edit, so hiding or replacing that shot cannot leave its old preview behind. */
+export function planSplitIntro(
+  enabled: boolean,
+  bgVideos: unknown,
+  personRanges: CutawayPersonRange[],
+  presenter: string,
+  dissolveLeadInSec: number,
+): SplitIntro | undefined {
+  if (!enabled || !presenter || !Array.isArray(bgVideos)) return;
+  const opening = personRanges[0];
+  if (!opening || opening.start !== 0) return;
+  const next = bgVideos.find(segment => segment && Number.isFinite(segment.start)
+    && Math.abs(segment.start - opening.end) < 0.05);
+  if (!next || !Number.isFinite(next.end) || next.brollEnabled === false || next.timelineAligned
+    || next.motionTemplate || next.fit === "contain" || typeof next.src !== "string" || !next.src.trim()
+    || next.src === presenter || next.src.startsWith("motion://")) return;
+  // Avoid sampling a dissolve from the opening presenter or the next shot.
+  const skip = Math.max(0, Math.min(0.5, dissolveLeadInSec));
+  const startSec = Math.max(opening.end, next.start) + skip;
+  const endSec = Math.min(next.end, personRanges[1]?.start ?? next.end);
+  return normalizeSplitIntro({
+    startSec, durationSec: Math.min(opening.end, endSec - startSec, 6),
+  }, personRanges);
+}
+
+/** Only numeric timing crosses the composite boundary. Reuse the already
+ * downloaded base file, never an additional user-specified source. */
+export function normalizeSplitIntro(raw: unknown, personRanges: CutawayPersonRange[]): SplitIntro | undefined {
+  if (!raw || typeof raw !== "object" || !Array.isArray(personRanges)) return;
+  const { startSec, durationSec } = raw as Partial<SplitIntro>;
+  const first = personRanges[0];
+  if (!first || first.start !== 0 || !Number.isFinite(first.end)
+    || typeof startSec !== "number" || !Number.isFinite(startSec)
+    || typeof durationSec !== "number" || !Number.isFinite(durationSec)
+    || startSec < first.end || startSec > first.end + 0.55 || startSec > 12
+    || durationSec < 0.8 || durationSec > Math.min(6, first.end)
+    || startSec + durationSec > (personRanges[1]?.start ?? Infinity) + 0.001) return;
+  return { startSec, durationSec };
+}
+
+/** Seeking a second reader avoids buffering several seconds of full-size
+ * frames while waiting for the first cutaway in the primary stream. */
+export function splitIntroInputArgs(basePath: string, intro?: SplitIntro): string[] {
+  return intro ? ["-ss", intro.startSec.toFixed(6), "-t", intro.durationSec.toFixed(6), "-i", basePath] : [];
+}
+
 export type CutawayCompositeOptions = {
+  splitIntro?: SplitIntro;
   punchZoom?: boolean;
   cueTimesSec?: readonly number[];
   /**
@@ -90,6 +140,19 @@ export function buildCutawayCompositeFilter(
   );
   const enableExpr = buildEnableExpr(effectiveRanges);
   if (!enableExpr) return null;
+  const intro = normalizeSplitIntro(options?.splitIntro, personRangesSec);
+  const finish = (graph: string[]) => {
+    if (!intro) return graph.join(";");
+    // Preserve the continuous speaker and any punch zoom above the divider.
+    // Reveal the real shot below, then let the normal full-screen cut take over.
+    const end = Math.min(personRangesSec[0].end, 6).toFixed(6);
+    return [
+      ...graph,
+      "[2:v]setpts=PTS-STARTPTS,scale=1080:1920:flags=lanczos,crop=1080:904:0:852,setsar=1,drawbox=x=0:y=0:w=iw:h=10:color=0x38BDF8:t=fill[preview]",
+      "[presented][preview]overlay=0:1016:format=auto:enable='lt(t," + end + ")'[out]",
+    ].join(";");
+  };
+  const output = intro ? "[presented]" : "[out]";
 
   if (options?.punchZoom) {
     const rawZoomIntervals = planPunchZoomIntervals(
@@ -104,19 +167,19 @@ export function buildCutawayCompositeFilter(
     );
     const zoomEnableExpr = buildEnableExpr(zoomIntervals);
     if (zoomEnableExpr) {
-      return [
+      return finish([
         "[0:v]scale=1080:1920:flags=lanczos,setsar=1[bg]",
         `[1:v]${PRESENTER_COVER_SCALE},split=2[fg][fg_zoom_src]`,
         "[fg_zoom_src]scale=1242:2208:flags=lanczos,crop=1080:1920:81:109,setsar=1[fg_zoom]",
         `[bg][fg]overlay=0:0:format=auto:enable='${enableExpr}'[bg_fg]`,
-        `[bg_fg][fg_zoom]overlay=0:0:format=auto:enable='${zoomEnableExpr}'[out]`,
-      ].join(";");
+        `[bg_fg][fg_zoom]overlay=0:0:format=auto:enable='${zoomEnableExpr}'${output}`,
+      ]);
     }
   }
 
-  return [
+  return finish([
     "[0:v]scale=1080:1920:flags=lanczos,setsar=1[bg]",
     `[1:v]${PRESENTER_COVER_SCALE}[fg]`,
-    `[bg][fg]overlay=0:0:format=auto:enable='${enableExpr}'[out]`,
-  ].join(";");
+    `[bg][fg]overlay=0:0:format=auto:enable='${enableExpr}'${output}`,
+  ]);
 }

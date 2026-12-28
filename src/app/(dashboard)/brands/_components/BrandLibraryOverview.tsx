@@ -8,6 +8,7 @@ import { VISUAL_FORMATS } from "@/lib/brand-visual-system";
 import { stylePackSample } from "@/lib/style-pack-samples";
 import { stylePack } from "@/lib/style-pack-catalog";
 import { normalizeSubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
+import { CURRENT_LOOK } from "@/lib/look";
 import { paintMotionBrollCanvas } from "@/remotion/MotionBrollScene";
 import {
   isMotionMascotId,
@@ -71,7 +72,7 @@ function BrandCardThumbnail({
 
   useEffect(() => {
     if (!isMotion || !motionConfig) return;
-    paintMotionBrollCanvas(canvasRef.current, motionConfig, 0.72);
+    paintMotionBrollCanvas(canvasRef.current, motionConfig, 0.72, { look: CURRENT_LOOK });
   }, [isMotion, motionConfig]);
 
   const pack = payload?.visual.stylePackId

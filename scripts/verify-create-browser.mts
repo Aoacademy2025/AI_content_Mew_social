@@ -124,7 +124,7 @@ type Answer = { status?: number; body: unknown } | "cut";
 type World = {
   /** null = the server cannot say who is signed in. */
   me: Body | null;
-  data: CreatePageData | null | ((from: string | null) => CreatePageData);
+  data: CreatePageData | null | ((from: string | null, style: string | null) => CreatePageData);
   /** Requests for the page data wait until `letDataGo`. */
   holdData?: boolean;
   heldData: (() => void)[];
@@ -177,8 +177,8 @@ function startJob(world: World, raw: string): Exclude<Answer, "cut"> {
   return { body: { jobId: world.started.get(key)!.id, status: "queued" } };
 }
 
-function dataOf(world: World, from: string | null): CreatePageData {
-  const data = typeof world.data === "function" ? world.data(from) : world.data ?? trial;
+function dataOf(world: World, from: string | null, style: string | null = null): CreatePageData {
+  const data = typeof world.data === "function" ? world.data(from, style) : world.data ?? trial;
   return world.numbers ? withNumbers(data, { ...data, ...world.numbers }) : data;
 }
 
@@ -205,7 +205,7 @@ async function answer(world: World, pathname: string, url: URL, raw: string): Pr
   if (pathname === "/api/user/me") return world.me ? { body: world.me } : { status: 500, body: { error: "internal" } };
   if (pathname === "/api/create-page") {
     if (world.holdData) await new Promise<void>((resolve) => world.heldData.push(resolve));
-    return world.data ? { body: dataOf(world, url.searchParams.get("from")) } : { status: 500, body: { error: "internal" } };
+    return world.data ? { body: dataOf(world, url.searchParams.get("from"), url.searchParams.get("style")) } : { status: 500, body: { error: "internal" } };
   }
   if (pathname === "/api/create-page/prepare") {
     const request = JSON.parse(raw) as Body;
@@ -590,6 +590,88 @@ const SIZES = [[1440, 900], [1366, 768], [1280, 600], [1366, 411], [390, 844], [
 const checks: [string, () => Promise<void>][] = [];
 const check = (name: string, run: () => Promise<void>) => { checks.push([name, run]); };
 
+check("onboarding skip, reload and replay from another page", async () => {
+  const { page, close } = await open({ width: 360, height: 640, me: { ...person, firstClipPath: true } });
+  await page.waitForSelector(".tour-panel[open]");
+  await page.click(".tour-actions button");
+  await page.waitForSelector(".tour-panel", { hidden: true });
+  await page.reload();
+  await ready(page);
+  await page.waitForFunction(() => !!document.querySelector(".cr-pick[data-chosen]"));
+  assert.equal(await page.$(".tour-panel"), null);
+  await page.goto(base + "/dashboard?tour=first");
+  await ready(page);
+  await page.waitForSelector(".tour-tip", { visible: true });
+  assert.equal(new URL(page.url()).searchParams.has("tour"), false);
+  await page.click(".tour-tip button");
+  await page.waitForSelector(".tour-tip", { hidden: true });
+  await page.click(".tour-trigger");
+  await page.waitForSelector(".tour-panel[open]");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".tour-panel", { hidden: true });
+  await close();
+});
+
+for (const [width, height] of [[1440, 900], [390, 844]]) {
+  for (const firstClipPath of [false, true]) {
+    check(`onboarding ${width} ${firstClipPath ? "first" : "returning"}`, async () => {
+      const { page, world, close } = await open({ width, height, still: true, me: { ...person, firstClipPath } });
+      const shot = async (name: string) => {
+        if (!process.env.CREATE_SHOTS) return;
+        await page.screenshot({ path: path.join(shots, `${width}-${name}.png`) as `${string}.png` });
+      };
+      const tip = async (step: number) => {
+        await page.waitForFunction((n) => document.querySelector(".tour-tip h2 span")?.textContent === n + "/4", {}, step);
+        await page.waitForSelector(".tour-tip", { visible: true });
+        assert.ok(await page.evaluate(() => {
+          const card = document.querySelector(".tour-tip")!.getBoundingClientRect();
+          const item = document.querySelector("[data-tour-focus]")!.getBoundingClientRect();
+          return card.top >= 0 && card.bottom <= innerHeight && card.left >= 0 && card.right <= innerWidth &&
+            (card.top >= item.bottom || card.bottom <= item.top);
+        }), "the hint is in view and clears the highlighted control");
+      };
+      await page.waitForSelector(".tour-panel[open]");
+      assert.equal(await page.$eval(".tour-panel h2", el => el.textContent), firstClipPath ? "ทำคลิปแรกกัน" : "HERO โฉมใหม่");
+      await shot(firstClipPath ? "start" : "welcome");
+      await page.click(".tour-panel .tour-go");
+      for (let i = 1; i <= (firstClipPath ? 3 : 4); i++) {
+        await tip(i);
+        await shot((firstClipPath ? "clip" : "menu") + i);
+        if (firstClipPath && i === 3) {
+          assert.equal(await page.$(".tour-tip .tour-go"), null);
+          break;
+        }
+        await page.click(firstClipPath && i === 1 ? ".cr-pick:not([data-chosen])" : ".tour-tip .tour-go");
+      }
+      assert.equal(world.charges, 0, "a tour never orders a clip");
+      if (firstClipPath) {
+        const pending = await page.evaluate(() => {
+          const started = (account: string) => window.dispatchEvent(new CustomEvent("studio:clip-started", {
+            detail: { account, project: "my project" },
+          }));
+          started("someone-else");
+          const key = "studio:intro-v1:clerk-1";
+          const other = sessionStorage.getItem(key);
+          started("person-1");
+          return [other, sessionStorage.getItem(key)];
+        });
+        assert.deepEqual(pending, [null, "/clip/my%20project"]);
+      }
+      await page.reload();
+      await ready(page);
+      await page.click(".tour-trigger");
+      await page.waitForSelector(".tour-list");
+      assert.equal(await page.$eval(".tour-list a", a => a.getAttribute("href")), "/docs/getting-started");
+      await shot("help");
+      await page.click(".tour-list button");
+      await tip(1);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".tour-tip", { hidden: true });
+      await close();
+    });
+  }
+}
+
 /** A state: what the button and the cost line say, a picture on a computer and on a phone, and all seven windows. */
 function state(name: string, options: Options, expected: { button: string; cost: string }, act?: (page: Page, world: World) => Promise<void>, extra?: (page: Page, world: World) => Promise<void>) {
   check(`state: ${name}`, async () => {
@@ -616,13 +698,13 @@ function state(name: string, options: Options, expected: { button: string; cost:
   });
 }
 
-const twelve = { button: "สร้างคลิป", cost: "ใช้ประมาณ 1 นาที จากที่เหลือ 12 นาที" };
+const twelve = { button: "สร้างคลิป", cost: "ใช้โควตาประมาณ 1 นาที จากที่เหลือ 12 นาที" };
 state("ready", {}, twelve);
-state("trial-ai", { data: { ...trial, selectedId: "ayutthaya" } }, { button: "สร้างคลิป", cost: "ใช้ประมาณ 1 นาที และภาพ AI 3 ภาพ เหลือ 12 นาที ภาพ AI 8 ภาพ" });
-state("credits", { data: { ...paid, selectedId: "ayutthaya" } }, { button: "สร้างคลิป", cost: "ใช้ประมาณ 1 นาที และ 6 เครดิต เหลือ 88 นาที 120 เครดิต" });
+state("trial-ai", { data: { ...trial, selectedId: "ayutthaya" } }, { button: "สร้างคลิป", cost: "ใช้โควตาประมาณ 1 นาที และภาพ AI 3 ภาพ เหลือ 12 นาที ภาพ AI 8 ภาพ" });
+state("credits", { data: { ...paid, selectedId: "ayutthaya" } }, { button: "สร้างคลิป", cost: "ใช้โควตาประมาณ 1 นาที และ 6 เครดิต เหลือ 88 นาที 120 เครดิต" });
 // The longest line there is. The rules that make it are not in this branch yet, so the words are fixed.
-state("longest-line", { data: { ...paid, selectedId: "ayutthaya" }, costLine: { bold: "ใช้ประมาณ 2 นาที ภาพ AI 7 ภาพ และ 2 เครดิต", rest: "เหลือ 1 นาที ภาพ AI 8 ภาพ 12 เครดิต" } },
-  { button: "สร้างคลิป", cost: "ใช้ประมาณ 2 นาที ภาพ AI 7 ภาพ และ 2 เครดิต เหลือ 1 นาที ภาพ AI 8 ภาพ 12 เครดิต" });
+state("longest-line", { data: { ...paid, selectedId: "ayutthaya" }, costLine: { bold: "ใช้โควตาประมาณ 2 นาที ภาพ AI 7 ภาพ และ 2 เครดิต", rest: "เหลือ 1 นาที ภาพ AI 8 ภาพ 12 เครดิต" } },
+  { button: "สร้างคลิป", cost: "ใช้โควตาประมาณ 2 นาที ภาพ AI 7 ภาพ และ 2 เครดิต เหลือ 1 นาที ภาพ AI 8 ภาพ 12 เครดิต" });
 state("empty", {}, { button: "สร้างคลิป", cost: "ยังไม่มีสคริปต์ เหลือ 12 นาที" }, async (page) => {
   await write(page, "");
   await page.evaluate(() => (document.activeElement as HTMLElement).blur());
@@ -636,10 +718,10 @@ state("loading", { holdData: true }, { button: "สร้างคลิป", co
 state("quota", { data: { ...trial, state: "quota", minutes: { limit: 15, left: 0 } } }, { button: "ดูแพ็กเกจ", cost: "ใช้ครบ 15 นาทีแล้ว สคริปต์นี้ยังอยู่ครบ" });
 state("ended", { data: { ...trial, plan: "FREE", state: "ended", minutes: { limit: 5, left: 5 }, maxClipMinutes: 1, aiImages: { paidBy: "none" } } },
   { button: "สร้างคลิป", cost: "ครบ 7 วันแล้ว ตอนนี้เป็นแผน Free ยังสร้างได้ 5 นาที ใน 30 วัน คลิปละไม่เกิน 1 นาที" });
-state("free", { data: free }, { button: "สร้างคลิป", cost: "ใช้ประมาณ 1 นาที จากที่เหลือ 5 นาที" });
+state("free", { data: free }, { button: "สร้างคลิป", cost: "ใช้โควตาประมาณ 1 นาที จากที่เหลือ 5 นาที" });
 state("locked", { data: free }, { button: "ดูแพ็กเกจ", cost: "แนวนี้ใช้ภาพ AI ใช้ได้ในแผน Pro" }, async (page) => { await choose(page, "ayutthaya"); await wait(900); });
 for (const id of ["doodle", "compare", "tips"] as const) {
-  state(`free-${id}`, { data: { ...free, selectedId: id } }, { button: "สร้างคลิป", cost: "ใช้ประมาณ 1 นาที จากที่เหลือ 5 นาที" });
+  state(`free-${id}`, { data: { ...free, selectedId: id } }, { button: "สร้างคลิป", cost: "ใช้โควตาประมาณ 1 นาที จากที่เหลือ 5 นาที" });
 }
 for (const id of WITH_AI.slice(2)) state(`tile-${id}`, { data: { ...trial, selectedId: id, aiImages: { paidBy: "none" } } }, twelve);
 state("too-long", { data: free }, { button: "สร้างคลิป", cost: "คลิปนี้ยาวประมาณ 2 นาที แผนนี้ทำได้คลิปละไม่เกิน 1 นาที" }, async (page) => {
@@ -735,7 +817,7 @@ state("pressed", { jobs: ["hold"] }, { button: "กำลังสร้าง",
   assert.equal(await elsewhere(page), itsPage(world));
   assert.equal(posts(world, "/api/videos/jobs").length, 1, "a second press while it is busy does nothing");
   oneClip(world);
-  await page.waitForFunction(() => document.querySelector("h1")?.getAttribute("aria-label") === "อยู่ในคิวแล้ว ไปพักได้เลย", { timeout: 20_000 });
+  await page.waitForFunction(() => document.querySelector("h1")?.getAttribute("aria-label") === "อยู่ในคิวแล้ว", { timeout: 20_000 });
   assert.equal(await page.evaluate(() => (window as unknown as { __oldPageSeen: boolean }).__oldPageSeen), false, "nothing else is seen on the way");
 });
 state("grant-ends", { me: { ...person, expiringGrant: { plan: "PRO", daysLeft: 3, expiresAt: inDays(3) } } }, twelve, async (page) => {
@@ -1031,13 +1113,13 @@ check("credits: stock pictures instead", async () => {
 check("credits: another tab has used the last minute, so the press asks first and the page shows the numbers of now", async () => {
   const { page, world, close } = await open({ data: { ...paid, minutes: { limit: 100, left: 1 }, credits: { left: 50, reserved: 0 } } });
   await ready(page);
-  await costIs(page, "ใช้ประมาณ 1 นาที จากที่เหลือ 1 นาที");
+  await costIs(page, "ใช้โควตาประมาณ 1 นาที จากที่เหลือ 1 นาที");
   world.numbers = { minutes: { limit: 100, left: 0 } };
   await press(page);
   await asked(page, "คลิปนี้ใช้ 2 เครดิต");
   assert.equal(posts(world, "/api/videos/jobs").length, 0, "nothing was started for credits that were not agreed to");
   await answerWith(page, "กลับไปแก้");
-  await costIs(page, "ใช้ประมาณ 1 นาที และ 2 เครดิต เหลือ 0 นาที 50 เครดิต");
+  await costIs(page, "ใช้โควตาประมาณ 1 นาที และ 2 เครดิต เหลือ 0 นาที 50 เครดิต");
   await press(page);
   await asked(page, "คลิปนี้ใช้ 2 เครดิต");
   await answerWith(page, "สร้างเลย");
@@ -1093,7 +1175,7 @@ check("credits: stock pictures from the question are for that clip only", async 
   await says(page, "ใช้ไม่ได้ในแผนนี้");
   await page.reload();
   await ready(page);
-  await costIs(page, "ใช้ประมาณ 1 นาที จากที่เหลือ 88 นาที");
+  await costIs(page, "ใช้โควตาประมาณ 1 นาที จากที่เหลือ 88 นาที");
   await choose(page, "rainy-chat");
   await says(page, "เครดิต");
   await press(page);
@@ -1662,7 +1744,7 @@ check("the minutes that are sent are the minutes that were shown", async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "เรื่องนี้ยาวกว่าที่คิดไว้มาก และยังมีอีกหลายอย่างที่ต้องเล่าให้ครบ\n".repeat(40));
     box.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  const shown = Number(/ใช้ประมาณ (\d+) นาที/.exec(await cost(page))?.[1]);
+  const shown = Number(/ใช้โควตาประมาณ (\d+) นาที/.exec(await cost(page))?.[1]);
   assert.ok(shown >= 3, String(shown));
   await press(page);
   await elsewhere(page);
@@ -1804,6 +1886,86 @@ check("kept words whose example is not there any more go with their clip all the
   await press(page);
   await elsewhere(page);
   assert.equal(await kept(page), null);
+  await close();
+});
+
+check("catalog style: selected on arrival, still selected after a reload, one project request", async () => {
+  const tile: CreateTileData = {
+    ...example("ayutthaya"), id: "brand:clip-3d-diorama-world-history", kind: "catalog", name: "ประวัติศาสตร์ไทย", short: "ประวัติศาสตร์ไทย",
+    script: "เมื่อสี่ร้อยปีก่อน อยุธยาเป็นเมืองท่าที่สำคัญแห่งหนึ่งของโลก",
+    media: { bigClip: null, smallClip: null, smallPicture: "/home/clips/ayutthaya-rest.webp", bigPicture: "/home/clips/ayutthaya-rest.webp" },
+  };
+  const data = { ...paid, tiles: [tile, ...paid.tiles], selectedId: tile.id };
+  const query = `?style=${encodeURIComponent(tile.id)}`;
+  const { page, world, close } = await open({ data: (_, style) => style === tile.id ? data : paid, query });
+  await ready(page);
+  assert.deepEqual([await chosen(page), await words(page)], [tile.id, tile.script]);
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewport({ width, height });
+    await land(page);
+    await fits(page, "catalog");
+    await picture(page, "catalog");
+    assert.equal(await page.$eval(".cr-hook", (node) => node.textContent), "เมื่อสี่ร้อยปีก่อน");
+    assert.ok(await page.$eval(".cr-hook", (node) => {
+      const badge = document.querySelector(".cr-pick[data-chosen] .n")!.getBoundingClientRect();
+      return node.checkVisibility({ visibilityProperty: true }) && (innerWidth > 760 || node.getBoundingClientRect().bottom < badge.top);
+    }));
+    assert.equal(await page.$eval(".cr-pick[data-chosen] .n", (node) => (node as HTMLElement).innerText.trim()), tile.name);
+    assert.ok(await page.$eval(".cr-pick[data-chosen] .n .f", (node) => node.clientHeight <= parseFloat(getComputedStyle(node).lineHeight) + 1));
+  }
+  await write(page, "สคริปต์ของฉัน");
+  assert.equal(await page.$eval(".cr-hook", (node) => node.textContent), "สคริปต์ของฉัน");
+  await page.reload();
+  await ready(page);
+  assert.deepEqual([await chosen(page), await words(page)], [tile.id, "สคริปต์ของฉัน"]);
+  await press(page);
+  await elsewhere(page);
+  assert.deepEqual(posts(world, "/api/create-page/prepare").map((item) => item.body!.tileId), [tile.id]);
+  assert.equal(world.charges, 1);
+  await close();
+});
+
+check("catalog style: the script excerpt disappears during real playback", async () => {
+  const study = "/style-studies/clip-3d-diorama-world-history";
+  const tile: CreateTileData = {
+    ...example("ayutthaya"), id: "catalog:clip-3d-diorama-world-history", kind: "catalog", short: "ประวัติศาสตร์ไทย",
+    media: { bigClip: study + ".mp4", smallClip: null, smallPicture: study + ".jpg", bigPicture: study + ".jpg" },
+  };
+  const data = { ...paid, tiles: [tile, ...paid.tiles], selectedId: tile.id };
+  const { page, close } = await open({ data, query: `?style=${encodeURIComponent(tile.id)}` });
+  await ready(page);
+  await page.waitForFunction(() => {
+    const video = document.querySelector<HTMLVideoElement>(".cr-sheet[data-place='0'] video");
+    return video && !video.paused && video.currentTime > .1 && !document.querySelector(".cr-hook");
+  });
+  assert.equal(await page.$eval(".cr-sheet[data-place='0'] video", (video) => new URL((video as HTMLVideoElement).currentSrc).pathname), tile.media.bigClip);
+  await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+  await page.waitForFunction(() => !document.querySelector(".cr-sheet video") && !!document.querySelector(".cr-hook"));
+  await close();
+});
+
+check("catalog style: a long Thai title and check fit on the chosen card", async () => {
+  const tile: CreateTileData = {
+    ...example("ayutthaya"), id: "catalog:clip-3d-diorama-world-history", kind: "catalog", short: "เล่าเรื่องประวัติศาสตร์",
+    name: "เล่าเรื่องประวัติศาสตร์ · 3D ภาพจำลองย้อนยุค",
+    media: { bigClip: null, smallClip: null, smallPicture: "/home/clips/ayutthaya-rest.webp", bigPicture: "/home/clips/ayutthaya-rest.webp" },
+  };
+  const data = { ...paid, tiles: [tile, ...paid.tiles], selectedId: tile.id };
+  const { page, close } = await open({ data, query: `?style=${encodeURIComponent(tile.id)}` });
+  await ready(page);
+  for (const [width, height] of [[1440, 900], [390, 844], [360, 640]]) {
+    await page.setViewport({ width, height });
+    await land(page);
+    await picture(page, "catalog-long");
+    const layout = await page.evaluate(() => {
+      const title = document.querySelector<HTMLElement>(".cr-pick[data-chosen] .n .f")!;
+      const check = document.querySelector<SVGElement>(".cr-pick[data-chosen] .ok")!.getBoundingClientRect();
+      const box = title.getBoundingClientRect();
+      const preview = document.querySelector(innerWidth > 760 ? ".cr-pick[data-chosen]" : ".cr-sheet[data-place='0']")!.getBoundingClientRect();
+      return { overflow: title.scrollHeight - title.clientHeight, fits: box.top >= preview.top && box.bottom <= preview.bottom + 12, checked: check.width > 0 && (check.right <= box.left + 1 || check.bottom <= box.top + 2) };
+    });
+    assert.ok(layout.overflow <= 1 && layout.fits && layout.checked, `${width} ${JSON.stringify(layout)}`);
+  }
   await close();
 });
 
@@ -2046,8 +2208,8 @@ check("sheet ปรับเพิ่ม: the cost line changes at once", async 
   const line = (adjust: Parameters<typeof createReceipt>[0]["adjust"]) => {
     const { receipt, aiImages } = counted(adjust);
     return aiImages
-      ? `ใช้ประมาณ ${receipt.estMinutes} นาที และภาพ AI ${aiImages} ภาพ เหลือ 12 นาที ภาพ AI 8 ภาพ`
-      : `ใช้ประมาณ ${receipt.estMinutes} นาที จากที่เหลือ 12 นาที`;
+      ? `ใช้โควตาประมาณ ${receipt.estMinutes} นาที และภาพ AI ${aiImages} ภาพ เหลือ 12 นาที ภาพ AI 8 ภาพ`
+      : `ใช้โควตาประมาณ ${receipt.estMinutes} นาที จากที่เหลือ 12 นาที`;
   };
   assert.notEqual(line({}), line({ voiceSpeed: 1.2 }), "the words must be long enough to tell the speeds apart");
   await openSheet(page, "more");
@@ -3056,19 +3218,19 @@ check("คลิปของฉัน: finished clips without a file are all in 
   await page.waitForSelector("[data-clips-page=list]");
   const all = await cards(page);
   for (const { title } of long.projects.slice(0, 7)) assert.equal(all.filter((name) => name === title).length, 1, title);
-  assert.deepEqual(await kinds(page), ["ทั้งหมด10", "เสร็จแล้ว7", "กำลังทำ1", "ทำไม่สำเร็จ1", "ฉบับร่าง1"]);
+  assert.deepEqual(await kinds(page), ["ทั้งหมด10", "เสร็จ7", "กำลังทำ1", "ไม่สำเร็จ1", "ร่าง1"]);
   await picture(page, "my-clips");
   await page.setViewport({ width: 390, height: 844 });
   await picture(page, "my-clips");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
-  // A long name neither presses the picture above it flat nor runs under the buttons below it.
+  // A long name neither presses the picture above it flat nor runs into the menu beside it.
   const [frame, name, date, tools] = await page.evaluate((title) => {
     const card = [...document.querySelectorAll(".mc-it")].find((one) => one.querySelector(".mc-nm")?.getAttribute("title") === title)!;
-    return [".mc-clip", ".mc-nm", ".mc-dt", "[data-more]"].map((part) => { const { top, bottom, height } = card.querySelector(part)!.getBoundingClientRect(); return { top, bottom, height }; });
+    return [".mc-clip", ".mc-nm", ".mc-dt", "[data-more]"].map((part) => { const { top, bottom, height, left, right } = card.querySelector(part)!.getBoundingClientRect(); return { top, bottom, height, left, right }; });
   }, long.projects[1].title);
   assert.ok(frame.height > 150, `${frame.height}px high`);
   // The place to press goes 11 px over the words of the name.
-  assert.ok(name.bottom <= date.top + 12 && date.bottom <= tools.top + 1, JSON.stringify({ name, date, tools }));
+  assert.ok(name.bottom <= date.top + 12 && name.right <= tools.left && tools.bottom <= date.top + 1, JSON.stringify({ name, date, tools }));
   await page.setViewport({ width: 1440, height: 900 });
   await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".mc-nm a")].find((node) => node.textContent === "คลิปเสร็จ 1")!.click());
   await becomes(() => page.evaluate(() => location.pathname + location.search), "/clip/done-1");

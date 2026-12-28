@@ -86,7 +86,7 @@ async function checkPresenter() {
 function checkGuide() {
   const guide = (text: string, p: number) => {
     const c = createCanvas(540, 960);
-    paintMotionBrollCanvas(c as unknown as HTMLCanvasElement, scene(text, "clip-faceless-doodle-explainer"), p);
+    paintMotionBrollCanvas(c as unknown as HTMLCanvasElement, scene(text, "clip-faceless-doodle-explainer"), p, { look: 2 });
     return Buffer.from(c.getContext("2d").getImageData(34, 289, 130, 220).data);
   };
   for (const p of [0.32, 0.7]) {

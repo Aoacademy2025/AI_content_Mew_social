@@ -11,6 +11,8 @@ import { estimateScriptPacedDurationSec } from "@/app/(dashboard)/video-editor/_
 import { PRESET_WEIGHTS } from "@/app/(dashboard)/video-editor/_v2/mix-presets";
 import { backgroundMusicTrackFilename, normalizeBackgroundMusicEdit } from "@/lib/background-music";
 import { resolveBrandVisualAccessByUserId } from "@/lib/brand-visual-rollout.server";
+import { catalogChoice, isCatalogTile, type CatalogTile } from "@/lib/create-catalog";
+import { featuredStylePreview } from "@/lib/style-showcase";
 import {
   canUseAiImages,
   chosenPictures,
@@ -50,7 +52,8 @@ import { classifyEntitlement } from "@/lib/entitlements";
 import { requiresFirstClipScript } from "@/lib/first-clip-path";
 import { FIRST_CLIP_AUTOMATIC_BRAND, resolveFirstClipPath } from "@/lib/first-clip-path.server";
 import { GEMINI_VOICES, resolveGeminiVoiceId } from "@/lib/gemini-voices";
-import { autoHeadlineHookDurationMs, normalizeHeadlineHook } from "@/lib/headline-hook";
+import { autoHeadlineHookDurationMs, normalizeHeadlineHook, scriptHeadline, unplacedTitle } from "@/lib/headline-hook";
+import { CURRENT_LOOK } from "@/lib/look";
 import { resolveHeroScriptAccess } from "@/lib/hero-script-rollout.server";
 import { heroScriptGenerationLimit, SCRIPT_WINDOW_DAYS } from "@/lib/hero-script.server";
 import { isInternalAiTester, resolveHeroAiImageAccess } from "@/lib/internal-ai-access";
@@ -455,7 +458,34 @@ async function spokenWords(userId: string, project: SubtitleSource & { activeJob
   return captions.map((caption) => String(asObject(caption)?.text ?? "").trim()).filter(Boolean).join(" ");
 }
 
-export async function readCreatePage(user: User, from: string | null): Promise<CreatePageData> {
+/** Catalog selections never inherit the trial exception reserved for the ten examples. */
+async function openCatalogStyle(rights: Rights, id: CatalogTile) {
+  const style = await openStyleToApply({ userId: rights.user.id, now: rights.now, ...catalogChoice(id) });
+  const { recipe } = style.snapshot;
+  if (style.detail.status !== "published" || recipe.kind !== "clip_style" || recipe.presentationMode !== "faceless") {
+    throw new CreatePageError(404, "item_unavailable", "แนวนี้ยังไม่เปิดให้ใช้ เลือกแนวอื่นได้เลย");
+  }
+  return style;
+}
+
+async function catalogTile(rights: Rights, id: CatalogTile): Promise<CreateTileData> {
+  const { detail, snapshot } = await openCatalogStyle(rights, id);
+  const applied = resolveAppliedClipStyleProjectDefaults({ snapshot, brandChannelDefaults: rights.channel.channelDefaults });
+  const localMedia = (url: string | null) => url && /^\/(?![\/\\])/.test(url) ? url : null;
+  const { media } = featuredStylePreview(detail);
+  const poster = localMedia(media.previewPosterUrl);
+  const video = localMedia(media.previewVideoUrl);
+  return {
+    id, kind: "catalog", name: detail.thaiTitle, short: detail.thaiTitle.split(" · ", 1)[0], locked: false,
+    script: detail.starterScriptBlueprint?.sampleScript?.trim() ?? "",
+    pictures: picturesOf(applied, rights.mixIsAlwaysRecommended),
+    pictureCount: null,
+    voiceSpeed: storedVoiceSpeed(styleVoiceSpeed(applied.ttsSpeed, rights.channel.channelDefaults.ttsSpeed)),
+    media: { smallClip: null, bigClip: video, smallPicture: poster, bigPicture: poster },
+  };
+}
+
+export async function readCreatePage(user: User, from: string | null, style: string | null = null): Promise<CreatePageData> {
   const now = new Date();
   const rights = await readRights(user, now);
   const { viewer } = rights;
@@ -470,6 +500,20 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
     readResume(user.id, from),
   ]);
   const tiles = last ? [last, ...examples] : examples;
+  const choice = resume ? resume.tileId : style;
+  let catalogUnavailable = false;
+  if (isCatalogTile(choice)) {
+    try {
+      const catalog = await catalogTile(rights, choice);
+      // The wall has room for seven, including the person's latest clip.
+      tiles.unshift(catalog);
+      if (tiles.length > 7) tiles.pop();
+    } catch (error) {
+      if (!(error instanceof StyleCommunityAccessError || error instanceof CreatePageError)
+        || (error.status !== 403 && error.status !== 404)) throw error;
+      catalogUnavailable = true;
+    }
+  }
   const clips = clipQuota && { limit: clipQuota.usageLimit, left: Math.max(0, clipQuota.usageLimit - clipQuota.usageCount) };
   const minuteCreditRate = creditCostFor("minute");
   const { postTrialFree } = resolveCreditBalanceEntitlementMeta({
@@ -482,7 +526,7 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
     suspended: user.suspended,
     now,
   });
-  const selected = tiles.find((tile) => tile.id === resume?.tileId && !tile.locked)
+  const selected = tiles.find((tile) => tile.id === choice && !tile.locked)
     ?? tiles.find((tile) => !tile.locked)
     ?? tiles[0];
   return {
@@ -492,6 +536,7 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
     plan: viewer.effectivePlan,
     tiles,
     selectedId: selected?.id ?? "",
+    ...(catalogUnavailable ? { catalogUnavailable } : {}),
     minutes,
     clips,
     maxClipMinutes: durationCapSecFor(viewer.effectivePlan) / 60,
@@ -634,12 +679,12 @@ function defaultDraft(request: CreatePrepareRequest): Draft {
 }
 
 async function buildFromStyle(rights: Rights, style: StyleToApply, baseDraft: Draft): Promise<BuiltProject> {
-  const headline = createHeadline(String(baseDraft.script));
+  const title = scriptHeadline(String(baseDraft.script));
   const built = await buildClipStyleProject({
     userId: rights.user.id,
     style,
     // The headline is in the draft before the style: the style then gives it its look and keeps the words.
-    baseDraft: headline ? { ...baseDraft, headlineHook: { enabled: true, headline } } : baseDraft,
+    baseDraft: title.headline ? { ...baseDraft, headlineHook: { enabled: true, ...title } } : baseDraft,
     existingProject: null,
     starterScript: "never",
     now: rights.now,
@@ -680,7 +725,7 @@ async function buildFromLastClip(rights: Rights, last: LastClip, baseDraft: Draf
     aiImagesAllowed: canUseAiImages(rights.aiImages),
     keepAiImagesAndSpeed: true,
   });
-  const style = await openLastStyle(rights, last.row.appliedStyleSlug);
+  const style = await openLastStyle(rights, last.row);
   let project: BuiltProject;
   if (style) {
     project = await buildFromStyle(rights, style, baseDraft);
@@ -709,23 +754,30 @@ async function buildFromLastClip(rights: Rights, last: LastClip, baseDraft: Draf
 /** The headline of the last clip with the words of the new script. One that was switched off stays off. */
 function lastHeadline(source: Draft, draft: Draft) {
   const old = asObject(source.headlineHook);
-  const headline = createHeadline(String(draft.script));
-  if (!old && !headline) return null;
+  const title = scriptHeadline(String(draft.script));
+  if (!old && !title.headline) return null;
   const enabled = old?.enabled !== false;
   const verticalPos = asObject(draft.brandSubtitleDefault)?.verticalPos;
+  // These belong to the words and the pictures of the last clip, not to how its headline looks.
+  const itsOwn = { typed: undefined, paperInk: undefined, accent: undefined, shade: undefined, leaveAtMs: undefined };
   return normalizeHeadlineHook(
-    { ...old, enabled, headline, subheadline: "", headlineFromScript: enabled && !headline ? true : undefined },
+    {
+      ...(old ? unplacedTitle(old) : { look: CURRENT_LOOK }), ...itsOwn, enabled, ...title,
+      subheadline: "", headlineFromScript: enabled && !title.headline ? true : undefined,
+    },
     60_000,
     typeof verticalPos === "number" ? verticalPos : undefined,
   );
 }
 
 /** The style of the last clip when this account may still use it. */
-async function openLastStyle(rights: Rights, slug: string | null): Promise<StyleToApply | null> {
+async function openLastStyle(rights: Rights, row: LastClip["row"]): Promise<StyleToApply | null> {
+  const slug = row.appliedStyleSlug;
   if (!slug) return null;
   try {
     const style = await openStyleToApply({
       userId: rights.user.id, slug, exampleClip: EXAMPLE_STYLES.has(slug), now: rights.now,
+      useBrandColorsOverride: parseDraft(row.appliedStyleSnapshotJson)?.useBrandColorsOverride === true,
     });
     const { recipe } = style.snapshot;
     // Create makes no clip with a presenter or with own footage, and a single insert is not a look.
@@ -800,7 +852,7 @@ async function buildProject(rights: Rights, request: CreatePrepareRequest): Prom
     project = await buildFromLastClip(rights, last, baseDraft);
     clip = last.facts;
   } else {
-    const style = await openStyleToApply({
+    const style = isCatalogTile(tileId) ? await openCatalogStyle(rights, tileId) : await openStyleToApply({
       userId: rights.user.id, slug: CREATE_EXAMPLES[tileId].styleSlug, exampleClip: true, now: rights.now,
     });
     if (style.detail.status !== "published") {
@@ -984,7 +1036,7 @@ export async function prepareCreateProject(user: User, body: unknown): Promise<C
       await recordStyleApplied({
         userId: user.id,
         projectId: stored.projectId,
-        slug: CREATE_EXAMPLES[request.tileId].styleSlug,
+        slug: isCatalogTile(request.tileId) ? catalogChoice(request.tileId).slug : CREATE_EXAMPLES[request.tileId].styleSlug,
         telemetrySession: request.telemetrySession,
       });
     }

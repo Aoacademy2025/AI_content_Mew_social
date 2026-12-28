@@ -3,11 +3,13 @@ import { prisma } from "@/lib/prisma";
 import { withTransientSqliteRetry } from "@/lib/sqlite-retry";
 import { normalizeEditorExportDraft, sameSubtitleFields, subtitleFields } from "@/lib/editor-export-snapshot";
 import { MAX_EDITOR_PROJECT_DRAFT_BYTES } from "@/lib/editor-projects";
+import { normalizeSubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import { resolveMcpChain } from "@/lib/mcp/chain-export";
 import {
   agentChangesOf,
   discardPendingEditDraft,
   firstCreateJob,
+  latestExportSnapshot,
   nextAgentChanges,
   parsePendingEditDraft,
   pendingEditDraftJson,
@@ -19,8 +21,10 @@ import {
 } from "@/lib/mcp/pending-edit-draft";
 import { mergeSentWindows, parseSentWindows, type SentWindow } from "@/lib/pending-broll-media.server";
 import { normalizeBackgroundMusicEdit } from "@/lib/background-music";
-import { normalizeHeadlineHook } from "@/lib/headline-hook";
+import { normalizeHeadlineHook, titleInLook } from "@/lib/headline-hook";
 import { normalizeLogoOverlayConfig } from "@/lib/logo-overlay";
+import { CURRENT_LOOK, isCurrentLook, lookField } from "@/lib/look";
+import { resolvedMcpSubtitleDesignFromInput, type ResolvedMcpSubtitleJobInput } from "@/lib/mcp/orchestrator-steps";
 import { parseVideoJobOutput } from "@/lib/mcp/video-job";
 import { VIDEO_JOB_INFLIGHT_STATUSES } from "@/lib/mcp/video-job-status";
 import { effectiveSfxMode, isSfxMode } from "@/lib/transition-sfx";
@@ -95,6 +99,8 @@ type ParsedInput = {
   baseJobId: string;
   expectedRevision: number | null;
   fields: SubtitleFields;
+  /** The page says which look the captions have (`null` = the one from before the numbers). */
+  namesLook: boolean;
   windows: SentWindow[] | undefined;
   /** Only the fields that were sent; undefined in one of them = taken away. */
   overlays: Overlays | undefined;
@@ -132,7 +138,7 @@ function parseInput(value: unknown): ParsedInput | "invalid_draft" | "invalid_wi
   return { ...words, windows, overlays };
 }
 
-function parseSubtitles(value: unknown): Pick<ParsedInput, "baseJobId" | "expectedRevision" | "fields"> | null {
+function parseSubtitles(value: unknown): Pick<ParsedInput, "baseJobId" | "expectedRevision" | "fields" | "namesLook"> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const input = value as Record<string, unknown>;
   const { baseJobId, expectedRevision } = input;
@@ -149,7 +155,35 @@ function parseSubtitles(value: unknown): Pick<ParsedInput, "baseJobId" | "expect
     captionOverrides: input.captionOverrides,
     tailHoldMs: input.tailHoldMs,
   });
-  return draft ? { baseJobId, expectedRevision, fields: subtitleFields(draft) as SubtitleFields } : null;
+  return draft ? {
+    baseJobId,
+    expectedRevision,
+    fields: subtitleFields(draft) as SubtitleFields,
+    namesLook: Object.hasOwn(input.subtitleConfig as object, "look"),
+  } : null;
+}
+
+type NewerSettings = { look?: unknown; numberPoints?: boolean };
+
+const parsedObject = (json: string | null | undefined): Record<string, unknown> => {
+  try { return Object(JSON.parse(json ?? "{}")) as Record<string, unknown>; } catch { return {}; }
+};
+
+/** The caption design the page opens a clip with while nobody has a draft of it: its last file's, the
+ *  project's own style, else the one it was made with. */
+async function designOnOpen(userId: string, projectId: string, rootJobId: string, projectDraftJson: string | null): Promise<NewerSettings> {
+  const exported = await latestExportSnapshot(userId, projectId);
+  const style = exported?.subtitleConfig ?? normalizeSubtitleStylePresetConfig(parsedObject(projectDraftJson).brandSubtitleDefault);
+  if (style) return style;
+  const root = await prisma.videoJob.findFirst({ where: { id: rootJobId, userId, projectId }, select: { inputJson: true } });
+  return resolvedMcpSubtitleDesignFromInput(parsedObject(root?.inputJson) as ResolvedMcpSubtitleJobInput).design;
+}
+
+/** A page opened before the last release does not know these two settings, so the clip keeps its own. */
+function fieldsWithOwnDesign(body: unknown, { look, numberPoints }: NewerSettings): SubtitleFields {
+  const sent = body as { subtitleConfig: Record<string, unknown> };
+  const own = { ...lookField(look), ...(numberPoints === undefined ? {} : { numberPoints }) };
+  return parseSubtitles({ ...sent, subtitleConfig: { ...own, ...sent.subtitleConfig } })!.fields;
 }
 
 /** A B-roll re-render that has not ended. When it finishes it moves the draft to its own output by
@@ -170,7 +204,7 @@ export async function saveWebSubtitleDraft(
   if (process.env.EDITOR_SUBTITLE_SERVER_SAVE === "0") return refuse(503, "disabled");
   const input = parseInput(body);
   if (typeof input === "string") return refuse(400, input);
-  const { baseJobId, expectedRevision, fields, windows, overlays } = input;
+  const { baseJobId, expectedRevision, windows, overlays } = input;
   // Off switch for the pictures alone: the page then keeps those in the browser, the words are saved.
   if (windows && process.env.EDITOR_PICTURE_SERVER_SAVE === "0") return refuse(503, "disabled");
 
@@ -179,7 +213,7 @@ export async function saveWebSubtitleDraft(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const project = await prisma.editorProject.findFirst({
       where: { id: projectId, userId, status: { not: "archived" } },
-      select: { activeJobId: true, pendingEditJson: true, pendingEditRevision: true },
+      select: { activeJobId: true, draftJson: true, pendingEditJson: true, pendingEditRevision: true },
     });
     if (!project) return refuse(404, "not_found");
     if (!project.activeJobId) return refuse(409, "no_active_job");
@@ -218,11 +252,13 @@ export async function saveWebSubtitleDraft(
         rootJobId,
         baseJobId,
         originalCaptions: preview.captions,
-        ...fields,
+        ...input.fields,
         windowEdits: [],
         webOnly: true,
       };
     }
+    const fields = input.namesLook ? input.fields : fieldsWithOwnDesign(body, live?.subtitleConfig
+      ?? await designOnOpen(userId, projectId, start.rootJobId, project.draftJson));
     const merged = windows?.length
       ? await mergeSentWindows({
         userId,
@@ -239,6 +275,7 @@ export async function saveWebSubtitleDraft(
       ...(merged.ok ? { windowEdits: merged.windowEdits } : {}),
       ...(start.webOnly ? {} : overlays),
     };
+    if (next.headlineHook) next.headlineHook = titleInLook(next.headlineHook, next.subtitleConfig.look);
 
     // Nothing to write. Over an agent's draft only when this page knows its latest revision:
     // the agent may have changed something other than the subtitles, which the page must load. The
@@ -284,6 +321,46 @@ export async function saveWebSubtitleDraft(
     if (written) return answer(project.pendingEditRevision + 1, next);
   }
   return refuse(409, "stale_revision");
+}
+
+/** The captions saved for the clip a project holds: the ones that wait in its draft, else the ones in its last file. */
+export async function savedClipCaptions(userId: string, projectId: string) {
+  const project = await prisma.editorProject.findFirst({
+    where: { id: projectId, userId },
+    select: { activeJobId: true, activeExportJobId: true, pendingEditJson: true, pendingEditRevision: true },
+  });
+  if (!project?.activeJobId) return null;
+  const draft = parsePendingEditDraft(project.pendingEditJson);
+  if (draft && draft.baseJobId !== project.activeJobId) return null;
+  const exported = draft || !project.activeExportJobId ? null : await prisma.videoJob.findFirst({
+    where: {
+      id: project.activeExportJobId, userId, projectId, type: "export", status: "done",
+      inputJson: { contains: `"sourceJobId":"${project.activeJobId}"` },
+    },
+    select: { outputJson: true },
+  });
+  const saved = draft ?? parseVideoJobOutput(exported?.outputJson ?? null)?.editSnapshot;
+  // An agent's own title wins over the project's.
+  return saved ? { saved, baseJobId: project.activeJobId, revision: project.pendingEditRevision, agentTitle: Boolean(draft && !draft.webOnly && draft.headlineHook) } : null;
+}
+
+/**
+ * The style shop put a title style on a clip that is already made. Captions saved for that clip win
+ * over the project's own style, so they are taken along here: one clip has one look.
+ */
+export async function takeSavedCaptionsToCurrentLook(userId: string, projectId: string): Promise<void> {
+  const clip = await savedClipCaptions(userId, projectId);
+  if (!clip || clip.agentTitle || isCurrentLook(clip.saved.subtitleConfig.look)) return;
+  const { saved } = clip;
+  await saveWebSubtitleDraft(userId, projectId, {
+    baseJobId: clip.baseJobId,
+    expectedRevision: clip.revision,
+    captions: saved.captions,
+    captionOverrides: saved.captionOverrides,
+    subtitleConfig: { ...saved.subtitleConfig, look: CURRENT_LOOK },
+    cardLen: saved.cardLen,
+    tailHoldMs: saved.tailHoldMs ?? 0,
+  });
 }
 
 export type DiscardWebPendingEditResult =

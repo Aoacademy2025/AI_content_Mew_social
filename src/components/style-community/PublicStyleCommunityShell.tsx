@@ -1,5 +1,8 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
+import { GuestCatalog } from "./guest-catalog";
+import "./guest-catalog.css";
 import { SignInButton, SignUpButton } from "@clerk/nextjs";
 import { usePathname } from "next/navigation";
 import { templateStoreEnabled, isTemplateDetailPath } from "@/lib/ai-template-contract";
@@ -9,9 +12,14 @@ import { Sparkles } from "lucide-react";
 const login = "rounded-lg border border-border px-2 py-2 text-xs font-medium hover:bg-muted sm:px-3.5 sm:text-sm";
 const signup = "rounded-lg bg-violet-600 px-2 py-2 text-xs font-semibold text-white hover:bg-violet-700 sm:px-3.5 sm:text-sm";
 
-export function PublicStyleCommunityShell({ children }: { children: React.ReactNode }) {
+const subscribe = () => () => {};
+
+export function PublicStyleCommunityShell({ children, poster = false }: { children: React.ReactNode; poster?: boolean }) {
   const path = usePathname();
   const templates = templateStoreEnabled && (path === "/templates" || isTemplateDetailPath(path));
+  // Keep the searchable server markup until React takes over. The interactive walls use browser media queries.
+  const hydrated = useSyncExternalStore(subscribe, () => true, () => false);
+  const guest = poster && hydrated && (path === "/styles" || (templateStoreEnabled && path === "/templates"));
   const catalogs = (
     <>
       <Link href="/styles" aria-current={!templates ? "page" : undefined}
@@ -22,7 +30,7 @@ export function PublicStyleCommunityShell({ children }: { children: React.ReactN
   );
   return (
     <div
-      className="flex min-h-screen flex-col"
+      className={guest ? "guest-catalog" : "flex min-h-screen flex-col"}
       style={{
         background: "var(--ui-card-bg-3)",
         color: "var(--ui-text-primary)",
@@ -77,7 +85,7 @@ export function PublicStyleCommunityShell({ children }: { children: React.ReactN
         <nav aria-label="คลังงานตัดต่อ" className="flex justify-center gap-8 text-sm md:hidden">{catalogs}</nav>
       </header>
 
-      <main className="flex-1">{children}</main>
+      <main className="flex-1"><GuestCatalog.Provider value={guest}>{children}</GuestCatalog.Provider></main>
     </div>
   );
 }

@@ -384,6 +384,8 @@ export interface CoordinatedSubtitlePopup<T> {
   startMs: number;
   endMs: number;
   topPercent: number;
+  /** What was said just before in captions that have no place on the picture. */
+  saidBefore?: string;
 }
 
 /** A subtitle card whose vertical position is within this many % of the headline's is kept
@@ -404,7 +406,7 @@ export function subtitleWaitsForHeadline(subtitleTopPercent: number, headline: {
  * - Emits exact `[startMs, endMs, topPercent]` bands so `StoryOverlayLayer` stickers avoid every rendered subtitle
  */
 export function coordinateSubtitlePopups<
-  T extends { start: number; end: number; topPercent?: number },
+  T extends { start: number; end: number; topPercent?: number; text?: string },
 >(input: {
   popups: readonly T[];
   fps: number;
@@ -433,6 +435,7 @@ export function coordinateSubtitlePopups<
     }));
 
   const out: CoordinatedSubtitlePopup<T>[] = [];
+  let unseen = "";
 
   for (const p of popups) {
     let vStart = p.start;
@@ -455,7 +458,10 @@ export function coordinateSubtitlePopups<
         }
       }
     }
-    if (suppressedByHero || vEnd - vStart <= 0) continue;
+    if (suppressedByHero || vEnd - vStart <= 0) {
+      unseen += p.text ?? "";
+      continue;
+    }
 
     const startMs = (vStart / fps) * 1000;
     const endMs = (vEnd / fps) * 1000;
@@ -495,7 +501,10 @@ export function coordinateSubtitlePopups<
       vStart = Math.max(vStart, hookEndFrame);
     }
     const dur = vEnd - vStart;
-    if (dur <= 0) continue;
+    if (dur <= 0) {
+      unseen += p.text ?? "";
+      continue;
+    }
 
     const adjustedPopup = subTop !== p.topPercent ? { ...p, topPercent: subTop } : p;
     out.push({
@@ -505,7 +514,9 @@ export function coordinateSubtitlePopups<
       startMs: (vStart / fps) * 1000,
       endMs: (vEnd / fps) * 1000,
       topPercent: subTop,
+      ...(unseen ? { saidBefore: unseen } : {}),
     });
+    unseen = "";
   }
 
   return out;

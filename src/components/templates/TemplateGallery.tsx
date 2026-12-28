@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { ArrowUpRight, BookOpen, Check, Monitor, Play, PlayCircle, RotateCcw, Sparkles } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { GuestCatalog } from "../style-community/guest-catalog";
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import type { PublicTemplate } from "@/lib/ai-templates.server";
 import { trackEvent } from "@/lib/client-telemetry";
 import { partitionGalleryTemplates, TEMPLATE_FUNNEL_EVENTS } from "@/lib/ai-template-funnel";
@@ -78,15 +79,31 @@ export function TemplatePreview({ item }: { item: PublicTemplate }) {
   );
 }
 
-export function TemplateGallery({ items, initialFree = false }: { items: PublicTemplate[]; initialFree?: boolean }) {
+const GuestShop = lazy(() => import("../template-shop/shop-page"));
+type GalleryProps = { items: PublicTemplate[]; initialFree?: boolean };
+
+export function TemplateGallery({ items, initialFree = false }: GalleryProps) {
+  const guest = useContext(GuestCatalog);
+  const countedRef = useRef(false);
+  if (guest) return (
+    <Suspense fallback={<div role="status">กำลังเปิดเทมเพลต</div>}>
+      <GuestShop items={items} initialFree={initialFree} countedRef={countedRef} guest />
+    </Suspense>
+  );
+  return <ClassicGallery items={items} initialFree={initialFree} countedRef={countedRef} />;
+}
+
+function ClassicGallery({ items, initialFree = false, countedRef }: GalleryProps & { countedRef: React.RefObject<boolean> }) {
   const [category, setCategory] = useState("");
   const [free, setFree] = useState(initialFree);
   const howtoVideoRef = useRef<HTMLVideoElement>(null);
   const categories = [...new Set(items.map(item => item.category))];
   // HERO-206 funnel: one list view per page load.
   useEffect(() => {
+    if (countedRef.current) return;
+    countedRef.current = true;
     trackEvent(TEMPLATE_FUNNEL_EVENTS.listView, { properties: { count: items.length, freeFilter: initialFree } });
-  }, [items.length, initialFree]);
+  }, [items.length, initialFree, countedRef]);
   const { visible, starterBand, gridItems, freeCount } = partitionGalleryTemplates(items, {
     category,
     freeOnly: free,

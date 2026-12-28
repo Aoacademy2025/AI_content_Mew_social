@@ -47,10 +47,10 @@ check("2: covering soil hides the seed, planting alone leaves it visible", () =>
 check("6: mixing starts with separate colours and leaves paint at brush contact", () => {
   const early = drawing("illustrated", "ผสมสีบนจาน", .05);
   const late = drawing("illustrated", "ผสมสีบนจาน", .81);
-  // The mixing area starts as two distinct, unmixed deposits.
-  const left = early.pixels(300, 375, 1, 1), right = early.pixels(338, 375, 1, 1);
-  assert.ok(!left.equals(right), "mixing area is already one colour before stirring");
-  assert.ok(!late.pixels(300, 375, 1, 1).equals(left));
+  // Two paints wait on the board, and nothing is mixed before the brush has fetched them.
+  const left = early.pixels(192, 280, 1, 1), right = early.pixels(329, 262, 1, 1);
+  assert.ok(!left.equals(right), "both waiting paints have one colour");
+  assert.ok(!late.pixels(338, 375, 1, 1).equals(early.pixels(338, 375, 1, 1)), "nothing was mixed");
 });
 check("7: flat and pleated sheets carry identical visible loads", () => {
   const { blocks } = drawing("illustrated", fixtures[6].script, .9);
@@ -73,7 +73,7 @@ function runtimeArt(id: number, text: string, captions: boolean) {
   ctx.fillRect = (x, y, w, h) => { blocks.push([x, y, w, h]); fillRect(x, y, w, h); };
   ctx.lineTo = (x, y) => { lines.push([x, y]); lineTo(x, y); };
   ctx.fillText = (t, x, y, max) => { labels.push(t); fillText(t, x, y, max); };
-  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .9, { coveredByCaptions: captions });
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .9, { look: 2, coveredByCaptions: captions });
   if (!captions) assert.ok(labels.join("").replace(/\s/gu, "").includes(text.replace(/\s/gu, "")), text);
   return { loads: blocks.filter(r => r[2] === 38 && r[3] === 32).length,
     crossing: lines.some(([x, y]) => x === 484 && y === 409) };
@@ -220,7 +220,7 @@ check("all 50 runtime scenes retain copy and deterministic phone frames", () => 
     const text: string[] = [];
     const fillText = ctx.fillText.bind(ctx);
     ctx.fillText = (s, x, y, max) => { text.push(s); fillText(s, x, y, max); };
-    const paint = (p: number) => paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, p);
+    const paint = (p: number) => paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, p, { look: 2 });
     for (const [i, p] of [.15, .5, .9].entries()) { paint(p); sheet.getContext("2d").drawImage(canvas, i * 375, 0); }
     const last = canvas.toBuffer("image/png");
     paint(.2); paint(.9);
@@ -234,7 +234,7 @@ check("all 50 runtime scenes retain copy and deterministic phone frames", () => 
     }
     if (selected.includes(index + 1)) {
       for (const [i, p] of [.15, .5, .9].entries()) {
-        paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, p, { coveredByCaptions: true, suppressTopHeader: true });
+        paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, p, { look: 2, coveredByCaptions: true, suppressTopHeader: true });
         sheet.getContext("2d").drawImage(canvas, i * 375, 0);
       }
       if (out) writeFileSync(resolve(out, `row-${index + 1}-caption-space.png`), sheet.toBuffer("image/png"));

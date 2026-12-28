@@ -65,6 +65,8 @@ next-env.d.ts
 /prisma/*.db-shm
 *.jpg
 !/public/style-examples/*.jpg
+!/public/style-studies/*.jpg
+!/public/style-type/*.jpg
 # Reviewed, versioned Brand setup sample assets.
 !/public/style-packs/2026-09-06/*.jpg
 

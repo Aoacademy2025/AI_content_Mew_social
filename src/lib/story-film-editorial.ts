@@ -10,6 +10,7 @@ import {
   hasPlausibleAlignedWordTiming,
 } from "@/lib/mcp/subtitle-quality";
 import type { HeroEditorialCaption, HeroSubtitleDesign } from "@/lib/hero-editorial";
+import { CURRENT_LOOK, isCurrentLook, lookField, withLookText } from "@/lib/look";
 import { splitSentenceCards, type ScriptCard, type TtsTiming, type TimedWord } from "@/lib/tts-timing";
 import { captionsFromTtsTiming } from "@/app/(dashboard)/video-editor/_components/tts-timing-captions";
 import type { SubtitleStylePreset, SubtitleTextEffect } from "@/remotion/types";
@@ -241,6 +242,28 @@ export function validateStoryFilmEditorialConfig(
   return normalized;
 }
 
+/**
+ * Whoever sends an edit, a film stays in one look: the look it was saved in, or the current one once another title or
+ * subtitle style is picked. Title words nobody changed keep their opening line.
+ */
+export function storyFilmEditInOneLook(
+  edit: StoryFilmEditorialConfig,
+  saved: StoryFilmEditorialConfig,
+): StoryFilmEditorialConfig {
+  const was = saved.headlineHook;
+  const { look, leadText: _lead, ...title } = edit.headlineHook;
+  const isRestyled = title.preset !== was.preset || edit.subtitleStylePreset !== saved.subtitleStylePreset;
+  if (!isRestyled && !isCurrentLook(look) && !isCurrentLook(was.look)) return { ...edit, headlineHook: title };
+  return {
+    ...edit,
+    headlineHook: {
+      ...title,
+      look: CURRENT_LOOK,
+      ...(was.leadText !== undefined && title.headline === was.headline ? { leadText: was.leadText } : {}),
+    },
+  };
+}
+
 export function storyFilmCaptionTrackFromTtsTiming(
   timing: TtsTiming | null | undefined,
   durationMs: number,
@@ -364,11 +387,18 @@ export function storyFilmSentenceCards(fullText: string): ScriptCard[] {
   return cards.length > 0 ? cards : base;
 }
 
-export function captionsForStoryFilmEditorial(input: {
+type StoryFilmCaptionInput = {
   editorial: StoryFilmEditorialConfig;
   track: StoryFilmCaptionTrack;
   scenes: StoryFilmCaptionScene[];
-}): HeroEditorialCaption[] {
+};
+
+/** A film keeps the grouping of the look it is drawn in. */
+export function captionsForStoryFilmEditorial(input: StoryFilmCaptionInput): HeroEditorialCaption[] {
+  return withLookText(input.editorial.headlineHook.look, () => captionsInFilmLook(input));
+}
+
+function captionsInFilmLook(input: StoryFilmCaptionInput): HeroEditorialCaption[] {
   if (!input.editorial.subtitlesEnabled) return [];
   let captions = input.track.captions;
   if (input.editorial.subtitleMode === "sentence" && input.track.words.length > 0) {
@@ -423,5 +453,7 @@ export function storyFilmSubtitleDesign(editorial: StoryFilmEditorialConfig): He
     shadow: editorial.subtitleStylePreset === "bold-shadow",
     outline: editorial.subtitleStylePreset === "stroke" || editorial.subtitleStylePreset === "bold-shadow",
     outlineSize: editorial.subtitleStylePreset === "bold-shadow" ? 4 : 2,
+    // The title tells when these choices were made.
+    ...lookField(editorial.headlineHook.look),
   };
 }

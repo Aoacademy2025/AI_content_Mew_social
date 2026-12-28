@@ -33,6 +33,7 @@ import { allowanceText, planText } from "./poster-account";
 import { trialPricingHref, trialState } from "../trial-state";
 import { BellPanel } from "./bell-panel";
 import { MenuNews, type News } from "./menu-news";
+import { StudioHelp } from "./studio-help";
 
 function accessOf(me: MeData | null): MenuAccess {
   return {
@@ -145,6 +146,7 @@ export function PosterHeader() {
         </nav>
 
         <div className="pk-bell"><NotificationBell panel={BellPanel} /></div>
+        <StudioHelp me={me} support={() => setSupportOpen(true)} />
 
         <Menu.Root>
           <Menu.Trigger asChild>

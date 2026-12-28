@@ -5,7 +5,7 @@
 import {
   buildWordsFromTiming,
   buildCaptionsFromCards,
-  splitSentenceCards,
+  splitCaptionCards,
   snapCaptionsToSilences,
   mergeShortCaptions,
   snapCardsToWordBoundaries,
@@ -80,7 +80,7 @@ export function captionsFromTtsTiming(
     // Either way, card edges are then forced onto real word boundaries — no
     // source is allowed to split a Thai word across two cards.
     const rawCards = validCards(cardsOverride, fullText.length)
-      ?? splitSentenceCards(fullText, Math.max(10, maxCardChars));
+      ?? splitCaptionCards(fullText, Math.max(10, maxCardChars));
     const cards = snapCardsToWordBoundaries(rawCards, fullText);
 
     // Gemini's intra-segment times are char-proportional, so card edges are
@@ -152,7 +152,7 @@ export function captionsFromSpokenScript(
   const durationMs = Math.round(audioDurationMs);
   if (!Number.isFinite(durationMs) || durationMs < 400) return null;
   const cards = snapCardsToWordBoundaries(
-    splitSentenceCards(fullText, Math.max(10, maxCardChars)),
+    splitCaptionCards(fullText, Math.max(10, maxCardChars)),
     fullText,
   );
   if (cards.length === 0) return null;

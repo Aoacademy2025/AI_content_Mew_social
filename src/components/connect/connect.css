@@ -24,18 +24,23 @@
 .cx .cx-hero .cx-ground { --at: 80% 104%; }
 .cx .cx-hero .cx-row1 { display: flex; justify-content: space-between; padding: calc(10 * var(--u)) max(14px, 30 * var(--u)) calc(30 * var(--u)) max(24px, 40 * var(--u)); gap: calc(28 * var(--u)); }
 .cx .cx-lft { flex: 1 1 auto; min-width: 0; max-width: calc(740 * var(--u)); position: relative; z-index: 3; }
-.cx .cx-hero h1 { font-size: calc(76 * var(--u)); margin: calc(6 * var(--u)) 0 0 calc(4 * var(--u)); }
+.cx .cx-hero h1 { font-size: calc(76 * var(--u)); margin: calc(18 * var(--u)) 0 0 calc(4 * var(--u)); }
+@media (min-width: 1001px) {
+  .cx .cx-ttl + :is(.cx-tabs, .cx-sheet) { margin-top: calc(28 * var(--u)); }
+}
 .cx .cx-sub { font-size: var(--f2); font-weight: 600; line-height: 1.5; margin: calc(12 * var(--u)) 0 calc(18 * var(--u)); }
 .cx .cx-tabs { display: flex; gap: calc(5 * var(--u)); align-items: flex-end; position: relative; z-index: 1; padding-left: calc(8 * var(--u)); }
 .cx .cx-tab { position: relative; isolation: isolate; min-height: max(44px, 46 * var(--u)); padding: 0 calc(13.5 * var(--u)); display: flex; align-items: center; gap: .42em; font-size: var(--f1); font-weight: 700; white-space: nowrap; }
 .cx .cx-tab::before { content: ""; position: absolute; inset: 0 0 -5px; border-radius: calc(13 * var(--u)) calc(15 * var(--u)) 0 0; background: #f0dcc4; z-index: -1; }
 .cx .cx-tab:hover::before { background: var(--pk-paper-shade); }
-.cx .cx-tab[aria-selected=true] { min-height: max(48px, 54 * var(--u)); }
-.cx .cx-tab[aria-selected=true]::before { background: var(--pk-paper); box-shadow: inset 0 6px 0 var(--pk-ink); }
+.cx .cx-tab[aria-selected=true] { color: var(--pk-paper); min-height: max(48px, 54 * var(--u)); }
+.cx .cx-tab[aria-selected=true]::before { background: var(--pk-ink); }
 
 @media (min-width: 1001px) {
   .cx[data-s=error] .cx-tab { padding: 0 calc(10 * var(--u)); }
-  .cx:is([data-s=error], [data-s=chatgpt], [data-s=grok]) .cx-sheet { min-height: 0; }
+  .cx[data-s=error] .cx-sheet { min-height: 0; }
+  /* Leave room above the button for the loose plug and its cord. */
+  .cx:is([data-s=chatgpt], [data-s=grok]) .cx-sheet { min-height: calc(356 * var(--u)); }
   .cx:is([data-s=error], [data-s=chatgpt], [data-s=grok]) .cx-act { padding-top: calc(40 * var(--u)); }
 }
 .cx .cx-tab .cx-tk { width: 1.25em; height: 1.25em; flex: none; }
@@ -203,7 +208,7 @@
   .cx .cx-hero { min-height: 0; }
   .cx .cx-hero .cx-row1 { display: flex; flex-direction: column; padding: 0 0 88px; gap: 0; z-index: 50; }
   .cx .cx-lft { display: contents; }
-  .cx .cx-hero h1 { font-size: min(42.5px, 10.9vw); margin: 4px 0 0 16px; order: 1; }
+  .cx .cx-hero h1 { font-size: min(42.5px, 10.9vw); margin: 16px 0 0 16px; order: 1; }
   .cx .cx-sub { order: 2; font-size: 17px; margin: 8px 18px 0; text-wrap: balance; }
   .cx .cx-scn { order: 3; width: 100%; max-width: 560px; margin: 10px auto 0; height: var(--hh); }
   .cx .cx-tabs { order: 4; margin: 88px 0 0; padding: 0 12px 0 18px; gap: 3px; z-index: 2; justify-content: space-between; scroll-margin-top: 30px; }
@@ -318,7 +323,6 @@
   .cx .cx-scn .cx-cap { font-size: 14px; top: 57%; }
   .cx .cx-scn .cx-cap.cx-xl { font-size: 20px; top: 52%; }
   .cx .cx-hero h1 { font-size: min(38px, 9.8vw); }
-  .cx:is([data-s=free], [data-s=tech], [data-s=chatgpt], [data-s=grok]) .cx-sub { display: none; }
   .cx:not([data-s=claude]) .cx-tabs { margin-top: 10px; }
   .cx[data-s=connected] .cx-sheet { padding-top: 12px; }
   .cx[data-s=connected] .cx-foot { margin-bottom: 8px; padding-bottom: 8px; }
@@ -401,7 +405,7 @@
 /* on cream a sheet and a button need an edge of their own */
 .cx .cx-price.pk-pp::after, .cx.cx-quote .pk-b2::after, .cx .cr-sh .pk-b2::after { inset: -3px -3px -7px -7px; transform: none; }
 .cx .cx-price h2 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; font-size: var(--f3); font-weight: 700; line-height: 1.4; }
-.cx .cx-price h2 b { font-size: calc(46 * var(--u)); line-height: 1.25; font-variant-numeric: tabular-nums; }
+.cx .cx-price h2 b { background: linear-gradient(transparent 72%, var(--pk-action) 72% 93%, transparent 93%); font-size: calc(46 * var(--u)); line-height: 1.25; font-variant-numeric: tabular-nums; }
 .cx .cx-sheets dl { margin: 0; }
 .cx .cx-sheets dl > div { display: flex; justify-content: space-between; gap: 16px; padding: calc(10 * var(--u)) 0; border-top: 2px solid var(--pk-ink); }
 .cx .cx-sheets dd { margin: 0; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -491,3 +495,13 @@
 @media (prefers-reduced-motion: reduce) {
   .cx *, .cx *::before, .cx *::after { animation: none !important; transition: none !important; }
 }
+
+.cx .cx-tab[aria-selected=true] :is(small, .cx-tk) { color: var(--pk-action); }
+@media (prefers-reduced-motion: no-preference) {
+  .cx .cx-tab::before { transform-origin: bottom; transition: scale .2s ease-out; }
+  .cx .cx-tab:not([aria-selected=true]):is(:hover,:focus-visible)::before { scale: 1 1.06; }
+  .cx .cx-tab[aria-selected=true]::before { animation: cx-seat .28s cubic-bezier(.18,.92,.24,1.24); }
+  .cx .cx-price h2 b { animation: cx-mark .38s ease-out both; background-repeat: no-repeat; }
+}
+@keyframes cx-seat { from { scale: 1 .9; } }
+@keyframes cx-mark { from { background-size: 0% 100%; } to { background-size: 100% 100%; } }

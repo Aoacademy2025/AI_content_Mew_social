@@ -1,7 +1,7 @@
 "use client";
 
 /** The dots the clip was printed with fly off, the first time this browser opens the clip. */
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { CLIP_STAGES } from "./clip-poses";
 
 const CHEERED = "studio-cheered-clips";
@@ -60,4 +60,88 @@ export function Confetti({ phone }: { phone: boolean }) {
       ))}
     </svg>
   );
+}
+
+/** Stage-local canvas. Its lower edge follows the playback controls, including on a short phone. */
+export function PaperBurst({ phone }: { phone: boolean }) {
+  const paper = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = paper.current;
+    const stage = canvas?.parentElement;
+    const picture = stage?.querySelector(".cl-pic");
+    const controls = stage?.querySelector(".cl-ctl");
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (!canvas || !picture || !controls || motion.matches) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const chips = Array.from({ length: phone ? 32 : 58 }, (_, i) => ({
+      side: i % 2 ? 1 : -1, delay: Math.random() * .17,
+      vx: 50 + Math.random() * (phone ? 200 : 440), vy: -100 - Math.random() * 530,
+      spin: (Math.random() - .5) * 18, size: 4 + Math.random() * 7, type: i % 5,
+      fill: ["#00d5c8", "#fff8ee", "#ff3d1f", "#ffcc29"][i % 4],
+    }));
+    let frame = 0;
+    const timer = window.setTimeout(() => {
+      const bounds = canvas.getBoundingClientRect();
+      const rect = picture.getBoundingClientRect();
+      const { width, height } = bounds;
+      const end = Math.min(height, rect.bottom - bounds.top, controls.getBoundingClientRect().top - bounds.top - 12);
+      if (end <= 0 || !rect.width || !width) return;
+      const x = rect.left - bounds.left + rect.width / 2;
+      const y = rect.top - bounds.top + rect.height * .44;
+      const ratio = Math.min(2, window.devicePixelRatio);
+      canvas.width = width * ratio;
+      canvas.height = height * ratio;
+      ctx.scale(ratio, ratio);
+      ctx.beginPath();
+      ctx.rect(0, 0, width, end);
+      ctx.clip();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = "#131211";
+      const start = performance.now();
+      const tick = (now: number) => {
+        const seconds = (now - start) / 1000;
+        ctx.clearRect(0, 0, width, height);
+        for (const chip of chips) {
+          const t = seconds - chip.delay;
+          if (t < 0 || t > 1.45) continue;
+          const px = x + chip.side * (rect.width * .43 + chip.vx * (1 - Math.exp(-1.32 * t)) / .97);
+          const py = y + chip.vy * t + 490 * t * t;
+          if (px < 0 || px > width || py < 0 || py > end) continue;
+          const k = chip.size * Math.min(1, (1.45 - t) * 3, (end - py) / 32);
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(chip.spin * t);
+          ctx.fillStyle = chip.fill;
+          ctx.beginPath();
+          if (chip.type === 0) ctx.arc(0, 0, k * .7, 0, Math.PI * 2);
+          else if (chip.type === 1) {
+            for (let j = 0; j < 8; j++) {
+              const a = j * Math.PI / 4, r = k * (j % 2 ? .35 : 1.45);
+              ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+            }
+            ctx.closePath();
+          } else ctx.rect(-k, -k * .38, 2 * k, k * .76 * Math.cos(9 * t));
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+        if (seconds < 1.65) frame = requestAnimationFrame(tick);
+        else stop();
+      };
+      frame = requestAnimationFrame(tick);
+      window.addEventListener("resize", stop);
+    }, 425);
+    function stop() {
+      window.clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", stop);
+      motion.removeEventListener("change", stop);
+      canvas!.width = 0;
+    }
+    motion.addEventListener("change", stop);
+    return stop;
+  }, [phone]);
+  return <canvas className="cl-burst" ref={paper} aria-hidden="true" />;
 }

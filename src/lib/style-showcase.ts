@@ -113,6 +113,68 @@ export function examplesFor(slug: string, version = catalogVersion) {
   return version === catalogVersion ? examples.filter((example) => example.slug === slug) : [];
 }
 
+// Local studies for this catalog release only. Keep them out of the narrated
+// showcase and the classic UI, which both use examplesFor / galleryFor.
+const studySlugs = new Set([
+  "clip-thai-ghost",
+  "clip-pixza-bio-shop-promo",
+  "clip-creator-cutaway-painpoint",
+  "clip-walking-neighborhood-tour",
+  "clip-split-screen-news-take",
+  "clip-technician-3-tips-authority",
+  "clip-heritage-streetfood-story",
+  "clip-avatar-expert-bento",
+  "motion-doodle-hook-character",
+  "motion-doodle-before-after-split",
+  "motion-cue-step-checklist",
+  "motion-paper-headline-highlighter",
+  "motion-paper-evidence-dossier",
+  "motion-chat-notification-stack",
+  "insert-stat-card-pop",
+  "insert-headline-viral-hook",
+  "clip-3d-diorama-world-history",
+  "clip-2d-chronicle-legend",
+  "clip-2d-biography-turning-point",
+  "clip-tiktok-affiliate-unboxing",
+  "clip-podcast-dual-cutaway",
+  "motion-chat-customer-social-proof",
+]);
+
+// Silent type samples show the applicable title and subtitle treatment.
+const typeStudies = new Set([
+  "clip-thai-history", "clip-finance-clear", "clip-news-fast", "clip-health-simple",
+  "clip-comic-story", "clip-listicle-fast", "clip-true-crime",
+  "clip-thai-ghost", "clip-life-drama", "clip-premium-product", "clip-shop-review",
+  "clip-ai-tech-doc", "clip-self-growth", "clip-event-mission-vlog",
+  "clip-proud-moment-highlight", "clip-product-beat-showcase",
+]);
+
+export function styleTypeSample(item: { slug: string; version: string }) {
+  if (item.version !== catalogVersion || !typeStudies.has(item.slug)) return null;
+  const path = `/style-type/${item.slug.slice("clip-".length)}`;
+  return { previewVideoUrl: `${path}.mp4`, previewPosterUrl: `${path}.jpg` };
+}
+
+/** Keep the same cover and film from the library through to Create. Only use
+ * reviewed media for the matching release. Never change a recipe or its access. */
+export function featuredStylePreview<T extends {
+  slug: string; version: string; previewVideoUrl: string | null; previewPosterUrl: string | null;
+}>(item: T) {
+  const original = { media: item, exampleId: "original", silent: false };
+  if (item.version !== catalogVersion) return original;
+  const example = examplesFor(item.slug, item.version)[0];
+  if (!example && !studySlugs.has(item.slug)) {
+    const sample = !item.previewVideoUrl && styleTypeSample(item);
+    return sample ? { media: { ...item, ...sample }, exampleId: "typography", silent: true } : original;
+  }
+  const path = example ? `/style-examples/${example.id}` : `/style-studies/${item.slug}`;
+  return {
+    media: { ...item, previewVideoUrl: `${path}.mp4`, previewPosterUrl: `${path}.jpg` },
+    exampleId: example?.id ?? "study",
+    silent: false,
+  };
+}
+
 export function galleryFor<T extends { slug: string; version: string }>(items: T[]) {
   return examples.flatMap((example) => {
     const item = items.find((i) => i.slug === example.slug && i.version === catalogVersion);

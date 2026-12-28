@@ -316,7 +316,10 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
     const ms = video.currentTime * 1_000;
     if (until.current !== null && ms >= until.current - 60) pause();
     place.current = ms;
-    if (lamp.current) lamp.current.style.left = share(ms);
+    if (lamp.current) {
+      lamp.current.style.left = share(ms);
+      lamp.current.parentElement?.style.setProperty("--ed-progress", share(ms));
+    }
     if (rowAt(rows, ms) === timed) return;
     setStood(ms);
     player.setTimeMs(ms);
@@ -696,6 +699,7 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
           </div>
           <div
             className="ed-track"
+            style={{ "--ed-progress": share(timeMs) } as CSSProperties}
             {...(opening ? { "aria-hidden": true } : {
               role: "slider", tabIndex: 0, "aria-label": "เลื่อนไปตามคลิป",
               "aria-valuemin": 0, "aria-valuemax": Math.round(durationMs / 1_000), "aria-valuenow": Math.round(timeMs / 1_000), "aria-valuetext": clock(timeMs), ...track,
@@ -725,6 +729,7 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
 
           <div className="ed-side">
             <div className="ed-tools">
+              <h2>ตกแต่งคลิป</h2>
               {tools.flatMap((one) => [
                 <button
                   key={one.name} type="button" className="ed-tool" data-tool={one.name}

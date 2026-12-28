@@ -10,6 +10,7 @@ import {
   type MotionThemeId,
 } from "@/lib/motion-broll-catalog";
 import type { PublicStyleCommunitySummary } from "@/lib/style-community-contract";
+import { CURRENT_LOOK } from "@/lib/look";
 import { paintMotionBrollCanvas } from "@/remotion/MotionBrollScene";
 
 const MOTION_SHOWCASE_PROPS: Record<MotionThemeId, Partial<MotionSceneProps>> = {
@@ -156,7 +157,7 @@ export function useMotionThemePaint(themeId: MotionThemeId, hovered: boolean) {
       && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     if (reduced || !inView) {
-      paintMotionBrollCanvas(canvas, motionConfig, 0.74);
+      paintMotionBrollCanvas(canvas, motionConfig, 0.74, { look: CURRENT_LOOK });
       return;
     }
 
@@ -168,11 +169,11 @@ export function useMotionThemePaint(themeId: MotionThemeId, hovered: boolean) {
       if (now - lastDraw >= intervalMs) {
         lastDraw = now;
         const progress = (((now - startedAt) / 1000) % 3.6) / 3.6;
-        paintMotionBrollCanvas(canvas, motionConfig, progress);
+        paintMotionBrollCanvas(canvas, motionConfig, progress, { look: CURRENT_LOOK });
       }
       raf = requestAnimationFrame(tick);
     };
-    paintMotionBrollCanvas(canvas, motionConfig, 0.72);
+    paintMotionBrollCanvas(canvas, motionConfig, 0.72, { look: CURRENT_LOOK });
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [hovered, inView, motionConfig]);

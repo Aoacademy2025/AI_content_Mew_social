@@ -235,7 +235,7 @@ export default function ScriptPage() {
                   id="hs-topic"
                   rows={1}
                   value={topic}
-                  placeholder="เช่น ทำไมเงินเดือนขึ้นทุกปี แต่ไม่เคยมีเงินเก็บ"
+                  placeholder="เช่น วิธีเก็บเงินก้อนแรก"
                   onChange={(event) => changeTopic(event.target.value.replace(/\s*\n\s*/g, " "))}
                   onKeyDown={(event) => {
                     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;

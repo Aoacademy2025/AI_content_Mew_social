@@ -19,7 +19,7 @@ function inspect(id: MotionTemplateId, text: string, details: string[], badgeTex
     lines.push({text:line.trim(),font: Number(ctx.font.match(/([.\d]+)px/)?.[1]) * a, y:y*d+f});
     draw(line, x, y, max);
   };
-  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .9, {suppressTopHeader:true});
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .9, { look: 2, suppressTopHeader:true});
   assert.equal(JSON.stringify(config), saved);
   const painted = lines.map(l=>l.text).join("").replace(/\s/g,"");
   for (const phrase of [text,...details]) assert.equal(painted.split(phrase.replace(/\s/g,"")).length, 2, id+" "+painted);
@@ -38,7 +38,7 @@ const sample = planMotionSceneForWindow({themeId:"apple-bento-glass",templateId:
 const canvas = createCanvas(375,667);
 const lines: string[] = [];
 canvas.getContext("2d").fillText = line => {lines.push(line);};
-paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,sample,.85);
+paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,sample,.85, { look: 2 });
 assert.equal(lines.join("").split("วินาที").length,2);
 
 // A lone value in a sentence deserves the same hierarchy as a standalone badge.
@@ -53,7 +53,7 @@ for (const [source, value] of [
   const draws: {text:string; size:number; y:number}[] = [];
   const ctx=canvas.getContext("2d");
   ctx.fillText=(text,_,y)=>{const {a,d,f}=ctx.getTransform(); draws.push({text,size:a*Number(ctx.font.match(/([.\d]+)px/)?.[1]),y:d*y+f});};
-  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,card,.85,{suppressTopHeader:true});
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,card,.85,{ look: 2, suppressTopHeader:true});
   assert.equal(draws.map(r=>r.text).join("").replace(/\s/g,""), source.replace(/\s/g,""));
   const fact=draws.find(r=>r.text===value);
   assert.ok(fact && fact.size>=31 && fact.y<473 && fact.y>190,JSON.stringify(draws));
@@ -62,6 +62,6 @@ for (const sentence of ["เก็บในเครื่อง หรือเ
   const card = planMotionSceneForWindow({themeId:"apple-bento-glass",templateId:"bento.feature-matrix",spokenText:sentence,windowIndex:1,totalWindows:3});
   lines.length = 0;
   canvas.getContext("2d").fillText = line => {lines.push(line);};
-  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,card,.9);
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,card,.9, { look: 2 });
   assert.equal(lines.join("").replace(/\s/g,""),sentence.replace(/\s/g,""));
 }

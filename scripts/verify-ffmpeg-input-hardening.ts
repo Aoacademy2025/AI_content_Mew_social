@@ -1291,6 +1291,7 @@ type RenderReplay = RouteModule & { enqueued: Array<Record<string, unknown>>; re
 async function loadRenderRoute(): Promise<RenderReplay> {
   const ts = (await import("typescript")).default;
   const real: Record<string, unknown> = {
+    "@/lib/render/client-config": await import("../src/lib/render/client-config"),
     "@/lib/motion-frames": await import("../src/lib/motion-frames"),
     "@/lib/motion-frames.server": await import("../src/lib/motion-frames.server"),
     "@/lib/render-input-guard": await import("../src/lib/render-input-guard"),
@@ -1496,6 +1497,25 @@ async function renderRouteChecks(ws: Workspace, det: Detectors, fx: Fixtures): P
     check("render: only external b-roll → 422 coverage (as before), never fetched",
       r.res.status === 422 && r.res.body.error === "broll_coverage_incomplete" && brollFetches === 0 && clean(r.seen),
       `${r.res.status} ${JSON.stringify(r.res.body).slice(0, 120)}`);
+
+    // The layer over a preview still and the cards around a single one are added by the server.
+    const planted = `http://127.0.0.1:${det.port}/planted.png`;
+    const serverOnly = {
+      burn: { videoUrl: planted, bgmFile: planted, keywordPopups: [], logoOverlay: { enabled: true, src: planted } },
+      cardNeighbours: { artContext: planted, cardsBefore: [planted] },
+      look: planted,
+    };
+    const motionBackdrop = { src: planted, startFrom: 0 };
+    const card = { src: "motion://bento.feature-matrix", start: 0, end: 1, sourceIndex: 0, motionBackdrop };
+    for (const [label, cfg] of [
+      ["brand background", { ...serverOnly, backgroundColors: ["#101010"], bgVideos: [card] }],
+      ["b-roll", { ...serverOnly, bgVideos: [{ src: "/api/renders/rr-broll.mp4", start: 0, end: 1, sourceIndex: 0, motionBackdrop }] }],
+    ] as [string, JsonBody][]) {
+      r = await send({ shortVideoConfig: { keywordPopups: [], voiceVolume: 1, durationInFrames: 30, voiceFile: localVoice, ...cfg } });
+      check(`render (${label}): a sent burn, neighbour list or backdrop never reaches the renderer`,
+        r.res.status === 200 && r.payload?.resolvedShortConfig !== undefined && !JSON.stringify(r.payload).includes("planted") && clean(r.seen),
+        `${r.res.status} ${JSON.stringify(r.payload?.resolvedShortConfig ?? r.res.body).slice(0, 300)} ${JSON.stringify(r.seen)}`);
+    }
 
     // Burn (subtitle overlay): the source video is required, music is best-effort.
     fs.copyFileSync(fx.mp4, path.join(ws.renders, "rr-base.mp4"));

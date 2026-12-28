@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { tokenizeWords, cardCutBoundaries } from "../src/lib/tts-timing";
+import { tokenizeWords, cardCutBoundaries, splitCaptionCards } from "../src/lib/tts-timing";
 import { bindsCaptionPair, groupTimedCaptionWords, type CaptionTimedWord } from "../src/lib/word-caption-groups";
+import { captionHolds, readValues } from "../src/lib/caption-holds";
 import { baseGraphemeCount, maxCardCharsFor } from "../src/lib/card-line-budget";
 import { buildKeywordPopups } from "../src/lib/keyword-popups";
 import { fixtures as pilot } from "./style-pilot";
@@ -98,6 +99,29 @@ test("negative controls, punctuation, narrow budgets and all 50 previous scripts
   assert.ok(cardCutBoundaries("ลด ลง").includes(2));
 });
 
+test("Thai word-count and sentence cards preserve dates, compounds and quantities with original clocks", () => {
+  for (const [text, phrase] of [
+    ["ยอดเข้าวันนี้ 1470 บาท ลูกค้าให้ 5 ดาว", "วันนี้"],
+    ["ยอดเข้าวันนี้ 1470 บาท ลูกค้าให้ 5 ดาว", "1470 บาท"],
+    ["ยอดเข้าวันนี้ 1470 บาท ลูกค้าให้ 5 ดาว", "5 ดาว"],
+    ["ห้าทุ่มแล้วพรุ่งนี้จะโพสต์อะไรดี", "พรุ่งนี้"],
+    ["ขอชิมสูตรต้นตำรับทุกวันได้ไหม", "สูตรต้นตำรับ"],
+    ["ขอชิมสูตรต้นตำรับทุกวันได้ไหม", "ทุกวัน"],
+    ["ตอบใน 3 วิ", "3 วิ"],
+    ["ส่วนลด ๕๙๐ บาท", "๕๙๐ บาท"],
+    ["จ่าย 1,250.50 บาท", "1,250.50 บาท"],
+  ]) {
+    const start = text.indexOf(phrase);
+    assert.ok(start >= 0);
+    assert.ok(!cardCutBoundaries(text).some(b => b > start && b < start + phrase.length), phrase);
+    for (const n of [1, 2, 3, 4]) {
+      const cards = checked(text, timed(text), n);
+      assert.ok(cards.some(c => c.includes(phrase)), `${n}: split ${phrase}: ${cards.join("|")}`);
+    }
+  }
+  assert.ok(cardCutBoundaries("วัน นี้").includes(3), "retain deliberate spacing");
+});
+
 test("supplied legacy token shapes and neighboring tokens do not need guessed timestamps", () => {
   for (const parts of [["เช็", "กรอบ", "รถ"], ["ที", "ละ", "นิด"], ["ลด", "ลง"], ["บันทึก", "ลง", "เครื่อง"], ["ซิ", "งก์"]]) {
     const text = parts.join("");
@@ -148,7 +172,7 @@ for (const cached of pilotCached) {
         assert.ok(popups.some(p => p.text === "ใช้สมาธิ"));
         assert.ok(popups.every(p => p.size! >= 58), JSON.stringify(popups));
       }
-      if (d.id === 45 && n === 4) assert.ok(cards.some(c => c === "อ่านหนังสือ"), `keep the following purpose clause separate: ${cards.join("|")}`);
+      if (d.id === 45 && n === 4) assert.ok(cards.some(c => c.endsWith("อ่านหนังสือ")), `keep the following purpose clause separate: ${cards.join("|")}`);
     }
   });
 }
@@ -178,6 +202,96 @@ test("relative clauses keep a legitimate verb-object tail readable in modes 3/4"
       assert.ok(popups.every(p => p.size! >= 58), JSON.stringify(popups));
     }
   }
+});
+
+const shown = (text: string, mode: number, size = 64) =>
+  groupTimedCaptionWords(timed(text), mode, text, size).map(c => c.text);
+
+test("cards end where the writer put a space, never tail plus next head", () => {
+  for (const [text, mode] of [
+    ["ร้านนี้ขายดีมาก ลูกค้าแน่นทุกวัน อยากลองต้องจองก่อน", 3],
+    ["ฝนตกหนักตั้งแต่เช้า รถติดทั้งเมือง เผื่อเวลาด้วยนะ", 3],
+    ["เปิดแอปก่อน กดปุ่มสีเขียว แล้วรอสักครู่", 2],
+    ["สุนัขตัวนี้ถูกทิ้ง มันรอเจ้าของทุกเย็น จนมีคนรับไปเลี้ยง", 4],
+    ["ตื่นเช้า ดื่มน้ำ ยืดเส้น เริ่มวันใหม่", 2],
+    ["ใช้ ChatGPT สรุปงาน ประหยัดเวลา 2 ชั่วโมง ต่อวัน", 3],
+  ] as const) {
+    const thaiPhrases = text.split(/(?<=[ก-๎]) (?=[ก-๙])/u);
+    for (const card of shown(text, mode)) {
+      assert.ok(thaiPhrases.some(phrase => phrase.includes(card)
+        || card.split(" ").every(part => thaiPhrases.includes(part))), `${card} crosses a phrase edge in ${shown(text, mode).join(" | ")}`);
+    }
+  }
+});
+
+test("a number keeps its unit, a word stays whole, no loose word is left over", () => {
+  for (const [text, whole] of [
+    ["เก็บเงินวันละ 50 บาท ครบสามสิบวันมีเงิน 1,500 บาท", ["50 บาท", "สามสิบวัน", "1,500 บาท"]],
+    ["เขาล้มเหลวหลายครั้งแต่ไม่เคยยอมแพ้", ["ล้มเหลว", "หลายครั้ง", "ยอมแพ้"]],
+    ["นั่งบีทีเอสไปต่อเอ็มอาร์ทีแล้วเดินอีก 5 นาที", ["บีทีเอส", "เอ็มอาร์ที", "5 นาที"]],
+    ["ให้เอไอช่วยตอบคำถามลูกค้าในแชต", ["เอไอ", "คำถาม", "ลูกค้า"]],
+    ["ถ้าผ้าเหลือต่ำกว่า 3 มิลเปลี่ยนเลย", ["3 มิล"]],
+    ["ปล่อยน้ำเพิ่มเป็น 1,850 ลูกบาศก์เมตรต่อวินาที เริ่มคืนนี้", ["1,850 ลูกบาศก์เมตรต่อวินาที"]],
+  ] as const) for (const mode of [2, 3, 4]) {
+    const cards = shown(text, mode);
+    for (const word of whole) assert.ok(cards.some(card => card.includes(word)), `${word} is split: ${cards.join(" | ")}`);
+  }
+  for (const card of shown("ลองพักสักครู่ แล้วค่อยกลับมานั่งทำงานต่อ", 3)) assert.ok(tokenizeWords(card).length > 1, card);
+});
+
+test("one word per card still gives one word per card", () => {
+  assert.deepEqual(shown("ของดี สุดคุ้ม ลดแรง ซื้อเลย", 1), ["ของดี", "สุด", "คุ้ม", "ลด", "แรง", "ซื้อ", "เลย"]);
+});
+
+test("a thing, its count, its amount and what is done to it are read on one card", () => {
+  for (const [text, whole] of [
+    ["ช่างเจอหม้อทองใบแรกใต้ต้นไม้ แล้วก็เจอเศษหม้อดินเผาอีก 12 ชิ้น", ["หม้อทองใบแรก", "เศษหม้อดินเผา", "12 ชิ้น"]],
+    ["ล่องเรือแม่น้ำเจ้าพระยา ดูพระอาทิตย์ตก", ["แม่น้ำเจ้าพระยา", "พระอาทิตย์ตก"]],
+    ["ขอ อย. ก่อนขาย ไม่งั้นโดนปรับ 50,000 บาท", ["ขอ อย. ก่อนขาย", "50,000 บาท"]],
+    ["วิตามินซีไม่ควรเกิน 1,000 มก. ต่อวัน", ["ไม่ควรเกิน 1,000 มก. ต่อวัน"]],
+    ["ยอดขาย8,900บาทออเดอร์ใหม่14รายการ", ["8,900บาท", "ออเดอร์"]],
+    ["ร้านนี้โบกรถเข้าซอยเอง แล้วร้องเพลงให้ลูกค้าฟัง", ["โบกรถ", "ร้องเพลง"]],
+    ["เช็ก 4 อย่างนี้ก่อนโอน ไม่งั้นเสียใจทีหลัง", ["4 อย่างนี้"]],
+    ["ส้มตำปูปลาร้า โทร 089-123-4567 ก่อนเที่ยงนะคะ", ["089-123-4567"]],
+    ["ซื้อกางเกงยีนส์หนึ่งตัว ใส่ได้สามฤดู", ["กางเกงยีนส์หนึ่งตัว"]],
+    ["It handles 2 million tokens in one request.", ["2 million tokens"]],
+  ] as const) for (const mode of [2, 3, 4]) {
+    const cards = shown(text, mode, 80);
+    for (const part of whole) assert.ok(cards.some(card => card.includes(part)), `${mode}: ${part} is split: ${cards.join(" | ")}`);
+  }
+});
+
+test("two words per card stays two words before a Latin name", () => {
+  assert.deepEqual(shown("วันนี้เราจะทดสอบ Video Avatar ช่วงเปิด", 2, 80).slice(-2), ["Video Avatar", "ช่วงเปิด"]);
+  assert.deepEqual(shown("และช่วงปิดผ่าน MCP", 2, 80), ["และช่วงปิด", "ผ่าน MCP"]);
+  assert.ok(shown("ร้านปิดผ่านแอป Smart Home ได้เลย", 2, 80).includes("ผ่านแอป Smart Home"));
+  assert.ok(shown("Google เพิ่งเปิดตัว Gemini Live ภาษาไทย", 3, 80).includes("เพิ่งเปิดตัว Gemini Live"));
+});
+
+test("a last word said in a blink shares the card before it", () => {
+  const text = "มารี คูรี", words = ["มารี", "คูรี"].map((word, i) => ({
+    word, startMs: i * 380, endMs: 380 + i * 420, startChar: text.indexOf(word), endChar: text.indexOf(word) + word.length }));
+  assert.deepEqual(groupTimedCaptionWords(words, 2, text, 80), [{ text, startMs: 0, endMs: 800 }]);
+});
+
+test("a price with satang is money, and only a time is a time", () => {
+  const kinds = (text: string) => readValues(text, new Set([...cardCutBoundaries(text), ...tokenizeWords(text).flatMap(w => [w.startChar, w.endChar])]))
+    .map(({ start, end, kind }) => `${kind} ${text.slice(start, end)}`);
+  assert.deepEqual(kinds("ค่าส่งแค่ 35.50 บาท"), ["money 35.50 บาท"]);
+  assert.deepEqual(kinds("ร้านเปิด 09.00-21.00 น."), ["clock 09.00-21.00 น."]);
+  assert.deepEqual(kinds("ร้านเปิด 10.00 ถึง 20.00"), ["clock 10.00 ถึง 20.00"]);
+});
+
+test("a long script, and a long run of spaces, are read at once", () => {
+  const line = "วันนี้เปิดร้านวันแรก ลูกค้ามาเยอะมาก ขายได้ 1,290 บาทภายในสามชั่วโมง ใครสนใจทักไลน์มาได้เลย ค่าส่งแค่ 35.50 บาท ";
+  const took = (work: () => unknown) => { const from = performance.now(); work(); return performance.now() - from; };
+  splitCaptionCards(line);
+  // Far above what each takes now, far below what it took to search the whole text again for every word.
+  const spaces = `ราคา${" ".repeat(6000)}990 บาท`;
+  assert.ok(took(() => captionHolds(spaces, [0, 4, 6004, 6007, 6008, spaces.length])) < 1000);
+  const script = line.repeat(24).trim(), words = timed(script);
+  assert.ok(took(() => groupTimedCaptionWords(words, 3, script, 80)) < 1000, "a script of three minutes");
+  assert.ok(took(() => splitCaptionCards(script)) < 1000);
 });
 
 for (const [text, mode, size] of [

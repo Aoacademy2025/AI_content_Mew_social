@@ -194,7 +194,7 @@ export const BRAND_SUBTITLE_QUICK_STYLES: readonly {
     label: "คาราโอเกะกล่อง",
     desc: "แถบสีวิ่งตามคำพูด",
     preset: "karaoke-box",
-    effect: "pop",
+    effect: "karaoke",
     textColor: "#FFFFFF",
     accentColor: "#8B5CF6",
     shadow: true,

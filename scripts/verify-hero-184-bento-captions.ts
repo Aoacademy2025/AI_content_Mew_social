@@ -26,6 +26,7 @@ function draw(id: number, end = 999, text = fixtures[id - 1].script, authored = 
   ctx.arc = (x,y,r,start,stop,ccw) => { arcs.push([x,y,r,start,stop]); arc(x,y,r,start,stop,ccw); };
   ctx.fillRect = (x,y,w,h) => { rects.push([x,y,w,h]); fillRect(x,y,w,h); };
   paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, cfg, .8, {
+    look: 2,
     coveredByCaptions: captions, captionEndChar: end,
   });
   return {labels, arcs, rects, canvas, text: labels.map(l=>l.text).join("").replace(/\s/g, "")};

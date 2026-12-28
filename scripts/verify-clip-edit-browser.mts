@@ -122,8 +122,8 @@ async function hit(page: Page, row: number) {
   await page.click(line);
   await land(page);
 }
-/** Words over the film are cut into lines and parts. */
-const tight = (text: string) => text.replace(/\s+/g, "");
+/** Ignore line breaks and display-only Thai break hints, including the joiner in "30 วินาที". */
+const tight = (text: string) => text.replace(/[\s\u200b\u2060]+/g, "");
 const press = async (page: Page, selector: string) => { await page.click(selector); await land(page); };
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.outerHTML.slice(0, 90) ?? "");
 const filmAt = (page: Page) => page.$eval(".cl-film video", (video) => (video as HTMLVideoElement).currentTime);
@@ -267,7 +267,8 @@ state("words are in the clip and in the row at once, and nothing waits for the f
   assert.equal(said.length, " ใหม่ ก".length, "every letter is told");
   assert.deepEqual(said.at(-1), ["edits.setRowText", 0, `${before} ใหม่ ก`]);
   assert.equal(await page.$eval("textarea", (node) => node.value), `${before} ใหม่ ก`, "a space stays while somebody types");
-  assert.ok(tight(await page.$eval(skip, (node) => node.textContent ?? "")).includes(tight(`${before} ใหม่ ก`)), "the clip shows it");
+  const preview = await page.$eval(".cl-subs", (node) => node.textContent ?? "");
+  assert.ok(tight(preview).includes(tight(`${before} ใหม่ ก`)), "the subtitle shows the edit while typing");
   assert.equal(await page.$eval("[data-save]", (node) => node.textContent), "กำลังบันทึก");
   await page.keyboard.press("Enter");
   await land(page);
@@ -348,11 +349,19 @@ state("phone: the next row while the keyboard is up", "ready", async ({ page, ca
   await page.keyboard.type("ก");
   assert.equal((await calls("edits.setRowText")).at(-1)?.[1], 2);
 }, { size: PHONE });
-state("the subtitles of a very small clip stand in it as in a large one", "ready", async ({ page }) => {
+for (const [made, look] of [["before the looks were redrawn", undefined], ["today", 2]] as const) state(`the subtitles of a very small clip stand in it as in a large one: made ${made}`, "ready", async ({ page, now, change }) => {
+  const { session } = await now();
+  await change({ session: { look: { ...session.look, look } } });
   /** The box of the words, in parts of the clip. */
   const box = () => page.evaluate(() => {
     const film = document.querySelector(".cl-film")!.getBoundingClientRect();
-    const words = [...document.querySelectorAll<HTMLElement>(".cl-layers div")].find((node) => getComputedStyle(node).display === "inline-block" && getComputedStyle(node).backgroundColor !== "rgba(0, 0, 0, 0)")!.getBoundingClientRect();
+    const plate = document.querySelector<HTMLElement>('.cl-subs [data-subtitle-plate="box-rounded"]')
+      ?? [...document.querySelectorAll<HTMLElement>(".cl-subs div")].find((node) => node.style.display === "inline-block" && getComputedStyle(node).backgroundColor !== "rgba(0, 0, 0, 0)");
+    if (!plate?.textContent?.trim() || getComputedStyle(plate).backgroundColor === "rgba(0, 0, 0, 0)") {
+      throw new Error("Expected a caption with text on a visible rounded background");
+    }
+    const words = plate.getBoundingClientRect();
+    if (!words.width || !words.height) throw new Error("The caption has no visible area");
     return { film: Math.round(film.width), wide: words.width / film.width, high: words.height / film.height, middle: (words.top + words.height / 2 - film.top) / film.height };
   });
   await hit(page, 3);

@@ -27,6 +27,8 @@ const { appJs, appCss } = await bundleStudio(`
 import { Toaster } from "sonner";
 import { usePathname } from "next/navigation";
 import { DashboardLayout } from "./src/components/layout/dashboard-layout";
+import { PublicStyleCommunityShell } from "./src/components/style-community/PublicStyleCommunityShell";
+import { StyleCommunityHubClient } from "./src/components/style-community/StyleCommunityHubClient";
 import { ShowcaseSwitch, StylesSwitch, StyleSwitch } from "./src/components/style-community/styles-switch";
 const PAGES = { wall: StylesSwitch, one: StyleSwitch, show: ShowcaseSwitch };
 function Body() {
@@ -34,7 +36,10 @@ function Body() {
   const Page = PAGES[window.__page];
   return path === window.__path ? <Page {...window.__props} /> : <p id="elsewhere">another page</p>;
 }
-const tree = <><DashboardLayout><Body /></DashboardLayout>${toaster}</>;`);
+function Frame() { return <>{window.__props?.viewer?.authenticated === false
+  ? <PublicStyleCommunityShell poster><StyleCommunityHubClient {...window.__props} /></PublicStyleCommunityShell>
+  : <DashboardLayout><Body /></DashboardLayout>}${toaster}</>; }
+const tree = <Frame />;`);
 
 // ── The fixed answers: the real catalogue of the repository ─────────────────
 
@@ -92,7 +97,7 @@ type Answer = { status?: number; body: unknown };
 type World = {
   me: Json; page: string; path: string; props: Json; html: string;
   library: unknown | "hold" | "refuse"; setup: "accept" | "refuse"; apply: Answer; match: Answer; projects: unknown[]; holdMe: boolean;
-  held: (() => void)[]; log: { method: string; path: string; body: unknown }[];
+  held: (() => void)[]; log: { method: string; path: string; body: Json | null }[];
 };
 const worlds = new Map<string, World>();
 
@@ -111,7 +116,9 @@ async function answer(world: World, method: string, pathname: string, body: Json
     world.library = library([brand("brand-9", (body?.payload as Json).name as string)]);
     return { body: { profileId: "brand-9", revisionId: "brand-9-r1", revision: 1, projectId: null } };
   }
-  if (pathname === "/api/style-community/apply") return world.apply;
+  if (pathname === "/api/style-community/apply") return body?.target === "create"
+    ? { body: { redirectUrl: `/dashboard?style=${body.useBrandColorsOverride ? "brand" : "catalog"}%3A${body.slug}` } }
+    : world.apply;
   if (pathname === "/api/style-community/bookmarks") return { body: { bookmarked: body?.bookmarked } };
   if (pathname === "/api/style-community/match") return world.match;
   if (pathname === "/api/style-community/requests") return { status: 201, body: { request: { ...WISHES[0], id: "w3", title: body?.title, votedByMe: true, voteCount: 1 } } };
@@ -184,7 +191,7 @@ const OPENED = { redirectUrl: "/video-editor?projectId=p-1&appliedStyle=x" };
 let count = 0;
 async function open(options: Options = {}) {
   const id = String(count += 1);
-  const what = options.what ?? wall();
+  const what: NonNullable<Options["what"]> = options.what ?? wall();
   const world: World = {
     me: person, library: mine, setup: "accept", apply: { body: OPENED }, projects: [], holdMe: false, held: [], log: [], ...what,
     match: { body: { matches: [{ slug: clips[2].slug, thaiTitle: clips[2].thaiTitle, reasonsThai: ["เหมาะกับเรื่องเล่า"] }], proUpgradeSuggestion: null } },
@@ -299,7 +306,8 @@ async function fits(page: Page, name: string) {
     if (phone) {
       view.scrollTop = view.scrollHeight;
       const last = [...view.querySelectorAll("a, button")].filter(seen).at(-1)!.getBoundingClientRect();
-      if (last.bottom > document.querySelector(".pk-nav")!.getBoundingClientRect().top) wrong.add("the menu lies over the last button");
+      const edge = document.querySelector(".guest-catalog") ? innerHeight : document.querySelector(".pk-nav")!.getBoundingClientRect().top;
+      if (last.bottom > edge) wrong.add("the menu lies over the last button");
       view.scrollTop = 0;
     }
     return [...wrong];
@@ -338,6 +346,12 @@ for (const [width, height] of WINDOWS) {
     const a = await open(size);
     if (!phone) await brandReady(a.page);
     await fits(a.page, "wall");
+    assert.equal(await a.page.$eval(".st-sec-head .st-word", (a) => a.getAttribute("href")), "/styles/showcase");
+    if (width === 390) {
+      const peek = await a.page.$eval(".st-smp", (sample) =>
+        document.querySelector(".pk-nav")!.getBoundingClientRect().top - sample.getBoundingClientRect().top);
+      assert.ok(peek >= (height < 720 ? 44 : 120), `first samples have ${peek}px above the phone menu`);
+    }
     await shot(a.page, `wall-${width}x${height}`);
     if (width === 1440 || width === 390) await shot(a.page, `wall-full-${width}`, true);
     await press(a.page, "ตัวกรอง");
@@ -363,6 +377,20 @@ for (const [width, height] of WINDOWS) {
     }
   });
 }
+
+check("guest catalog: no brand, account tabs or private requests", async () => {
+  const what = wall("FREE");
+  what.props.viewer.authenticated = false;
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const { page, world, close } = await open({ what, width, height });
+    await fits(page, "guest");
+    assert.equal(await page.$(".st-brd, a[href='/brands'], a[href='/my-templates']"), null);
+    assert.equal(await page.$eval(".st-ac button", (b) => b.textContent?.trim()), "เข้าสู่ระบบ");
+    assert.deepEqual(world.log.map((entry) => entry.path).filter((url) => /^\/api\/(?:brand-library|updates|user\/me)/.test(url)), []);
+    await shot(page, `guest-${width}x${height}`);
+    await close();
+  }
+});
 
 check("brand: loading, did not work, try again", async () => {
   const a = await open({ library: "hold" });
@@ -391,7 +419,10 @@ async function same(name: string, options: Options, classic: (page: Page) => Pro
     results.push(sent(world));
     await close();
   }
-  assert.deepEqual(results[1], results[0], `${name}: the same requests`);
+  const expected = results[0] as ReturnType<typeof sent>;
+  assert.deepEqual(results[1], expected.map((entry) =>
+    (name === "one" || name === "use") && entry.path.endsWith("/apply")
+      ? { ...entry, body: { ...entry.body, target: "create" } } : entry), `${name}: requests`);
 }
 const posted = (to: string) => (world: World) => sent(world).some((entry) => entry.path.endsWith(to));
 
@@ -408,7 +439,7 @@ check("same requests: use a style, open the page it answers", async () => {
     await page.click(`.st-smp[data-style-slug="${first}"]`);
     await page.waitForFunction((name) => document.querySelector(".st-pick h3")?.textContent === name, {}, title);
     await press(page, "ใช้สไตล์นี้");
-    assert.equal(await away(page), OPENED.redirectUrl);
+    assert.equal(await away(page), `/dashboard?style=catalog%3A${first}`);
   }, posted("/apply"));
 });
 
@@ -443,7 +474,7 @@ check("same requests: one style, its own colours, into a clip that is there", as
   await same("one", { what: one(withParts) }, async (page) => {
     await colours(page);
     await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("main button")].find((node) => node.textContent?.includes("ใช้สไตล์นี้สร้างคลิปใหม่"))!.click());
-  }, async (page) => { await colours(page); await press(page, "ใช้สไตล์นี้"); assert.equal(await away(page), OPENED.redirectUrl); }, posted("/apply"));
+  }, async (page) => { await colours(page); await press(page, "ใช้สไตล์นี้"); assert.equal(await away(page), `/dashboard?style=brand%3A${withParts.slug}`); }, posted("/apply"));
   const projects = [{ id: "p-7", title: "ขนมครก", status: "draft" }, { id: "p-8", title: "ทิ้งแล้ว", status: "archived" }];
   const put = async (page: Page) => {
     await page.waitForFunction(() => [...document.querySelectorAll("main select option")].some((node) => node.getAttribute("value") === "p-7"));
@@ -523,13 +554,13 @@ check("phone: the two tabs by touch and keyboard, and the address keeps the rest
   const { page, close } = await open({ width: 390, height: 844, query: "?from=menu&tab=brand" });
   await brandReady(page);
   const half = () => page.evaluate(() => [document.querySelector("[role=tab][aria-selected=true]")!.getAttribute("aria-label"), location.search, getComputedStyle(document.querySelector("#st-half-style")!).display]);
-  assert.deepEqual(await half(), ["แบรนด์ของฉัน", "?from=menu&tab=brand", "none"]);
+  assert.deepEqual(await half(), ["ตั้งค่าแบรนด์ด่วน", "?from=menu&tab=brand", "none"]);
   await page.focus("[role=tab][aria-selected=true]");
   await page.keyboard.press("ArrowLeft");
   await becomes(half, ["สไตล์", "?from=menu", "block"]);
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "สไตล์");
-  await press(page, "แบรนด์ของฉัน");
-  await becomes(half, ["แบรนด์ของฉัน", "?from=menu&tab=brand", "none"]);
+  await press(page, "ตั้งค่าแบรนด์ด่วน");
+  await becomes(half, ["ตั้งค่าแบรนด์ด่วน", "?from=menu&tab=brand", "none"]);
   await press(page, "แก้แบรนด์");
   assert.equal(await away(page), "/brands?brand=brand-1");
   await close();
@@ -585,6 +616,173 @@ check("clips: a tap counts as watched once, a mouse does not, and stillness is k
   await b.close();
 });
 
+check("curated preview follows the versioned style from the wall to the detail page", async () => {
+  const news = clips.find((row) => row.slug === "clip-news-fast")!;
+  const featured = "/style-examples/new-route";
+  const list = wall();
+  list.props.popularSlugs = [news.slug, ...popular];
+  const a = await open({ what: list });
+  const tile = '.st-smp[data-style-slug="clip-news-fast"]';
+  await a.page.waitForSelector(tile);
+  assert.equal(await a.page.$eval(tile + " img", (node) => node.getAttribute("src")), featured + ".jpg");
+  await a.page.click(tile);
+  await a.page.waitForSelector(".st-big video[data-on]");
+  assert.equal(await a.page.$eval(".st-big video", (node) => node.getAttribute("src")), featured + ".mp4");
+  await becomes(() => events(a.page, "style_preview_played"), [{ slug: news.slug, example: "new-route", surface: "library" }]);
+  await a.close();
+
+  const b = await open({ what: one(news) });
+  const source = () => b.page.$eval("video.st-watch", (node) => node.getAttribute("src"));
+  assert.equal(await source(), featured + ".mp4");
+  await press(b.page, "พาดหัวและซับ");
+  assert.equal(await source(), "/style-type/news-fast.mp4");
+  await press(b.page, "ต้นฉบับ");
+  assert.equal(await source(), news.previewVideoUrl);
+  await b.close();
+
+  const c = await open({ what: one({ ...news, version: "v2.0.0" }) });
+  assert.equal(await c.page.$eval("video.st-watch", (node) => node.getAttribute("src")), news.previewVideoUrl);
+  await c.close();
+});
+
+check("a style study stays consistent on the wall, enlarged and in detail, with both alternatives available", async () => {
+  const ghost = clips.find((row) => row.slug === "clip-thai-ghost")!;
+  const study = "/style-studies/clip-thai-ghost";
+  const a = await open({ still: true });
+  const tile = '.st-smp[data-style-slug="clip-thai-ghost"]';
+  await a.page.click(tile);
+  await a.page.waitForSelector(`.st-big img[src="${study}.jpg"]`);
+  assert.match(await a.page.$eval(".st-tx", (node) => node.textContent ?? ""), /เริ่มจากบทของคุณ/);
+  assert.match(await a.page.$eval(".st-tx .st-soft", (node) => node.textContent ?? ""), /Pro ขึ้นไป · ใช้เครดิตภาพ AI/);
+  assert.equal(await a.page.$eval(tile + " img", (node) => node.getAttribute("src")), study + ".jpg");
+  await a.page.click(".st-enlarge");
+  await a.page.waitForSelector(`dialog[open] video[src="${study}.mp4"][poster="${study}.jpg"]`);
+  const caption = await a.page.$eval("dialog[open] p", (node) => node.innerText);
+  assert.match(caption, /เรนเดอร์จาก HERO.*สมมติ.*ผลขึ้นกับบทและสื่อ/);
+  await becomes(() => events(a.page, "style_preview_played"), [{ slug: ghost.slug, example: "study", surface: "library" }]);
+  await a.close();
+
+  // The public release has a film, while the seed only has a poster.
+  const published = { ...ghost, previewVideoUrl: "/showcase/showcase-3.mp4" };
+  const b = await open({ what: one(published) });
+  const source = () => b.page.$eval("video.st-watch", (node) => node.getAttribute("src"));
+  assert.equal(await source(), study + ".mp4");
+  assert.equal(await b.page.$eval(".st-clip .st-soft", (node) => node.textContent), caption);
+  assert.match(await b.page.$eval(".st-lead", (node) => node.textContent ?? ""), /เริ่มจากบทของคุณ/);
+  assert.doesNotMatch(await b.page.$eval(".st-clip", (node) => node.textContent ?? ""), /Gemini|ไม่มีเสียง/);
+  await b.page.$eval("video.st-watch", (video) => (video as HTMLVideoElement).play());
+  await becomes(() => events(b.page, "style_preview_played"), [{ slug: ghost.slug, example: "study", surface: "detail" }]);
+  await press(b.page, "พาดหัวและซับ");
+  assert.equal(await source(), "/style-type/thai-ghost.mp4");
+  assert.doesNotMatch(await b.page.$eval(".st-clip", (node) => node.textContent ?? ""), /เรนเดอร์จาก HERO/);
+  await press(b.page, "ต้นฉบับ");
+  assert.equal(await source(), published.previewVideoUrl);
+  assert.doesNotMatch(await b.page.$eval(".st-clip", (node) => node.textContent ?? ""), /เรนเดอร์จาก HERO/);
+  await press(b.page, "ตัวอย่างสไตล์");
+  assert.equal(await source(), study + ".mp4");
+  await b.close();
+
+  const c = await open({ what: one({ ...published, version: "v2.0.0" }, "PRO", { initialExample: "study" }) });
+  assert.equal(await c.page.$eval("video.st-watch", (node) => node.getAttribute("src")), published.previewVideoUrl);
+  assert.equal(await c.page.$(".st-grp"), null);
+  assert.equal(await c.page.$eval(".st-lead", (node) => node.textContent), published.tagline);
+  await c.close();
+
+  const classic = await open({ what: one(published), look: "classic" });
+  await classic.page.waitForSelector(`video[src="${published.previewVideoUrl}"]`);
+  assert.equal(await classic.page.$('[src^="/style-studies/"]'), null);
+  await classic.close();
+});
+
+check("an insert study keeps the original poster available", async () => {
+  const stat = rows.find((row) => row.slug === "insert-stat-card-pop")!;
+  const { page, close } = await open({ what: one(stat) });
+  await page.waitForSelector('video.st-watch[src="/style-studies/insert-stat-card-pop.mp4"]');
+  assert.match(await page.$eval(".st-clip", (node) => node.textContent ?? ""), /ตัวเลขสมมติ/);
+  assert.match(await page.$eval(".st-lead", (node) => node.textContent ?? ""), /เมื่อตรวจพบตัวเลขในบท/);
+  await press(page, "ภาพต้นฉบับ");
+  assert.equal(await page.$eval(".st-big img", (node) => node.getAttribute("src")), stat.previewPosterUrl);
+  await close();
+});
+
+check("study requirements follow the chosen style, including clips outside the seed batch", async () => {
+  const list = wall("PRO", { modeTab: "all_new" });
+  const items = list.props.initialItems;
+  const clip = items.find((item) => item.slug === "clip-thai-ghost")!;
+  items.push(
+    { ...clip, slug: "clip-creator-cutaway-painpoint", subKind: "real_person", presentationMode: "real_person" },
+    { ...clip, slug: "clip-tiktok-affiliate-unboxing" },
+  );
+  const { page, close } = await open({ what: list, width: 390, height: 667, still: true });
+  for (const [slug, requirement] of [
+    ["clip-creator-cutaway-painpoint", /คลิปคนพูด/],
+    ["clip-tiktok-affiliate-unboxing", /คลิปสินค้าจริง/],
+    ["clip-avatar-expert-bento", /เลือกอวตารก่อนยืนยัน/],
+    ["insert-headline-viral-hook", /ใส่พาดหัว.*บท/],
+    ["motion-chat-notification-stack", /ยอดและรีวิวสมมติ/],
+    ["motion-paper-evidence-dossier", /ธีมทั้งคลิป.*ช่วงแรก.*ต้องมีคำพูด/],
+  ] as const) {
+    await page.click(`.st-smp[data-style-slug="${slug}"]`);
+    await page.waitForSelector(`.st-big img[src="/style-studies/${slug}.jpg"]`);
+    assert.match(await page.$eval(".st-tx", (node) => node.textContent ?? ""), requirement);
+  }
+  await fits(page, "motion study on a short phone");
+  await shot(page, "study-library-390");
+  await page.click(".st-enlarge");
+  await page.waitForSelector("dialog[open] video");
+  assert.ok(await page.$eval("dialog[open] p", (node) => node.getBoundingClientRect().bottom <= innerHeight));
+  await shot(page, "study-expanded-390");
+  await close();
+});
+
+check("motion study applies a theme and first insert to a new clip, only the selected window to a draft", async () => {
+  const row = rows.find((item) => item.slug === "motion-paper-evidence-dossier")!;
+  for (const existing of [false, true]) {
+    const { page, world, close } = await open({ what: one(row), projects: existing ? [{ id: "p-7", title: "เรื่องเล่า", status: "draft" }] : [] });
+    assert.match(await page.$eval(".st-lead", (node) => node.textContent ?? ""), /ธีมทั้งคลิป.*ช่วงแรก.*ต้องมีคำพูด/);
+    if (existing) {
+      await page.waitForSelector(".st-put");
+      assert.match(await page.$eval(".st-put", (node) => node.textContent ?? ""), /1 ช่วงที่มีคำพูด/);
+      await page.select(".st-put label:last-of-type select", "2");
+      await shot(page, "study-existing");
+    }
+    await press(page, existing ? "ใส่ในคลิปนี้" : "เริ่มคลิปใหม่ด้วยชิ้นนี้");
+    await away(page);
+    assert.deepEqual(sent(world).filter((req) => req.path.endsWith("/apply")).map((req) => req.body), [{
+      slug: row.slug, telemetrySession: "session-1", projectId: existing ? "p-7" : null,
+      ...(existing ? { targetWindowIndex: 2 } : {}),
+    }]);
+    await close();
+  }
+});
+
+check("a still-only clip style previews its typography without hiding cost or implying sound", async () => {
+  const documentary = clips.find((row) => row.slug === "clip-ai-tech-doc")!;
+  const a = await open({ width: 390, height: 844, still: true });
+  const tile = '.st-smp[data-style-slug="clip-ai-tech-doc"]';
+  await a.page.click(tile);
+  await a.page.waitForSelector('.st-big img[src="/style-type/ai-tech-doc.jpg"]');
+  assert.match(await a.page.$eval(".st-pick .st-tx", (node) => node.textContent ?? ""), /ใช้เครดิตภาพ AI/);
+  assert.equal(await a.page.$eval(".st-pick video", (node) => node.hasAttribute("src")), false);
+  await a.page.click(".st-enlarge");
+  await a.page.waitForFunction(() => {
+    const video = document.querySelector<HTMLVideoElement>("dialog.st-viewer[open] video");
+    return video && video.clientWidth >= 340 && video.currentTime > 0.5;
+  });
+  await shot(a.page, "expanded-390");
+  await a.page.keyboard.press("Escape");
+  await a.page.waitForSelector(".st-viewer video", { hidden: true });
+  assert.equal(await a.page.evaluate(() => document.activeElement?.matches(".st-enlarge")), true);
+  await a.page.click(".st-enlarge");
+  await a.page.click(".st-viewer button");
+  await a.page.waitForSelector(".st-viewer video", { hidden: true });
+  await a.close();
+  const b = await open({ what: one(documentary) });
+  await b.page.waitForSelector('video.st-watch[src="/style-type/ai-tech-doc.mp4"]');
+  assert.match(await b.page.$eval(".st-clip", (node) => node.textContent ?? ""), /ไม่มีเสียง/);
+  await b.close();
+});
+
 check("showcase: next clip plays, is counted once and stands in the address", async () => {
   const { page, world, close } = await open({ what: show() });
   const title = () => page.$eval(".st-about h2", (node) => node.textContent);
@@ -594,7 +792,7 @@ check("showcase: next clip plays, is counted once and stands in the address", as
   await becomes(async () => (await events(page, "style_preview_played")).length, 1);
   assert.match(await page.evaluate(() => location.search), /^\?example=[a-z0-9-]+$/);
   await press(page, "ใช้สไตล์นี้");
-  assert.equal(await away(page), OPENED.redirectUrl);
+  assert.match(await away(page), /^\/dashboard\?style=catalog%3A[a-z0-9-]+$/);
   assert.equal(sent(world).length, 1);
   await close();
 });

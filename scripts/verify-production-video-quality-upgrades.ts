@@ -404,8 +404,8 @@ async function main() {
     clean35.includes('data-active-word="true"')
       && clean35.includes("color:#FFE500")
       && !clean35.includes("color:#111827")
-      && clean35.indexOf('data-active-word="true"') < clean35.indexOf("คำแรกสั้น")
-      && clean52.indexOf('data-active-word="true"') > clean52.indexOf("คำแรกสั้น"),
+      && clean35.indexOf('data-active-word="true"') < clean35.indexOf("หลัง</span>")
+      && clean52.indexOf('data-active-word="true"') > clean52.indexOf("สั้น</span>"),
     clean35,
   );
   check(
@@ -463,19 +463,26 @@ async function main() {
       headline: "เลิกนั่งหา B-Roll เองทีละซีน!",
       subheadline: "เปลี่ยน 5 ขั้นตอนวุ่นวาย ให้จบในที่เดียว",
       preset: "banner",
+      look: 2,
     },
     30_000,
   )!;
   const orphanHookHtml = renderToStaticMarkup(
     React.createElement(HeadlineHookView, { hook: orphanHook, frameScale: 1 }),
   );
+  const orphanText = orphanHookHtml.replace(/<[^>]*>/g, "");
+  const breakableText = orphanText.replace(/\u2060/gu, "");
+  const visibleText = breakableText.replace(/\u200B/gu, "").replace(/\u00A0/gu, " ");
   check(
     'HeadlineHookView binds trailing Thai orphan ("ทีละซีน!") with WORD JOINER and uses lineHeight 1.34 + text-wrap:balance',
-    !orphanHookHtml.includes("\u200Bซ\u2060ี\u2060น")
+    orphanText.includes("\u2060ซี") && breakableText.includes("ทีละซีน!")
       && orphanHookHtml.includes("line-height:1.34")
       && orphanHookHtml.includes("text-wrap:balance")
-      && orphanHookHtml.replace(/<[^>]*>/g, "").replace(/[\u2060\u200B]/g, "")
-        === "เลิกนั่งหา B-Roll เองทีละซีน!เปลี่ยน 5 ขั้นตอนวุ่นวาย ให้จบในที่เดียว",
+      && visibleText === "เลิกนั่งหา B-Roll เองทีละซีน!เปลี่ยน 5 ขั้นตอนวุ่นวาย ให้จบในที่เดียว",
+  );
+  check(
+    "HeadlineHookView keeps the number and classifier together in the subheadline",
+    breakableText.includes("5\u00A0ขั้นตอน"),
   );
 
   // BGM envelope: fade-in, speech ducking, fade-out
@@ -634,18 +641,35 @@ async function main() {
         false,
         2,
         true,
+        undefined,
+        undefined,
+        2,
       ),
     ),
   );
   const highlightedMatches = Array.from(
     hookSubPreviewHtml.matchAll(/data-keyword-highlight="true"[^>]*>([^<]+)</g),
   ).map((m) => m[1].replace(/[\u2060\u200B\uFEFF]/gu, "").trim());
+  // The accent keeps its hue; only its lightness may rise until it reads on the
+  // caption's own box, here measured over a white picture.
+  const litHex = hookSubPreviewHtml.match(/data-keyword-highlight="true"[^>]*?[";]color:#([0-9a-f]{6})/i)?.[1] ?? "000000";
+  const plateRgba = hookSubPreviewHtml.match(/background:rgba\((\d+),(\d+),(\d+),([\d.]+)\)/)?.slice(1).map(Number) ?? [255, 255, 255, 1];
+  const rgbOf = (hex: string) => [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16));
+  const lumOf = (rgb: number[]) => {
+    const [r, g, b] = rgb.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const hueOf = ([r, g, b]: number[]) => (Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b) * 180) / Math.PI;
+  const plateOnWhite = plateRgba.slice(0, 3).map((v) => v * plateRgba[3] + 255 * (1 - plateRgba[3]));
+  const litContrast = (lumOf(rgbOf(litHex)) + 0.05) / (lumOf(plateOnWhite) + 0.05);
+  const accentHueShift = Math.abs(hueOf(rgbOf(litHex)) - hueOf(rgbOf("F43F5E")));
   check(
-    "renderSubEl on hook card keeps filler particles out of highlighted spans and uses accentColor on salient keywords",
+    "renderSubEl on hook card keeps filler particles out of highlighted spans and lights salient keywords in a readable accent",
     highlightedMatches.length >= 1
       && !highlightedMatches.some((w) => w === "และ" || w === "ใน" || w.startsWith("และ"))
-      && (hookSubPreviewHtml.includes("#F43F5E") || hookSubPreviewHtml.includes("rgb(244, 63, 94)")),
-    JSON.stringify(highlightedMatches),
+      && litContrast >= 4.45
+      && accentHueShift < 3,
+    JSON.stringify({ highlightedMatches, litHex, litContrast, accentHueShift }),
   );
 
   const ungluedHtml = renderToStaticMarkup(

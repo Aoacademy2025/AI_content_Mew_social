@@ -7,8 +7,8 @@
 import type { StudioLook } from "@/lib/studio-look";
 import { currentStudioLook, useStudioLook, useStudioLookSettled } from "@/lib/use-studio-look";
 
-export function useLookTurn(look: StudioLook): boolean {
-  const shown = useStudioLook();
+export function useLookTurn(look: StudioLook, checkAccount = true): boolean {
+  const shown = useStudioLook(checkAccount);
   const settled = useStudioLookSettled();
   return settled && shown === look && currentStudioLook() === look;
 }

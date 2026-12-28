@@ -14,7 +14,10 @@
  */
 
 import { directionForInsert } from "@/lib/motion-direction";
-import { useEffect, useRef, useState } from "react";
+import { timeMotionCard } from "@/lib/motion-insert-copy";
+import { withLookText } from "@/lib/look";
+import { motionWindowCopy, pickedMotionInsert } from "@/lib/picked-motion-insert";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { emptyWindowHint, offWindowHint, pickTurnsWindowOn, seedSearchKeyword, windowSourceLabelOverride } from "@/lib/broll-window-ux";
 import {
   brollWindowSearchErrorMessage,
@@ -49,9 +52,9 @@ import type { BrollRegionPreference } from "@/lib/broll-preferences";
 import {
   DEFAULT_THEME_BRAND_CI,
   MOTION_MASCOT_IDS,
-  MOTION_TEMPLATES,
   MOTION_THEMES,
   buildMotionBrollUri,
+  markMotionCatalogSample,
   isMotionBrollUri,
   isNewMotionTheme,
   motionTemplate,
@@ -168,10 +171,13 @@ type SearchCandidate = { id: string; provider: "pexels" | "pixabay"; thumb: stri
 
 function MotionInspectorThumbnail({
   config,
+  look,
   animate = true,
   className,
 }: {
   config: MotionTemplateConfig;
+  /** The open clip's, so the picture here is the one its next render draws. */
+  look: unknown;
   animate?: boolean;
   className?: string;
 }) {
@@ -180,19 +186,19 @@ function MotionInspectorThumbnail({
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (!animate) {
-      paintMotionBrollCanvas(canvas, config, 0.72);
+      paintMotionBrollCanvas(canvas, config, 0.72, { look });
       return;
     }
     let raf = 0;
     const startedAt = performance.now();
     const tick = (now: number) => {
       const elapsedSec = ((now - startedAt) / 1000) % 3.2;
-      paintMotionBrollCanvas(canvas, config, elapsedSec / 3.2);
+      paintMotionBrollCanvas(canvas, config, elapsedSec / 3.2, { look });
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [animate, config]);
+  }, [animate, config, look]);
   return (
     <canvas
       ref={canvasRef}
@@ -206,13 +212,27 @@ function MotionInspectorThumbnail({
 // ── Bottom "อัปเดตวิดีโอ" bar — mounted at the PostPhase/PostPhaseMobile screen
 // level (not inside the inspector) so it stays visible while the user keeps editing
 // more windows with the inspector closed. ──────────────────────────────────────
-export function WindowEditsBottomBar({ ed }: { ed: PostPhaseEditor }) {
+/** New look: what comes first while changed pictures are not in the video yet. */
+export function PicturesFirst({ count, label, busy }: { count: number; label: string | null | undefined; busy: boolean }) {
+  return (
+    <span data-pictures-first="" role="status" className="flex min-w-0 flex-col gap-0.5" style={{ fontSize: 13, lineHeight: 1.5 }}>
+      <strong style={{ color: color.text, fontWeight: 700 }}>
+        {label ?? `ขั้น 1: อัปเดตภาพที่เปลี่ยน ${count} จุดก่อน`}
+      </strong>
+      <span style={{ color: color.textSecondary }}>
+        {busy ? "เสร็จแล้วจึงส่งออกวิดีโอได้" : "กดปุ่มที่แถบล่าง แล้วจึงส่งออกวิดีโอ"}
+      </span>
+    </span>
+  );
+}
+
+export function WindowEditsBottomBar({ ed, newLook }: { ed: PostPhaseEditor; newLook?: boolean }) {
   if (ed.pendingBrollEditCount === 0) return null;
   const busy = !!ed.applyingWindows && ed.applyingWindows.phase !== "disconnected";
   const pending = !!ed.applyingWindows;
   return (
     <div
-      className="flex shrink-0 items-center justify-end gap-3 px-4 py-2"
+      className={`flex shrink-0 items-center justify-end gap-3 px-4 py-2 ${newLook ? "flex-wrap gap-y-1 sm:flex-nowrap" : ""}`}
       style={{
         position: "sticky",
         bottom: "0",
@@ -223,6 +243,12 @@ export function WindowEditsBottomBar({ ed }: { ed: PostPhaseEditor }) {
         paddingBottom: "calc(8px + env(safe-area-inset-bottom))",
       }}
     >
+      {newLook && (
+        <span data-pictures-first="" className="w-full sm:hidden" style={{ fontSize: 13, color: color.text }}>
+          <strong>{ed.applyingWindowsLabel ?? `ขั้น 1 อัปเดตภาพ ${ed.pendingBrollEditCount} จุด`}</strong>
+          <span className="whitespace-nowrap"> → ขั้น 2 ส่งออกวิดีโอ</span>
+        </span>
+      )}
       <span className="mr-auto hidden sm:flex sm:flex-col" style={{ lineHeight: 1.35 }}>
         <span style={{ fontSize: 11.5, color: color.warning }}>
           {Array.from(ed.windowEdits.values()).some((edit) => edit.src && edit.enabled !== false)
@@ -230,7 +256,9 @@ export function WindowEditsBottomBar({ ed }: { ed: PostPhaseEditor }) {
             : "ตัวอย่างยังเป็นวิดีโอเดิม"}
         </span>
         <span style={{ fontSize: 10.5, color: color.textFaint }}>
-          แก้ B-roll ไว้ {ed.pendingBrollEditCount} จุด · กดอัปเดตครั้งเดียวเพื่อเรนเดอร์ทั้งคลิป
+          {newLook
+            ? "ขั้น 1: อัปเดตภาพเข้าวิดีโอ ฟรี ไม่ใช้นาทีเพิ่ม · ขั้น 2: ส่งออกวิดีโอ"
+            : <>แก้ B-roll ไว้ {ed.pendingBrollEditCount} จุด · กดอัปเดตครั้งเดียวเพื่อเรนเดอร์ทั้งคลิป</>}
         </span>
       </span>
       <button
@@ -272,6 +300,7 @@ export function WindowEditsBottomBar({ ed }: { ed: PostPhaseEditor }) {
       >
         {busy ? ed.applyingWindowsLabel
           : pending ? "ตรวจสถานะอีกครั้ง"
+            : newLook ? `อัปเดตวิดีโอ ${ed.pendingBrollEditCount} จุด · ฟรี`
             : `อัปเดตวิดีโอ (${ed.pendingBrollEditCount} จุด) — ฟรี ไม่ใช้นาทีเพิ่ม`}
       </BtnPrimary>
     </div>
@@ -426,16 +455,15 @@ export function BrollWindowInspector({
   const [styleCommunityMotionOpen, setStyleCommunityMotionOpen] = useState(false);
 
   const rawEntry = index != null ? rawBgVideoAt(ed.previewConfig, index) : null;
+  const clipLook = (ed.previewConfig as { look?: unknown } | null)?.look;
+  /** A card is written by the rules of the clip that will draw it. */
+  const inClipLook = <T,>(plan: () => T): T => withLookText(clipLook, plan);
 
-  function captionTextForSpan(targetSpan: { startMs: number; endMs: number } | null): string {
-    if (!targetSpan) return "";
-    const caps = ed.captions;
-    if (!Array.isArray(caps)) return "";
-    return caps
-      .filter((c) => typeof c.startMs === "number" && typeof c.endMs === "number" && c.endMs > targetSpan.startMs && c.startMs < targetSpan.endMs)
-      .map((c) => (typeof c.text === "string" ? c.text.trim() : ""))
-      .filter(Boolean)
-      .join(" ");
+  const windowCopy = useMemo(() => index != null && Array.isArray(ed.captions)
+    ? withLookText(clipLook, () => motionWindowCopy(spans, ed.captions, ed.preview))
+    : [], [index, spans, ed.captions, ed.preview, clipLook]);
+  function captionTextForSpan(targetSpan: typeof span): string {
+    return targetSpan ? windowCopy[spans.indexOf(targetSpan)]?.text ?? "" : "";
   }
 
   function currentBrandCi() {
@@ -499,23 +527,18 @@ export function BrollWindowInspector({
       setMotionRight(initialMotion.rightText ?? "");
     } else if (span && index != null) {
       const targetTheme = forcedMotionTheme ?? motionThemeFilter;
-      if (forcedMotionTheme) setMotionThemeFilter(forcedMotionTheme);
       const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
-      const planned = planMotionSceneForWindow({
+      const planned = inClipLook(() => planMotionSceneForWindow({
         themeId: targetTheme,
         windowIndex: posIdx,
         totalWindows: Math.max(1, spans.length),
         captionText: captionTextForSpan(span),
         brandCi: currentBrandCi(),
         mascot: motionMascot,
-      });
+      }));
+      setMotionThemeFilter(planned.themeId);
       setSelectedMotionTemplateId(planned.templateId);
-      setMotionHeader(planned.headerText ?? "");
-      setMotionTitle(planned.title ?? "");
-      setMotionSubtitle(planned.subtitle ?? "");
-      setMotionBadge(planned.badgeText ?? "");
-      setMotionLeft(planned.leftText ?? "");
-      setMotionRight(planned.rightText ?? "");
+      showMotionCopy(captionTextForSpan(span) ? planned : null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fullBrollEditEnabled, index]);
@@ -524,23 +547,22 @@ export function BrollWindowInspector({
     if (!fullBrollEditEnabled || index == null || !span) return;
     if (initialTab === "motion") setTab("motion");
     if (!initialMotionThemeId) return;
-    setMotionThemeFilter(initialMotionThemeId);
     const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
-    const planned = planMotionSceneForWindow({
+    const request = {
       themeId: initialMotionThemeId,
       windowIndex: posIdx,
       totalWindows: Math.max(1, spans.length),
       captionText: captionTextForSpan(span),
       brandCi: currentBrandCi(),
       mascot: motionMascot,
-    });
+    };
+    // A deliberate theme launch wins over automatic narrative direction.
+    const suggested = inClipLook(() => planMotionSceneForWindow(request));
+    const planned = suggested.themeId === initialMotionThemeId ? suggested
+      : inClipLook(() => planMotionSceneForWindow({ ...request, templateId: motionTemplatesForTheme(initialMotionThemeId)[0]?.id }));
+    setMotionThemeFilter(initialMotionThemeId);
     setSelectedMotionTemplateId(planned.templateId);
-    setMotionHeader(planned.headerText ?? "");
-    setMotionTitle(planned.title ?? "");
-    setMotionSubtitle(planned.subtitle ?? "");
-    setMotionBadge(planned.badgeText ?? "");
-    setMotionLeft(planned.leftText ?? "");
-    setMotionRight(planned.rightText ?? "");
+    showMotionCopy(request.captionText ? planned : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fullBrollEditEnabled, initialTab, initialMotionThemeId, initialMotionRequestKey]);
 
@@ -657,45 +679,42 @@ export function BrollWindowInspector({
     );
   }
 
-  function showMotionCopy(config: MotionTemplateConfig) {
-    setMotionHeader(config.headerText ?? "");
-    setMotionTitle(config.title ?? "");
-    setMotionSubtitle(config.subtitle ?? "");
-    setMotionBadge(config.badgeText ?? "");
-    setMotionLeft(config.leftText ?? "");
-    setMotionRight(config.rightText ?? "");
+  function showMotionCopy(config: MotionTemplateConfig | null) {
+    setMotionHeader(config?.headerText ?? "");
+    setMotionTitle(config?.title ?? "");
+    setMotionSubtitle(config?.subtitle ?? "");
+    setMotionBadge(config?.badgeText ?? "");
+    setMotionLeft(config?.leftText ?? "");
+    setMotionRight(config?.rightText ?? "");
   }
 
-  /**
-   * The card for the open window, written from what is said in it. Lines the customer
-   * typed replace the script's; a box left empty stays empty on the card. The catalog's
-   * sample text never fills a gap — it only shows where the window has no captions at all.
-   */
   function scriptedMotionConfig(
-    tplId: MotionTemplateId,
-    typed?: NonNullable<Parameters<typeof planMotionSceneForWindow>[0]["propsOverride"]>,
-  ): MotionTemplateConfig {
-    const tpl = motionTemplate(tplId) ?? MOTION_TEMPLATES[0];
-    return planMotionSceneForWindow({
-      themeId: tpl.themeId,
-      templateId: tpl.id,
-      windowIndex: Math.max(0, spans.findIndex((s) => s.index === index)),
-      totalWindows: Math.max(1, spans.length),
+    template: MotionTemplateId | MotionTemplateConfig,
+    typed?: Parameters<typeof pickedMotionInsert>[0]["typed"],
+  ) {
+    const config = inClipLook(() => pickedMotionInsert({
+      template,
+      index: Math.max(0, spans.findIndex((s) => s.index === index)),
+      count: Math.max(1, spans.length),
       captionText: captionTextForSpan(span),
       mascot: motionMascot,
       brandCi: currentBrandCi(),
-      ...(typed ? { propsOverride: typed } : {}),
-    });
+      typed,
+      span: span ?? undefined,
+      speech: [ed.preview?.words, ed.captions],
+    }));
+    if (!config) toast.error("ช่วงนี้ไม่มีคำพูด พิมพ์ข้อความในการ์ดหรือเลือกช่วงอื่น");
+    return config;
   }
 
-  function buildActiveMotionConfig(): MotionTemplateConfig {
+  function buildActiveMotionConfig() {
     return scriptedMotionConfig(selectedMotionTemplateId, {
-      headerText: motionHeader.slice(0, 60),
+      headerText: motionHeader.slice(0, 64),
       title: motionTitle.slice(0, 80),
-      subtitle: motionSubtitle.slice(0, 90),
-      badgeText: motionBadge.slice(0, 48),
-      leftText: motionLeft.slice(0, 48),
-      rightText: motionRight.slice(0, 48),
+      subtitle: motionSubtitle.slice(0, 140),
+      badgeText: motionBadge.slice(0, 40),
+      leftText: motionLeft.slice(0, 64),
+      rightText: motionRight.slice(0, 64),
     });
   }
 
@@ -707,23 +726,31 @@ export function BrollWindowInspector({
     // A different layout reads the window again: the previous layout's lines
     // ("SPECIAL REPORT", a badge) do not belong on the new one.
     const config = scriptedMotionConfig(tpl.id);
+    if (!config) {
+      showMotionCopy(null);
+      return;
+    }
     showMotionCopy(config);
     markEdited("motion", buildMotionBrollUri(tpl.id), tpl.id, `โมชัน · ${tpl.thaiLabel}`, undefined, undefined, false, config);
   }
 
   function handleAutoPlanCurrentWindow(themeId: MotionThemeId = motionThemeFilter) {
     if (index == null || !span) return;
+    if (!captionTextForSpan(span)) {
+      toast.error("ช่วงนี้ไม่มีคำพูด พิมพ์ข้อความในการ์ดหรือเลือกช่วงอื่น");
+      return;
+    }
     const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
-    const planned = planMotionSceneForWindow({
+    const planned = inClipLook(() => timeMotionCard(planMotionSceneForWindow({
       themeId,
       windowIndex: posIdx,
       totalWindows: Math.max(1, spans.length),
       captionText: captionTextForSpan(span),
       mascot: motionMascot,
       brandCi: currentBrandCi(),
-    });
+    }), span, ed.preview?.words, ed.captions));
     const tpl = motionTemplate(planned.templateId);
-    setMotionThemeFilter(themeId);
+    setMotionThemeFilter(planned.themeId);
     setSelectedMotionTemplateId(planned.templateId);
     setMotionHeader(planned.headerText ?? "");
     setMotionTitle(planned.title ?? "");
@@ -747,21 +774,24 @@ export function BrollWindowInspector({
     if (spans.length === 0) return;
     const brandCi = currentBrandCi();
     const themeMeta = MOTION_THEMES.find((t) => t.id === themeId);
-    const updates = spans.map((s, posIdx) => {
-      const planned = planMotionSceneForWindow({
+    const updates = spans.flatMap((s, posIdx) => {
+      const captionText = captionTextForSpan(s);
+      if (!captionText) return [];
+      const planned = inClipLook(() => timeMotionCard(planMotionSceneForWindow({
         themeId,
         windowIndex: posIdx,
         totalWindows: spans.length,
-        captionText: captionTextForSpan(s),
+        captionText,
         mascot: motionMascot,
         brandCi,
-      });
+      }), s, ed.preview?.words, ed.captions));
       const tpl = motionTemplate(planned.templateId);
       const turnsOn = pickTurnsWindowOn({
         currentlyEnabled: ed.isBrollWindowEnabled(s.index),
         stagedEnabled: ed.windowEdits.get(s.index)?.enabled,
       });
       if (s.index === index) {
+        setMotionThemeFilter(planned.themeId);
         setSelectedMotionTemplateId(planned.templateId);
         setMotionHeader(planned.headerText ?? "");
         setMotionTitle(planned.title ?? "");
@@ -784,8 +814,13 @@ export function BrollWindowInspector({
         },
       };
     });
+    if (!updates.length) {
+      toast.error("ยังไม่มีคำพูดสำหรับทำการ์ดโมชัน");
+      return;
+    }
     ed.setWindowEdits(updates);
-    toast.success(`คุมธีม "${themeMeta?.thaiLabel ?? themeId}" + Brand CI ทั้งคลิป (${updates.length} ฉาก) แล้ว`);
+    const skipped = spans.length - updates.length;
+    toast.success(`ใช้ธีม "${themeMeta?.thaiLabel ?? themeId}" แล้ว ${updates.length} ฉาก${skipped ? ` ข้าม ${skipped} ช่วงที่ไม่มีคำพูด` : ""}`);
   }
 
   function effectiveAsset(windowIndex: number): {
@@ -1061,6 +1096,7 @@ export function BrollWindowInspector({
               <MotionInspectorThumbnail
                 key={`${currentAssetPreview.src}-${JSON.stringify(currentAssetPreview.motionTemplate)}`}
                 config={currentAssetPreview.motionTemplate}
+                look={clipLook}
                 animate
               />
             ) : (
@@ -1512,12 +1548,12 @@ export function BrollWindowInspector({
           <div className="grid grid-cols-2 gap-2">
             {motionTemplatesForTheme(motionThemeFilter).map((tpl) => {
               const isSelected = selectedMotionTemplateId === tpl.id;
-              const thumbConfig = normalizeMotionTemplateConfig({
+              const thumbConfig = markMotionCatalogSample(normalizeMotionTemplateConfig({
                 templateId: tpl.id,
                 themeId: tpl.themeId,
                 mascot: motionMascot,
                 brandCi: currentBrandCi(),
-              })!;
+              })!);
               return (
                 <button
                   key={tpl.id}
@@ -1533,7 +1569,7 @@ export function BrollWindowInspector({
                   }}
                 >
                   <div style={{ aspectRatio: "9/12", width: "100%", overflow: "hidden", background: "#050508" }}>
-                    <MotionInspectorThumbnail config={thumbConfig} animate={false} className="h-full w-full object-cover" />
+                    <MotionInspectorThumbnail config={thumbConfig} look={clipLook} animate={false} className="h-full w-full object-cover" />
                   </div>
                   <div className="flex flex-col gap-0.5 p-2">
                     <span style={{ fontSize: 11, fontWeight: 600, color: color.text, lineHeight: 1.3 }}>
@@ -1601,6 +1637,7 @@ export function BrollWindowInspector({
             <BtnSecondary
               onClick={() => {
                 const cfg = buildActiveMotionConfig();
+                if (!cfg) return;
                 const tpl = motionTemplate(cfg.templateId);
                 markEdited(
                   "motion",
@@ -1917,7 +1954,8 @@ export function BrollWindowInspector({
         }
         // The insert brings its layout; its words come from this window, not from
         // the sample text shown in the Style Community gallery.
-        const normalizedCfg = scriptedMotionConfig(detail.recipe.motionTemplate.templateId);
+        const normalizedCfg = scriptedMotionConfig(detail.recipe.motionTemplate);
+        if (!normalizedCfg) return;
         setMotionThemeFilter(normalizedCfg.themeId);
         setSelectedMotionTemplateId(normalizedCfg.templateId);
         showMotionCopy(normalizedCfg);

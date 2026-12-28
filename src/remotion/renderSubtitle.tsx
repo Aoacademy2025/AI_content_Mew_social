@@ -1,7 +1,11 @@
 import React from "react";
 import type { SubtitleStylePreset, SubtitleTextEffect } from "./types";
+import { renderFirstLookSubtitle } from "./first-look-captions";
 import { baseGraphemeCount } from "../lib/card-line-budget";
-import { cardCutBoundaries } from "../lib/tts-timing";
+import { isCurrentLook, isFirstLookText, withLookText, type Look } from "../lib/look";
+import { TURNED_WIDTH_OF_LINE } from "../lib/caption-holds";
+import { cardCutBoundaries, wordBoundaries } from "../lib/tts-timing";
+import { isCaptionWordPair, sentenceCutCost } from "../lib/word-caption-groups";
 import { getActiveLoanwords } from "../lib/thai-loanwords";
 import { getActiveCompounds } from "../lib/thai-compounds";
 import {
@@ -12,9 +16,11 @@ import {
 } from "../lib/subtitle-text-sanitization";
 import {
   expandUnitCompanionIndices,
+  isThingWithModifier,
   isStandaloneSubtitleFunctionWord,
   mergeNumericAffixTokens,
   selectHighlightedTokenIndices,
+  tintNamedColors,
 } from "../lib/subtitle-keyword-highlight";
 
 /**
@@ -37,7 +43,7 @@ import {
 // making parseInt() return NaN — which would yield an invalid "rgba(...,NaN,...)"
 // textShadow that Chromium silently drops at render time. subtitleColor reaches here
 // unvalidated from the render API, so this normalization is the safety net.
-function hexToRgb(color: string): { r: number; g: number; b: number } {
+export function hexToRgb(color: string): { r: number; g: number; b: number } {
   let hex = (color || "").trim().replace(/^#/, "");
   if (/^[0-9a-fA-F]{3}$/.test(hex)) hex = hex.split("").map((c) => c + c).join("");
   if (!/^[0-9a-fA-F]{6}$/.test(hex)) hex = "ffffff";
@@ -55,7 +61,7 @@ function hexToRgb(color: string): { r: number; g: number; b: number } {
 // locale+granularity at module level instead of constructing per call.
 const segmenterCache = new Map<string, Intl.Segmenter>();
 
-function getSegmenter(locale: string, granularity: "word" | "grapheme" | "sentence"): Intl.Segmenter | null {
+export function getSegmenter(locale: string, granularity: "word" | "grapheme" | "sentence"): Intl.Segmenter | null {
   const Seg = (Intl as unknown as { Segmenter?: typeof Intl.Segmenter }).Segmenter;
   if (!Seg) return null;
   const key = `${locale}|${granularity}`;
@@ -70,14 +76,14 @@ function getSegmenter(locale: string, granularity: "word" | "grapheme" | "senten
   }
 }
 
-const WORD_JOINER = "\u2060";
+export const WORD_JOINER = "\u2060";
 const ZERO_WIDTH_SPACE = "\u200B";
 // Every real Thai word, loanword (longest curated entry is ~12 graphemes),
 // compound, or bound-prefix unit fits comfortably within 20 graphemes. Longer
 // unsegmented runs (e.g. gibberish "กกกก..." > 20 graphemes) stay open to
 // overflow-wrap safety rather than becoming an artificially giant unbreakable run.
 const MAX_PROTECTED_SEGMENT_GRAPHEMES = 20;
-const THAI_SCRIPT_CHAR = /[\u0E00-\u0E7F]/u;
+export const THAI_SCRIPT_CHAR = /[\u0E00-\u0E7F]/u;
 const NONSPACING_MARK = /\p{Mn}/u;
 const WIDE_LATIN_CHAR = /[A-Z@#%&+=~_]/;
 
@@ -95,16 +101,23 @@ export function protectSubtitleWordBreaks(value: string): string {
   const graphemeSegmenter = getSegmenter("th", "grapheme")!;
 
   const graphemes = Array.from(graphemeSegmenter.segment(value));
+  const firstLook = isFirstLookText();
   let spanIndex = 0;
   let output = "";
   for (let index = 0; index < graphemes.length; index++) {
     const current = graphemes[index];
     const next = graphemes[index + 1];
-    output += current.segment;
-    if (!next) continue;
     while (spanIndex < merged.length && current.index >= merged[spanIndex].end) spanIndex++;
     const span = merged[spanIndex];
-    if (span && current.index >= span.start && next.index < span.end) output += WORD_JOINER;
+    const bound = span && next && current.index >= span.start && next.index < span.end;
+    // Chromium can still wrap an ordinary space flanked by WORD JOINERs.
+    // Use a nonbreaking space only for display, keeping the number intact
+    // as a separate karaoke token (including its decimal separators).
+    output += bound && current.segment === " " && !firstLook ? "\u00A0" : current.segment;
+    if (bound && firstLook) output += WORD_JOINER;
+    else if (bound
+      && !/^\s/u.test(next.segment)
+      && !(/[\p{N}.,]$/u.test(current.segment) && /^[\p{N}.,]/u.test(next.segment))) output += WORD_JOINER;
   }
   return output;
 }
@@ -120,6 +133,7 @@ function ensureSegmentedCacheFresh() {
   if (cachedLoanwordsRef !== activeLoanwords || cachedCompoundsRef !== activeCompounds) {
     segmentedThaiDisplayCache.clear();
     tokenLinesCache.clear();
+    plateBreaks.clear();
     cachedLoanwordsRef = activeLoanwords;
     cachedCompoundsRef = activeCompounds;
   }
@@ -131,7 +145,9 @@ function segmentThaiDisplayLine(line: string): string {
   if (!graphemeSegmenter) return line;
 
   const protectedSpans = computeProtectedSpans(line);
-  const safeCuts = cardCutBoundaries(line).filter(
+  // A caption never ends between "3" and "เทคนิค", but a line may, and each side is a word to protect.
+  const spaces = isFirstLookText() ? [] : [...line.matchAll(/(?<=\S)\s+(?=\S)/gu)].map((gap) => gap.index + gap[0].length);
+  const safeCuts = [...new Set([...cardCutBoundaries(line, TURNED_WIDTH_OF_LINE), ...spaces])].sort((a, b) => a - b).filter(
     (cut) => !protectedSpans.some((span) => cut > span.start && cut < span.end),
   );
   const edges = [0, ...safeCuts, line.length];
@@ -188,12 +204,14 @@ function segmentThaiDisplayLine(line: string): string {
  *   - Inserts ZERO WIDTH SPACE (U+200B) at safe unspaced Thai word boundaries
  *     (including between adjacent protected loanwords such as อัลกอริทึม|แพลตฟอร์ม).
  *   - Preserves manual newlines and every authored character verbatim when
- *     invisible layout controls (U+2060 / U+200B) are stripped.
+ *     invisible layout controls (U+2060 / U+200B) are stripped and display
+ *     nonbreaking spaces in quantities are converted back to spaces.
  */
 export function segmentThaiDisplayWordBreaks(value: string): string {
   if (!value || !THAI_SCRIPT_CHAR.test(value)) return value;
   ensureSegmentedCacheFresh();
-  const cached = segmentedThaiDisplayCache.get(value);
+  const cacheKey = isFirstLookText() ? `first:${value}` : value;
+  const cached = segmentedThaiDisplayCache.get(cacheKey);
   if (cached !== undefined) return cached;
 
   const result = value
@@ -206,7 +224,7 @@ export function segmentThaiDisplayWordBreaks(value: string): string {
     const oldest = segmentedThaiDisplayCache.keys().next().value;
     if (oldest !== undefined) segmentedThaiDisplayCache.delete(oldest);
   }
-  segmentedThaiDisplayCache.set(value, result);
+  segmentedThaiDisplayCache.set(cacheKey, result);
   return result;
 }
 
@@ -241,7 +259,7 @@ export function hasExtremeUnbreakableToken(value: string, oneLineBudget: number)
     const hasThai = THAI_SCRIPT_CHAR.test(line);
     const protectedSpans = hasThai ? computeProtectedSpans(line) : [];
     const cuts = hasThai
-      ? cardCutBoundaries(line).filter(
+      ? cardCutBoundaries(line, TURNED_WIDTH_OF_LINE).filter(
           (cut) => !protectedSpans.some((span) => cut > span.start && cut < span.end),
         )
       : [];
@@ -278,128 +296,114 @@ export function applyDisplayLineBreak(text: string, size: number): string {
 // returns the whole line as one token → the entire caption highlights at once
 // (illegible yellow-on-yellow block). Use Intl.Segmenter to split Thai into
 // real words; it also handles spaced scripts (English) correctly.
-type TokenPart = { text: string; isWordLike: boolean };
+export type TokenPart = { text: string; isWordLike: boolean };
 
-const UNSPACED_THAI_PREFIX_PARTICLES = new Set([
-  "ที่",
-  "ที",
-  "ทีละ",
-  "ก็",
-  "จะ",
-  "ให้",
-  "ใน",
-  "แต่",
-  "และ",
-  "หรือ",
-  "ของ",
-  "ได้",
-  "ไม่",
-  "แค่",
-  "ว่า",
-  "กับ",
-  "จาก",
-  "ถึง",
-  "การ",
-  "ความ",
-]);
+// Helpers that are said together with the word after them (ที่บ้าน, ไม่ได้, สักนิด) ...
+const THAI_LEANS_ON_NEXT = new Set((
+  "ที่ ทีละ ก็ จะ ให้ ใน แต่ และ หรือ ของ ได้ ไม่ แค่ ว่า กับ จาก ถึง การ ความ ผู้ นัก "
+  + "บน ใต้ โดย เพื่อ เมื่อ ถ้า ซึ่ง คือ เป็น อย่า ห้าม ต้อง ควร อยาก เคย ยัง กำลัง ค่อย จึง สัก ทุก อีก ช่วย ลอง ชาว ไป มา"
+).split(" "));
+// ... and with the word before them (ยกขึ้น, พักไว้, เสร็จแล้ว).
+const THAI_LEANS_ON_PREVIOUS = new Set((
+  "ครับ ค่ะ คะ นะ เลย ด้วย เอง กัน ขึ้น ลง เข้า ออก ไป มา ไว้ อยู่ แล้ว ได้ นี้ นั้น นี่ ไหม มั้ย ล่ะ สิ เถอะ หน่อย นิด มาก จ๋า"
+).split(" "));
+// "หนูจ๋า | มาลอยกระทง": whoever is called has been named, and what follows is said to them.
+const THAI_CALLS = /จ๋า$/u;
+// A longer run is a phrase, not a word.
+const MAX_SPOKEN_WORD_GRAPHEMES = 10;
 
-const UNSPACED_THAI_SUFFIX_PARTICLES = new Set([
-  "ครับ",
-  "ค่ะ",
-  "คะ",
-  "นะ",
-  "เลย",
-  "ด้วย",
-  "เอง",
-  "กัน",
-]);
+const WORD_CONTROL_CHAR = /[\u2060\u200B\uFEFF]/u;
 
-function stripWordControls(raw: string): string {
+export function stripWordControls(raw: string): string {
   return raw.replace(/[\u2060\u200B\uFEFF]/gu, "").trim();
 }
 
 /**
- * Merges tiny unspaced Thai function particles (e.g. `ที`, `ที่`, `ก็`, `จะ`, `ให้`, `ใน`)
- * with their adjacent unspaced Thai content word so word-by-word highlight/karaoke advances
- * on natural prosodic words instead of flashing 1-syllable function particles. Never merges
- * across whitespace or into numeric tokens.
+ * Joins a one-syllable helper to the word it is said with, and a thing to the word that ends
+ * its name (ชา|ร้อน), so word-by-word effects stop on what a listener hears as one word.
+ * Never joins across a space or into a number.
  */
 function mergeUnspacedThaiParticles(parts: TokenPart[]): TokenPart[] {
-  if (parts.length <= 1) return parts;
-  const pass1: TokenPart[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    const cur = parts[i]!;
-    const next = parts[i + 1];
-    const curClean = stripWordControls(cur.text);
-    const nextClean = next ? stripWordControls(next.text) : "";
-    if (
-      cur.isWordLike
-      && next?.isWordLike
-      && THAI_SCRIPT_CHAR.test(curClean)
-      && THAI_SCRIPT_CHAR.test(nextClean)
-      && !/\p{N}/u.test(curClean)
-      && !/\p{N}/u.test(nextClean)
-      && UNSPACED_THAI_PREFIX_PARTICLES.has(curClean)
-      && baseGraphemeCount(curClean + nextClean) <= 10
-    ) {
-      pass1.push({ text: cur.text + WORD_JOINER + next.text, isWordLike: true });
-      i += 1;
-      continue;
+  const units = parts.map((part) => {
+    const clean = stripWordControls(part.text);
+    return {
+      ...part, clean, last: clean, helper: THAI_LEANS_ON_NEXT.has(clean),
+      joins: part.isWordLike && THAI_SCRIPT_CHAR.test(clean) && !/\p{N}/u.test(clean),
+    };
+  });
+  const pass = (bound: (left: typeof units[number], right: typeof units[number]) => boolean) => {
+    for (let i = 0; i < units.length - 1;) {
+      const left = units[i]!, right = units[i + 1]!;
+      if (!left.joins || !right.joins || baseGraphemeCount(left.clean + right.clean) > MAX_SPOKEN_WORD_GRAPHEMES || !bound(left, right)) {
+        i++;
+        continue;
+      }
+      units.splice(i, 2, {
+        ...left, text: left.text + WORD_JOINER + right.text, clean: left.clean + right.clean,
+        last: right.last, helper: left.helper && right.helper,
+      });
     }
-    pass1.push({ ...cur });
-  }
-  const pass2: TokenPart[] = [];
-  for (let i = 0; i < pass1.length; i++) {
-    const cur = pass1[i]!;
-    const prev = pass2.at(-1);
-    const curClean = stripWordControls(cur.text);
-    const prevClean = prev ? stripWordControls(prev.text) : "";
-    if (
-      prev?.isWordLike
-      && cur.isWordLike
-      && THAI_SCRIPT_CHAR.test(prevClean)
-      && THAI_SCRIPT_CHAR.test(curClean)
-      && !/\p{N}/u.test(prevClean)
-      && !/\p{N}/u.test(curClean)
-      && UNSPACED_THAI_SUFFIX_PARTICLES.has(curClean)
-      && baseGraphemeCount(prevClean + curClean) <= 10
-    ) {
-      prev.text += WORD_JOINER + cur.text;
-      continue;
-    }
-    pass2.push(cur);
-  }
-  return pass2;
+  };
+  pass((left, right) => isThingWithModifier(left.clean, right.clean));
+  pass((left, right) => THAI_LEANS_ON_PREVIOUS.has(right.clean) && !THAI_CALLS.test(left.last)
+    && (!left.helper || THAI_LEANS_ON_PREVIOUS.has(left.last)));
+  pass((left) => left.helper);
+  return units.map(({ text, isWordLike }) => ({ text, isWordLike }));
 }
 
-function segmentParts(s: string, mergeParticles = true): TokenPart[] {
-  const seg = getSegmenter("th", "word");
-  if (seg) {
-    const protectedSpans = computeProtectedSpans(s);
-    const out: TokenPart[] = [];
-    for (const { segment, index, isWordLike } of seg.segment(s)) {
-      const wordLike = isWordLike === true && segment.trim().length > 0;
-      const prev = out.at(-1);
-      // If this segment and the previous segment fall inside the same protected compound
-      // (e.g. ครีเอเตอร์ or คำอธิบาย), merge them so highlight/karaoke treats the whole compound as one word.
-      const inSameProtected =
-        prev &&
-        wordLike &&
-        prev.isWordLike &&
-        protectedSpans.some((sp) => index > sp.start && index < sp.end);
-      if (inSameProtected && prev) {
-        prev.text += segment;
-      } else {
-        out.push({
-          text: segment,
-          isWordLike: wordLike,
-        });
+/** Joins the pieces of one spoken word: dictionary compounds (ผิด|หวัง) and a word with its ๆ. */
+function mergeWordPieces(parts: TokenPart[]): TokenPart[] {
+  const out: TokenPart[] = [];
+  for (const part of parts) {
+    const last = out.at(-1);
+    if (part.isWordLike && last?.isWordLike
+      && isCaptionWordPair(stripWordControls(last.text), stripWordControls(part.text))) {
+      last.text += part.text;
+      continue;
+    }
+    if (stripWordControls(part.text) === "ๆ") {
+      const spaced = Boolean(last && !last.isWordLike && !stripWordControls(last.text));
+      const word = spaced ? out.at(-2) : last;
+      if (word?.isWordLike) {
+        if (spaced) word.text += out.pop()!.text;
+        word.text += part.text;
+        continue;
       }
     }
-    if (out.length > 0) {
-      const numericMerged = mergeNumericAffixTokens(out);
-      return mergeParticles ? mergeUnspacedThaiParticles(numericMerged) : numericMerged;
-    }
+    out.push({ ...part });
+  }
+  return out;
+}
+
+// Reads words from the same boundaries as the narration clock, so a short card is never lit
+// as one block and each lit word is a word the voice timing knows. `s` may already hold
+// layout controls; they stay attached to the characters they follow.
+function segmentParts(s: string, mergeParticles = true): TokenPart[] {
+  let plain = "";
+  const sourceAt: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    if (WORD_CONTROL_CHAR.test(s[i])) continue;
+    sourceAt.push(i);
+    plain += s[i];
+  }
+  sourceAt.push(s.length);
+  const out: TokenPart[] = [];
+  const add = (from: number, to: number, isWordLike: boolean) => {
+    if (to > from) out.push({ text: s.slice(from === 0 ? 0 : sourceAt[from], sourceAt[to]), isWordLike });
+  };
+  const bounds = plain ? wordBoundaries(plain) : [];
+  for (let i = 0; i < bounds.length - 1; i++) {
+    const piece = plain.slice(bounds[i], bounds[i + 1]);
+    const core = /[\p{L}\p{N}](?:[^]*[\p{L}\p{M}\p{N}])?/u.exec(piece);
+    const start = bounds[i] + (core ? core.index : piece.length);
+    const end = core ? start + core[0].length : bounds[i + 1];
+    add(bounds[i], start, false);
+    if (core) add(start, end, true);
+    add(end, bounds[i + 1], false);
+  }
+  if (out.length > 0) {
+    const words = mergeWordPieces(mergeNumericAffixTokens(out));
+    return mergeParticles ? mergeUnspacedThaiParticles(words) : words;
   }
 
   const pieces = s.match(/\s+|[\p{L}\p{M}\p{N}]+|[^\s\p{L}\p{M}\p{N}]+/gu) ?? [];
@@ -411,9 +415,9 @@ function segmentParts(s: string, mergeParticles = true): TokenPart[] {
   );
 }
 
-type TokenLine = { parts: TokenPart[] };
+export type TokenLine = { parts: TokenPart[] };
 
-function splitManualLines(s: string): string[] {
+export function splitManualLines(s: string): string[] {
   return s.replace(/\r\n?/g, "\n").split("\n");
 }
 
@@ -452,14 +456,16 @@ export function resolveSubtitleFontSize(
 const tokenLinesCache = new Map<string, TokenLine[]>();
 const TOKEN_LINES_CACHE_MAX = 256;
 
-function tokenLines(text: string, mergeParticles = true): TokenLine[] {
+const tokenLines = (text: string, mergeParticles = true) => (
+  cachedTokenLines(text, mergeParticles ? "m" : "h", (line) => segmentParts(line, mergeParticles))
+);
+
+export function cachedTokenLines(text: string, reading: string, read: (line: string) => TokenPart[]): TokenLine[] {
   ensureSegmentedCacheFresh();
-  const cacheKey = `${mergeParticles ? "m" : "h"}:${text}`;
+  const cacheKey = `${reading}:${text}`;
   const cached = tokenLinesCache.get(cacheKey);
   if (cached) return cached;
-  const result = splitManualLines(text).map((line) => ({
-    parts: segmentParts(line, mergeParticles),
-  }));
+  const result = splitManualLines(text).map((line) => ({ parts: read(line) }));
   if (tokenLinesCache.size >= TOKEN_LINES_CACHE_MAX) {
     const oldest = tokenLinesCache.keys().next().value; // Map preserves insertion order
     if (oldest !== undefined) tokenLinesCache.delete(oldest);
@@ -468,7 +474,7 @@ function tokenLines(text: string, mergeParticles = true): TokenLine[] {
   return result;
 }
 
-const KARAOKE_NUMERIC_MIN_ACTIVE_FRAMES = 8;
+export const KARAOKE_NUMERIC_MIN_ACTIVE_FRAMES = 8;
 
 export interface RelativeWordTiming {
   word: string;
@@ -497,8 +503,11 @@ function computeRawActiveTokenIndex(
       return tokens.length - 1;
     }
     // Map each wordTiming onto token character ranges when ICU tokenization splits compounds differently.
-    const tokenTotalChars = tokens.reduce((s, p) => s + Math.max(1, p.text.length), 0) || 1;
-    const wordTotalChars = wordTimings.reduce((s, w) => s + Math.max(1, w.word.trim().length), 0) || 1;
+    // Count only spoken characters: spaces and layout controls take no time.
+    const firstLook = isFirstLookText();
+    const spoken = (value: string) => Math.max(1, firstLook ? value.trim().length : value.replace(/[\s\u2060\u200B\uFEFF]/gu, "").length);
+    const tokenTotalChars = tokens.reduce((s, p) => s + spoken(p.text), 0) || 1;
+    const wordTotalChars = wordTimings.reduce((s, w) => s + spoken(w.word), 0) || 1;
     let activeWordIdx = wordTimings.length - 1;
     for (let i = 0; i < wordTimings.length; i++) {
       const wt = wordTimings[i]!;
@@ -513,12 +522,12 @@ function computeRawActiveTokenIndex(
     const intraProgress = Math.max(0, Math.min(0.999, (frame - activeWord.startFrame) / wordSpan));
     let charsBefore = 0;
     for (let i = 0; i < activeWordIdx; i++) {
-      charsBefore += Math.max(1, wordTimings[i]!.word.trim().length);
+      charsBefore += spoken(wordTimings[i]!.word);
     }
-    const charRatio = (charsBefore + intraProgress * Math.max(1, activeWord.word.trim().length)) / wordTotalChars;
+    const charRatio = (charsBefore + intraProgress * spoken(activeWord.word)) / wordTotalChars;
     let cumChars = 0;
     for (let idx = 0; idx < tokens.length; idx++) {
-      cumChars += Math.max(1, tokens[idx]!.text.length);
+      cumChars += spoken(tokens[idx]!.text);
       if (charRatio < cumChars / tokenTotalChars) return idx;
     }
     return tokens.length - 1;
@@ -572,7 +581,7 @@ function computeRawActiveTokenIndex(
   return activeIdx === -1 ? tokens.length - 1 : activeIdx;
 }
 
-function activeTokenIndex(
+export function activeTokenIndex(
   lines: TokenLine[],
   frame: number,
   captionDurFrames: number,
@@ -617,13 +626,216 @@ export interface SubtitleDecorationOptions {
   lineBudgetSize?: number;
   /** Optional real word timings (relative to this subtitle Sequence's frame 0). */
   wordTimings?: readonly RelativeWordTiming[];
+  /** The design's `look`. Absent draws the caption as it was before the field existed. */
+  look?: Look;
+  /** Place in a list the script announces, drawn beside the words. Absent for every other caption. */
+  pointNumber?: number;
 }
 
-function mergeTextShadow(...parts: Array<React.CSSProperties["textShadow"] | undefined>): string | undefined {
+export function mergeTextShadow(...parts: Array<React.CSSProperties["textShadow"] | undefined>): string | undefined {
   const values = parts
     .map((part) => typeof part === "string" ? part.trim() : "")
     .filter((part) => part.length > 0 && part !== "none");
   return values.length > 0 ? values.join(", ") : undefined;
+}
+
+function luminanceOf(color: string): number {
+  const { r, g, b } = hexToRgb(color);
+  const linear = (channel: number) => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+// Pick the more legible edge against each glyph, including custom dark fills.
+function contrastEdge(fill: string) {
+  return luminanceOf(fill) > 0.183 ? "#050609" : "#ffffff";
+}
+
+/** Hue in degrees, or null for a grey. */
+function hueOf(color: string): number | null {
+  const { r, g, b } = hexToRgb(color);
+  const max = Math.max(r, g, b), spread = max - Math.min(r, g, b);
+  if (spread < 40) return null;
+  const sixth = max === r ? ((g - b) / spread + 6) % 6 : max === g ? (b - r) / spread + 2 : (r - g) / spread + 4;
+  return sixth * 60;
+}
+
+/** The accent already is the named colour, give or take a shade. */
+function isSameHue(accent: string, tone: string): boolean {
+  const own = hueOf(accent), named = hueOf(tone);
+  if (own === null || named === null) return false;
+  const apart = Math.abs(own - named);
+  return Math.min(apart, 360 - apart) <= 15;
+}
+
+/** The accent with only its lightness moved until it reads at 4.5:1 on a ground of this luminance. */
+function readableAccent(accent: string, ground: number): string {
+  const lighter = ground < 0.183;
+  const passes = (color: string) => {
+    const own = luminanceOf(color);
+    return lighter ? own >= 4.5 * (ground + 0.05) - 0.05 : own <= (ground + 0.05) / 4.5 - 0.05;
+  };
+  if (passes(accent)) return accent;
+  const { r, g, b } = hexToRgb(accent);
+  const [red, green, blue] = [r / 255, g / 255, b / 255];
+  const max = Math.max(red, green, blue), min = Math.min(red, green, blue), spread = max - min;
+  const light = (max + min) / 2;
+  const saturation = spread === 0 ? 0 : spread / (1 - Math.abs(2 * light - 1));
+  const hue = spread === 0 ? 0 : max === red ? ((green - blue) / spread + 6) % 6 : max === green ? (blue - red) / spread + 2 : (red - green) / spread + 4;
+  const at = (lightness: number) => {
+    const half = saturation * Math.min(lightness, 1 - lightness);
+    const channel = (n: number) => {
+      const k = (n + hue * 2) % 12;
+      return Math.round(255 * (lightness - half * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0");
+    };
+    return `#${channel(0)}${channel(8)}${channel(4)}`;
+  };
+  for (let step = 1; step <= 100; step++) {
+    const lightness = lighter ? light + step / 100 : light - step / 100;
+    if (lightness <= 0 || lightness >= 1) break;
+    if (passes(at(lightness))) return at(lightness);
+  }
+  return lighter ? "#ffffff" : "#050609";
+}
+
+// Drawn size of Thai in each caption font, in em from the middle of the line: half of the
+// line's own box, the top of the highest tone mark, the bottom of the lowest vowel.
+const THAI_INK: Record<string, readonly [half: number, up: number, down: number]> = {
+  kanit: [0.75, 0.745, 0.62], prompt: [0.755, 0.75, 0.615], mitr: [0.785, 0.735, 0.715],
+  notosansthai: [0.755, 0.74, 0.575], sarabun: [0.65, 0.875, 0.78], k2d: [0.65, 0.89, 0.77],
+  baijamjuree: [0.625, 0.835, 0.735], krub: [0.65, 0.825, 0.71], pridi: [0.775, 0.785, 0.675],
+  chonburi: [0.6, 0.72, 0.64], itim: [0.6, 0.635, 0.69], ibmplexsansthai: [0.825, 0.855, 0.655],
+  chakrapetch: [0.65, 0.855, 0.71], fahkwang: [0.65, 0.87, 0.67], charm: [0.775, 1.32, 0.835],
+  sriracha: [0.885, 0.87, 0.765],
+};
+const UNKNOWN_THAI_INK = [0.7, 0.8, 0.7] as const;
+const LATIN_INK = [0.7, 0.5, 0.6] as const;
+const MARK_ROOM = 0.03;
+
+function thaiInk(fontFamily: string): readonly [half: number, up: number, down: number] {
+  const stack = fontFamily.toLowerCase().replace(/[^a-z0-9]/g, "");
+  let first = Infinity, ink: readonly [number, number, number] = UNKNOWN_THAI_INK;
+  for (const [name, value] of Object.entries(THAI_INK)) {
+    const at = stack.indexOf(name);
+    if (at >= 0 && at < first) { first = at; ink = value; }
+  }
+  return ink;
+}
+
+// ── The running box of the karaoke-box preset ──────────────────────────────
+// Everything is in em of the caption, so the preview, the overlay and the burn draw the same box.
+const BOX = { side: 0.105, space: 0.08, gap: 0.07, radius: 0.24, lead: 2, trace: 0.42 };
+
+/**
+ * How strongly each token is boxed at `frame`. The box never slides over letters: for two frames
+ * the next word lights up faintly, then the word before it fades, and every box always holds a
+ * whole word. It starts just before the word is said and has arrived when the word is heard.
+ */
+function runningBoxAt(
+  parts: readonly TokenPart[], frame: number, durFrames: number, wordAt: (frame: number) => number,
+): Map<number, number> {
+  const words = parts.flatMap((part, i) => part.isWordLike ? [i] : []);
+  if (words.length === 0) return new Map();
+  const at = frame + BOX.lead;
+  const word = frame < 0 ? 0 : wordAt(at);
+  const to = words[word] ?? words[0]!;
+  for (let back = 1; frame >= 0 && back <= 2 && at - back >= 0; back++) {
+    const before = wordAt(at - back);
+    if (before === word) continue;
+    // A very short word skips the change so that it still gets a frame of its own.
+    let frames = back;
+    while (frames < 3 && frame + frames - back + 1 < durFrames && wordAt(at + frames - back + 1) === word) frames++;
+    const from = before < word ? words[before] : undefined;
+    if (from === undefined || from === to || frames === back) break;
+    return new Map(frames - back === 2 ? [[from, 1], [to, BOX.trace]] : [[from, BOX.trace], [to, 1]]);
+  }
+  return new Map([[to, 1]]);
+}
+
+type PlateRoom = { top: number; bottom: number };
+
+/** How wide a Thai letter is, in em, where the font is not about as wide as the others. */
+const THAI_ADVANCE: Record<string, number> = { prompt: 0.63, krub: 0.63, chonburi: 0.71, fahkwang: 0.69, charm: 0.5, itim: 0.56, pridi: 0.56 };
+const plateBreaks = new Map<string, string>();
+const PLATED = new Set<SubtitleStylePreset>(["box", "box-rounded", "karaoke-box", "box-white", "box-yellow", "news"]);
+/** What a plate can be wide on a 1080 frame. */
+const PLATE_WIDTH = 1080 * 0.92;
+const SHORTEST_LINE = 3.2;
+
+/**
+ * A plate whose line wraps by itself stays as wide as the frame. So a text that is wider than the plate can
+ * be is broken here, where a phrase ends and near the middle, and the plate follows its lines.
+ */
+function breakForPlate(text: string, size: number, preset: SubtitleStylePreset, fontFamily: string): string {
+  if (!PLATED.has(preset) || text.includes("\n") || !(size > 0)) return text;
+  const thai = THAI_ADVANCE[fontFamily.toLowerCase().split(",")[0].replace(/[^a-z0-9]/g, "")] ?? 0.605;
+  const wide = (part: string) => {
+    let em = 0;
+    for (const char of part.trim().normalize("NFC")) em += /\p{Mn}/u.test(char) ? 0 : /\s/u.test(char) ? 0.25 : /[ก-๙]/u.test(char) ? thai : 0.55;
+    return em;
+  };
+  // The plate has 0.36em on either side; the rest is what this count can be off.
+  const room = PLATE_WIDTH / size - 1.2;
+  if (wide(text) <= room) return text;
+  ensureSegmentedCacheFresh();
+  const key = `${room.toFixed(2)}${thai}\u0000${text}`, known = plateBreaks.get(key);
+  if (known !== undefined) return known;
+  const spans = computeProtectedSubtitleSpans(text), costAt = sentenceCutCost(text);
+  let result = text, least = Infinity;
+  for (const at of cardCutBoundaries(text)) {
+    const left = text.slice(0, at), right = text.slice(at);
+    // A line of "นะ" looks worse than a plate that is filled to its edge.
+    if (Math.min(wide(left), wide(right)) < SHORTEST_LINE || Math.max(wide(left), wide(right)) > room || spans.some(({ start, end }) => at > start && at < end)) continue;
+    // "ของที่ / ไม่จำเป็น" reads worse than a full plate.
+    if (/(?:ที่|ซึ่ง|จะ)$/u.test(left)) continue;
+    const cost = costAt(at) + Math.abs(wide(left) - wide(right)) * 0.4;
+    if (cost < least) { least = cost; result = `${left.trimEnd()}\n${right.trimStart()}`; }
+  }
+  if (plateBreaks.size >= TOKEN_LINES_CACHE_MAX) plateBreaks.delete(plateBreaks.keys().next().value!);
+  plateBreaks.set(key, result);
+  return result;
+}
+
+/** `room` is what the marks (and a lit word's bar) need above and below the line. */
+function subtitlePlate(
+  preset: SubtitleStylePreset, fontSize: number, effect: SubtitleTextEffect, room: PlateRoom,
+): React.CSSProperties | null {
+  const block = (top: number, bottom: number): React.CSSProperties => ({
+    paddingTop: `${+Math.max(top, room.top).toFixed(3)}em`, paddingBottom: `${+Math.max(bottom, room.bottom).toFixed(3)}em`,
+  });
+  const shell: React.CSSProperties = {
+    fontSize, display: "inline-block", boxSizing: "border-box", maxWidth: "100%",
+    background: "rgba(10,14,24,0.89)", ...block(0.09, 0.11), paddingInline: "0.28em",
+    borderRadius: "0.08em",
+    boxShadow: "inset 0 0.016em rgba(255,255,255,0.18), 0 0.06em 0.16em rgba(0,0,0,0.25)",
+  };
+  switch (preset) {
+    case "box": return shell;
+    case "box-rounded": return { ...shell, borderRadius: "0.34em", paddingInline: "0.36em" };
+    case "karaoke-box": return {
+      ...shell, borderRadius: "0.2em", background: "rgba(6,12,24,0.92)",
+      // The same gap all round the running box, and corners that follow its own.
+      ...(effect === "karaoke" ? {
+        ...block(0, 0), paddingInline: `${+(BOX.gap + BOX.side - BOX.space).toFixed(3)}em`, borderRadius: `${+(BOX.radius + BOX.gap).toFixed(3)}em`,
+      } : {}),
+    };
+    case "news": return { ...shell, background: "#111522", borderRadius: 0, ...block(0.05, 0.05) };
+    case "box-white":
+    case "box-yellow":
+      return {
+        ...shell,
+        background: preset === "box-white" ? "#FFFFFF" : "#FFE500",
+        borderRadius: preset === "box-white" ? "0.19em" : "0.06em",
+        // The tour uses short quick-cut pills. Keep the broader white cards
+        // for explanatory and karaoke effects at their original radius.
+        ...(preset === "box-white" && effect === "quick" ? { borderRadius: "1em", paddingInline: "0.55em" } : {}),
+        border: "0.04em solid #111827",
+        boxShadow: "0 0.055em #111827, 0 0.1em 0.18em rgba(0,0,0,0.22)",
+      };
+    default: return null;
+  }
 }
 
 export function renderSubtitle(
@@ -651,6 +863,13 @@ export function renderSubtitle(
   const cleanedText = sanitizeSubtitleDisplayText(text);
   if (!cleanedText) return null;
   text = cleanedText;
+  if (!isCurrentLook(decorations.look)) {
+    return withLookText(undefined, () => renderFirstLookSubtitle(
+      text, color, size, isHighlight, preset, fontFamily, fontWeight, frame, captionDurFrames, textEffect, accentColor, decorations,
+    ));
+  }
+  if (typeof color !== "string" || !color.trim()) color = "#ffffff";
+  if (typeof accentColor !== "string" || !accentColor.trim()) accentColor = "#FFE500";
 
   const scaledSize = resolveSubtitleFontSize(text, size);
   // T2: a display-only balanced break, inserted before protection so karaoke/highlight's
@@ -661,7 +880,10 @@ export function renderSubtitle(
   // font — so a scaled preview and the burn break identically, in the configured-size mode
   // and in the NEXT_PUBLIC_SUBTITLE_FIT_V2=0 rollback alike (PR-A review B1, T2 review F1).
   const lineBudgetSize = resolveSubtitleFontSize(text, decorations.lineBudgetSize ?? size);
-  const withLineBreak = applyDisplayLineBreak(text, lineBudgetSize);
+  // The running box needs a little air between the words, so its lines hold a little less.
+  const runningBox = preset === "karaoke-box" && textEffect === "karaoke";
+  const breakSize = runningBox ? Math.round(lineBudgetSize * 1.1) : lineBudgetSize;
+  const withLineBreak = breakForPlate(applyDisplayLineBreak(text, breakSize), breakSize, preset, fontFamily);
   const sourceText = withLineBreak;
   text = protectSubtitleWordBreaks(withLineBreak);
   const hasThai = THAI_SCRIPT_CHAR.test(sourceText);
@@ -672,161 +894,208 @@ export function renderSubtitle(
   const opticalWeight = hasThai
     ? (fontWeight >= 800 ? 600 : fontWeight >= 600 ? 500 : 400)
     : fontWeight;
-  const outlineSize = Math.max(1, Math.min(12, Math.round(decorations.outlineSize ?? (hasThai ? 1 : 2))));
-  const manualShadow = decorations.shadow
-    ? (hasThai
-        ? "0 3px 12px rgba(0,0,0,0.86), 0 1px 3px rgba(0,0,0,0.78)"
-        : "0 5px 14px rgba(0,0,0,0.95), 0 2px 4px rgba(0,0,0,0.9)")
-    : undefined;
-
-  const withDecorations = (style: React.CSSProperties): React.CSSProperties => {
-    if (!decorations.shadow && !decorations.outline) return style;
-    const next: React.CSSProperties = { ...style };
-    if (decorations.outline && style.WebkitTextStroke !== "0px transparent") {
-      next.WebkitTextStroke = `${outlineSize}px rgba(0,0,0,0.9)`;
-      next.paintOrder = "stroke fill";
+  const lightPlate = preset === "box-white" || preset === "box-yellow";
+  const locked = ["classic-yellow", "hormozi", "beast", "neon-green", "neon-red", "neon-blue",
+    "pastel", "retro", "box-yellow", "news"].includes(preset);
+  const [half, inkUp, inkDown] = hasThai ? thaiInk(fontFamily) : LATIN_INK;
+  // The running box gets a little more below, so a word without tone marks does not sit low in it.
+  const barUp = inkUp + MARK_ROOM, barDown = inkDown + MARK_ROOM + (runningBox ? 0.04 : 0);
+  const lineHeight = Math.max(hasThai ? 1.38 : 1.25, runningBox ? barUp + barDown + 0.04 : 0);
+  // Whether a word can sit on its own bar is decided by the style, so every card is equally tall.
+  const lightsWords = Boolean(decorations.highlightKeywords) || (!locked && (textEffect === "karaoke" || textEffect === "highlight"));
+  const wordBar = !runningBox && lightsWords && (lightPlate ? contrastEdge(accentColor) !== "#ffffff" : contrastEdge(accentColor) === "#ffffff");
+  // On the news strip the bar fills the strip; on the other plates it keeps a small even gap.
+  const strip = preset === "news" ? lineHeight / 2 + 0.05 : 0;
+  const wordUp = Math.max(half, barUp, strip), wordDown = Math.max(half, barDown, strip);
+  const barGap = runningBox ? BOX.gap : wordBar && preset !== "news" ? 0.05 : 0;
+  const plate = subtitlePlate(preset, scaledSize, textEffect, {
+    top: (wordBar ? wordUp : barUp) + barGap - lineHeight / 2,
+    bottom: (wordBar ? wordDown : barDown) + barGap - lineHeight / 2,
+  });
+  const pointNumber = Number.isInteger(decorations.pointNumber) && decorations.pointNumber! >= 1 && decorations.pointNumber! <= 7
+    ? decorations.pointNumber : undefined;
+  // The number sits in the accent colour, or in the card's own ink where that would not show.
+  const pointStyle = (ground: number): React.CSSProperties => {
+    const own = luminanceOf(accentColor);
+    const stands = (Math.max(own, ground) + 0.05) / (Math.min(own, ground) + 0.05) >= 2;
+    const cell = stands ? accentColor : ground > 0.5 ? "#111827" : "#ffffff";
+    return { backgroundColor: cell, color: contrastEdge(cell), fontFamily, fontWeight: 700, fontStyle: "normal" };
+  };
+  // Inside the plate's border the corner is smaller by the border's width.
+  const plateCorner = `${+Math.max(0, parseFloat(String(plate?.borderRadius ?? 0)) - (plate?.border ? 0.04 : 0)).toFixed(3)}em`;
+  const wrap = (inner: React.ReactNode) => plate
+    ? <div data-subtitle-plate={preset} style={pointNumber ? { ...plate, position: "relative", paddingLeft: "1.36em" } : plate}>
+        {pointNumber ? <span aria-hidden="true" data-point-number={pointNumber} style={{
+          ...pointStyle(preset === "box-white" ? 1 : preset === "box-yellow" ? 0.77 : 0.01),
+          position: "absolute", inset: "0 auto 0 0", width: "1.06em", display: "flex", alignItems: "center", justifyContent: "center",
+          borderTopLeftRadius: plateCorner, borderBottomLeftRadius: plateCorner,
+        }}>{pointNumber}</span> : null}
+        {inner}
+      </div>
+    : pointNumber
+      ? <div style={{ fontSize: scaledSize, display: "flex", alignItems: "center", justifyContent: "center", gap: "0.2em", maxWidth: "100%" }}>
+          <span aria-hidden="true" data-point-number={pointNumber} style={{
+            ...pointStyle(0.01), flex: "none", minWidth: "1.2em", lineHeight: 1.2, textAlign: "center", borderRadius: "0.22em",
+          }}>{pointNumber}</span>
+          <div style={{ minWidth: 0 }}>{inner}</div>
+        </div>
+      : inner;
+  const ink = "#050609";
+  const edge = contrastEdge(color);
+  const drop = "0 0.045em 0.085em rgba(0,0,0,0.7)";
+  const rim = (tone: string, width = hasThai ? 0.082 : 0.094): React.CSSProperties => ({
+    WebkitTextStroke: `${width}em ${tone}`, paintOrder: "stroke fill",
+  });
+  const glow = (fill: string, intensity = 1): React.CSSProperties => {
+    const { r, g, b } = hexToRgb(fill);
+    // Keep the light behind a solid keyline so it cannot wash out tone marks.
+    return {
+      color: fill, ...rim(contrastEdge(fill), 0.096),
+      textShadow: `0 0.045em 0.055em #050609, 0 0 0.17em rgba(${r},${g},${b},${0.78 * intensity}), 0 0 0.36em rgba(${r},${g},${b},${0.58 * intensity})`,
+    };
+  };
+  const presetStyle = (): React.CSSProperties => {
+    switch (preset) {
+      case "plain": return {};
+      case "shadow": return { textShadow: `0 0 0.032em ${edge}, 0 0 0.052em ${edge}, 0 0.024em 0.06em ${edge}, ${drop}` };
+      case "glow": return glow(color);
+      case "neon-green": return glow("#00ff88");
+      case "neon-red": return glow("#ff3344");
+      case "neon-blue": return glow("#00cfff");
+      case "pastel": return { color: "#ffb3d9", ...rim("#431834"), textShadow: "0 0.052em #6a214a, 0 0.08em 0.18em #ec65a7" };
+      case "retro": return { color: "#ff730e", ...rim("#25100a"), textShadow: "0.035em 0.048em #41140d, 0.067em 0.083em #c43016" };
+      case "hormozi": return { color: "#fff5b8", fontStyle: "italic", ...rim(ink, 0.14), textShadow: `0 0.058em #8b132b, ${drop}` };
+      case "beast": return { color: "#ffffff", ...rim("#401600", 0.1), textShadow: `0 0.072em #ff8800, 0.025em 0.1em #441701, ${drop}` };
+      case "classic-yellow": return { color: "#FFE500", ...rim(ink, 0.106), textShadow: `0 0.047em #000, ${drop}` };
+      case "bold-shadow": return { ...rim(edge), textShadow: `0 0.074em ${edge}, 0 0.11em 0.18em rgba(0,0,0,0.6)` };
+      case "pop-outline": return { ...rim(edge, 0.112), textShadow: `0 0.055em ${edge}, ${drop}` };
+      case "outline-only":
+      case "sharp-outline": {
+        const sharp = preset === "sharp-outline";
+        const outline = edge === ink ? ink : color;
+        return { color: "#ffffff", ...rim(outline, sharp ? 0.11 : 0.068), textShadow: sharp ? `0 0.052em ${outline}, 0 0.085em ${color}, ${drop}` : undefined };
+      }
+      case "box-yellow":
+      case "box-white": return { color: "#111827", textShadow: "none", WebkitTextStroke: "0px transparent" };
+      case "news": return { color: "#ffffff", letterSpacing: hasThai ? "0.018em" : "0.04em", textShadow: "none" };
+      case "box":
+      case "box-rounded":
+      case "karaoke-box": return edge === ink ? {} : rim(edge);
+      default: return { ...rim(edge), textShadow: drop };
     }
-    if (manualShadow && style.textShadow !== "none") {
-      next.textShadow = mergeTextShadow(next.textShadow, manualShadow);
-    }
-    return next;
   };
 
-  // NOTE: renderSubtitle renders the TEXT + per-character/word effects only
-  // (glow-pulse / highlight / karaoke / typewriter). The container ENTRANCE
-  // animation (pop/bounce/slide/flip scale+translate) is owned by the caller —
-  // AnimatedSubtitle for render, and a matching wrapper in the editor preview —
-  // so do NOT add entrance transforms here, or render would double-animate.
-
-  const base: React.CSSProperties = {
-    fontFamily,
-    fontSize: `${scaledSize}px`,
-    fontWeight: opticalWeight,
-    lineHeight: hasThai ? 1.38 : 1.25,
-    display: "block",
-    textAlign: "center",
-    width: "100%",
+  const style: React.CSSProperties = {
+    fontFamily, fontSize: `${scaledSize}px`, fontWeight: opticalWeight,
+    lineHeight: +lineHeight.toFixed(3),
+    display: "block", textAlign: "center", width: "100%",
     letterSpacing: hasThai ? "0.015em" : "0.01em",
     whiteSpace: "pre-line",
-    // Never use overflow-wrap:anywhere here: it allows Chromium to cut Thai
-    // proper names at an arbitrary character when the line is nearly full.
-    wordBreak: "keep-all",
-    overflowWrap: "normal",
-    color,
+    // Proper names keep whole. Only what is wider than the frame breaks inside: a web address, a line of Chinese.
+    wordBreak: "keep-all", overflowWrap: "break-word",
+    // A caption for more than two lines has no line break of its own.
+    ...(sourceText.includes("\n") ? {} : { textWrap: "balance" as React.CSSProperties["textWrap"] }),
+    color, ...presetStyle(),
+  };
+  const fill = style.color ?? color;
+  if (!locked && textEffect === "glow-pulse" && !lightPlate) {
+    // A single swell, with a stable face and edge. No whole-card brightness pulse.
+    const t = Math.max(0, frame) / Math.max(1, captionDurFrames - 1);
+    Object.assign(style, glow(fill, 0.68 + 0.32 * Math.sin(Math.PI * t) ** 2));
+  }
+  if (decorations.outline && style.WebkitTextStroke !== "0px transparent") {
+    const sizePx = Math.max(1, Math.min(12, Math.round(decorations.outlineSize ?? (hasThai ? 1 : 2))));
+    style.WebkitTextStroke = `${sizePx * scaledSize / Math.max(1, lineBudgetSize)}px ${contrastEdge(fill)}`;
+    style.paintOrder = "stroke fill";
+  }
+  if (decorations.shadow && style.textShadow !== "none") {
+    style.textShadow = mergeTextShadow(style.textShadow, "0 0.06em 0.16em rgba(0,0,0,0.84), 0 0.015em 0.04em rgba(0,0,0,0.75)");
+  }
+
+  // A local ink wash keeps small Thai marks readable across cuts from
+  // shadow to reflected light without turning the whole line into a banner.
+  if (!plate && preset !== "outline-only" && (preset !== "plain" || decorations.shadow)) {
+    const tone = contrastEdge(fill);
+    const wash = tone === ink ? "rgba(5,6,9,0.66)" : "rgba(255,255,255,0.8)";
+    style.background = wash;
+    style.boxShadow = `0 0 0.24em 0.09em ${wash}`;
+    style.borderRadius = "0.14em";
+    style.width = "fit-content";
+    style.maxWidth = "100%";
+    style.marginInline = "auto";
+    style.textShadow = mergeTextShadow(
+      `0 0 0.055em ${tone}, 0 0 0.12em ${tone}, 0 0 0.21em ${tone}`,
+      style.textShadow,
+    );
+  }
+
+  const chosenAccent = fill.toLowerCase() === accentColor.toLowerCase()
+    ? (fill.toLowerCase() === "#ffffff" ? "#FFE500" : "#FFFFFF")
+    : accentColor;
+  // What a word lit by colour alone sits on: the plate, the wash with the shadow around the glyphs, or a
+  // dark picture nobody has seen yet.
+  const ground = plate
+    ? preset === "box-white" ? 1 : preset === "box-yellow" ? 0.77 : preset === "news" ? 0.008 : 0.022
+    : style.background ? (contrastEdge(fill) === ink ? 0.022 : 0.75) : contrastEdge(fill) === ink ? 0.05 : null;
+  const colorOnly = plate
+    ? !runningBox && (lightPlate ? contrastEdge(chosenAccent) !== ink : contrastEdge(chosenAccent) === ink)
+    : ground !== null && (contrastEdge(fill) === ink || contrastEdge(chosenAccent) !== ink);
+  const accent = colorOnly && ground !== null ? readableAccent(chosenAccent, ground) : chosenAccent;
+  const accentEdge = contrastEdge(accent);
+  // On a white or yellow card put bright accents on a dark patch. A dark accent
+  // on a dark card becomes the bar itself, with light text. Keep changes
+  // paint-only so the line doesn't move when a different word becomes active.
+  const accentNeedsPatch = lightPlate ? accentEdge === ink : accentEdge !== ink;
+  // A filled bar behind one word. The margin gives back what the padding takes, so no word moves.
+  const bar: React.CSSProperties = {
+    backgroundColor: accent, color: accentEdge, margin: "0 -0.035em",
+    padding: `${+(wordUp - half).toFixed(3)}em 0.035em ${+(wordDown - half).toFixed(3)}em`,
+    textShadow: "none", WebkitTextStroke: "0px transparent",
+    boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone",
+  };
+  const accentStyle: React.CSSProperties = {
+    color: accent,
+    ...(!plate && accentEdge !== contrastEdge(fill) ? rim(accentEdge) : {}),
+    ...(plate && accentNeedsPatch
+      ? lightPlate
+        ? { ...bar, backgroundColor: accentEdge, color: accent, borderRadius: "0.12em" }
+        : { ...bar, borderRadius: preset === "news" ? 0 : "0.1em" }
+      : {}),
+    ...(plate ? { WebkitTextStroke: "0px transparent" } : {}),
   };
 
-  // Caption Styles that fully own their own rendering (ignore Text Effect)
-  const LOCKED_PRESETS: SubtitleStylePreset[] = [
-    "classic-yellow", "hormozi", "beast", "neon-green", "neon-red", "neon-blue",
-    "pastel", "retro", "box-yellow", "news",
-  ];
-
-  // ── Text Effects that render special inline content ────────────────────────
-  if (!LOCKED_PRESETS.includes(preset)) {
-    if (textEffect === "glow-pulse") {
-      const { r, g, b } = hexToRgb(color);
-      const pulse = 0.6 + 0.4 * Math.sin((frame / captionDurFrames) * Math.PI * 4);
-      return (
-        <span style={withDecorations({
-          ...base,
-          textShadow: `0 0 ${20 + pulse * 20}px rgba(${r},${g},${b},${0.7 + pulse * 0.3}), 0 0 ${40 + pulse * 30}px rgba(${r},${g},${b},0.5), 0 2px 4px rgba(0,0,0,0.8)`,
-        })}>{text}</span>
-      );
-    }
-
-    if (textEffect === "highlight") {
-      const isWhiteCard = preset === "box-white";
-      const isDarkCard = preset === "box" || preset === "box-rounded" || preset === "karaoke-box";
-      const accentRgb = hexToRgb(accentColor);
-      const wrapHighlightCard = (inner: React.ReactNode) => {
-        if (isWhiteCard) {
-          return (
-            <div style={{
-              display: "inline-block",
-              background: "#FFFFFF",
-              border: "3px solid rgba(17,24,39,0.88)",
-              boxShadow: "0 8px 24px rgba(0,0,0,0.22)",
-              padding: "16px 32px 18px",
-              borderRadius: 20,
-              maxWidth: "92%",
-            }}>
-              {inner}
-            </div>
-          );
-        }
-        if (preset === "box-rounded" || preset === "karaoke-box") {
-          return (
-            <div style={{
-              display: "inline-block",
-              background: "rgba(10, 15, 28, 0.86)",
-              border: "1.5px solid rgba(255,255,255,0.16)",
-              boxShadow: "0 10px 28px rgba(0,0,0,0.45)",
-              padding: "14px 30px 16px",
-              borderRadius: 20,
-              maxWidth: "90%",
-            }}>
-              {inner}
-            </div>
-          );
-        }
-        if (preset === "box") {
-          return (
-            <div style={{ display: "inline-block", background: "rgba(10, 15, 28, 0.82)", padding: "10px 24px 12px", borderRadius: 12 }}>
-              {inner}
-            </div>
-          );
-        }
-        return inner;
-      };
-      const baseTextColor = isWhiteCard ? "#111827" : color;
-      if (frame < 0) {
-        return wrapHighlightCard(<span style={withDecorations({ ...base, color: baseTextColor, display: "inline", textShadow: isWhiteCard ? "none" : undefined })}>{text}</span>);
-      }
-      const lines = tokenLines(text);
-      const active = activeTokenIndex(lines, frame, captionDurFrames, 0, decorations.wordTimings);
-      if (active < 0) {
-        return wrapHighlightCard(<span style={withDecorations({ ...base, color: baseTextColor, display: "inline", textShadow: isWhiteCard ? "none" : undefined })}>{text}</span>);
-      }
-      // Keep consistent light-on-dark polarity on dark cards & video footage: instead of
-      // flipping the active word into harsh black-on-yellow (which glares and smears Thai
-      // vowels), illuminate the active word in crisp `accentColor` over a soft tinted glass pill.
-      let tokenIdx = 0;
-      const activeTextWeight = hasThai ? Math.min(700, opticalWeight + 100) : Math.max(opticalWeight, 700);
-      return wrapHighlightCard(
-        <span style={{ ...base, color: baseTextColor, display: "inline", textShadow: "none", WebkitTextStroke: "0px transparent" }}>
+  if (!locked && (textEffect === "highlight" || textEffect === "karaoke")) {
+    const lines = tokenLines(text);
+    const highlight = textEffect === "highlight";
+    const wordAt = (at: number) => activeTokenIndex(
+      lines, at, captionDurFrames, highlight ? 0 : KARAOKE_NUMERIC_MIN_ACTIVE_FRAMES, decorations.wordTimings,
+    );
+    const parts = lines.flatMap((line) => line.parts);
+    // A token too long for one line can wrap inside itself; there the lit word keeps a plain bar.
+    if (runningBox && parts.every((part) => baseGraphemeCount(stripWordControls(part.text)) <= MAX_PROTECTED_SEGMENT_GRAPHEMES)) {
+      const boxes = runningBoxAt(parts, frame, captionDurFrames, wordAt);
+      const resting = boxes.size === 1;
+      let index = -1;
+      return wrap(
+        <span style={{ ...style, position: "relative", isolation: "isolate" }}>
           {lines.map((line, lineIdx) => (
             <React.Fragment key={lineIdx}>
               {line.parts.map((part, partIdx) => {
-                if (!part.isWordLike) {
-                  return <React.Fragment key={`${lineIdx}-${partIdx}`}>{part.text}</React.Fragment>;
-                }
-                const currentIdx = tokenIdx++;
-                const isActive = currentIdx === active;
-                const activeBg = isWhiteCard
-                  ? `rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, 0.34)`
-                  : isDarkCard
-                    ? `rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, 0.18)`
-                    : "rgba(10, 15, 28, 0.78)";
-                const activeFg = isWhiteCard ? "#0F172A" : accentColor;
+                index++;
+                if (!part.isWordLike) return <React.Fragment key={partIdx}>{part.text}</React.Fragment>;
+                const strength = boxes.get(index), lit = strength === 1;
                 return (
-                  <span key={`${lineIdx}-${partIdx}`} data-active-word={isActive ? "true" : undefined} style={{
-                    background: isActive ? activeBg : "transparent",
-                    color: isActive ? activeFg : baseTextColor,
-                    fontWeight: isActive ? activeTextWeight : opticalWeight,
-                    borderRadius: "0.26em",
-                    padding: isActive ? "0.05em 0.2em 0.08em" : undefined,
-                    textShadow: isWhiteCard
-                      ? "none"
-                      : isActive
-                        ? `0 1px 8px rgba(0,0,0,0.72), 0 0 18px rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, 0.24)`
-                        : isDarkCard
-                          ? "0 1px 4px rgba(0,0,0,0.55)"
-                          : "0 2px 8px rgba(0,0,0,0.92)",
-                    WebkitTextStroke: isActive || isWhiteCard || isDarkCard ? "0px transparent" : "1px rgba(0,0,0,0.78)",
-                    paintOrder: "stroke fill",
-                    boxDecorationBreak: "clone",
-                    WebkitBoxDecorationBreak: "clone",
-                  } as React.CSSProperties}>{part.text}</span>
+                  <span key={partIdx} style={{ position: "relative", margin: `0 ${BOX.space}em` }}>
+                    {strength ? (
+                      <span aria-hidden="true" data-running-box={resting ? "rest" : lit ? "move" : "trace"} style={{
+                        position: "absolute", zIndex: -1, backgroundColor: accent, ...(lit ? {} : { opacity: strength }),
+                        top: `calc(50% - ${+barUp.toFixed(3)}em)`, height: `${+(barUp + barDown).toFixed(3)}em`,
+                        left: `-${BOX.side}em`, right: `-${BOX.side}em`, borderRadius: `${BOX.radius}em`,
+                      }} />
+                    ) : null}
+                    <span data-active-word={lit && resting ? "true" : undefined}
+                      style={lit ? { color: accentEdge, textShadow: "none", WebkitTextStroke: "0px transparent" } : { color: fill }}>{part.text}</span>
+                  </span>
                 );
               })}
               {lineIdx < lines.length - 1 ? <br /> : null}
@@ -835,285 +1104,117 @@ export function renderSubtitle(
         </span>,
       );
     }
+    const active = frame < 0 ? -1 : wordAt(frame);
+    if (active < 0) return wrap(<span style={style}>{text}</span>);
+    const { r, g, b } = hexToRgb(accent);
+    const tintedMarker = lightPlate && accentEdge === ink;
+    const markerFill = tintedMarker ? `rgba(${r},${g},${b},0.55)` : accentEdge;
+    const above = +Math.max(0, barUp - half).toFixed(3), below = +Math.max(0, barDown - half).toFixed(3);
+    const marker: React.CSSProperties = highlight ? {
+      background: markerFill,
+      color: tintedMarker ? "#0f172a" : accent,
+      borderRadius: "0.16em",
+      // Shadows make the marker taller than the font's own line box without moving the text.
+      boxShadow: tintedMarker ? `inset 0 -0.055em ${accent}` : [
+        ...(above ? [`0 -${above}em ${markerFill}`] : []),
+        ...(below ? [`0 ${below}em ${markerFill}`, `0 ${+(below + 0.055).toFixed(3)}em ${accent}`] : [`inset 0 -0.055em ${accent}`]),
+      ].join(", "),
+      textShadow: "none",
+      WebkitTextStroke: "0px transparent",
+      boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone",
+    } : preset === "karaoke-box" ? { ...bar, borderRadius: "0.14em" } : accentStyle;
+    let tokenIdx = 0;
+    return wrap(
+      <span style={style}>
+        {lines.map((line, lineIdx) => (
+          <React.Fragment key={lineIdx}>
+            {line.parts.map((part, partIdx) => {
+              if (!part.isWordLike) return <React.Fragment key={partIdx}>{part.text}</React.Fragment>;
+              const isActive = tokenIdx++ === active;
+              return (
+                <span key={partIdx} data-active-word={highlight && isActive ? "true" : undefined}
+                  style={isActive ? marker : { color: fill }}>{part.text}</span>
+              );
+            })}
+            {lineIdx < lines.length - 1 ? <br /> : null}
+          </React.Fragment>
+        ))}
+      </span>,
+    );
+  }
 
-    if (textEffect === "karaoke") {
-      const stroke = "-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 2px 8px rgba(0,0,0,0.95)";
-      const lines = tokenLines(text);
-      const wrapKaraoke = (inner: React.ReactNode) => {
-        if (preset === "box") return <div style={{ display: "inline-block", background: "rgba(0,0,0,0.65)", padding: "6px 20px 8px", borderRadius: 4 }}>{inner}</div>;
-        if (preset === "box-rounded") return <div style={{ display: "inline-block", background: "rgba(0,0,0,0.72)", padding: "8px 24px 10px", borderRadius: 16 }}>{inner}</div>;
-        if (preset === "karaoke-box") return <div style={{ display: "inline-block", background: "rgba(0,0,0,0.75)", padding: "8px 22px 10px", borderRadius: 12 }}>{inner}</div>;
-        return inner;
-      };
-      if (frame < 0) {
-        return wrapKaraoke(
-          <span style={withDecorations({ ...base, display: "inline", textShadow: stroke })}>{text}</span>,
-        );
-      }
-      const active = activeTokenIndex(
-        lines,
-        frame,
-        captionDurFrames,
-        KARAOKE_NUMERIC_MIN_ACTIVE_FRAMES,
-        decorations.wordTimings,
-      );
-      if (active < 0) {
-        return wrapKaraoke(
-          <span style={withDecorations({ ...base, display: "inline", textShadow: stroke })}>{text}</span>,
-        );
-      }
-      let tokenIdx = 0;
-      const inner = (
-        <span style={withDecorations({ ...base, display: "inline", textShadow: stroke })}>
-          {lines.map((line, lineIdx) => (
-            <React.Fragment key={lineIdx}>
-              {line.parts.map((part, partIdx) => {
-                if (!part.isWordLike) {
-                  return <React.Fragment key={`${lineIdx}-${partIdx}`}>{part.text}</React.Fragment>;
-                }
-                const currentIdx = tokenIdx++;
-                const isActive = currentIdx === active;
-                return (
-                  <span key={`${lineIdx}-${partIdx}`} style={{
-                    // Keep every token readable throughout playback. Karaoke is
-                    // communicated by the accent color, not by making future
-                    // words translucent against unpredictable video footage.
-                    color: isActive ? accentColor : color,
-                    fontWeight: isActive ? fontWeight : Math.min(fontWeight, 500),
-                  }}>{part.text}</span>
-                );
-              })}
-              {lineIdx < lines.length - 1 ? <br /> : null}
-            </React.Fragment>
-          ))}
-        </span>
-      );
-      return wrapKaraoke(inner);
-    }
-
-    if (textEffect === "typewriter") {
-      // Reveal a complete grapheme: UTF-16 slicing can separate Thai tone marks
-      // from their base or cut a surrogate/ZWJ emoji between differently colored spans.
-      // Without Segmenter, show the whole caption rather than corrupting its text.
-      const segmenter = getSegmenter("th", "grapheme");
-      const graphemes = segmenter ? Array.from(segmenter.segment(sourceText)) : [];
-      const count = frame < 0
-        ? graphemes.length
-        : Math.max(0, Math.min(graphemes.length, Math.floor((frame / Math.max(1, captionDurFrames)) * graphemes.length) + 1));
-      const lastVisible = graphemes[count - 1];
-      const charsToShow = !segmenter || frame < 0
-        ? sourceText.length
-        : lastVisible ? lastVisible.index + lastVisible.segment.length : 0;
-      const stroke = "-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 2px 8px rgba(0,0,0,0.95)";
-      const inner = (
-        <span style={withDecorations({ ...base, display: "inline", textShadow: stroke })}>
-          <span style={{ color }}>{protectSubtitleWordBreaks(sourceText.slice(0, charsToShow))}</span>
-          <span style={{ visibility: "hidden" }}>{protectSubtitleWordBreaks(sourceText.slice(charsToShow))}</span>
-        </span>
-      );
-      if (preset === "box") return <div style={{ display: "inline-block", background: "rgba(0,0,0,0.65)", padding: "6px 20px 8px", borderRadius: 4 }}>{inner}</div>;
-      if (preset === "box-rounded") return <div style={{ display: "inline-block", background: "rgba(0,0,0,0.72)", padding: "8px 24px 10px", borderRadius: 16 }}>{inner}</div>;
-      return inner;
-    }
+  if (!locked && textEffect === "typewriter") {
+    // Reveal complete graphemes and leave the last quarter for reading.
+    const segmenter = getSegmenter("th", "grapheme");
+    const graphemes = segmenter ? Array.from(segmenter.segment(sourceText)) : [];
+    const reveal = Math.max(1, Math.floor(captionDurFrames * 0.75));
+    const count = Math.min(graphemes.length, Math.ceil(((frame + 1) / reveal) * graphemes.length));
+    const last = graphemes[count - 1];
+    const end = !last || frame < 0 ? sourceText.length : last.index + last.segment.length;
+    return wrap(
+      <span style={style}>
+        <span style={{ color: fill }}>{protectSubtitleWordBreaks(sourceText.slice(0, end))}</span>
+        <span style={{ visibility: "hidden" }}>{protectSubtitleWordBreaks(sourceText.slice(end))}</span>
+      </span>,
+    );
   }
   void isHighlight; // legacy parameter — coloring is now driven by `color`
 
   // EP5 #2: Auto-highlight 1–2 salient keywords/numbers per card with accentColor.
-  const renderContent = (cardTextColor = color): React.ReactNode => {
-    if (!decorations.highlightKeywords) return text;
+  const renderContent = (): React.ReactNode => {
+    // On a numbered point the number is the one thing in colour, the same on every point.
+    if (!decorations.highlightKeywords || pointNumber) return text;
     // Keep conjunctions/particles separate so keyword highlighting never colors adjacent "และ"/"หรือ"/"ที่".
     const lines = tokenLines(text, false);
     const allParts = lines.flatMap((line) => line.parts);
     const baseHighlighted = selectHighlightedTokenIndices(allParts, 2);
-    const highlighted = expandUnitCompanionIndices(allParts, baseHighlighted);
+    const ownColor = !lightPlate && contrastEdge(fill) === ink;
+    const highlighted = tintNamedColors(allParts, expandUnitCompanionIndices(allParts, baseHighlighted),
+      (tone) => isSameHue(accent, tone) ? undefined : ownColor ? tone : null);
     if (highlighted.size === 0) return text;
-    const resolvedAccent = cardTextColor.trim().toUpperCase() === accentColor.trim().toUpperCase()
-      ? (accentColor.trim().toUpperCase() === "#FFFFFF" ? "#FFE500" : "#FFFFFF")
-      : accentColor;
     const keywordWeight = hasThai ? Math.min(700, opticalWeight + 100) : Math.max(opticalWeight, 800);
     let tokenIdx = 0;
-    return lines.map((line, lineIdx) => (
-      <React.Fragment key={lineIdx}>
-        {line.parts.map((part, partIdx) => {
-          if (!part.isWordLike) {
-            return <React.Fragment key={`${lineIdx}-${partIdx}`}>{part.text}</React.Fragment>;
-          }
-          const currentIdx = tokenIdx++;
-          if (!highlighted.has(currentIdx)) {
-            return <React.Fragment key={`${lineIdx}-${partIdx}`}>{part.text}</React.Fragment>;
-          }
-          return (
+    return lines.map((line, lineIdx) => {
+      // A number with its unit or a word with its negation is one emphasis, so one span.
+      const runs: { text: string; lit: boolean; tint?: string }[] = [];
+      let gap = "";
+      for (const part of line.parts) {
+        const lit = part.isWordLike && highlighted.has(tokenIdx);
+        const tint = lit ? highlighted.get(tokenIdx) : undefined;
+        if (part.isWordLike) tokenIdx++;
+        const last = runs.at(-1);
+        if (!part.isWordLike && last?.lit) { gap += part.text; continue; }
+        if (last && last.lit === lit && last.tint === tint) last.text += gap + part.text;
+        else {
+          if (gap) runs.push({ text: gap, lit: false });
+          const plain = runs.at(-1);
+          if (!lit && plain && !plain.lit) plain.text += part.text;
+          else runs.push({ text: part.text, lit, tint });
+        }
+        gap = "";
+      }
+      if (gap) runs.push({ text: gap, lit: false });
+      return (
+        <React.Fragment key={lineIdx}>
+          {runs.map((run, runIdx) => run.lit ? (
             <span
-              key={`${lineIdx}-${partIdx}`}
+              key={runIdx}
               data-keyword-highlight="true"
               style={{
-                color: resolvedAccent,
+                ...(run.tint ? { color: run.tint, ...(plate ? { WebkitTextStroke: "0px transparent" } : {}) } : accentStyle),
                 fontWeight: keywordWeight,
               }}
             >
-              {part.text}
+              {run.text}
             </span>
-          );
-        })}
-        {lineIdx < lines.length - 1 ? "\n" : null}
-      </React.Fragment>
-    ));
+          ) : (
+            <React.Fragment key={runIdx}>{run.text}</React.Fragment>
+          ))}
+          {lineIdx < lines.length - 1 ? "\n" : null}
+        </React.Fragment>
+      );
+    });
   };
 
-  // bounce / quick / fade / slide / flip / glow-pulse on locked presets — fall through to preset switch
-
-  switch (preset) {
-    case "plain":
-      return <span style={withDecorations({ ...base })}>{renderContent(color)}</span>;
-    case "shadow":
-      return <span style={withDecorations({ ...base, textShadow: "0 4px 16px rgba(0,0,0,1), 0 2px 4px rgba(0,0,0,0.9)" })}>{renderContent(color)}</span>;
-    case "box":
-      return (
-        <div style={{ display: "inline-block", background: "rgba(0,0,0,0.65)", padding: "6px 20px 8px", borderRadius: 4 }}>
-          <span style={withDecorations({ ...base, textShadow: "0 2px 8px rgba(0,0,0,0.9)" })}>{renderContent(color)}</span>
-        </div>
-      );
-    case "box-rounded":
-      return (
-        <div style={{ display: "inline-block", background: "rgba(0,0,0,0.72)", padding: "8px 24px 10px", borderRadius: 16 }}>
-          <span style={withDecorations({ ...base, textShadow: "0 2px 8px rgba(0,0,0,0.8)" })}>{renderContent(color)}</span>
-        </div>
-      );
-    case "glow": {
-      const { r, g, b } = hexToRgb(color);
-      return (
-        <span style={withDecorations({
-          ...base,
-          textShadow: `0 0 20px rgba(${r},${g},${b},0.9), 0 0 40px rgba(${r},${g},${b},0.6), 0 2px 4px rgba(0,0,0,0.8)`,
-        })}>{renderContent(color)}</span>
-      );
-    }
-    case "outline-only":
-      return (
-        <span style={withDecorations({
-          ...base,
-          color: "#fff",
-          WebkitTextStroke: `3px ${color}`,
-          paintOrder: "stroke fill",
-        } as React.CSSProperties)}>{renderContent("#ffffff")}</span>
-      );
-
-    case "neon-green":
-      return <span style={withDecorations({ ...base, color: "#00ff88", textShadow: "0 0 8px #00ff88, 0 0 20px #00ff88, 0 0 40px #00cc66" })}>{renderContent("#00ff88")}</span>;
-
-    case "neon-red":
-      return <span style={withDecorations({ ...base, color: "#ff3344", textShadow: "0 0 8px #ff3344, 0 0 20px #ff1133, 0 0 40px #cc0022" })}>{renderContent("#ff3344")}</span>;
-
-    case "neon-blue":
-      return <span style={withDecorations({ ...base, color: "#00cfff", textShadow: "0 0 8px #00cfff, 0 0 20px #0099ff, 0 0 40px #0055cc" })}>{renderContent("#00cfff")}</span>;
-
-    case "bold-shadow":
-      return <span style={withDecorations({ ...base, fontWeight, textShadow: "0 6px 0 rgba(0,0,0,0.9), 0 10px 20px rgba(0,0,0,0.8), 0 2px 0 rgba(0,0,0,1)" })}>{renderContent(color)}</span>;
-
-    case "karaoke-box":
-      return (
-        <div style={{ display: "inline-block", background: "rgba(0,0,0,0.75)", padding: "8px 22px 10px", borderRadius: 12 }}>
-          <span style={withDecorations({ ...base })}>{renderContent(color)}</span>
-        </div>
-      );
-
-    case "pop-outline": {
-      const cInv = color === "#ffffff" || color === "#fff" || color === "#FFFFFF" ? "rgba(8, 12, 22, 0.88)" : "#ffffff";
-      return (
-        <span style={withDecorations({
-          ...base,
-          WebkitTextStroke: `${hasThai ? "1.3px" : "2px"} ${cInv}`,
-          paintOrder: "stroke fill",
-          textShadow: "0 3px 12px rgba(0,0,0,0.78)",
-        } as React.CSSProperties)}>{renderContent(color)}</span>
-      );
-    }
-
-    case "pastel":
-      return <span style={withDecorations({ ...base, color: "#ffb3d9", textShadow: "0 2px 8px rgba(255,100,180,0.5), 0 1px 0 rgba(0,0,0,0.5)" })}>{renderContent("#ffb3d9")}</span>;
-
-    case "classic-yellow":
-      return (
-        <span style={withDecorations({
-          ...base, color: "#FFE500",
-          textShadow: "-2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 4px 12px rgba(0,0,0,0.9)",
-          WebkitTextStroke: "1.5px #000", paintOrder: "stroke fill",
-        } as React.CSSProperties)}>{renderContent("#FFE500")}</span>
-      );
-
-    case "hormozi":
-      return (
-        <span style={withDecorations({
-          ...base, color: "#ff2244", fontStyle: "italic", fontWeight,
-          textShadow: "-2px -2px 0 #fff, 2px -2px 0 #fff, -2px 2px 0 #fff, 2px 2px 0 #fff, 0 4px 16px rgba(200,0,30,0.6)",
-          WebkitTextStroke: "1px #fff", paintOrder: "stroke fill",
-        } as React.CSSProperties)}>{renderContent("#ff2244")}</span>
-      );
-
-    case "beast":
-      return (
-        <span style={withDecorations({
-          ...base, color: "#ffffff",
-          textShadow: "-2px -2px 0 #ff8800, 2px -2px 0 #ff8800, -2px 2px 0 #ff8800, 2px 2px 0 #ff8800, 0 0 20px rgba(255,140,0,0.5)",
-          WebkitTextStroke: "2px #ff8800", paintOrder: "stroke fill",
-        } as React.CSSProperties)}>{renderContent("#ffffff")}</span>
-      );
-
-    case "box-white":
-      return (
-        <div style={{
-          display: "inline-block",
-          background: "#FFFFFF",
-          border: "4px solid #111827",
-          boxShadow: "0 6px 0 rgba(17,24,39,0.28), 0 10px 24px rgba(0,0,0,0.35)",
-          padding: "10px 28px 12px",
-          borderRadius: 16,
-          maxWidth: "88%",
-        }}>
-          <span style={withDecorations({ ...base, color: "#111827", textShadow: "none", WebkitTextStroke: "0px transparent" })}>{renderContent("#111827")}</span>
-        </div>
-      );
-
-    case "box-yellow":
-      return (
-        <div style={{ display: "inline-block", background: "#FFE500", padding: "6px 20px 8px", borderRadius: 6 }}>
-          <span style={withDecorations({ ...base, color: "#111111", textShadow: "none" })}>{renderContent("#FFE500")}</span>
-        </div>
-      );
-
-    case "retro":
-      return (
-        <span style={withDecorations({
-          ...base, color: "#ff6600",
-          textShadow: "2px 2px 0 #cc3300, 4px 4px 0 rgba(150,0,0,0.5), 0 6px 16px rgba(200,50,0,0.4)",
-        })}>{renderContent("#ff6600")}</span>
-      );
-
-    case "sharp-outline":
-      return (
-        <span style={withDecorations({
-          ...base, color: "#ffffff",
-          WebkitTextStroke: `3px ${color}`, paintOrder: "stroke fill",
-          textShadow: "0 3px 10px rgba(0,0,0,0.8)",
-        } as React.CSSProperties)}>{renderContent("#ffffff")}</span>
-      );
-
-    case "news":
-      return (
-        <div style={{ display: "inline-block", background: "rgba(0,0,0,0.88)", padding: "5px 18px 7px" }}>
-          <span style={withDecorations({ ...base, color: "#ffffff", textShadow: "none", letterSpacing: "0.05em" })}>{renderContent("#ffffff")}</span>
-        </div>
-      );
-
-    case "stroke":
-    default:
-      return (
-        <span style={withDecorations({
-          ...base,
-          WebkitTextStroke: hasThai ? "1.3px rgba(0,0,0,0.88)" : "2px #000",
-          paintOrder: "stroke fill",
-          textShadow: hasThai ? "0 3px 10px rgba(0,0,0,0.72)" : undefined,
-        } as React.CSSProperties)}>{renderContent(color)}</span>
-      );
-  }
+  return wrap(<span style={style}>{renderContent()}</span>);
 }

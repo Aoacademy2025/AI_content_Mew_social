@@ -1,24 +1,33 @@
 "use client";
 
-import React, { memo, useEffect, useRef, useState } from "react";
+import React, { memo, useEffect, useMemo, useRef, useState } from "react";
+import type { CaptionTimedWordInput } from "@/lib/caption-timed-words";
+import { firstLookMotionStyle, subtitleMotionStyle } from "@/lib/subtitle-motion";
+import { isCurrentLook } from "@/lib/look";
+import { captionPointNumbers } from "@/lib/numbered-points";
+import { overlayCaptionTop, previewCaptions } from "@/lib/overlay-caption-placement";
+import type { OverlayMotionCard } from "@/lib/motion-visible-copy";
+import type { StatCardItem } from "@/lib/stat-cards";
+import type { HeadlineHookConfig } from "@/lib/headline-hook";
 import { renderSubEl } from "../_components/subtitle-renderer";
-import type { SubPreset, SubTextEffect } from "../_components/types";
+import type { SubPreset } from "../_components/types";
 import { resolveV2FontWeight, type V2Caption, type V2CardOverrides, type V2SubConfig } from "./subtitle-style";
 import { subtitlePreviewEffectFrame } from "./subtitle-preview-frame";
+
+const PREVIEW_FPS = 30;
+const toPreviewFrame = (ms: number) => Math.round((ms / 1000) * PREVIEW_FPS);
 
 /**
  * ซับสดบน preview ของ v2 — ใช้ `renderSubEl` ตัวเดียวกับ Remotion render
  * (สี preset/นีออน/กล่อง + เอฟเฟกต์ per-word ตรงกับไฟล์ที่ burn 100%) แทน
  * approximation เดิมที่ทำให้ "นีออนไม่เขียว/เอฟเฟกต์ไม่ขยับ" (QA 07-03).
  *
- * ENTRANCE animation math คัดลอก 1:1 จาก _components/ActiveCaptionOverlay.tsx:73-84
- * (ซึ่ง match AnimatedSubtitle ของ ShortVideoComposition) — แก้ที่โน่นต้องแก้ที่นี่ด้วย
- * ห้าม "ปรับ easing ให้สวยขึ้น" ฝั่งเดียว เดี๋ยว preview ≠ ไฟล์จริง
+ * ใช้จังหวะเดียวกับ AnimatedSubtitle และตัวประกอบภาพตอนส่งออก
  *
  * ลากซับขึ้น/ลงบนจอได้เหมือน v1 (pointer drag → verticalPos %)
  */
 export const V2CaptionOverlay = memo(function V2CaptionOverlay({
-  captions, overrides, cfg, videoRef, playing, onVerticalPos, suppressUntilMs = 0,
+  captions, overrides, cfg, videoRef, playing, onVerticalPos, suppressUntilMs = 0, statCards, headlineHook, motionCards, words, clipMs,
 }: {
   captions: V2Caption[];
   overrides: V2CardOverrides;
@@ -28,7 +37,20 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
   onVerticalPos: (pos: number) => void;
   /** Hide the visual overlay until this point without changing source caption timing. */
   suppressUntilMs?: number;
+  statCards?: readonly StatCardItem[];
+  headlineHook?: HeadlineHookConfig | null;
+  /** What the motion cards of the base video say. */
+  motionCards?: readonly OverlayMotionCard[];
+  /** When each word is said. Karaoke and highlight follow it here as they do in the file. */
+  words?: readonly CaptionTimedWordInput[] | null;
+  /** How long the clip is, as the file gets it. */
+  clipMs?: number;
 }) {
+  const pointNumbers = useMemo(() => captionPointNumbers(captions, cfg), [captions, cfg]);
+  const shown = useMemo(
+    () => previewCaptions(captions, { fps: PREVIEW_FPS, suppressUntilMs, headlineHook, motionCards, topPercent: cfg.verticalPos, look: cfg.look, words, pointNumbers, clipMs }),
+    [captions, suppressUntilMs, headlineHook, motionCards, cfg.verticalPos, cfg.look, words, pointNumbers, clipMs],
+  );
   // 60fps playback clock — leaf re-render เฉพาะคอมโพเนนต์นี้ (แบบเดียวกับ
   // usePlaybackMsDisplay ของ v1 แต่ผูกกับ videoRef ตรง ๆ ไม่ใช้ singleton ร่วม)
   const [videoMs, setVideoMs] = useState(0);
@@ -59,50 +81,57 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
   const [dragging, setDragging] = useState(false);
   function onPointerDown(e: React.PointerEvent) {
     e.preventDefault();
-    dragRef.current = { startY: e.clientY, startPos: cfg.verticalPos };
+    dragRef.current = { startY: e.clientY, startPos: shown[activeIdx]?.topPercent ?? cfg.verticalPos };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    setDragging(true);
   }
   function onPointerMove(e: React.PointerEvent) {
     const d = dragRef.current;
     const frame = rootRef.current?.parentElement;
     if (!d || !frame) return;
+    setDragging(true);
     const dpct = ((e.clientY - d.startY) / frame.clientHeight) * 100;
     onVerticalPos(Math.min(95, Math.max(10, Math.round(d.startPos + dpct))));
   }
   function onPointerUp() { dragRef.current = null; setDragging(false); }
 
-  const activeIdx = videoMs < suppressUntilMs
-    ? -1
-    : captions.findIndex((c) => videoMs >= c.startMs && videoMs < c.endMs);
-  const cap = activeIdx >= 0 ? captions[activeIdx] : null;
-  if (!cap) return <div ref={rootRef} className="hidden" />;
+  const activeIdx = shown.findIndex((c) => c.dur > 0 && videoMs >= c.startMs && videoMs < c.endMs);
+  const popup = shown[activeIdx]?.popup;
+  const cap = popup ? captions[popup.index] : null;
+  const visibleFromMs = shown[activeIdx]?.startMs ?? 0;
+  const followsWords = cfg.effect === "karaoke" || cfg.effect === "highlight";
+  const wordTimings = useMemo(() => {
+    if (!followsWords || !popup?.words?.length) return undefined;
+    const origin = toPreviewFrame(visibleFromMs);
+    return popup.words.map((word) => ({
+      word: word.word,
+      startFrame: Math.max(0, word.startFrame - origin),
+      endFrame: Math.max(1, word.endFrame - origin),
+    }));
+  }, [popup, followsWords, visibleFromMs]);
+  if (!cap || !popup) return <div ref={rootRef} className="hidden" />;
+  const topPercent = overlayCaptionTop(popup.text, dragging ? cfg.verticalPos : shown[activeIdx].topPercent, videoMs, statCards);
+  if (topPercent === null) return <div ref={rootRef} className="hidden" />;
 
-  const PREVIEW_FPS = 30;
-  const visibleStartMs = Math.max(cap.startMs, suppressUntilMs);
-  const capDurMs = Math.max(1, cap.endMs - visibleStartMs);
+  const { startMs: visibleStartMs, endMs: visibleEndMs } = shown[activeIdx];
+  const capDurMs = Math.max(1, visibleEndMs - visibleStartMs);
   const capDurFrames = Math.max(1, Math.round((capDurMs / 1000) * PREVIEW_FPS));
   const elapsedMs = Math.max(0, Math.min(capDurMs, videoMs - visibleStartMs));
   // Keep frame-based text effects frozen at the playhead while paused so the
   // preview stays pixel-consistent with the frame that will be burned.
   const frame = subtitlePreviewEffectFrame({ elapsedMs, fps: PREVIEW_FPS });
 
-  // ── ENTRANCE — คัดลอก 1:1 จาก ActiveCaptionOverlay.tsx:73-84 ──
-  const f = playing ? Math.max(0, Math.round((elapsedMs / 1000) * PREVIEW_FPS)) : 9999;
-  const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
-  const easeBack = (t: number) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
-  const prog = (dur: number) => Math.min(1, f / dur);
-  const fadeIn = Math.min(1, f / 5);
-  const effect: SubTextEffect = cfg.effect;
-  let tf = "", op = 1;
-  if (effect === "pop")        { const t = easeOut(prog(12)); tf = `translateY(${6 * (1 - t)}px) scale(${0.76 + 0.24 * t})`; }
-  else if (effect === "bounce"){ const t = easeBack(prog(18)); tf = `translateY(${14 * (1 - Math.min(1, t))}px) scale(${0.5 + 0.5 * t})`; }
-  else if (effect === "quick") { const t = easeOut(prog(6));  tf = `translateY(${8 * (1 - t)}px) scale(${0.6 + 0.4 * t})`; }
-  else if (effect === "fade")  { op = Math.min(1, f / 8); }
-  else if (effect === "slide") { const t = easeOut(prog(16)); tf = `translateY(${40 * (1 - t)}px)`; op = fadeIn; }
-  else if (effect === "flip")  { const t = easeOut(prog(14)); tf = `perspective(600px) rotateX(${90 * (1 - t)}deg)`; op = Math.min(1, f / 6); }
+  const currentLook = isCurrentLook(cfg.look);
+  const motion = (currentLook ? subtitleMotionStyle : firstLookMotionStyle)({
+    textEffect: cfg.effect,
+    // The first look shows a paused caption at rest.
+    localFrame: currentLook || playing ? frame : -1,
+    captionDurFrames: capDurFrames,
+    fps: PREVIEW_FPS,
+    contiguousPrev: popup.contiguousPrev,
+    contiguousNext: popup.contiguousNext,
+  }, scale);
 
-  const ov = overrides[activeIdx] ?? {};
+  const ov = overrides[popup.index] ?? {};
   const textColor = ov.textColor ?? cfg.textColor;
   const accentColor = ov.accentColor ?? cfg.accentColor;
   const isHook = cap.tag === "hook" && cfg.preset !== "karaoke-box";
@@ -112,7 +141,7 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
       ref={rootRef}
       className="absolute z-20 group"
       style={{
-        top: `${cfg.verticalPos}%`, left: "4%", right: "4%",
+        top: `${topPercent}%`, left: "4%", right: "4%",
         transform: "translateY(-50%)",
         cursor: dragging ? "grabbing" : "grab",
         touchAction: "none",
@@ -126,16 +155,16 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
         style={{ border: "1px dashed rgba(139,92,246,.55)" }} />
       <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 pointer-events-none whitespace-nowrap rounded bg-black/70 px-1.5 py-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
         style={{ fontSize: 9, color: "#a78bfa" }}>
-        ↕ ลากปรับตำแหน่ง · {cfg.verticalPos}%
+        ↕ ลากปรับตำแหน่ง · {topPercent}%
       </div>
       <div style={{ width: "100%", textAlign: "center" }}>
-        <div style={{ transform: tf || undefined, opacity: op, transformOrigin: effect === "flip" ? "center top" : "center" }}>
+        <div style={{ ...motion, display: "flex", justifyContent: "center", alignItems: "center" }}>
           {renderSubEl(
-            cap.text, textColor, accentColor, isHook,
+            popup.text, textColor, accentColor, isHook,
             cfg.preset as SubPreset, cfg.fontFamily, cfg.fontSize, resolveV2FontWeight(cfg),
             scale, cfg.effect, frame, capDurFrames,
             cfg.shadow, cfg.outline, cfg.outlineSize,
-            Boolean(cfg.highlightKeywords),
+            Boolean(cfg.highlightKeywords), wordTimings, popup.pointNumber, cfg.look,
           )}
         </div>
       </div>

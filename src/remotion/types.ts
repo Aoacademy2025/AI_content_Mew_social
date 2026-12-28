@@ -1,4 +1,5 @@
 import type { SubtitleAudioMix } from "../lib/background-music";
+import type { Look } from "../lib/look";
 import type { LogoPosition } from "../lib/logo-overlay";
 import type { HeadlineHookConfig } from "../lib/headline-hook";
 import type { BrollFit, BrollTransition } from "../lib/broll-window-style";
@@ -6,6 +7,8 @@ import type { SfxMode, TransitionSfxCue } from "../lib/transition-sfx";
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import type { FaceBox } from "../lib/face-safe-placement";
 import type { StoryOverlayItem } from "../lib/story-overlays";
+import type { CardNeighbours } from "../lib/motion-session";
+import type { CaptionTrackItem, CardDip, OverlayMotionCard } from "../lib/motion-visible-copy";
 
 export type SceneEffect =
   | "zoom-in" | "zoom-out"
@@ -113,7 +116,7 @@ export type SubtitleStylePreset =
   | "pop-outline"   // fill color + contrasting outline
   | "pastel"        // soft pastel pink
   | "classic-yellow"// yellow text + black stroke (Hormozi-style)
-  | "hormozi"       // red italic + white stroke
+  | "hormozi"       // cream italic + dark rim and red shadow
   | "beast"         // white + orange stroke
   | "box-white"     // white box bg
   | "box-yellow"    // yellow box bg
@@ -161,6 +164,10 @@ export interface KeywordPopupItem {
   contiguousPrev?: boolean;
   /** True when the next popup starts within <=2 frames (suppresses fade-out blink). */
   contiguousNext?: boolean;
+  /** Place in a list the script announces (1 to 7). Drawn beside the words, never part of them. */
+  pointNumber?: number;
+  /** `text` without the line break that was put in for display. Absent = there is none. */
+  source?: string;
 }
 
 export interface ThaiWordBreakOverrides {
@@ -172,6 +179,8 @@ export interface ThaiWordBreakOverrides {
 export interface SubtitleOverlayConfig {
   videoUrl: string;
   keywordPopups: KeywordPopupItem[];
+  /** Look of the captions, karaoke and number cards. Absent = saved before the number existed. */
+  look?: Look;
   durationInFrames: number;
   /** DB-backed dynamic Thai loanwords/compounds/denylist hydrated before render so
    *  Chromium line-breaking matches MCP worker and Editor V2 (fail-open to static seeds). */
@@ -212,6 +221,11 @@ export interface SubtitleOverlayConfig {
   faceSafePlacement?: boolean;
   /** Per-shot face boxes carried from base preview into burn/export (`startMs..endMs`). */
   shotFaceZones?: Array<{ startMs: number; endMs: number; faceBoxes: FaceBox[] }>;
+  /** Motion cards baked into the base video, with the texts they show (`overlayMotionCards`).
+   *  A caption is not drawn while its words can be read on one of them. Absent = always drawn. */
+  motionCards?: OverlayMotionCard[];
+  /** When a presenter is on screen, whose face no number card may cover. */
+  presenterTurns?: { startMs: number; endMs: number }[];
   /** Dual Social Export: also mux a companion `_tiktok-nobgm.mp4` (`-c:v copy`, voice + clip audio + SFX at -14 LUFS, no BGM). */
   dualTikTokExport?: boolean;
   bgmFile?: string;
@@ -245,7 +259,16 @@ export interface ShortVideoConfig {
   /** EP5 #11 project default for every window without its own `transition`. Absent = "dissolve". */
   brollTransition?: BrollTransition;
   keywordPopups: KeywordPopupItem[];
+  /** What the captions of the finished clip will say. The base video has no captions of its
+   *  own; an illustration card leaves its words to them. Absent = the card keeps its text. */
+  captionTrack?: CaptionTrackItem[];
+  /** The cards around the only one of this config, when a card is rendered on its own. */
+  cardNeighbours?: CardNeighbours;
+  /** How this one card meets the drawn cards next to it, when it is rendered on its own. */
+  cardDip?: CardDip;
   headlineHook?: HeadlineHookConfig | null;
+  /** A preview still only: the export's burn, drawn over these pictures. */
+  burn?: SubtitleOverlayConfig;
   voiceFile: string;
   voiceVolume: number;
   bgmFile?: string;
@@ -261,6 +284,8 @@ export interface ShortVideoConfig {
   subtitleShadow?: boolean;
   subtitleOutline?: boolean;
   subtitleOutlineSize?: number;
+  /** As in `SubtitleOverlayConfig`. */
+  look?: Look;
   subtitleHighlightKeywords?: boolean;
   subtitleStatCards?: boolean;
   sfxMode?: SfxMode;

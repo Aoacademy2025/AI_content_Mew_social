@@ -7,6 +7,7 @@ import type {
 } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
 import type { V2Caption } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
 import { baseGraphemeCount } from "@/lib/card-line-budget";
+import { isFirstLookText, withLookText } from "@/lib/look";
 import { cardCutBoundaries } from "@/lib/tts-timing";
 
 /** A shorter time without a picture is a joint that does not quite meet, and a shorter silence is not the end of a sentence. */
@@ -33,14 +34,15 @@ type WordStart = { place: number; said: number };
 const remembered = new Map<string, WordStart[]>();
 /** Where a card may be cut: each place is the first letter of a word. The two ends are not in it. */
 export function wordStarts(text: string): readonly WordStart[] {
-  const known = remembered.get(text);
+  const key = isFirstLookText() ? `first:${text}` : text;
+  const known = remembered.get(key);
   if (known) return known;
   const letters = baseGraphemeCount(text) || 1;
   const starts = cardCutBoundaries(text)
     .filter((place) => !/\s/u.test(text[place]))
     .map((place) => ({ place, said: baseGraphemeCount(text.slice(0, place)) / letters }));
   if (remembered.size >= 4_000) remembered.clear();
-  remembered.set(text, starts);
+  remembered.set(key, starts);
   return starts;
 }
 
@@ -149,7 +151,9 @@ function sentences(stretch: Stretch, cards: readonly ClipSpan[]): Stretch[] {
 const waits = ({ edit }: ClipWindow) =>
   Object.entries(edit ?? {}).some(([key, value]) => value !== undefined && key !== "fit" && key !== "transition");
 
-export const clipRows: ClipRowsFn = ({ windows, captions, durationMs, presenterSpans }) => {
+export const clipRows: ClipRowsFn = (clip) => withLookText(clip.wordLook, () => rowsOf(clip));
+
+function rowsOf({ windows, captions, durationMs, presenterSpans }: Parameters<ClipRowsFn>[0]): ClipRow[] {
   const endMs = Math.round(Math.max(durationMs, ...windows.map((item) => item.endMs), ...captions.map((item) => item.endMs), 0));
   const stretches = stretchesOf(windows, presenterSpans, endMs);
   const spoken: ClipSpan[][] = stretches.map(() => []);
@@ -178,7 +182,7 @@ export const clipRows: ClipRowsFn = ({ windows, captions, durationMs, presenterS
     }
   });
   return rows;
-};
+}
 
 /** The words of a row with those of its next card. Cards without words leave no trace. */
 export function joinWords(before: string, card: string): string {

@@ -7,10 +7,10 @@ import { useGuidePlace } from "./guide-place";
 import { GuideSearch } from "./guide-search";
 
 const SHORTCUTS = [
-  { slug: "ai-templates", text: "ใหม่ · วิธีใช้งาน AI Templates สำหรับมือใหม่ (ชุดฟรี 0 เครดิต)" },
-  { slug: "style-community", text: "คลังสไตล์พร้อมใช้ (/styles)" },
-  { slug: "hero-script", text: "คิดสคริปต์ใน 1 คลิก" },
-  { slug: "minutes-credits", text: "โควตานาที & เติมเครดิต" },
+  { slug: "ai-templates", text: "ลองใช้เทมเพลตฟรี 0 เครดิต" },
+  { slug: "style-community", text: "เลือกสไตล์คลิป" },
+  { slug: "hero-script", text: "เขียนสคริปต์" },
+  { slug: "minutes-credits", text: "ดูนาทีและเติมเครดิต" },
 ];
 
 /** The first page of the guide: a poster with the search on it, and under it the contents of a book. */
@@ -28,8 +28,7 @@ export function GuideHome() {
             <span className="pk-tt gd-title" aria-hidden="true"><Lettering rows={[{ text: "คู่มือใช้งาน" }, { text: "Hero AI Creator Studio", k: .47 }]} /></span>
           </h1>
           <p className="gd-lead">
-            เปลี่ยนไอเดียเป็นคลิปสั้นแนวตั้ง 9:16 พร้อมลง TikTok / Reels / Shorts อัตโนมัติ —
-            ไม่ต้องตัดต่อเอง ไม่ต้องตั้งค่าคีย์ให้ยุ่งยาก เริ่มต้นได้ทันทีใน 3 นาที
+            ตั้งแต่สคริปต์แรก จนได้คลิปพร้อมลง
           </p>
           <GuideSearch />
         </div>
@@ -49,7 +48,7 @@ export function GuideHome() {
               {part.items.map((chapter) => (
                 <li key={chapter.slug}>
                   <Link href={`${base}/${chapter.slug}`}>
-                    <i aria-hidden="true">{all.indexOf(chapter) + 1}</i>
+                    <i aria-hidden="true">{String(all.indexOf(chapter) + 1).padStart(2, "0")}</i>
                     <b>{chapter.title}</b>
                     <span>{chapter.summary}</span>
                     <KitIcon name="back" className="gd-flip" />
@@ -59,7 +58,7 @@ export function GuideHome() {
             </ol>
           </section>
         ))}
-        <p className="gd-fresh">คู่มือฉบับอัปเดตล่าสุด · พร้อมภาพประกอบทุกขั้นตอน</p>
+        <p className="gd-fresh">ภาพประกอบใช้ข้อมูลตัวอย่าง เมนูที่เห็นขึ้นอยู่กับหน้าตาและแพ็กเกจที่ใช้</p>
       </div>
     </main>
   );

@@ -1,3 +1,5 @@
+import { narrativeMotionDirection, stripNonMetricDatesAndClockTimes } from "./motion-narrative";
+
 // Auto Mix source planning — pure, no I/O.
 //
 // The old Automix was video-FIRST-fallback: images/AI were fetched only for keywords
@@ -198,9 +200,6 @@ const MOTION_SALIENT_CONTRAST_RE =
 const MOTION_SALIENT_TAKEAWAY_RE =
   /(?:ความจริงคือ|ความจริงแล้ว|ความจริงที่(?:หลายคน|คนส่วนใหญ่)?ไม่รู้|ข้อผิดพลาดที่(?:เจอบ่อย|คนส่วนใหญ่|หลายคน|มักเจอ)|กฎเหล็ก|กฎทอง|สูตรลับ|สูตรสำเร็จ|คีย์สำคัญ|หัวใจสำคัญ|จุดเปลี่ยนสำคัญ|คนส่วนใหญ่(?:เข้าใจผิด|มักพลาด|ไม่รู้ว่า)|ความเข้าใจผิด|เรื่องเข้าใจผิด|มายาคติ)/iu;
 
-const NON_METRIC_DATE_CLOCK_STRIP_RE =
-  /(?:(?:พ\.ศ\.|ค\.ศ\.|ปี)\s*[\d\u0E50-\u0E59]{4}|วันที่\s*[\d\u0E50-\u0E59]{1,2}(?:\s*(?:ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม))?|[\d\u0E50-\u0E59]{1,2}\s*(?:ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม)|(?:ตอน|เวลา|บ่าย|ตี)\s*[\d\u0E50-\u0E59]{1,2}(?:[:.][\d\u0E50-\u0E59]{2})?\s*(?:โมง(?:เช้า|เย็น)?|ทุ่ม|น\.)?|[\d\u0E50-\u0E59]{1,2}\s*(?:โมง(?:เช้า|เย็น)?|ทุ่ม|น\.)|[\d\u0E50-\u0E59]{1,2}[:.][\d\u0E50-\u0E59]{2}\s*(?:น\.|am\b|pm\b))/giu;
-
 const DEFAULT_HEADLINE_HOOK_AVOID_MS = 2_000;
 
 export function isAutoMixMotionDefaultsEnabled(
@@ -298,10 +297,6 @@ export type SemanticAutoMixOptions = {
   minGapMs?: number;
 };
 
-function stripNonMetricDatesAndClockTimes(text: string): string {
-  return text.replace(NON_METRIC_DATE_CLOCK_STRIP_RE, " ").replace(/\s+/gu, " ").trim();
-}
-
 function scoreMotionBeatSalience(rawText: string, index: number, total: number): number {
   const text = (rawText ?? "").replace(/\s+/gu, " ").trim();
   if (!text) return 0;
@@ -339,6 +334,7 @@ export function planAutoMixMotionBeatIndices(
   options?: PlanAutoMixMotionBeatOptions,
 ): number[] {
   if (!Array.isArray(captions) || captions.length === 0) return [];
+  if (narrativeMotionDirection(captions.map(cap => cap?.text).join(" "))) return [];
   const rawMax = options?.maxMotionBeats;
   const maxBeats =
     rawMax === undefined

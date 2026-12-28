@@ -518,7 +518,7 @@ type Expected = {
   /** What the picture shows: a clean one for each mode of the printer. */
   mode: string;
 };
-const LEAVE = "ปิดหน้านี้ได้เลย คลิปจะไปรอที่คลิปของฉัน";
+const LEAVE = "ปิดหน้านี้ได้เลย เราจะทำต่อให้";
 const RUNNING = ["คลิปของฉัน", "ทำอีกคลิปหนึ่ง", "ยกเลิก"];
 const MAKING = "กำลังทำคลิป | HERO AI Creator Studio";
 
@@ -548,17 +548,17 @@ function state(name: string, made: () => Options, expected: Expected, act?: (pag
 }
 
 const working: Expected = {
-  state: "working", heading: "กำลังทำคลิป ไปพักได้เลย", note: LEAVE, strip: "กำลังหาภาพให้แต่ละฉาก ผ่านไป 2 นาที ปกติใช้ 3 ถึง 6 นาที", press: RUNNING, title: MAKING, mode: "work",
+  state: "working", heading: "กำลังทำคลิป", note: LEAVE, strip: "กำลังหาภาพให้แต่ละฉาก ผ่านไป 2 นาที ปกติใช้ 3 ถึง 6 นาที", press: RUNNING, title: MAKING, mode: "work",
 };
 state("working", () => ({}), working);
 state("queue", () => ({ job: queued() }), {
-  ...working, state: "queue", heading: "อยู่ในคิวแล้ว ไปพักได้เลย", strip: "อยู่ในคิว เริ่มเองเมื่อถึงลำดับ ผ่านไป 1 นาที ปกติใช้ 3 ถึง 6 นาที", mode: "rest",
+  ...working, state: "queue", heading: "อยู่ในคิวแล้ว", strip: "เริ่มอัตโนมัติเมื่อถึงคิว ผ่านไป 1 นาที ปกติใช้ 3 ถึง 6 นาที", mode: "rest",
 });
 state("queue-file", () => ({ job: queued({ currentStep: "import" }) }), {
-  ...working, state: "queue", heading: "อยู่ในคิวแล้ว ไปพักได้เลย", strip: "กำลังรับไฟล์คลิปของคุณ ผ่านไป 1 นาที ปกติใช้ 3 ถึง 6 นาที", mode: "rest",
+  ...working, state: "queue", heading: "อยู่ในคิวแล้ว", strip: "กำลังรับไฟล์คลิปของคุณ ผ่านไป 1 นาที ปกติใช้ 3 ถึง 6 นาที", mode: "rest",
 });
 state("long", () => ({ job: job({ createdAt: minutesAgo(13), startedAt: minutesAgo(12.2) }), draft: draftOf("unboxing", { useAvatar: true, avatarId: "a" }) }), {
-  ...working, state: "long", heading: "คลิปนี้นานกว่าปกติ", note: "ยังทำอยู่ ไม่ต้องรอหน้านี้ คลิปจะไปรอที่คลิปของฉัน",
+  ...working, state: "long", heading: "คลิปนี้นานกว่าปกติ", note: LEAVE,
   strip: "กำลังหาภาพให้แต่ละฉาก ผ่านไป 12 นาที ปกติใช้ 3 ถึง 6 นาที คลิปที่มีพิธีกร AI ใช้ 15 ถึง 25 นาที",
 });
 const failing: Expected = {
@@ -761,7 +761,7 @@ check("stopping: the button says at once that it was pressed, and after 30 s wit
     pressed.click();
     await drawn();
     return [...seen, document.querySelectorAll(".mk-ask").length];
-  }), ["กำลังหยุด", "true", "none", "กำลังทำคลิป ไปพักได้เลย กำลังหยุด", 0]);
+  }), ["กำลังหยุด", "true", "none", "กำลังทำคลิป กำลังหยุด", 0]);
   await page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "ยังหยุดไม่ได้");
   assert.equal(await page.$$eval(".mk-ask", (dialogs) => dialogs.length), 0);
   assert.equal(world.log.filter((entry) => entry.method === "DELETE").length, 1);
@@ -1266,7 +1266,7 @@ check("after three failures it asks slower; one answer brings the normal pace an
   const from = asks(world).length;
   await until(() => asks(world).length >= from + 5, "five questions that fail");
   await asksEvery(page, 30, 1, "after three failures");
-  assert.equal(await heading(page), "กำลังทำคลิป ไปพักได้เลย", "the server did answer: the net is not gone");
+  assert.equal(await heading(page), "กำลังทำคลิป", "the server did answer: the net is not gone");
   world.ask = "cut";
   await inState(page, "offline");
   world.ask = null;
@@ -1301,7 +1301,7 @@ check("the net goes and comes back: said, and asked again at once", async () => 
 check("a computer whose clock is an hour wrong shows the right time", async () => {
   const { page, close } = await open({ clock: 60 });
   await named(page);
-  assert.deepEqual([await heading(page), await texts(page, ".mk-steps .now small span:first-child")], ["กำลังทำคลิป ไปพักได้เลย", ["ผ่านไป 2 นาที"]]);
+  assert.deepEqual([await heading(page), await texts(page, ".mk-steps .now small span:first-child")], ["กำลังทำคลิป", ["ผ่านไป 2 นาที"]]);
   await close();
 });
 
@@ -1314,7 +1314,7 @@ check("a screen reader hears each state once, however often the page asks", asyn
   const now = asks(world).length;
   await until(() => asks(world).length >= now + 4, "four more");
   assert.deepEqual((await page.evaluate(() => (window as unknown as { __spoken: string[] }).__spoken)).filter((said) => !said.startsWith("กำลังเช็ก")), [
-    "อยู่ในคิวแล้ว ไปพักได้เลย อยู่ในคิว เริ่มเองเมื่อถึงลำดับ", "กำลังทำคลิป ไปพักได้เลย กำลังสร้างเสียงพากย์ ขั้นที่ 1 จาก 4",
+    "อยู่ในคิวแล้ว เริ่มอัตโนมัติเมื่อถึงคิว", "กำลังทำคลิป กำลังสร้างเสียงพากย์ ขั้นที่ 1 จาก 4",
   ]);
   assert.equal(await page.$$eval(".mk [aria-live], .mk [role=status], .mk [role=alert]", (nodes) => nodes.length), 1, "one voice");
   assert.deepEqual((await events(page)).filter(([name]) => name.startsWith("making_")), [["making_viewed", { state: "queue", step: 0 }]], "counted once, without names or ids");

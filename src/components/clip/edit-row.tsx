@@ -166,7 +166,18 @@ export function VoiceNote({ href }: { href: string | null }) {
 const COMING = { ai: "กำลังสร้าง", file: "กำลังอัปโหลด", stock: "เปลี่ยนภาพ" } as const;
 const ORDERED = "ภาพ AI ที่สั่งไว้ยังไม่ได้ใส่";
 
+function rowTime(ms: number) {
+  const tenths = Math.round(ms / 100);
+  return `${Math.floor(tenths / 600)}:${String(Math.floor(tenths / 10) % 60).padStart(2, "0")}.${tenths % 10}`;
+}
+
 function Row({ row, open, typing, pictures, coming, ordered, Tag, voiceHref, field, acts, picker }: EditRowProps) {
+  const timing = (
+    <p className="ed-range">
+      <b>ช่วง {String(row.index + 1).padStart(2, "0")}</b>
+      <span>{rowTime(row.startMs)} – {rowTime(row.endMs)}</span>
+    </p>
+  );
   const picture = <RowPicture picture={row.picture} changes={coming !== null} />;
   const said = coming && coming !== "stock" && <span className="sr-only">{COMING[coming]}</span>;
   if (!open) {
@@ -182,6 +193,7 @@ function Row({ row, open, typing, pictures, coming, ordered, Tag, voiceHref, fie
           />
           {picture}
           <div className="ed-body">
+            {timing}
             <p className="ed-tx" data-none={row.text ? undefined : ""}>{row.text || "ไม่มีคำพูด"}{Tag && <> <Tag /></>}</p>
             {ordered && <p className="ed-ord">{ORDERED}</p>}
             {said}
@@ -196,6 +208,7 @@ function Row({ row, open, typing, pictures, coming, ordered, Tag, voiceHref, fie
       <div className="ed-line">
         {picture}
         <div className="ed-body">
+          {timing}
           <RowWords row={row} acts={acts} field={field} />
           <div className="ed-acts">
             <button

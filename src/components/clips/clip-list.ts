@@ -76,10 +76,10 @@ export type ClipCard = {
 };
 
 export const KIND_LABEL: Record<ClipKind, string> = {
-  done: "เสร็จแล้ว",
+  done: "เสร็จ",
   making: "กำลังทำ",
-  failed: "ทำไม่สำเร็จ",
-  draft: "ฉบับร่าง",
+  failed: "ไม่สำเร็จ",
+  draft: "ร่าง",
 };
 export const KINDS = Object.keys(KIND_LABEL) as ClipKind[];
 

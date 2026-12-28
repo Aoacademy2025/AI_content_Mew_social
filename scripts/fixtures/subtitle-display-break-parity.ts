@@ -25,6 +25,7 @@ function displayedText(node: React.ReactNode): string {
     .replace(/<br\s*\/?\s*>/g, "\n")
     .replace(/<[^>]*>/g, "")
     .replace(/\u2060/gu, "")
+    .replace(/\u00A0/gu, " ") // display-only nonbreaking spaces in quantities
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
@@ -36,11 +37,13 @@ const fixture = JSON.parse(readFileSync("scripts/fixtures/mcp-48-cards.json", "u
   captions: { text: string }[];
 };
 
-// One card longer than any fixture card, so the rollback mode (where the burn draws a
-// length-scaled, smaller font and so rarely needs a break) still exercises a real break.
+// Two cards longer than any fixture card: one for three lines, which gets no break of its own, and
+// one for two, so the rollback mode (where the burn draws a length-scaled, smaller font and so
+// rarely needs a break) still exercises a real break.
 // Reported with index -1; the parent counts the 48 fixture rows separately.
 const EXTRA_CARDS = [
   "เรื่องนี้มาจากคำฟ้องของบรูกส์ และความสัมพันธ์ก็ได้รับผลกระทบแล้ว เมื่อคุยนานต่อเนื่องเราอาจเห็นด้วยกับเขาทุกเรื่อง",
+  "ความสัมพันธ์ก็ได้รับผลกระทบแล้ว เมื่อคุยนานต่อเนื่องเราอาจเห็นด้วย",
 ];
 
 const rows: Array<{
@@ -60,11 +63,11 @@ for (const size of [80, 60]) {
   cards.forEach(({ text, index }) => {
     // The burn: ShortVideoComposition passes the configured size on the 1080-wide frame.
     const burn = displayedText(renderSubtitle(
-      text, "#FFFFFF", size, false, "stroke", "Kanit", 900, 0, 1, "pop", "#FFE500", {},
+      text, "#FFFFFF", size, false, "stroke", "Kanit", 900, 0, 1, "pop", "#FFE500", { look: 2 },
     ));
     // The editor previews: renderSubEl scales the font to the preview frame.
     const previews = PREVIEW_SCALES.map((scale) => displayedText(renderSubEl(
-      text, "#FFFFFF", "#FFE500", false, "stroke", "Kanit", size, 900, scale, "pop", -1, 1,
+      text, "#FFFFFF", "#FFE500", false, "stroke", "Kanit", size, 900, scale, "pop", -1, 1, false, false, 2, false, undefined, undefined, 2,
     )));
     // What the burn should break at: the size actually drawn on the 1080 frame.
     const atDrawnSize = applyDisplayLineBreak(text, resolveSubtitleFontSize(text, size));

@@ -234,7 +234,11 @@ try {
   assert.equal(finalJobs.length, 1);
   assert.equal(visualJobs, 0, "editorial-only MCP decision must not enqueue Grok visual work");
   const jobPayload = JSON.parse(finalJobs[0].payloadJson) as { editorial?: typeof approvedEditorial };
-  assert.deepEqual(jobPayload.editorial, approvedEditorial);
+  // The decision restyles the film, so its title and captions take the current look together.
+  assert.deepEqual(jobPayload.editorial, {
+    ...approvedEditorial,
+    headlineHook: { ...approvedEditorial.headlineHook, look: 2 },
+  });
   assert.match(decisionRow.instruction ?? "", /ห้าม regenerate ภาพหรือวิดีโอ/u);
 
   await prisma.$transaction([

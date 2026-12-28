@@ -7,7 +7,10 @@ import * as cutawayPlanModule from "../src/lib/cutaway-plan";
 import * as quotaErrorModule from "../src/lib/quota-error";
 import * as renderPlanPreflightModule from "../src/lib/render-plan-preflight";
 import * as avatarDurationModule from "../src/lib/avatar-duration";
+import * as editorStylePresetContract from "../src/lib/editor-style-preset-contract";
+import * as orchestratorSteps from "../src/lib/mcp/orchestrator-steps";
 import * as headlineHookModule from "../src/lib/headline-hook";
+import * as lookModule from "../src/lib/look";
 import * as sceneContentPolicyModule from "../src/lib/scene-content-policy";
 import * as firstClipPathModule from "../src/lib/first-clip-path";
 import * as mcpChainKeyModule from "../src/lib/mcp/chain-key";
@@ -29,6 +32,7 @@ import * as stylePackSnapshotModule from "../src/lib/style-pack-snapshot";
 import * as styleCommunityWindowOverridesModule from "../src/lib/style-community-window-overrides";
 import * as transitionSfxModule from "../src/lib/transition-sfx";
 import * as motionBrollCatalogModule from "../src/lib/motion-broll-catalog";
+import * as motionNarrativeModule from "../src/lib/motion-narrative";
 import * as storyDirectorPlannerModule from "../src/lib/story-director-planner";
 import * as brandVisualPinAdmissionModule from "../src/lib/brand-visual-pin-admission";
 
@@ -306,7 +310,10 @@ const automixPlanPath = "src/lib/automix-plan.ts";
 const automixPlanModule = loadPlainModule(
   readFileSync(automixPlanPath, "utf8"),
   automixPlanPath,
-  (specifier) => { throw new Error(`unhandled automix-plan import: ${specifier}`); },
+  (specifier) => {
+    if (specifier === "./motion-narrative") return motionNarrativeModule;
+    throw new Error(`unhandled automix-plan import: ${specifier}`);
+  },
 );
 const estimatePath = "src/app/(dashboard)/video-editor/_v2/estimate.ts";
 const estimateModule = loadPlainModule(
@@ -563,6 +570,8 @@ function mountEditorShell(input: {
       };
     }
     if (specifier === "@/components/layout/account-menu") return { AccountMenu: marker("AccountMenu") };
+    if (specifier === "@/components/layout/poster/studio-help") return { StudioHelp: marker("StudioHelp") };
+    if (specifier === "@/components/ui/support-modal") return { SupportModal: marker("SupportModal") };
     if (specifier === "@/components/layout/notification-bell") return { NotificationBell: marker("NotificationBell") };
     if (specifier === "@/components/quota-status") return { QuotaStatus: marker("QuotaStatus") };
     if (specifier === "@/components/ui/api-key-modal") return { ApiKeyModal: marker("ApiKeyModal") };
@@ -591,7 +600,7 @@ function mountEditorShell(input: {
     // Its part for the clip pages (`scripts/verify-clip-session.ts`), which the Shell never runs.
     if ([
       "./usePostPhaseEditor", "./pending-edit-view", "./subtitle-draft-storage", "./subtitle-style",
-      "@/lib/broll-playback", "@/lib/credit-costs", "@/lib/mcp/subtitle-quality",
+      "@/lib/broll-playback", "@/lib/credit-costs", "@/lib/look", "@/lib/mcp/subtitle-quality",
     ].includes(specifier)) return {};
     if (specifier === "./useV2Project") return { useV2Project: input.getProject };
     if (specifier === "./useV2Job") return { useV2Job: () => jobApi };
@@ -2430,6 +2439,8 @@ async function jobsRouteReplaysSameUserIdempotentJob(source: string): Promise<vo
     if (specifier === "@/lib/transition-sfx") return transitionSfxModule;
     if (specifier === "@/lib/motion-broll-catalog") return motionBrollCatalogModule;
     if (specifier === "@/lib/story-director-planner") return storyDirectorPlannerModule;
+    if (specifier === "@/lib/editor-style-preset-contract") return editorStylePresetContract;
+    if (specifier === "@/lib/mcp/orchestrator-steps") return orchestratorSteps;
     if (specifier === "@/lib/style-community-window-overrides") return styleCommunityWindowOverridesModule;
     throw new Error(`unhandled jobs route import: ${specifier}`);
   };
@@ -2718,6 +2729,7 @@ async function runExactReplayRouteScenario(input: {
       return { getRunpodImageCostSnapshot: async () => ({ admitted: true }) };
     }
     if (specifier === "@/lib/headline-hook") return headlineHookModule;
+    if (specifier === "@/lib/look") return lookModule;
     if (specifier === "@/lib/broll-fill-yourself") return brollFillYourselfModule;
     if (specifier === "@/lib/editor-export-snapshot") {
       return { createEditorExportSnapshot: () => null };
@@ -2862,6 +2874,8 @@ async function runExactReplayRouteScenario(input: {
     if (specifier === "@/lib/transition-sfx") return transitionSfxModule;
     if (specifier === "@/lib/motion-broll-catalog") return motionBrollCatalogModule;
     if (specifier === "@/lib/story-director-planner") return storyDirectorPlannerModule;
+    if (specifier === "@/lib/editor-style-preset-contract") return editorStylePresetContract;
+    if (specifier === "@/lib/mcp/orchestrator-steps") return orchestratorSteps;
     if (specifier === "@/lib/style-community-window-overrides") return styleCommunityWindowOverridesModule;
     throw new Error(`unhandled exact-replay route import: ${specifier}`);
   };
@@ -3456,6 +3470,17 @@ async function narrationReviewRequiresDeliberateConfirmedSubmit(): Promise<void>
 }
 
 export async function verifyProjectJobRuntimeGate(): Promise<void> {
+  for (const avatarId of ["", "  "]) {
+    const project = { ...makeJobRuntimeProject("create"), activeJobId: null, useAvatar: true, avatarId };
+    let sent = false;
+    const runner = mountAttemptJobHook(jobSource, project, async () => { sent = true; });
+    const submit = runner.current.submit as () => Promise<{ ok: boolean; message?: string }>;
+    const result = await submit();
+    runner.unmount();
+    assert.equal(result.ok, false);
+    assert.match(result.message ?? "", /เลือกอวตาร/);
+    assert.equal(sent, false, "an enabled avatar cannot silently become a faceless job");
+  }
   await narrationReviewRequiresDeliberateConfirmedSubmit();
   await queuedPollSurfacesPosition(jobSource);
   await finishedJobSaysWhichClip(jobSource);

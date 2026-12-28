@@ -12,10 +12,17 @@ import { enforceV2ExportCardLineBudget, type V2Caption } from "../src/app/(dashb
 import type { ClipHistory } from "../src/components/clip/clip-props";
 import { useClipHistory } from "../src/components/clip/use-clip-history";
 import { captionExportPreflight } from "../src/lib/caption-card-editing";
-import { applyRowText, rowTextOf } from "../src/lib/clip-row-edit";
-import { cardParts, clipRows } from "../src/lib/clip-rows";
+import { applyRowText as applyRowTextIn, rowTextOf } from "../src/lib/clip-row-edit";
+import { cardParts as cardPartsIn, clipRows as clipRowsIn } from "../src/lib/clip-rows";
 import { normalizeEditorExportDraft } from "../src/lib/editor-export-snapshot";
+import { CURRENT_LOOK, withLookText, type Look } from "../src/lib/look";
 import { sampleSession } from "./fixtures/clip-session";
+
+/** All checks run twice: with the word rules of a clip made today, and with those of a saved one. */
+let wordLook: Look | undefined;
+const clipRows: typeof clipRowsIn = (clip) => clipRowsIn({ ...clip, wordLook });
+const applyRowText: typeof applyRowTextIn = (edit) => applyRowTextIn({ ...edit, wordLook });
+const cardParts: typeof cardPartsIn = (item, spans) => withLookText(wordLook, () => cardPartsIn(item, spans));
 
 const LOOK = sampleSession().look;
 const card = (startMs: number, endMs: number, text: string): V2Caption => ({ text, startMs, endMs });
@@ -648,7 +655,9 @@ const steps: [string, () => void | Promise<void>][] = [
 ];
 
 let failed = 0;
-const checks = [...words, ...steps];
+const looks: (Look | undefined)[] = [CURRENT_LOOK, undefined];
+const checks = looks.flatMap((look) => [...words, ...steps].map(([name, run]) =>
+  [look ? name : `${name} (saved clip)`, async () => { wordLook = look; await run(); }] as const));
 async function main() {
   for (const [name, run] of checks) {
     try {

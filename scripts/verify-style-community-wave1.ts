@@ -736,6 +736,18 @@ async function main() {
   });
 
   await section("6. Modular motion_insert preserves existing project script & whole-clip snapshot", async () => {
+    const chat = await applyStyleCommunityItemToProject({
+      userId: users.paidPro.id,
+      slug: "motion-chat-notification-stack",
+      now,
+    });
+    const chatProject = await prisma.editorProject.findUniqueOrThrow({ where: { id: chat.projectId } });
+    const chatSub = JSON.parse(chatProject.draftJson!).brandSubtitleDefault;
+    check(
+      "A fresh chat starter uses the motion subtitle look and avoids duplicate stat cards",
+      chatSub?.preset === "box-white" && chatSub.cardLen === "3" && chatSub.fontSize === 56
+        && chatSub.verticalPos === 82 && chatSub.highlightKeywords === true && chatSub.statCards === false,
+    );
     const baseClip = await applyStyleCommunityItemToProject({
       userId: users.paidPro.id,
       slug: "clip-listicle-fast",
@@ -756,6 +768,11 @@ async function main() {
     const afterDraft = JSON.parse(afterProj!.draftJson!);
 
     check(
+      "A window insert preserves the existing subtitle choices",
+      !!beforeDraft.brandSubtitleDefault
+        && JSON.stringify(afterDraft.brandSubtitleDefault) === JSON.stringify(beforeDraft.brandSubtitleDefault),
+    );
+    check(
       "Modular apply updates existing project without creating new row",
       !insertApplied.createdNewProject && insertApplied.replacedWindowIndex === 2,
     );
@@ -769,6 +786,29 @@ async function main() {
       afterDraft.script === beforeDraft.script
         && afterProj?.appliedStyleSlug === "clip-listicle-fast"
         && afterProj?.appliedStyleSnapshotJson === beforeProj?.appliedStyleSnapshotJson,
+    );
+
+    // A row that is already published keeps the recipe it was stored with.
+    const karaoke = await prisma.styleCommunityItem.findUniqueOrThrow({ where: { slug: "insert-subtitle-karaoke-box" } });
+    const stored = JSON.parse(karaoke.recipeJson);
+    await prisma.styleCommunityItem.update({
+      where: { slug: karaoke.slug },
+      data: { recipeJson: JSON.stringify({ ...stored, subtitle: { ...stored.subtitle, effect: "bounce" } }) },
+    });
+    await applyStyleCommunityItemToProject({
+      userId: users.paidPro.id, slug: karaoke.slug, projectId: baseClip.projectId, now,
+    });
+    const karaokeProj = await prisma.editorProject.findUnique({ where: { id: baseClip.projectId } });
+    const karaokeSub = JSON.parse(karaokeProj!.draftJson!).brandSubtitleDefault;
+    check(
+      "The karaoke insert lights word by word, also from a row stored with the old effect",
+      karaokeSub?.preset === "karaoke-box" && karaokeSub.effect === "karaoke",
+      JSON.stringify(karaokeSub),
+    );
+    check(
+      "A clip style that chose the bounce in the same box keeps it",
+      beforeDraft.brandSubtitleDefault?.preset === "karaoke-box" && beforeDraft.brandSubtitleDefault.effect === "bounce",
+      JSON.stringify(beforeDraft.brandSubtitleDefault),
     );
   });
 

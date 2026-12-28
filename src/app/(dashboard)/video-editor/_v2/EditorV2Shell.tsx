@@ -14,6 +14,8 @@ import { color, font } from "./tokens";
 import { v2FontClass } from "./fonts";
 import { StepIndicator, BtnPrimary, BtnSecondary, BtnGhost } from "./ui";
 import { AccountMenu } from "@/components/layout/account-menu";
+import { StudioHelp } from "@/components/layout/poster/studio-help";
+import { SupportModal } from "@/components/ui/support-modal";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { QuotaStatus } from "@/components/quota-status";
 import {
@@ -96,7 +98,20 @@ import { useDynamicThaiLoanwords } from "@/lib/use-dynamic-thai-loanwords";
 // `retryStep: keyof StepState | "runAll"` at video-editor/page.tsx:480.
 type RetryAction = { kind: "render" } | { kind: "confirm"; minutes: number };
 
-export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {}) {
+// The server renders the classic editor. The new look is put on its existing root at commit time, and on
+// <html> for the menus and dialogs that open outside that root. Which session it is (`savePictures`) plays no part.
+function markNewLook(root: HTMLDivElement | null) {
+  if (!root) return;
+  const page = document.documentElement;
+  root.setAttribute("data-clip-detail", "");
+  page.setAttribute("data-editor-look", "");
+  return () => {
+    root.removeAttribute("data-clip-detail");
+    page.removeAttribute("data-editor-look");
+  };
+}
+
+export function EditorV2Shell({ savePictures, newLook = !!savePictures }: { savePictures?: boolean; newLook?: boolean } = {}) {
   // Hydrate DB-backed dynamic Thai loanwords & approved compounds so V2 subtitle
   // preview + manual split match the MCP worker and Remotion burn-in.
   useDynamicThaiLoanwords();
@@ -120,6 +135,7 @@ export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {})
   });
   const router = useRouter();
   const [step, setStep] = useState<0 | 1>(0);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [firstClipPath, setFirstClipPath] = useState(false);
   const [firstClipPathReason, setFirstClipPathReason] = useState<FirstClipPathDecision["reason"]>("not_paid_equivalent");
   /** The server clears it just after the export reports "done", so a copy still held here is
@@ -660,6 +676,7 @@ export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {})
   return (
     <div
       {...editorDiagnostics}
+      ref={newLook ? markNewLook : undefined}
       className={`${v2FontClass} flex h-full min-h-0 flex-1 flex-col`}
       style={{ background: color.bg0, color: color.text }}
     >
@@ -687,6 +704,7 @@ export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {})
       >
       {/* Topbar 58px — single unified bar (full-screen editor: no dashboard chrome) */}
       <header
+        data-editor-topbar=""
         className="flex h-[58px] shrink-0 items-center justify-between gap-2 px-4"
         style={{ borderBottom: `1px solid ${color.cardBorder}` }}
       >
@@ -707,10 +725,14 @@ export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {})
           </button>
 
           <div
+            data-editor-mark=""
             className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-[9px] text-[14px] font-semibold text-white lg:flex"
             style={{ background: color.gradientPrimary, fontFamily: font.heading }}
           >
-            H
+            {newLook
+              // eslint-disable-next-line @next/next/no-img-element
+              ? <img src="/brand/icon.svg" alt="" width={28} height={28} />
+              : "H"}
           </div>
 
           <DropdownMenu
@@ -939,7 +961,7 @@ export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {})
             {/* A visible button on every path, the first-clip path included: new accounts are the
                 ones who need it most (ticket cmxe94vyv03n3lc4d0nsxsm90 — the old grey text link
                 was missed). Opens in a new tab so the project stays put. */}
-            <Link
+            {!newLook && <Link
               href="/docs"
               target="_blank"
               rel="noopener noreferrer"
@@ -948,8 +970,10 @@ export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {})
             >
               <BookOpen size={13} />
               วิธีใช้งาน
-            </Link>
+            </Link>}
           </div>
+          {newLook && <StudioHelp me={null} support={() => setHelpOpen(true)} />}
+          {helpOpen && <SupportModal open onClose={() => setHelpOpen(false)} />}
           <AccountMenu
             extraItems={(
               <DropdownMenuItem asChild className="cursor-pointer lg:hidden">
@@ -964,6 +988,7 @@ export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {})
       </header>
 
       <div
+        data-editor-quota-row=""
         className="flex min-h-9 shrink-0 items-center justify-center px-2 py-1 lg:hidden"
         style={{ borderBottom: `1px solid ${color.cardBorder}`, background: color.bg1 }}
       >

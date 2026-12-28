@@ -127,8 +127,9 @@ export function StyleCommunityDrawer({
         return;
       }
 
-      if (onBeforeProjectApply) {
-        await onBeforeProjectApply();
+      if (onBeforeProjectApply && !await onBeforeProjectApply()) {
+        toast.error("ยังบันทึกการแก้ไขล่าสุดไม่ได้ กรุณาลองอีกครั้ง");
+        return;
       }
       const res = await fetch("/api/style-community/apply", {
         method: "POST",
@@ -148,8 +149,9 @@ export function StyleCommunityDrawer({
         toast.error(data?.message || "ไม่สามารถนำสไตล์ไปใช้กับโปรเจกต์นี้ได้");
         return;
       }
-      if (onProjectApplied) {
-        await onProjectApplied();
+      if (onProjectApplied && !await onProjectApplied()) {
+        toast.error("บันทึกสไตล์แล้ว กรุณาเปิดโปรเจกต์อีกครั้งเพื่อดูผล");
+        return;
       }
       toast.success(`นำสไตล์ "${item.thaiTitle}" มาใช้กับโปรเจกต์แล้ว`);
       onClose();
@@ -188,7 +190,7 @@ export function StyleCommunityDrawer({
               <DialogDescription className="text-left text-xs" style={{ color: "var(--ui-text-secondary)" }}>
                 {windowSwapMode
                   ? "เปลี่ยนเฉพาะช่วง B-roll ที่เลือกโดยไม่กระทบสคริปต์และช่วงอื่นในไทม์ไลน์"
-                  : "สไตล์ทั้งคลิปจะคงสคริปต์เดิมของคุณไว้ ส่วนอินเสิร์ตจะเพิ่มทับลงในโปรเจกต์ให้อัตโนมัติ"}
+                  : "เปลี่ยนสไตล์โดยคงสคริปต์เดิมไว้ การ์ดโมชันจะลงเฉพาะช่วงแรก หากไม่มีคำพูดจะข้ามการ์ด"}
               </DialogDescription>
             </DialogHeader>
 

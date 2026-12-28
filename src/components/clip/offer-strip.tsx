@@ -70,7 +70,7 @@ export function OfferStrip({ page }: OfferStripProps) {
         </span>
         {founding ? (
           <>
-            <h2 id={titleId} className="of-name pk-tt" aria-label={FOUNDING_TITLE}><Lettering rows={[FOUNDING_TITLE]} /></h2>
+            <h2 id={titleId} className="of-name pk-tt flat" aria-label={FOUNDING_TITLE}><Lettering rows={[FOUNDING_TITLE]} /></h2>
             {/* The thin bar has the same words in plain letters. */}
             {page === "edit" && <b className="of-plain" aria-hidden="true">{FOUNDING_TITLE}</b>}
             <p className="of-words">

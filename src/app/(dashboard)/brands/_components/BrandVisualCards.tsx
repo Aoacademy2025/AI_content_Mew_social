@@ -12,6 +12,7 @@ import {
   type MotionTemplateConfig,
   type MotionThemeId,
 } from "@/lib/motion-broll-catalog";
+import { CURRENT_LOOK } from "@/lib/look";
 import { paintMotionBrollCanvas } from "@/remotion/MotionBrollScene";
 import { stylePack, type StylePackId } from "@/lib/style-pack-catalog";
 import { stylePackSample } from "@/lib/style-pack-samples";
@@ -71,7 +72,7 @@ export function useMotionPoster({ themeId, selected, palette, fontFamily, accent
       && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     if (!hovered || reduced) {
-      paintMotionBrollCanvas(canvas, motionConfig, 0.74);
+      paintMotionBrollCanvas(canvas, motionConfig, 0.74, { look: CURRENT_LOOK });
       return;
     }
 
@@ -79,7 +80,7 @@ export function useMotionPoster({ themeId, selected, palette, fontFamily, accent
     const startedAt = performance.now();
     const tick = (now: number) => {
       const progress = (((now - startedAt) / 1000) % 3.2) / 3.2;
-      paintMotionBrollCanvas(canvas, motionConfig, progress);
+      paintMotionBrollCanvas(canvas, motionConfig, progress, { look: CURRENT_LOOK });
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);

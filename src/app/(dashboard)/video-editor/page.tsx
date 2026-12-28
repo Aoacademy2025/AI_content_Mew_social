@@ -71,10 +71,12 @@ import { limitsForPlan, nextPlanFor, PLAN_LABEL } from "@/lib/plan-limits";
 import { useAudioPeaks } from "./_components/useAudioPeaks";
 import { useEditorV2 } from "./_v2/useEditorV2Flag";
 import { EditorV2Shell } from "./_v2/EditorV2Shell";
+import { useStudioLook } from "@/lib/use-studio-look";
 import { useBgm } from "./_hooks/useBgm";
 import { useCreditsQuota, CREDITS_LIVE_CLIENT } from "./_hooks/useCreditsQuota";
 import { useDraftAutosave } from "./_hooks/useDraftAutosave";
 import { WaveformCanvas } from "./_components/WaveformCanvas";
+import { withLookText } from "@/lib/look";
 import { snapPointsFromSilence, snapPointsFromPeaks, snapToNearest } from "./_components/waveform-snap";
 import { parseTtsProvider, visibleTtsProvider, type TtsProvider } from "@/lib/tts-providers";
 
@@ -187,9 +189,11 @@ function hasBurnableCaptions(captions: Caption[]) {
 // Flag ปิด + ไม่มี override = LegacyVideoEditorPage ตรง ๆ พฤติกรรมเดิมทุกอย่าง
 export default function VideoEditorPage() {
   const v2 = useEditorV2();
+  // "classic" while the server's HTML is taken over, the person's own look right after. The frame asks the account.
+  const newLook = useStudioLook(false) === "poster";
   // The new look leads a finished clip to its own page (redesign step 4); everyone else gets the editor at once.
   // Whoever comes from there has picture changes saved too: they would be gone on the way back.
-  return <EditorGate editor={v2 ? <EditorV2Shell /> : <LegacyVideoEditorPage />} detailed={v2 ? <EditorV2Shell savePictures /> : undefined} />;
+  return <EditorGate editor={v2 ? <EditorV2Shell newLook={newLook} /> : <LegacyVideoEditorPage />} detailed={v2 ? <EditorV2Shell savePictures /> : undefined} />;
 }
 
 function LegacyVideoEditorPage() {
@@ -1729,10 +1733,12 @@ function LegacyVideoEditorPage() {
       }
     }
 
-    const res = captionsFromTtsTiming(ttsTimingRef.current, pipe.current.audioDurationMs ?? 0, maxCardChars, viralCards);
+    // This editor draws its captions without `look`, so it cuts them the same way.
+    const timing = ttsTimingRef.current;
+    const res = withLookText(undefined, () => captionsFromTtsTiming(timing, pipe.current.audioDurationMs ?? 0, maxCardChars, viralCards));
     if (!res) return null;
 
-    const budgetedCaptions = enforceCardLineBudget(res.captions, res.words, res.fullText, "sentence", subFontSize);
+    const budgetedCaptions = withLookText(undefined, () => enforceCardLineBudget(res.captions, res.words, res.fullText, "sentence", subFontSize));
     const sceneCaptions = normalizeCaptionsForTimeline(budgetedCaptions, res.audioDurationMs);
     pipe.current.captions = sceneCaptions;
     pipe.current.sceneCaptions = sceneCaptions;
@@ -1770,13 +1776,13 @@ function LegacyVideoEditorPage() {
     if ((!res.ok || transcriptDesynced) && useAvatar) {
       const AVG_CHAR_WIDTH_RATIO = 0.47;
       const maxCardChars = Math.max(10, Math.floor((1080 - 160) / (subFontSize * AVG_CHAR_WIDTH_RATIO)));
-      const fallback = captionsFromSpokenScript(
+      const fallback = withLookText(undefined, () => captionsFromSpokenScript(
         cleanScriptForTx,
         pipe.current.audioDurationMs ?? 0,
         maxCardChars,
-      );
+      ));
       if (fallback) {
-        const budgetedFallback = enforceCardLineBudget(fallback.captions, fallback.words, fallback.fullText, "sentence", subFontSize);
+        const budgetedFallback = withLookText(undefined, () => enforceCardLineBudget(fallback.captions, fallback.words, fallback.fullText, "sentence", subFontSize));
         const sceneCaptions = normalizeCaptionsForTimeline(budgetedFallback, fallback.audioDurationMs);
         pipe.current.captions = sceneCaptions;
         pipe.current.sceneCaptions = sceneCaptions;
@@ -3268,7 +3274,7 @@ function LegacyVideoEditorPage() {
       let frameCursor = 0;
       const rawKeywordPopups = currentCaps.flatMap(c => {
         if (frameCursor >= durationInFrames) return [];
-        const displayText = formatSubtitleCardDisplayText(c.text, subFontSize);
+        const displayText = withLookText(undefined, () => formatSubtitleCardDisplayText(c.text, subFontSize));
         if (!displayText) return [];
         const popup = {
           text: displayText,

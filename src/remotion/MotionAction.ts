@@ -1,5 +1,10 @@
 import { mixFrameColor as mix } from "../lib/motion-frames";
 import type { MotionBrandCi } from "../lib/motion-broll-catalog";
+import { isFirstLookText } from "../lib/look";
+import { mixesPaint } from "../lib/paint-mix";
+import { paintPaintMix } from "./paint-mix-art";
+import { pictureWords } from "./picture-words";
+import { objectSubject, OBJECTS, remindedText, paintObject, type ObjectArt } from "./object-art";
 import { previewMotionSubject, paintPreviewMotion } from "./PreviewMotionArt";
 
 type Direction = MotionBrandCi["direction"];
@@ -87,6 +92,12 @@ export function motionAction(direction: Direction, text: string) {
 // question about drawing with string can show the tools without completing
 // a circle, and the clause after "แต่ไม่มี" must not add an accessory.
 export function motionSubject(direction: Direction, text: string, context: readonly string[] = []) {
+  const firstLook = isFirstLookText();
+  if (!firstLook && (direction === "editorial" || direction === "product")) {
+    const object = objectSubject(text);
+    if (object) return object;
+    if (/(?<!เ)ปิด(?:สวิตช์)?(?:ไฟ(?!ล์|ฟ้า|รถ|ฉาย|แดง|เขียว|เลี้ยว|ท้าย|ไหม้)|โคมไฟ)|ดับไฟก่อนนอน/u.test(remindedText(text))) return "lamp-off";
+  }
   const preview = previewMotionSubject(direction, text, context);
   if (preview) return preview;
   const noun = text.split(/ไม่|อย่า(?!ง)|ห้าม|แทนที่จะ|ยกเว้น|ปราศจาก|ไร้|\b(?:no|not|without|never)\b/i)[0];
@@ -94,7 +105,7 @@ export function motionSubject(direction: Direction, text: string, context: reado
     if (/(?:ฝูง|รัง|ตัว)มด|(?<![หส])มด(?:แดง|ดำ|งาน|เดิน|ขน|ไต่)/.test(noun)) return "ants";
     if (/วงกลม/.test(noun) && /เชือก|ด้าย/.test(noun)) return "string";
     if (/กระดาษ/.test(noun) && /เป็นลอน|ลูกฟูก|จีบ/.test(noun)) return "pleats";
-    if (/จานสี|ผสมสี|สี.{0,12}ผสม/.test(noun)) return "palette";
+    if (firstLook ? /จานสี|ผสมสี|สี.{0,12}ผสม/.test(noun) : mixesPaint(text, context.filter(copy => copy !== text))) return "palette";
     if (/ตั้งเวลา|จับเวลา|นาฬิกาจับ/.test(noun)) return "timer";
   }
   if ((direction === "product" || direction === "editorial") && /แผ่นกรอง|ไส้กรอง/.test(noun)) return "filter";
@@ -106,7 +117,7 @@ export function motionSubject(direction: Direction, text: string, context: reado
     if (/ฝาขวด|ฝาแก้ว|เปิดฝา(?!ก|กล่อง|ตู้|เครื่อง|รถ|ประตู)/.test(noun)) return "lid";
   }
   if (direction === "archive") {
-    if (/บันทึก|หนังสือ|สมุด|เอกสาร|จดหมาย/.test(noun)) return "book";
+    if (/บันทึก|หนังสือ|สมุด|เอกสาร|จดหมาย/.test(firstLook ? noun : pictureWords(noun))) return "book";
     if (/แพไม้|แพล่อง|แพไผ่/.test(noun)) return "raft";
     if (/ประตูเมือง|กำแพงเมือง/.test(noun)) return "gate";
     if (/เตาเผา|ช่างปั้น|เครื่องปั้น/.test(noun)) return "pottery";
@@ -114,7 +125,9 @@ export function motionSubject(direction: Direction, text: string, context: reado
     if (/เรือน|หมู่บ้าน|ชุมชน/.test(noun) && /คลอง|น้ำ|ฝั่ง/.test(noun)) return "village";
   }
   if (direction === "editorial" || direction === "archive") {
-    if (/ตลาด(?:น้ำ|เช้า|เย็น|เก่า|ริม|นัด|สด)/.test(noun)) return "market";
+    // A place to walk through, not the stock or oil market.
+    if (firstLook ? /ตลาด(?:น้ำ|เช้า|เย็น|เก่า|ริม|นัด|สด)/.test(noun) : /ตลาด(?:\s?ริม|น้ำ(?!มัน|ตาล|ดื่ม|แข็ง)|เช้า|เย็น|เก่า|นัด|สด)|(?:ไป|เดิน|แวะ|จาก|ถึง|เที่ยว|ผ่าน)ตลาด(?=\s|$)/.test(noun)
+      && !/หุ้น|ดัชนี|ลงทุน|การตลาด/.test(noun)) return "market";
     if (/สะพาน(?!ฟัน|จมูก)/.test(noun)) return "bridge";
     if (/ริมคลอง|เลียบคลอง|ฝั่งคลอง/.test(noun)) return "canal";
   }
@@ -208,6 +221,11 @@ export function paintAction(
     ctx.fill();
     path(vein, 1.6, 0, 0, 0, -len * 0.78);
     ctx.restore();
+  }
+  if (action === "palette" && !isFirstLookText()) return paintPaintMix(ctx, [{ text: actionText, before: [], after: [], seconds: 5 }], p, colors, { x: 270, y: 345, scale: 0.95, sum: null });
+  if (action in OBJECTS) {
+    paintObject(ctx, action as ObjectArt, p, colors);
+    return;
   }
   if (action === "park-bank" || action === "ac-checklist" || action === "ac-model" || action === "filter-photo"
     || action === "ac-onset" || action === "cake-market" || action === "cake-pour" || action === "cake-crisp"

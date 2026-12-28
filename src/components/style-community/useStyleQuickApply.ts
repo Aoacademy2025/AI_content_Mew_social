@@ -9,7 +9,7 @@ import type {
   PublicStyleCommunityViewerInfo,
 } from "@/lib/style-community-contract";
 
-export function useStyleQuickApply(viewer: PublicStyleCommunityViewerInfo) {
+export function useStyleQuickApply(viewer: PublicStyleCommunityViewerInfo, create = false) {
   const router = useRouter();
   const [applyingSlug, setApplyingSlug] = useState<string | null>(null);
   const [lockedItem, setLockedItem] = useState<PublicStyleCommunitySummary | null>(null);
@@ -28,7 +28,10 @@ export function useStyleQuickApply(viewer: PublicStyleCommunityViewerInfo) {
       const res = await fetch("/api/style-community/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: item.slug, telemetrySession: getTelemetrySessionId() }),
+        body: JSON.stringify({
+          slug: item.slug, telemetrySession: getTelemetrySessionId(),
+          ...(create && item.kind === "clip_style" ? { target: "create" } : {}),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 401 && data?.loginUrl) {

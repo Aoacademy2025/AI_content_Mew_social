@@ -19,7 +19,8 @@ import { getAvatarPreset, resolveAvatarLayout } from "@/lib/avatar-preset";
 import { resolveMcpBrandSubtitleStyle, listActiveBrandProfilesForMcp, type McpBrandSubtitleLookup } from "@/lib/brand-profile-library.server";
 import { isPaid } from "@/lib/plan-limits";
 import { TEMPLATE_TTS_SPEED_BY_PACING, TEMPLATE_VOICE_STYLE_BY_ID } from "@/lib/video-template-apply";
-import { isSmartViralDefaultsEnabled } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { isSmartViralDefaultsEnabled, resolveSmartDefaultV2Sub } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { statCardSubtitlePreset } from "@/lib/style-community.server";
 import { resolveMcpSubtitleDesign } from "./orchestrator-steps";
 import {
   buildProjectVisualPinFromLookSnapshot,
@@ -27,7 +28,8 @@ import {
   type ResolvedMcpAppliedStyleMeta,
   type ResolvedMcpStyleForQuote,
 } from "./style-community-job.server";
-import { normalizeHeadlineHook, createDefaultHeadlineHook, resolveInitialHeadlineHookFromJobInput } from "@/lib/headline-hook";
+import { directTemplateTitle, normalizeHeadlineHook, resolveInitialHeadlineHookFromJobInput, scriptHeadline, SMART_DEFAULT_HEADLINE_DURATION_MS, titleInLook } from "@/lib/headline-hook";
+import { CURRENT_LOOK } from "@/lib/look";
 import { resolveGeminiVoiceStyle } from "@/lib/gemini-voice-styles";
 import { resolveGeminiVoiceId } from "@/lib/gemini-voices";
 import { resolveBgm, resolveMusicMoodTrack, isNoneInput } from "./bgm-resolve";
@@ -38,6 +40,7 @@ import { mcpBrollJobFields } from "./broll-source";
 import { withVideoJobSqliteRetry } from "./video-job";
 import type { SubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import { isMotionMascotId, isMotionThemeId, type MotionMascotId, type MotionThemeId } from "@/lib/motion-broll-catalog";
+import { keepNumbers } from "@/lib/numbered-points";
 import { analyzeUploadedFootageItems } from "@/lib/story-director-analyzer.server";
 import {
   buildStoryDirectorPlan,
@@ -231,13 +234,6 @@ export async function prepareVideoQuote(
     durationSeconds = tightenResolved.enabled
       ? Math.max(1, Math.round(((stitchedPlan.totalDurationMs / 1000) / tightenResolved.speed) * 100) / 100)
       : stitchedPlan.totalDurationMs / 1000;
-  } else if (durationSeconds > 0 && (input.ttsSpeed !== undefined || input.targetDurationSec !== undefined)) {
-    const paced = estimatePacedDurationSeconds(durationSeconds, {
-      ttsSpeed: input.ttsSpeed,
-      targetDurationSec: input.targetDurationSec,
-    });
-    durationSeconds = paced.durationSeconds;
-    if (paced.warning) quoteWarnings = [paced.warning];
   }
   if (!(durationSeconds > 0) || !Number.isFinite(durationSeconds)) return quoteFailure("invalid_input", "ไม่พบเนื้อหาที่ใช้สร้างวิดีโอ", "ส่ง script ที่มีคำพูด หรือคลิปพิธีกรที่นำเข้าสำเร็จแล้ว");
   const quoteNow = new Date();
@@ -253,6 +249,31 @@ export async function prepareVideoQuote(
     toolName: opts?.toolName ?? "prepare_video_job",
   });
   if ("error" in styleResolution) return styleResolution;
+  // A clip style can set the narration speed even when the caller omitted it.
+  // Pace once before the duration gates and AutoMix estimate. Recorded media
+  // already has a measured duration and gets no generated narration.
+  const ttsSpeed = input.ttsSpeed ?? styleResolution.clipStyleTtsSpeed;
+  if (!presenter && !storyRealMomentsSec && (ttsSpeed !== undefined || input.targetDurationSec !== undefined)) {
+    const paced = estimatePacedDurationSeconds(durationSeconds, { ttsSpeed, targetDurationSec: input.targetDurationSec });
+    durationSeconds = paced.durationSeconds;
+    if (paced.warning) quoteWarnings.push(paced.warning);
+  }
+  // An avatar is a separate provider charge. Never silently opt in, or
+  // quietly send a faceless job when the caller selected an avatar recipe.
+  if (styleResolution.clipStyleDefaults?.useAvatar && !input.avatarMode && !presenter) {
+    return quoteFailure(
+      "invalid_input",
+      "สไตล์นี้ต้องเลือกวิธีใช้อวตารก่อน",
+      "ส่ง avatarMode เป็น bookend, bookend-both หรือ full พร้อมตั้งค่า HeyGen หรือเลือก none เพื่อทำคลิปแบบไม่ใช้อวตาร",
+    );
+  }
+  if (styleResolution.clipStyleDefaults?.presentationMode === "real_person" && !presenter && !storyPlan) {
+    return quoteFailure(
+      "invalid_input",
+      "สไตล์นี้ต้องใช้คลิปพูดหน้ากล้อง",
+      "นำเข้าคลิปแล้วส่ง clipUploadId หรือเลือกสไตล์ที่ใช้สคริปต์พากย์ได้",
+    );
+  }
   if (styleResolution.warnings.length > 0) {
     quoteWarnings = [...quoteWarnings, ...styleResolution.warnings];
   }
@@ -368,11 +389,20 @@ async function resolveQuoteExecution(
     ? input.motionThemeId
     : (explicitBrollSource && resolvedBrollSource !== "external"
       ? undefined
-      : (clipDefaults?.motionThemeId ?? brandMotionThemeId));
+      : (clipDefaults ? clipDefaults.motionThemeId : styleResolution.starterMotionThemeId ?? brandMotionThemeId));
   const resolvedMotionMascot = isMotionMascotId(input.motionMascot)
     ? input.motionMascot
     : brandMotionMascot;
-  const baseSubtitleStyle = styleResolution.subtitleInsertPreset
+  // Only standalone cards/hooks start with the editor's fresh-project defaults.
+  // Explicit MCP subtitle fields still merge last in resolveMcpSubtitleDesign.
+  const standaloneInsert = !clipDefaults && !templatePack && !brandStyle && !resolvedMotionThemeId
+    && input.insertWindowIndex === undefined && (styleResolution.statCardInsert || styleResolution.headlineInsertConfig);
+  const insertSubtitle = standaloneInsert && styleResolution.statCardInsert
+    ? statCardSubtitlePreset(styleResolution.statCardInsert) : undefined;
+  const insertDefaults = standaloneInsert
+    ? resolveSmartDefaultV2Sub({ brandSubtitleConfig: insertSubtitle }) : null;
+  const baseSubtitleStyle = (styleResolution.subtitleInsertPreset && keepNumbers(styleResolution.subtitleInsertPreset, clipDefaults?.subtitle))
+    ?? insertSubtitle
     ?? (input.templateId && templatePack
       ? stylePackSubtitlePreset(templatePack)
       : (clipDefaults?.subtitle
@@ -385,7 +415,12 @@ async function resolveQuoteExecution(
   const subtitle = resolveMcpSubtitleDesign(
     {
       ...input,
-      ...(resolvedMotionThemeId ? { motionThemeId: resolvedMotionThemeId } : {}),
+      // A clip's own motion theme controls its artwork. Its subtitle preset
+      // still owns type and timing, unless the caller chose a theme explicitly.
+      ...(resolvedMotionThemeId && !clipDefaults?.subtitle ? { motionThemeId: resolvedMotionThemeId } : {}),
+      // Asked for now, so the whole clip is in today's look. What a brand saved keeps its own.
+      styleChosen: Boolean(input.headlineHookStyle || input.visualHookStyle || styleResolution.headlineInsertConfig
+        || styleResolution.statCardInsert || isMotionThemeId(input.motionThemeId)),
       ...(!input.subtitleAccentColor && styleResolution.statCardInsert
         ? { subtitleAccentColor: styleResolution.statCardInsert.accentColor }
         : {}),
@@ -393,7 +428,8 @@ async function resolveQuoteExecution(
         input.highlightKeywords
         ?? clipDefaults?.highlightKeywords
         ?? brandVd?.highlightKeywords
-        ?? templatePack?.highlightKeywords,
+        ?? templatePack?.highlightKeywords
+        ?? insertDefaults?.highlightKeywords,
       statCards:
         input.statCards
         ?? (styleResolution.statCardInsert ? true : undefined)
@@ -420,26 +456,45 @@ async function resolveQuoteExecution(
     ?? styleResolution.headlineInsertConfig?.preset
     ?? clipDefaults?.headlineHookPreset
     ?? (!brandHookDisabled ? (brandVd?.headlineHookPreset ?? templatePack?.headlineHookPreset ?? undefined) : undefined);
+  // Somebody picked this preset, for this clip or for the brand. One that a template brings follows its cards.
+  const isPresetChosen = Boolean(input.headlineHookStyle || input.visualHookStyle)
+    || (resolvedHeadlineHookStyle !== undefined && !styleResolution.headlineInsertConfig?.preset
+      && !clipDefaults?.headlineHookPreset && brandVd?.headlineHookPreset === resolvedHeadlineHookStyle);
   // The script comes first: `title` names the job in the customer's list and is often a
   // working label, so it is the seed only when there is no script to read (a presenter
   // clip, whose words are not known until it is transcribed).
-  const fallbackHookSeed =
+  const fallbackTitle =
     !input.headlineHook
     && !input.visualHook
     && !brandHookDisabled
     && (templatePack || clipDefaults || styleResolution.headlineInsertConfig || brandVd?.headlineHookEnabled)
-      ? createDefaultHeadlineHook(input.script?.trim() || input.title?.trim() || styleResolution.headlineInsertConfig?.headline || "", 60_000).headline.trim()
-      : "";
-  const baseHeadlineHook = resolveInitialHeadlineHookFromJobInput(
+      ? scriptHeadline(input.script?.trim() || input.title?.trim() || styleResolution.headlineInsertConfig?.headline || "")
+      : undefined;
+  // A presenter upload may have no words until transcription. Keep the
+  // chosen style and timing ready for the first export, before any edits.
+  const askedHeadlineHook = resolveInitialHeadlineHookFromJobInput(
     {
       ...input,
-      ...(fallbackHookSeed ? { headlineHook: fallbackHookSeed } : {}),
+      ...(fallbackTitle?.headline ? { headlineHook: fallbackTitle.headline } : {}),
       ...(resolvedHeadlineHookStyle ? { headlineHookStyle: resolvedHeadlineHookStyle } : {}),
+      look: CURRENT_LOOK,
     },
     60_000,
     subtitle.design.verticalPos,
   );
-  const initialHeadlineHook = styleResolution.headlineInsertConfig
+  const requestedHeadlineHook = askedHeadlineHook && isPresetChosen
+    ? { ...askedHeadlineHook, presetChosen: true as const } : askedHeadlineHook;
+  const baseHeadlineHook = (requestedHeadlineHook && fallbackTitle?.headline
+    ? { ...requestedHeadlineHook, leadText: fallbackTitle.leadText }
+    : requestedHeadlineHook) ?? (presenter && clipDefaults && !styleResolution.headlineInsertConfig
+    ? normalizeHeadlineHook({
+        enabled: false, headline: "", headlineFromScript: true, look: CURRENT_LOOK,
+        preset: resolvedHeadlineHookStyle, subheadline: input.headlineHookSubtext,
+        durationMs: input.headlineHookDurationMs ?? SMART_DEFAULT_HEADLINE_DURATION_MS,
+        ...(input.headlineHookDurationMs !== undefined ? { timeChosen: true } : {}),
+      }, 60_000, subtitle.design.verticalPos) ?? undefined
+    : undefined);
+  const initialHeadlineHook = titleInLook(styleResolution.headlineInsertConfig
     ? (normalizeHeadlineHook(
         {
           ...styleResolution.headlineInsertConfig,
@@ -448,22 +503,27 @@ async function resolveQuoteExecution(
             || input.visualHook?.trim()
             || baseHeadlineHook?.headline
             || styleResolution.headlineInsertConfig.headline,
+          ...(fallbackTitle?.headline ? { leadText: fallbackTitle.leadText } : {}),
           ...(input.headlineHookSubtext !== undefined
             ? { subheadline: input.headlineHookSubtext.trim() || undefined }
             : {}),
           ...(input.headlineHookDurationMs !== undefined
-            ? { durationMs: input.headlineHookDurationMs }
+            ? { durationMs: input.headlineHookDurationMs, timeChosen: true }
             : {}),
           preset:
             input.headlineHookStyle
             ?? input.visualHookStyle
             ?? styleResolution.headlineInsertConfig.preset,
+          presetChosen: true,
           enabled: true,
         },
         60_000,
         subtitle.design.verticalPos,
       ) ?? baseHeadlineHook)
-    : baseHeadlineHook;
+    : baseHeadlineHook && !input.headlineHookStyle && !input.visualHookStyle && (clipDefaults?.titleDirection || !brandVd?.headlineHookPreset)
+      ? normalizeHeadlineHook({ ...baseHeadlineHook, ...directTemplateTitle(null, clipDefaults?.titleDirection ?? effectiveTemplateId, baseHeadlineHook.preset) },
+          60_000, subtitle.design.verticalPos) ?? baseHeadlineHook
+      : baseHeadlineHook, subtitle.design.look);
   const resolvedPunchZoom = input.punchZoom ?? clipDefaults?.punchZoom ?? brandVd?.punchZoom ?? templatePack?.punchZoom;
   // Motion themes default to subtle pop/whoosh SFX unless the caller explicitly asked for "none".
   const resolvedSfxMode =
@@ -471,7 +531,7 @@ async function resolveQuoteExecution(
     ?? clipDefaults?.sfxMode
     ?? brandVd?.sfxMode
     ?? templatePack?.sfxMode
-    ?? (resolvedMotionThemeId ? "subtle" : undefined);
+    ?? (resolvedMotionThemeId ? "subtle" : insertDefaults?.sfxMode);
   const resolvedBrollTransition =
     clipDefaults?.brollTransition
     ?? brandVd?.brollTransition
@@ -554,6 +614,7 @@ async function resolveQuoteExecution(
     : null;
   const jobInput: VideoJobInput = {
     script: presenter || isStoryRealMoments ? (input.script ?? "") : input.script!, title: input.title,
+    look: CURRENT_LOOK,
     ...(templatePack && templateSnapshot ? { templateId: templatePack.id, templateSnapshot } : {}),
     ...(resolvedMotionThemeId ? { motionThemeId: resolvedMotionThemeId } : {}),
     ...(resolvedMotionMascot ? { motionMascot: resolvedMotionMascot } : {}),

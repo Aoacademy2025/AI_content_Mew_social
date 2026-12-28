@@ -5,6 +5,7 @@ import { BRAND_PROFILE_CAPS } from "@/lib/brand-profile-limits";
 import { normalizeSubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import type { HeadlineHookPreset } from "@/lib/headline-hook";
 import { isMotionMascotId, isMotionThemeId, type MotionMascotId, type MotionThemeId } from "@/lib/motion-broll-catalog";
+import { CURRENT_LOOK } from "@/lib/look";
 import { stylePack, type MusicMood } from "@/lib/style-pack-catalog";
 import { resolveEffectiveBrollSource, type BRAND_SUBTITLE_QUICK_STYLES } from "./brand-kit-constants";
 import type { BrandPayload, LibraryResponse, VisualProposal } from "./types";
@@ -358,7 +359,19 @@ export function useBrandWorkspace({ draft, rawDraft, setDraft, updateVisual, lib
       accentColor: style.accentColor,
       shadow: style.shadow,
       outline: style.outline,
+      look: CURRENT_LOOK,
     });
+  }
+
+  /** A clip has one look, so a title style chosen now takes the brand's own captions along. */
+  function selectTitleStyle(headlineHookPreset: HeadlineHookPreset) {
+    patchDraft((current) => ({
+      ...current,
+      ...(typeof current.subtitle.config?.preset === "string"
+        ? { subtitle: { ...current.subtitle, config: { ...current.subtitle.config, look: CURRENT_LOOK } } }
+        : {}),
+      videoDefaults: { ...current.videoDefaults, headlineHookEnabled: true, headlineHookPreset },
+    }));
   }
 
   /** Any value that is not a saved preset goes back to the style above; the motion choice stays. */
@@ -393,7 +406,7 @@ export function useBrandWorkspace({ draft, rawDraft, setDraft, updateVisual, lib
     subtitleConfig, headlineEnabled, headlinePreset, activeMusicMood, activeTtsSpeed, activeSfxMode,
     activeBrollTransition, highlightKeywords, statCards, punchZoom, patchBrand, patchBrandMark, patchVoice,
     patchScript, setName, setVoice, selectBrandMark, selectTreatmentPolicy, setTransitionSound,
-    setHighlightKeywords, setStatCards, selectQuickStyle, selectSubtitlePreset, selectVisualMode,
+    setHighlightKeywords, setStatCards, selectQuickStyle, selectTitleStyle, selectSubtitlePreset, selectVisualMode,
     selectMotionTheme, selectMotionMascot, updateSubtitleConfig, updateVideoDefaults, runScriptAnalyze,
     runNicheDrilldown, addBannedWord, removeBannedWord, helperDisabled, proposedFormatLabel,
   };

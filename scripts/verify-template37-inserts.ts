@@ -45,7 +45,7 @@ function paint(config:MotionTemplateConfig) {
   const fill=ctx.fillText.bind(ctx),stroke=ctx.stroke.bind(ctx);
   ctx.fillText=(s,x,y,w)=>{text.push(s);fill(s,x,y,w);};
   ctx.stroke=()=>{strokes.push({style:String(ctx.strokeStyle),width:ctx.lineWidth});stroke();};
-  for(const p of [.08,.5,.95]) paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,config,p);
+  for(const p of [.08,.5,.95]) paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,config,p, { look: 2 });
   return {text:[...new Set(text)],strokes};
 }
 async function main() {

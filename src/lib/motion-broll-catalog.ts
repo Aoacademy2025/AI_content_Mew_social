@@ -18,6 +18,8 @@ export const MOTION_URI_PREFIX = "motion://";
 import { validFootage, type Footage } from "./motion-frames";
 import { baseGraphemeCount } from "./card-line-budget";
 import { motionTextBoundaries, motionQuantities } from "./motion-text";
+import { narrativeMotionDirection, stripNonMetricDatesAndClockTimes } from "./motion-narrative";
+import { isFirstLookText } from "./look";
 
 export const MOTION_THEME_IDS = [
   "doodle-explainer",
@@ -85,8 +87,12 @@ export type MotionMascotId = (typeof MOTION_MASCOT_IDS)[number];
 const DIRECTIONS = ["night", "wellness", "illustrated", "archive", "editorial", "product"] as const;
 
 export type MotionBrandCi = {
+  /** A selected clip recipe with its own composition. Unset on legacy cards. */
+  study?: "shop" | "expert";
   /** Frozen on newly planned inserts only. Legacy configs keep their original theme. */
   direction?: typeof DIRECTIONS[number];
+  /** Distinguishes a dramatic story from a news report in the same editorial palette. */
+  narrative?: true;
   /** New directed inserts opt in. An explicitly chosen brand stays fixed. */
   followFootage?: true;
   footage?: Footage;
@@ -141,6 +147,25 @@ export type MotionSceneProps = {
   /** Optional custom HTML/SVG/GSAP snippet for HyperFrames adapter scenes. */
   hyperframeCode?: string;
   /**
+   * When each text of the card is spoken, in ms from the start of the card. Aligned with
+   * [title?, ...items], [title?, leftText, rightText] on a two-sided card, or
+   * [title?, badgeText, ...items] on a number card. Absent = reveal at an even pace.
+   */
+  revealAtMs?: number[];
+  /**
+   * When the statement about each side of a comparison is spoken, [left, right], in ms from the
+   * start of the card. `revealAtMs` is when the side is named. Absent = follows the pace of the voice.
+   */
+  statementAtMs?: number[];
+  /** Steps already shown on earlier cards of the same insert, so numbering continues. */
+  stepOffset?: number;
+  /** The card shows its items one by one as they are said: numbered steps, or plain lines. */
+  listStyle?: "steps" | "lines";
+  /** What stands before each of `items`: its number in the list, "check", or "" for a line that is no step. */
+  rowMarks?: string[];
+  /** The card stays above the usual place of the captions: something is said that is not on it. */
+  captionBelow?: boolean;
+  /**
    * "script" = every line on this card was taken from the customer's script. A field
    * the script did not fill stays empty and its element is not drawn — the catalog's
    * sample text is never used to fill the gap. Absent = a catalog preview.
@@ -167,6 +192,12 @@ export type MotionTemplateConfig = {
   backgroundVariant?: "sky-desert" | "cream-dots" | "dark-grid";
   mascot?: MotionMascotId;
   hyperframeCode?: string;
+  revealAtMs?: number[];
+  statementAtMs?: number[];
+  stepOffset?: number;
+  listStyle?: "steps" | "lines";
+  rowMarks?: string[];
+  captionBelow?: boolean;
   copySource?: "script";
   /**
    * The clip's headline is on screen while this card plays, so the card leaves out its
@@ -174,6 +205,10 @@ export type MotionTemplateConfig = {
    * the preview is rendered before the headline is laid over it.
    */
   suppressTopHeader?: boolean;
+  /** The card starts or ends inside a phrase, so its picture stands under the captions without words of its own. */
+  captionsSpeak?: boolean;
+  /** Ms from the card's start at which that headline is gone. Until then a number card keeps its words back. */
+  titleUntilMs?: number;
   /** Frozen published copy at apply time; compare per field to preserve later edits. */
   catalogSample?: MotionSceneProps;
 };
@@ -829,6 +864,31 @@ function cleanStringArray(value: unknown, maxItems = 6, maxLen = 80): string[] |
   return out.length > 0 ? out : undefined;
 }
 
+/** `text` within `max` characters, cut after a whole word and never inside a value and its unit. */
+function cutAtWord(text: string, max: number): string {
+  const full = text.trim();
+  if (full.length <= max) return full;
+  const room = max - 1;
+  const phrase = motionTextBoundaries(full).filter(edge => edge <= room).at(-1) ?? 0;
+  const values = motionQuantities(full).map(q => [q.index!, q.index! + q[0].length]);
+  const word = phrase >= room * .7 ? phrase : Math.max(phrase, ...[...new Intl.Segmenter("th", { granularity: "word" }).segment(full)]
+    .map(part => part.index).filter(edge => edge <= room && !values.some(([from, to]) => edge > from && edge < to)));
+  return `${full.slice(0, word || room).replace(/[\s,;:·•\-–—(]+$/u, "")}…`;
+}
+
+const COPY_LIMITS = { headerText: 64, title: 80, subtitle: 140, leftText: 64, rightText: 64, badgeText: 40 } as const;
+
+/** New card copy, fitted to the lengths a stored card keeps, so storing it cuts no word in half. */
+export function fitCardCopy<T extends Partial<MotionSceneProps>>(copy: T): T {
+  if (isFirstLookText()) return copy;
+  const out: Partial<MotionSceneProps> = { ...copy };
+  for (const key of Object.keys(COPY_LIMITS) as (keyof typeof COPY_LIMITS)[]) {
+    if (typeof out[key] === "string") out[key] = cutAtWord(out[key], COPY_LIMITS[key]);
+  }
+  if (Array.isArray(out.items)) out.items = out.items.map(item => typeof item === "string" ? cutAtWord(item, 80) : item);
+  return out as T;
+}
+
 const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 
 export function normalizeMotionBrandCi(
@@ -851,6 +911,8 @@ export function normalizeMotionBrandCi(
   const direction = DIRECTIONS.find(value => value === obj.direction);
   return {
     primaryColor, accentColor, backgroundColor, fontFamily, ...(direction ? { direction } : {}),
+    ...(obj.study === "shop" || obj.study === "expert" ? { study: obj.study } : {}),
+    ...(direction && obj.narrative === true ? { narrative: true as const } : {}),
     ...(direction && obj.followFootage === true ? {
       followFootage: true as const,
       ...(validFootage(obj.footage) ? { footage: obj.footage } : {}),
@@ -928,6 +990,22 @@ export function normalizeMotionSceneProps(
   const mascotRaw = pick("mascot");
   const mascot = isMotionMascotId(mascotRaw) ? mascotRaw : defaults.mascot;
   const hyperframeCode = cleanShortString(pick("hyperframeCode"), 4000);
+  const spokenTimes = (key: string, max: number) => {
+    const raw = pick(key);
+    return fromScript && Array.isArray(raw) && raw.length > 0 && raw.length <= max
+      && raw.every(ms => typeof ms === "number" && Number.isFinite(ms) && ms >= 0)
+      ? raw.map(ms => Math.round(ms)) : undefined;
+  };
+  const revealAtMs = spokenTimes("revealAtMs", 9);
+  const statementAtMs = revealAtMs && spokenTimes("statementAtMs", 2);
+  const stepRaw = pick("stepOffset");
+  const stepOffset = fromScript && typeof stepRaw === "number" && Number.isInteger(stepRaw) && stepRaw > 0 && stepRaw < 100
+    ? stepRaw : undefined;
+  const listRaw = pick("listStyle");
+  const listStyle = fromScript && (listRaw === "steps" || listRaw === "lines") ? listRaw : undefined;
+  const marksRaw = pick("rowMarks");
+  const rowMarks = fromScript && Array.isArray(marksRaw) && marksRaw.length === items?.length
+    && marksRaw.every((mark): mark is string => typeof mark === "string" && /^(?:check|note|left|right|[1-9]\d?)?$/u.test(mark)) ? marksRaw : undefined;
 
   return {
     ...(headerText ? { headerText } : {}),
@@ -943,6 +1021,12 @@ export function normalizeMotionSceneProps(
     backgroundVariant,
     ...(mascot ? { mascot } : {}),
     ...(hyperframeCode ? { hyperframeCode } : {}),
+    ...(revealAtMs ? { revealAtMs } : {}),
+    ...(statementAtMs?.length === 2 ? { statementAtMs } : {}),
+    ...(stepOffset ? { stepOffset } : {}),
+    ...(listStyle ? { listStyle } : {}),
+    ...(rowMarks ? { rowMarks: [...rowMarks] } : {}),
+    ...(listStyle && pick("captionBelow") === true ? { captionBelow: true } : {}),
     ...(fromScript ? { copySource: "script" as const } : {}),
   };
 }
@@ -993,6 +1077,8 @@ export function fillMotionCatalogCopy(config: MotionTemplateConfig, planned: Mot
       (props as Record<string, unknown>)[field] = planned.props?.[field];
     }
   }
+  if (planned.props?.stepOffset && props.items === planned.props.items) props.stepOffset = planned.props.stepOffset;
+  if (planned.props?.rowMarks && props.items === planned.props.items) props.rowMarks = planned.props.rowMarks;
   return { ...config, ...props, props };
 }
 
@@ -1039,6 +1125,9 @@ export function normalizeMotionTemplateConfig(
     props,
     ...props,
     ...(obj.suppressTopHeader === true ? { suppressTopHeader: true } : {}),
+    ...(obj.captionsSpeak === true ? { captionsSpeak: true } : {}),
+    ...(obj.suppressTopHeader === true && Number.isFinite(obj.titleUntilMs) && Number(obj.titleUntilMs) > 0
+      ? { titleUntilMs: Math.round(Number(obj.titleUntilMs)) } : {}),
     ...(obj.catalogSample && typeof obj.catalogSample === "object"
       ? { catalogSample: normalizeMotionSceneProps(obj.catalogSample, entry.id) } : {}),
   };
@@ -1061,13 +1150,14 @@ export function yieldMotionHeadersToHeadline<T extends Record<string, unknown>>(
   return bgVideos.map((segment) => {
     if (segment.brollEnabled === false) return segment;
     if (!segment.motionTemplate && !isMotionBrollUri(segment.src)) return segment;
-    if (Math.round((Number(segment.start) || 0) * 1000) >= headlineEndMs) return segment;
+    const startMs = Math.round((Number(segment.start) || 0) * 1000);
+    if (startMs >= headlineEndMs) return segment;
     const config = normalizeMotionTemplateConfig(
       segment.motionTemplate,
       parseMotionTemplateIdFromUri(segment.src) ?? undefined,
     );
     if (!config) return segment;
-    return { ...segment, motionTemplate: { ...config, suppressTopHeader: true } };
+    return { ...segment, motionTemplate: { ...config, suppressTopHeader: true, titleUntilMs: headlineEndMs - startMs } };
   });
 }
 
@@ -1109,8 +1199,9 @@ function stripLeadingConjunction(s: string): string {
 }
 
 export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars = 26): string[] {
+  const firstLook = isFirstLookText();
   const body = text
-    .replace(/^(?:\d+[.)]\s*|ข้อ(?:ที่)?\s*(?:หนึ่ง|สอง|สาม|สี่|\d+)\s*)/u, "")
+    .replace(firstLook ? /^(?:\d+[.)]\s*|ข้อ(?:ที่)?\s*(?:หนึ่ง|สอง|สาม|สี่|\d+)\s*)/u : /^(?:\d+[.)](?!\d)\s*|ข้อ(?:ที่)?\s*(?:หนึ่ง|สอง|สาม|สี่|\d+)\s*)/u, "")
     .trim();
 
   // 1. Explicit enumerations ("ทั้ง A B C และ D" / "ตั้งแต่ A B C ไปจนถึง D")
@@ -1136,7 +1227,9 @@ export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars 
 
   // 3. Explicit discourse-conjunction clauses
   const explicitClauses = body
-    .split(/(?<![0-9๐-๙]),|[\n·•|]+|(?:\s+(?:แต่|เพราะ|แทนที่จะ|ให้เหลือ(?:แค่)?|ไปจนถึง|จน|แล้ว|ส่วน|และ|หรือ)\s+)|(?:\s{2,})/u)
+    .split(firstLook
+      ? /(?<![0-9๐-๙]),|[\n·•|]+|(?:\s+(?:แต่|เพราะ|แทนที่จะ|ให้เหลือ(?:แค่)?|ไปจนถึง|จน|แล้ว|ส่วน|และ|หรือ)\s+)|(?:\s{2,})/u
+      : /(?<![0-9๐-๙]),|[\n·•|]+|(?:\s+(?:แต่|เพราะ|แทนที่จะ|ให้เหลือ(?:แค่)?|ไปจนถึง|จน|แล้ว|ส่วน|และ|หรือ)\s+)/u)
     .map((s) => stripLeadingConjunction(s.trim()))
     .filter((s) => baseGraphemeCount(s) >= 3);
   if (explicitClauses.length >= 2) {
@@ -1144,13 +1237,9 @@ export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars 
   }
 
   // 4. Space-delimited natural breath groups (only when each group is a real phrase >= 4 base graphemes)
-  const quantities = motionQuantities(body);
-  const edges = [0, ...[...body.matchAll(/\s+/gu)].filter(gap =>
-    !quantities.some(q => gap.index! >= q.index! && gap.index! < q.index! + q[0].length
-      || gap.index! + gap[0].length === q.index!)).map(gap => gap.index!), body.length];
-  const spaceParts = edges.slice(1).map((edge, i) => body.slice(edges[i], edge))
+  const spaceParts = scriptBodyGroups(body)
     .map((s) => stripLeadingConjunction(s.trim()))
-    .filter((s) => baseGraphemeCount(s) >= 4 && !/^\d+[.)]?$/u.test(s));
+    .filter((s) => (baseGraphemeCount(s) >= 4 || !firstLook && motionQuantities(s).length > 0) && !/^\d+[.)]?$/u.test(s));
   if (spaceParts.length >= 2) {
     return spaceParts.slice(0, maxItems).map((c) => trimPhraseAtWordBoundary(c, maxItemChars));
   }
@@ -1169,17 +1258,35 @@ const DEFAULT_CUE_STEP_STACK = [
   "โพสต์",
 ] as const;
 
+const ORDINAL_OPEN = /[\u0E00-\u0E7F](?<!วัน(?:จันทร์|อังคาร|พุธ|พฤหัส(?:บดี)?|ศุกร์|เสาร์|อาทิตย์)?)ที่\s*[0-9๐-๙]{1,2}$/u;
+
 /** Lossless body groups: unlike visual keywords these retain speakers, scope and
  * conjunctions. Whitespace inside a quantity, or before its value, is not a row. */
-function scriptBodyGroups(text: string): string[] {
+export function scriptBodyGroups(text: string): string[] {
+  const firstLook = isFirstLookText();
   const quantities = motionQuantities(text);
-  const edges = [0, ...[...text.matchAll(/\s+/gu)].filter(gap =>
-    !quantities.some(q => gap.index! >= q.index! && gap.index! < q.index! + q[0].length
-      || gap.index! + gap[0].length === q.index!)).map(gap => gap.index!), text.length];
-  return edges.slice(1).map((edge, i) => text.slice(edges[i], edge).trim()).filter(Boolean);
+  const groups: string[] = [];
+  let start = 0;
+  for (const gap of text.matchAll(/\s+/gu)) {
+    const end = gap.index!;
+    const next = end + gap[0].length;
+    const clause = text.slice(start, end);
+    // Keep a unit with its number and the number with its subject. Preserve
+    // the second half of "ทำไม 90% ถึง..." and the object of "พร้อม CTA".
+    if (quantities.some(q => end >= q.index! && end < q.index! + q[0].length || next === q.index!)
+      || !firstLook && (/(?:พร้อม|ภายใน|ระหว่าง|ตามด้วย|มาพร้อมกับ|ต้องใช้|ให้คะแนน|ด้วยคำว่า)$/u.test(clause)
+        || (/^ทำไม/u.test(clause) && /^ถึง/u.test(text.slice(next)))
+        // "เบาะแสที่ 1" says nothing without what it is.
+        || ORDINAL_OPEN.test(clause) || ORDINAL_OPEN.test(`${clause} ${/^[0-9๐-๙]{0,2}(?=\s|$)/u.exec(text.slice(next))?.[0] ?? ""}`))) continue;
+    if (clause.trim()) groups.push(clause.trim());
+    start = next;
+  }
+  const last = text.slice(start).trim();
+  if (last) groups.push(last);
+  return groups;
 }
 
-function checklistRows(text: string, groups: string[]): string[] {
+export function scriptStepRows(text: string, groups: string[]): string[] {
   // Explicit step markers delimit whole actions, even when an action contains spaces.
   const steps = text.split(/\s+(?=(?:[0-9๐-๙]+[.)]|(?:ขั้น(?:ตอน)?|ข้อ)(?:แรก|(?:ที่)?\s*(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|[0-9๐-๙]+)))\s+)/u);
   if (steps.length > 1) return steps;
@@ -1226,13 +1333,42 @@ export function planMotionSceneForWindow(input: {
   const isFirst = windowIndex === 0;
   const isLast = totalWindows > 1 && windowIndex === totalWindows - 1;
 
+  // Required motion windows still need an illustration. Directed paper cards
+  // keep the complete spoken sentence, including any dates or times, together.
+  // A pinned template is an authored insert and bypasses this automatic choice.
+  const look = input.brandCi;
+  // A clip without the current look gets the card it was planned with.
+  const firstLook = isFirstLookText();
+  const story = firstLook ? undefined : look?.narrative || look?.direction === "night" || look?.direction === "archive"
+    ? look.direction : narrativeMotionDirection([input.clipTitle, text].join(" "));
+  if (!input.templateId && story) {
+    const timeline = story === "archive" && (!input.allowedTemplateIds?.length
+      || input.allowedTemplateIds.includes("paper.chronicle-timeline"));
+    const entry = motionTemplateEntry(timeline ? "paper.chronicle-timeline" : "paper.headline-highlighter");
+    const subtitle = trimPhraseAtWordBoundary(text, 120);
+    const props = normalizeMotionSceneProps(fitCardCopy({
+      copySource: "script", title: subtitle.length <= 80 ? subtitle : undefined, subtitle,
+      ...input.propsOverride,
+    }), entry.id);
+    return {
+      templateId: entry.id, themeId: entry.themeId, archetypeId: entry.archetypeId,
+      brandCi: normalizeMotionBrandCi({ ...look, direction: story, narrative: true }, entry.themeId),
+      props, ...props,
+    };
+  }
+
   // Do not lift a condition, denial or estimate into an asserted standalone label.
-  const scopePattern = /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|(?<!งบ)ประมาณ|เกือบ|อย่างน้อย|ไหม|หรือ(?:ยัง|เปล่า|ไม่)|[?？]|\b(?:not|never|if|may|might)\b/iu;
+  const scopePattern = firstLook
+    ? /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|(?<!งบ)ประมาณ|เกือบ|อย่างน้อย|ไหม|หรือ(?:ยัง|เปล่า|ไม่)|[?？]|\b(?:not|never|if|may|might)\b/iu
+    : /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|(?<!งบ)ประมาณ|เกือบ|อย่างน้อย|ไหม|มั้ย|ทำไม|หรือ(?:ยัง|เปล่า|ไม่)|[?？]|\b(?:not|never|if|may|might)\b/iu;
   const uncertainPattern = /คร่าว|ประเมินว่า|คาดคะเน|(?:^|\s)ราว|เหมือน|ควร|เป้าหมาย|ขึ้นไป|ลงมา|เป็นอย่าง|อย่างต่ำ|อย่างสูง/iu;
   const scoped = scopePattern.test(text) || uncertainPattern.test(text);
   const extractedPhrases = scoped ? [] : splitMeaningfulPhrases(text, 4, 26);
   const hasPriceOrCta = !scoped && /สั่งซื้อ|ทักแชต|พิมพ์คำว่า|คอมเมนต์คำว่า|กดติดตาม|คลิกลิงก์|จองเลย|ลดเหลือ/.test(text);
-  const metric = /\d[\d,.]*\s*(?:%|เปอร์เซ็นต์|เท่า|บาท|วิว|วินาที|นาที|ชั่วโมง|วัน|dB|LUFS)/iu.test(text);
+  const metricText = firstLook ? text : stripNonMetricDatesAndClockTimes(text);
+  const metric = firstLook ? /\d[\d,.]*\s*(?:%|เปอร์เซ็นต์|เท่า|บาท|วิว|วินาที|นาที|ชั่วโมง|วัน|dB|LUFS)/iu.test(text)
+    : !scoped && motionQuantities(metricText).some(q =>
+      /(?:%|เปอร์เซ็นต์|เท่า|บาท|วิว|วิ|วินาที|นาที|ชั่วโมง|วัน|dB|LUFS)$/iu.test(q[0]));
   const reduction = !scoped && /จาก\s*\d[\d,.]*\s*[^\s\d]*\s*(?:ให้)?เหลือ(?:แค่)?\s*\d/u.test(text);
   const sequence = /ขั้น(?:ตอน|แรก|ที่)|สเต็ป|\bstep\b|จากนั้น|ต่อด้วย|แล้วจึง|1[.)].*2[.)]/iu.test(text);
   const contrast = !scoped && /แทนที่จะ.+(?:ลอง|เปลี่ยนมา)|(?:เดิม|ก่อน).+(?:ตอนนี้|หลังจาก|แบบใหม่)/u.test(text);
@@ -1286,7 +1422,9 @@ export function planMotionSceneForWindow(input: {
       templateId = rotation[rotationIndex % rotation.length];
     }
   } else if (themeId === "apple-bento-glass") {
-    templateId = reduction && permits("bento.pricing-verdict") ? "bento.pricing-verdict"
+    // The shop layout also has a neutral storefront face. No crossed-out
+    // price, comparison labels or invented percentage on questions.
+    templateId = (look?.study === "shop" || reduction) && permits("bento.pricing-verdict") ? "bento.pricing-verdict"
       : metric && !/จาก.+(?:เป็น|ถึง|เหลือ)/.test(text) && permits("bento.glass-metrics") ? "bento.glass-metrics"
       : "bento.feature-matrix";
   } else {
@@ -1297,6 +1435,15 @@ export function planMotionSceneForWindow(input: {
   }
 
   const entry = motionTemplateEntry(templateId);
+  // A quiet beat inside a selected Bento style has art but no sales copy.
+  // It is distinct from a gallery fallback with no project context.
+  if (!text && !input.templateId && themeId === "apple-bento-glass" && look?.study) {
+    const props = normalizeMotionSceneProps(fitCardCopy({ ...input.propsOverride, copySource: "script" }), entry.id);
+    return {
+      templateId, themeId, archetypeId: entry.archetypeId,
+      brandCi: normalizeMotionBrandCi(look, themeId), props, ...props,
+    };
+  }
   // With a script to read, the card says only what the script says. The catalog's sample
   // text stands in only when there is no script at all (a gallery preview).
   const scripted = text.length > 0;
@@ -1321,14 +1468,20 @@ export function planMotionSceneForWindow(input: {
   // A later independent denial/condition cannot erase an earlier exact value.
   // A condition before the value still scopes all subsequent clauses.
   let conditional = false;
-  const metricClause = text.split(/แต่(?!ละ)/u).find(clause => {
+  const metricClause = metricText.split(/แต่(?!ละ)/u).find(clause => {
     conditional ||= /ถ้า|หาก|\bif\b/iu.test(clause);
     return !conditional && !scopePattern.test(clause)
       && !uncertainPattern.test(clause) && !/หรือ/u.test(clause)
       && motionQuantities(clause).length > 0;
   });
+  // "159 จาก 198 บาท": the second number alone would be the old price, or the whole of a share.
+  const firstAmount = (clause: string) => {
+    const [found] = motionQuantities(clause), amount = found?.[0].trim();
+    const of = !firstLook && found ? /(?:^|[^0-9๐-๙,.])([0-9๐-๙][0-9๐-๙,.]*\s*จาก\s*)$/u.exec(clause.slice(0, found.index))?.[1] : undefined;
+    return of ? of + amount : amount;
+  };
   const extractedBadge = scripted
-    ? (metricClause ? motionQuantities(metricClause)[0]?.[0].trim() : undefined)
+    ? (metricClause ? firstAmount(metricClause) : undefined)
     : sampleProps.badgeText;
 
   const ctaKeywordMatch = scoped ? null :
@@ -1434,7 +1587,32 @@ export function planMotionSceneForWindow(input: {
     ? reportedSpeech[0] : undefined;
   const chatBody = reportedSpeech.length > 1
     ? reportedSpeech.slice(chatContext ? 1 : 0) : scoped ? [text] : bodyGroups;
+  // An explicit contrast can have multiple breath groups on each side.
+  // Keep the speaker's own labels and qualifiers, including all units.
+  const comparison = !firstLook && templateId === "doodle.before-after-split" && !scoped
+    ? text.match(/^((?:เมื่อก่อน|แต่ก่อน|ก่อน(?:ปรับ|แก้|ใช้)?|แบบเดิม|เดิม)\s*.+?)\s+((?:ตอนนี้|หลัง(?:ปรับ|แก้|ใช้)?|แบบใหม่|ปัจจุบัน)\s*.+)$/u)
+    : null;
   const structuredCopy: Partial<MotionSceneProps> = !scripted ? {}
+    : comparison ? {
+      title: cleanHeader || undefined,
+      leftText: comparison[1], rightText: comparison[2],
+      items: undefined, badgeText: undefined,
+    }
+    : themeId === "apple-bento-glass" && look?.study && !input.templateId ? {
+      headerText: undefined,
+      title: undefined,
+      leftText: reduction ? autoBeforeText : undefined,
+      rightText: reduction ? autoAfterText : undefined,
+      items: scoped ? undefined : items,
+    } : !firstLook && templateId === "paper.evidence-dossier" && !cleanHeader && bodyGroups.length >= 2 ? {
+      title: bodyGroups[0],
+      items: bodyGroups.slice(1),
+      badgeText: undefined,
+    } : !firstLook && templateId === "paper.headline-highlighter" && !cleanHeader && /^ทำไม/u.test(text) ? {
+      title: bodyGroups[0],
+      items: bodyGroups.slice(1),
+      badgeText: undefined,
+    }
     : templateId === "hyperframe.kinetic-stat" && !cleanHeader ? {
       title: kineticTitle,
       // An oversized first clause stays in the sentence/subtitle role; it must
@@ -1448,14 +1626,14 @@ export function planMotionSceneForWindow(input: {
       items: chatBody,
     } : templateId === "cue.step-checklist" ? {
       title: cleanHeader || undefined,
-      items: scoped ? [text] : checklistRows(text, bodyGroups),
+      items: scoped ? [text] : scriptStepRows(text, bodyGroups),
     } : {};
   const props = normalizeMotionSceneProps(
-    {
+    fitCardCopy({
       ...(scripted
         ? { copySource: "script" as const, boardStyle: entry.defaultProps.boardStyle, mascot: entry.defaultProps.mascot }
         : entry.defaultProps),
-      headerText: stepHeader,
+      headerText: !firstLook && scripted && templateId === "hyperframe.kinetic-stat" && !cleanHeader ? undefined : stepHeader,
       title: extractedPhrases.length && /^(?:paper\.(?:headline-highlighter|chronicle-timeline))$/.test(templateId)
         && !cleanHeader ? extractedPhrases[0] : shortTitle,
       subtitle:
@@ -1486,7 +1664,7 @@ export function planMotionSceneForWindow(input: {
       ...(input.mascot ? { mascot: input.mascot } : {}),
       ...structuredCopy,
       ...(input.propsOverride ?? {}),
-    },
+    }),
     templateId,
   );
 
@@ -1494,7 +1672,8 @@ export function planMotionSceneForWindow(input: {
     templateId,
     themeId,
     archetypeId: entry.archetypeId,
-    brandCi: normalizeMotionBrandCi(input.brandCi, themeId),
+    // A pinned template is the author's layout, not a generated clip scene.
+    brandCi: normalizeMotionBrandCi(input.templateId && look?.study ? { ...look, study: undefined } : look, themeId),
     props,
     ...props,
   };

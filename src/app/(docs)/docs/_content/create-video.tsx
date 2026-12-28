@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Film, Wand2, Layers, Upload, Lightbulb, ArrowRight, Share2 } from "lucide-react";
+import { Wand2, Layers, Upload, Lightbulb, ArrowRight, Share2 } from "lucide-react";
 import type { DocMeta } from "./types";
 import { Section, Step, Callout, DocScreenshot, QuickGrid, FeatureCard, Tips, Tip } from "../_components/ui";
 
@@ -12,16 +12,25 @@ export const meta: DocMeta = {
     "video", "editor", "render", "เรนเดอร์เบื้องหลัง", "burn", "ส่งออก", "สคริปต์",
     "b-roll", "เสียง", "แต่งซับ", "อัปคลิป", "16:9", "แนวนอน", "story director", "โยนฟุตเทจ",
   ],
-  summary: "ครบทั้ง 3 โหมดในหน้าเดียว: พิมพ์สคริปต์, อัปคลิปพูดตัวเอง (9:16 หรือ 16:9 ต่อได้ 5 คลิป) และโยนฟุตเทจให้ AI Story Director ตัดอัตโนมัติ",
+  summary: "เริ่มจากตัวอย่างในหน้าสร้างคลิป ติดตามงานจนพร้อมดาวน์โหลด หรือใช้ตัวตัดต่อแบบละเอียดสำหรับคลิปพูดและฟุตเทจหลายช็อต",
 };
 
 export default function CreateVideoDoc() {
   return (
     <div className="space-y-5">
-      <Section title="3 โหมดเริ่มต้นใน Video Editor (เลือกตามงานของคุณ)" icon={<Upload className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
+      <Section title="สร้างคลิปจากตัวอย่าง" icon={<Wand2 className="h-4 w-4" />}>
+        <p>ไปที่ <Link className="underline" href="/dashboard">สร้าง</Link> เลือกตัวอย่าง ใส่บทพูด แล้วดูยอดที่จะใช้ก่อนกด <strong>สร้างคลิป</strong> ถ้ายังไม่เคยทำ ลองทำตาม <Link className="underline" href="/docs/getting-started">คู่มือคลิปแรก</Link> ทีละขั้น</p>
+        <DocScreenshot
+          src="/docs/screenshots/studio-making.webp"
+          alt="หน้ากำลังทำคลิป แสดงขั้นตอนที่ทำเสร็จแล้ว งานที่กำลังทำ และทางกลับไปคลิปของฉัน"
+          caption="เมื่อเห็นหน้ารอนี้แล้ว ปิดแท็บได้ ระบบยังทำงานต่อ ถ้ากำลังอัปโหลดไฟล์จากเครื่อง ให้รอจนส่งไฟล์เสร็จก่อน"
+        />
+        <p>กลับมาที่ <Link className="underline" href="/videos">คลิปของฉัน</Link> เปิดงานเดิม กดดูตัวอย่างแล้วเลือก <strong>ดาวน์โหลดคลิป</strong> ถ้าอยากเปลี่ยนคำหรือภาพก่อน ให้เลือก <Link className="underline" href="/docs/subtitles">แก้คลิป</Link> แล้วดาวน์โหลดจากหน้าแก้ได้เลย</p>
+      </Section>
+
+      <Section title="ตัดต่อแบบละเอียดใน Video Editor" icon={<Upload className="h-4 w-4" />}>
         <p>
-          หน้า <strong>Video Editor</strong> รองรับการทำคลิปสั้นแนวตั้ง <strong>9:16</strong> ครบทั้งสายไม่เปิดหน้าและสายถ่ายฟุตเทจเอง
-          โดยในขั้นที่ 01 คุณเลือกจุดเริ่มต้นได้ 3 รูปแบบ:
+          ถ้าจะเลือกช็อตเอง ใช้ AI Story Director หรือยังเห็นหน้าตาเดิม ให้เปิด <Link className="underline" href="/video-editor">Video Editor</Link> แล้วเลือกวิธีเริ่มจาก 3 โหมดนี้
         </p>
 
         <QuickGrid>
@@ -41,7 +50,7 @@ export default function CreateVideoDoc() {
         <Callout kind="tip">
           <strong>อยากได้สไตล์สำเร็จรูปทั้งจังหวะตัด พาดหัว ซับ และเพลง?</strong> แนะนำเริ่มจากหน้า{" "}
           <Link href="/styles" className="text-violet-300 underline font-semibold">คลังสไตล์ตัดต่อ (/styles)</Link>{" "}
-          เลือกสไตล์จาก 37 แบบที่ชอบ กด <em>ผ่าโครง</em> ใส่หัวข้อของคุณ 1 บรรทัดแล้วส่งเข้า Editor ได้ทันที (
+          เลือกสไตล์ที่ชอบ กด <strong>ใช้สไตล์นี้</strong> แล้วตรวจบทและภาพในหน้าที่เปิดขึ้น (
           <Link href="/docs/style-community" className="text-violet-300 underline font-semibold">อ่านคู่มือคลังสไตล์</Link>)
         </Callout>
       </Section>
@@ -57,7 +66,7 @@ export default function CreateVideoDoc() {
         ]}
       />
 
-      <Section title="ขั้นตอนทำงานตั้งแต่ต้นจนได้ไฟล์ MP4" icon={<Wand2 className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
+      <Section title="ทำไฟล์ MP4 ในตัวตัดต่อแบบละเอียด" icon={<Wand2 className="h-4 w-4" />}>
         <Step num={1} title="ขั้นที่ 01 — สคริปต์ หรือ ฟุตเทจ">
           เลือกโหมดด้านบน แตะเทมเพลตสไตล์วิดีโอที่ต้องการ (ระบบจะตั้งค่าซับ พาดหัว และเพลงที่เข้ากันให้อัตโนมัติ) แล้วตรวจสอบลำดับท่อนพูดฝั่งขวา
         </Step>
@@ -104,7 +113,7 @@ export default function CreateVideoDoc() {
           className="inline-flex min-h-10 items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold text-white transition hover:brightness-110"
           style={{ background: "linear-gradient(180deg,#8B66F8,#6C4CF4)" }}
         >
-          ไปที่หน้า Video Editor <ArrowRight className="h-3.5 w-3.5" />
+          เปิดตัวตัดต่อแบบละเอียด <ArrowRight className="h-3.5 w-3.5" />
         </Link>
       </div>
     </div>

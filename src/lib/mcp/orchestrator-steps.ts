@@ -8,8 +8,14 @@ import type { PacingLevel, StylePackId } from "@/lib/style-pack-catalog";
 import { stylePackSnapshotFromJson, type StyleRenderFacets } from "@/lib/style-pack-snapshot";
 import { buildHeroSubtitleOverlayConfig, type HeroSubtitleDesign } from "@/lib/hero-editorial";
 import type { SubtitleCardLen, SubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
+import { isMotionThemeId, type MotionThemeId } from "@/lib/motion-broll-catalog";
+import { motionThemeDefaultSubtitlePreset } from "@/lib/motion-subtitle-preset";
+import type { VideoJobPreviewData } from "@/lib/mcp/video-job";
+import { CURRENT_LOOK, lookField } from "@/lib/look";
 import {
   DEFAULT_V2_SUB,
+  regroupCaptions,
+  tagRegroupedCaptions,
   V2_QUICK_STYLES,
   type V2SubConfig,
 } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
@@ -154,6 +160,19 @@ export function createStylePackRenderResolver(
 }
 
 export interface OrchCaption { text: string; startMs: number; endMs: number; tag: "hook" | "body" | "cta" }
+
+/** Only fresh word-mode previews. TTS already applied the word budget and
+ * repaired acoustic boundaries. Upload previews still contain ASR sentences. */
+export function freshWordCaptions(
+  preview: VideoJobPreviewData,
+  cardLen: Exclude<SubtitleCardLen, "sentence">,
+  design: { fontSize: number; look?: unknown },
+): OrchCaption[] {
+  const cards = preview.avatarModel === "upload-cutaway"
+    ? regroupCaptions(preview.captions, cardLen, preview.words, preview.fullText, design.fontSize, design)
+    : preview.captions;
+  return tagRegroupedCaptions(cards.length ? cards : preview.captions);
+}
 
 export const DEFAULT_STYLE = {
   fontFamily: "'Kanit', sans-serif",
@@ -346,7 +365,9 @@ export function v2SubConfigToHeroDesign(cfg: V2SubConfig): HeroSubtitleDesign {
     outline: cfg.outline,
     outlineSize: cfg.outlineSize,
     ...(cfg.highlightKeywords ? { highlightKeywords: true } : {}),
+    ...(cfg.numberPoints !== undefined ? { numberPoints: cfg.numberPoints } : {}),
     ...(cfg.statCards ? { statCards: true } : {}),
+    ...lookField(cfg.look),
   };
 }
 
@@ -359,77 +380,7 @@ export function brandSubtitleStyleToV2SubConfig(preset: SubtitleStylePresetConfi
   return design;
 }
 
-import { isMotionThemeId, type MotionThemeId } from "@/lib/motion-broll-catalog";
-
-/** Production-grade subtitle preset tailored for each Motion B-Roll / HyperFrames theme.
- *  - `doodle-explainer`: crisp white rounded card (`box-white`) with dark border, Brand CI
- *    karaoke active-word highlight pill (`highlight`) at 82% vertical position.
- *  - `cue-step-board` / `hyperframe-kinetic`: floating white pill (`box-white`) with `pop`
- *    and keyword accent coloring at 55% vertical position (above the presenter desk), paired
- *    with short 3-word (`"3"`) single-line phrase cards. */
-export function motionThemeDefaultSubtitlePreset(
-  motionThemeId: MotionThemeId,
-  brandStyle?: SubtitleStylePresetConfig | null,
-): SubtitleStylePresetConfig {
-  const fontFamily = brandStyle?.fontFamily || "Kanit";
-  if (motionThemeId === "doodle-explainer" || motionThemeId === "paper-cutout-doc") {
-    return {
-      preset: "box-white",
-      effect: "highlight",
-      fontFamily,
-      fontSize: 64,
-      fontWeight: 600,
-      bold: true,
-      textColor: "#111827",
-      accentColor:
-        brandStyle?.accentColor ||
-        (motionThemeId === "paper-cutout-doc" ? "#FACC15" : "#38BDF8"),
-      outline: false,
-      outlineSize: 4,
-      shadow: true,
-      verticalPos: 82,
-      highlightKeywords: false,
-      statCards: false,
-      cardLen: "sentence",
-    };
-  }
-  if (motionThemeId === "social-chat-sim" || motionThemeId === "apple-bento-glass") {
-    return {
-      preset: "box-white",
-      effect: "pop",
-      fontFamily,
-      fontSize: 56,
-      fontWeight: 600,
-      bold: true,
-      textColor: "#111827",
-      accentColor: brandStyle?.accentColor || "#38BDF8",
-      outline: false,
-      outlineSize: 4,
-      shadow: true,
-      verticalPos: 82,
-      highlightKeywords: true,
-      statCards: false,
-      cardLen: "3",
-    };
-  }
-  return {
-    preset: "box-white",
-    effect: "pop",
-    fontFamily,
-    fontSize: 54,
-    fontWeight: 600,
-    bold: true,
-    textColor: "#111827",
-    accentColor: brandStyle?.accentColor || "#2563EB",
-    outline: false,
-    outlineSize: 4,
-    shadow: true,
-    verticalPos: 55,
-    highlightKeywords: true,
-    statCards: false,
-    cardLen: "3",
-  };
-}
+export { motionThemeDefaultSubtitlePreset };
 
 export type McpSubtitleStyleArgs = {
   subtitleSize?: number;
@@ -441,6 +392,8 @@ export type McpSubtitleStyleArgs = {
   highlightKeywords?: boolean;
   statCards?: boolean;
   motionThemeId?: MotionThemeId;
+  /** The caller asked for a title, card or motion style in this very request. */
+  styleChosen?: boolean;
 };
 
 /** Resolve one job's subtitle design + card length from explicit MCP args and an
@@ -451,18 +404,21 @@ export function resolveMcpSubtitleDesign(
   args: McpSubtitleStyleArgs,
   brandStyle: SubtitleStylePresetConfig | null,
 ): { design: V2SubConfig; cardLen: SubtitleCardLen } {
+  const quickStyle = args.subtitleStyle
+    ? V2_QUICK_STYLES.find((style) => style.key === args.subtitleStyle)
+    : undefined;
+  // A saved brand style keeps the drawing it was saved with until somebody chooses a style.
+  const look = !brandStyle || quickStyle || args.styleChosen ? CURRENT_LOOK : brandStyle.look;
   const effectiveBrandOrMotionStyle = args.motionThemeId && isMotionThemeId(args.motionThemeId)
-    ? motionThemeDefaultSubtitlePreset(args.motionThemeId, brandStyle)
+    ? motionThemeDefaultSubtitlePreset(args.motionThemeId, brandStyle, look)
     : brandStyle;
   const base: V2SubConfig = effectiveBrandOrMotionStyle
     ? brandSubtitleStyleToV2SubConfig(effectiveBrandOrMotionStyle)
     : DEFAULT_V2_SUB;
-  const quickStyle = args.subtitleStyle
-    ? V2_QUICK_STYLES.find((style) => style.key === args.subtitleStyle)
-    : undefined;
   const design: V2SubConfig = {
     ...base,
     ...(quickStyle ? { preset: quickStyle.preset, effect: quickStyle.effect } : {}),
+    ...lookField(look),
     ...(args.subtitleSize !== undefined ? { fontSize: args.subtitleSize } : {}),
     ...(args.subtitleColor ? { textColor: args.subtitleColor } : {}),
     ...(args.subtitleAccentColor ? { accentColor: args.subtitleAccentColor } : {}),
@@ -504,6 +460,7 @@ export type ResolvedMcpSubtitleJobInput = {
   subtitleMode?: string;
   subtitlePosition?: "top" | "middle" | "bottom";
   motionThemeId?: MotionThemeId;
+  look?: unknown;
 };
 
 /** Read back what `resolveMcpSubtitleDesign` persisted into job `inputJson` (T4). A
@@ -515,18 +472,19 @@ export function resolvedMcpSubtitleDesignFromInput(
   input: ResolvedMcpSubtitleJobInput,
 ): { design: V2SubConfig; cardLen: SubtitleCardLen } {
   if (!input.subtitleDesign && input.motionThemeId && isMotionThemeId(input.motionThemeId)) {
-    const motionPreset = motionThemeDefaultSubtitlePreset(input.motionThemeId);
+    const motionPreset = motionThemeDefaultSubtitlePreset(input.motionThemeId, null, input.look);
     const baseDesign = brandSubtitleStyleToV2SubConfig(motionPreset);
     return {
       design: {
         ...baseDesign,
+        ...lookField(input.look),
         ...(input.subtitlePosition ? { verticalPos: POSITION_TOP_PERCENT[input.subtitlePosition] } : {}),
       },
       cardLen: (input.subtitleMode as SubtitleCardLen | undefined) ?? motionPreset.cardLen ?? "sentence",
     };
   }
   return {
-    design: input.subtitleDesign ?? DEFAULT_V2_SUB,
+    design: input.subtitleDesign ?? { ...DEFAULT_V2_SUB, ...lookField(input.look) },
     cardLen: input.subtitleCardLen ?? (input.subtitleMode as SubtitleCardLen | undefined) ?? "sentence",
   };
 }

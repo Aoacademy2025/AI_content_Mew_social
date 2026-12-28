@@ -1,6 +1,7 @@
 "use client";
 
 import React, { memo } from "react";
+import { firstLookMotionStyle } from "@/lib/subtitle-motion";
 import { renderSubEl } from "./subtitle-renderer";
 import type { Caption, SubPreset, SubTextEffect } from "./types";
 import { usePlaybackMsDisplay } from "../_lib/playback-time";
@@ -37,9 +38,7 @@ export interface ActiveCaptionOverlayProps {
  * re-renders 60×/sec during playback (usePlaybackMsDisplay). It is a leaf:
  * each commit is just this small subtree, not the 4,000-line page.
  *
- * Markup + animation math copied 1:1 from page.tsx. The entrance approximation
- * must keep MATCHING AnimatedSubtitle (ShortVideoComposition) so preview ===
- * burned MP4 — do not "improve" the easing here.
+ * This editor saves no look mark, so its captions move as in the first look.
  */
 export const ActiveCaptionOverlay = memo(function ActiveCaptionOverlay({
   cap, playing, subPosition, subDragRef,
@@ -64,24 +63,12 @@ export const ActiveCaptionOverlay = memo(function ActiveCaptionOverlay({
   // typewriter). -1 when paused = resting/fully-visible.
   const frame = playing ? Math.round((elapsedMs / 1000) * PREVIEW_FPS) : -1;
 
-  // Container ENTRANCE animation — must MATCH AnimatedSubtitle
-  // (ShortVideoComposition) so preview === burned MP4. We can't
-  // call Remotion spring() here, so approximate it: same start/end
-  // values and similar durations, with an ease that mimics the
-  // spring's settle. Only animates while playing; when paused we
-  // show the resting state (transform none, opacity 1).
-  const f = playing ? Math.max(0, Math.round((elapsedMs / 1000) * PREVIEW_FPS)) : 9999;
-  const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
-  const easeBack = (t: number) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
-  const prog = (dur: number) => Math.min(1, f / dur);
-  const fadeIn = Math.min(1, f / 5);
-  let tf = "", op = 1;
-  if (subEffect === "pop")        { const t = easeOut(prog(12)); tf = `translateY(${6*(1-t)}px) scale(${0.76+0.24*t})`; }
-  else if (subEffect === "bounce"){ const t = easeBack(prog(18)); tf = `translateY(${14*(1-Math.min(1,t))}px) scale(${0.5+0.5*t})`; }
-  else if (subEffect === "quick") { const t = easeOut(prog(6));  tf = `translateY(${8*(1-t)}px) scale(${0.6+0.4*t})`; }
-  else if (subEffect === "fade")  { op = Math.min(1, f/8); }
-  else if (subEffect === "slide") { const t = easeOut(prog(16)); tf = `translateY(${40*(1-t)}px)`; op = fadeIn; }
-  else if (subEffect === "flip")  { const t = easeOut(prog(14)); tf = `perspective(600px) rotateX(${90*(1-t)}deg)`; op = Math.min(1, f/6); }
+  const motion = firstLookMotionStyle({
+    textEffect: subEffect,
+    localFrame: frame,
+    captionDurFrames: capDurFrames,
+    fps: PREVIEW_FPS,
+  }, previewScale);
 
   return (
     <div
@@ -118,7 +105,7 @@ export const ActiveCaptionOverlay = memo(function ActiveCaptionOverlay({
           when the phone-frame is fullscreened, so the subtitle stays
           legible at viewport-width sizes. */}
       <div data-subtitle-text style={{ width: "100%", textAlign: "center" }} onClick={e => { e.stopPropagation(); onOpenFontTab(); }}>
-        <div style={{ transform: tf || undefined, opacity: op, transformOrigin: subEffect === "flip" ? "center top" : "center" }}>
+        <div style={{ ...motion, display: "flex", justifyContent: "center", alignItems: "center" }}>
           {renderSubEl(cap.text, subColor, subAccentColor, cap.tag === "hook", subPreset, subFontFamily, subFontSize, subFontWeight, previewScale, subEffect, frame, capDurFrames, subShadow, subOutline, subOutlineSize)}
         </div>
       </div>

@@ -21,7 +21,7 @@ function frame(styleSlug: string, spokenText: string, p: number, suppressTopHead
   ctx.fillText = (s) => {
     words.push(s);
   };
-  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, p, { suppressTopHeader });
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, p, { look: 2, suppressTopHeader });
   return {
     header: Buffer.from(ctx.getImageData(0, 0, 375, 151).data),
     pixels: Buffer.from(ctx.getImageData(0, 105, 375, 265).data),
@@ -139,7 +139,7 @@ for (const [sentence, fact] of [
   canvas.getContext("2d").fillText = (line) => {
     lines.push(line);
   };
-  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, 0.7);
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, 0.7, { look: 2 });
   assert.ok(
     lines.some((line) => line.includes(fact)),
     JSON.stringify(lines),
@@ -208,7 +208,7 @@ function capture(coveredByCaptions: boolean, config = covered) {
   canvas.getContext("2d").fillText = (line) => {
     lines.push(line);
   };
-  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, 0.54, { coveredByCaptions });
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, 0.54, { look: 2, coveredByCaptions });
   return lines.join("").replace(/\s/g, "");
 }
 assert.equal(capture(false), "ปิดสะพาน2วัน");

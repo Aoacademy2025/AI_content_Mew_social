@@ -80,6 +80,7 @@ export function PayDialog({ pricing, plan, opener, onClose }: {
           <Sum pricing={pricing} plan={plan} />
           {converts && <p>เปลี่ยนจากรายเดือนที่ใช้อยู่ หน้าถัดไปจะบอกยอดที่ต้องจ่ายจริงก่อนยืนยัน</p>}
           {trial.length > 0 && <p>{trial.join(" ")}</p>}
+          <h3>เลือกวิธีชำระเงิน</h3>
           {ways.map(({ way, action }, index) => {
             const open = isPayable(action);
             return (

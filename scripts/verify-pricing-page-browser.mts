@@ -5,23 +5,32 @@
  * Run: npm run verify:pricing-page   (PRICING_SHOTS=<dir> keeps the pictures, PRICING_ONLY=<words> runs some checks)
  */
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import puppeteer, { type Browser, type Page } from "puppeteer";
 import type { PlanConfig } from "../src/lib/plan-config";
 import type { PricingProps } from "../src/components/prices/use-pricing";
 import { bundleStudio, hydrationProblems, serverHtml, studioHtml } from "./studio-browser-harness.mts";
 
+const logo = readFileSync("public/brand/logo-row.svg");
 const shots = process.env.PRICING_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 const only = process.env.PRICING_ONLY ? new RegExp(process.env.PRICING_ONLY) : null;
 
 const { appJs, appCss } = await bundleStudio(`
 import { Toaster } from "sonner";
+import { usePathname } from "next/navigation";
 import { DashboardLayout } from "./src/components/layout/dashboard-layout";
 import { PricingLook } from "./src/app/(dashboard)/pricing/pricing-look";
-const Body = () => <PricingLook heading={<h1>เลือกแพ็กที่ใช่</h1>} {...globalThis.__props} />;
-const tree = <><DashboardLayout><Body /></DashboardLayout><Toaster /></>;`);
+import { GuestPricing, GuestPricingFrame } from "./src/app/(dashboard)/pricing/guest-pricing";
+const Body = () => {
+  // The auth routes leave the dashboard layout, as they do in the app.
+  if (usePathname() !== "/pricing") return null;
+  const { guest, ...props } = globalThis.__props;
+  if (guest) return <GuestPricingFrame><GuestPricing {...props} /></GuestPricingFrame>;
+  return <DashboardLayout><PricingLook heading={<h1>เลือกแพ็กที่ใช่</h1>} {...props} /></DashboardLayout>;
+};
+const tree = <><Body /><Toaster /></>;`);
 
 // ── The fixed answers ──────────────────────────────────────────────────────
 
@@ -71,7 +80,7 @@ const patience = setTimeout(() => { throw new Error("the check did not end withi
 
 type Asked = { address: string; body: unknown };
 type World = {
-  me: Account; look: "poster" | "classic"; size: readonly [number, number]; more?: Partial<PricingProps>;
+  me: Account; look: "poster" | "classic"; size: readonly [number, number]; more?: Partial<PricingProps> & { guest?: boolean };
   /** What the payment and coupon routes answer. */
   answer?: (address: string, body: Body) => { status?: number; body: Body; after?: number } | "cut";
   credits?: boolean; still?: boolean; hash?: string;
@@ -134,6 +143,7 @@ async function visit(browser: Browser, world: World): Promise<Visit & { end: () 
     if (href === SLOW) return void setTimeout(() => { left = href; void request.respond({ contentType: "text/html", body: "<title>pay</title>" }).catch(() => { left = null; }); }, 13_000);
     if (hostname === "pay.test") { left = href; return void request.respond({ contentType: "text/html", body: "<title>pay</title>" }); }
     if (pathname === "/app.js") return void request.respond({ contentType: "text/javascript", body: appJs });
+    if (pathname === "/brand/logo-row.svg") return void request.respond({ contentType: "image/svg+xml", body: logo });
     if (pathname === "/app.css") return void request.respond({ contentType: "text/css", body: appCss });
     if (pathname === "/register") { left = pathname; return void request.respond({ contentType: "text/html", body: "<title>register</title>" }); }
     if (pathname === "/api/user/me") {
@@ -243,9 +253,10 @@ async function looksRight({ page, world }: Visit, name: string) {
   assert.ok(seen.turquoise <= 1, "one main button, " + at);
   assert.equal(seen.sunny, campaign, "yellow only while the founding price runs, " + at);
   // A member keeps the founding price on a bigger plan, and only there and without a running subscription.
-  assert.deepEqual(seen.tickets, name.endsWith("month") ? [] : campaign ? ["plan-pro", "plan-business"] : world.more?.foundingMember && world.me !== "pro" ? ["plan-business"] : [], "the founding price where it holds, " + at);
+  assert.deepEqual(seen.tickets, name.endsWith("month") ? [] : world.more?.foundingMember && world.me !== "pro" ? ["plan-business"] : [], "the founding price where it holds, " + at);
   if (campaign) {
-    const { remaining, total } = world.more?.initialFounding ?? props.initialFounding;
+    const { remaining, total, percentOff } = world.more?.initialFounding ?? props.initialFounding;
+    assert.ok(seen.words.includes(`รายปีลด ${percentOff}%`), "annual discount stays visible, " + at);
     assert.deepEqual([seen.free, seen.all], [remaining, total], "every seat can be counted, " + at);
   } else {
     assert.doesNotMatch(seen.words, world.more?.foundingMember ? /ผู้ก่อตั้ง|ที่นั่ง|คนแรก/u : /ผู้ก่อตั้ง|ที่นั่ง|คนแรก|ครึ่งราคา/u, "no word of the campaign, " + at);
@@ -269,7 +280,7 @@ async function shoot({ page, world }: Visit, name: string) {
 }
 
 const states: Record<string, Pick<World, "me" | "more" | "credits"> & { then?: (page: Page) => Promise<unknown>; words?: string[]; sizes?: (typeof DESKTOP | typeof PHONE | typeof SMALL | typeof LAPTOP | typeof TABLET)[] }> = {
-  "pricing": { me: "trial", words: ["เหลือ 72 จาก 100 ที่นั่ง", "ลด 50% สำหรับ 100 คนแรก", "เหลือ 15 นาที", "ลดครึ่งราคา"], sizes: [DESKTOP, PHONE, SMALL, LAPTOP, TABLET] },
+  "pricing": { me: "trial", words: ["เหลือ 72 จาก 100 ที่นั่ง", "เหลือ 15 นาที", "เฉลี่ย/เดือน", "จ่ายปีละครั้ง"], sizes: [DESKTOP, PHONE, SMALL, LAPTOP, TABLET] },
   "pricing-month": { me: "trial", then: (page) => page.click(".pr-tog input[value=monthly]"), words: ["฿599", "฿990", "จ่ายเดือนละครั้ง"] },
   "pricing-last-day": { me: "lastDay", words: ["ทดลองเหลือไม่ถึง 2 วัน", "จ่ายด้วย PromptPay วันที่เหลือไม่หาย", "จ่ายด้วยบัตรเริ่มรอบใหม่ทันที"] },
   "pricing-member": { me: "cashPro", more: { foundingMember: true }, words: ["฿499", "ลดครึ่งราคา"] },
@@ -294,6 +305,7 @@ for (const [name, state] of Object.entries(states)) for (const size of state.siz
   checks.push([name + " " + size.join("x"), async (browser) => {
     const seen = await visit(browser, { ...state, look: "poster", size });
     await state.then?.(seen.page);
+    await seen.page.evaluate(() => Promise.all(Array.from(document.querySelectorAll<HTMLImageElement>(".pk-logo img"), (img) => img.decode())));
     for (const words of state.words ?? []) await until(seen.page, words, ".pr");
     const problem = await looksRight(seen, name).then(() => null, (error: unknown) => error);
     await shoot(seen, name);
@@ -604,11 +616,33 @@ checks.push(["the sum to the satang", async (browser) => {
 checks.push(["nobody is signed in", async (browser) => {
   const seen = await visit(browser, { me: "nobody", look: "poster", size: DESKTOP });
   await seen.page.click("#plan-business .pr-go");
-  for (let i = 0; i < 400 && !seen.left(); i += 1) await new Promise((done) => setTimeout(done, 10));
-  assert.equal(seen.left(), "/register");
+  await seen.page.waitForFunction(() => location.pathname === "/register");
   assert.deepEqual(paying(seen.asked), []);
   await seen.end();
 }]);
+
+for (const size of [DESKTOP, PHONE, SMALL]) {
+  checks.push([`guest pricing ${size.join("x")}`, async (browser) => {
+    const more = { guest: true, paymentResult: "cancelled", cancelReturn: { plan: "PRO", period: "annual", method: "card" } } as const;
+    const html = await serverSays(more, true);
+    assert.match(html, /<h1/);
+    assert.match(html, /id="plan-pro"/);
+    assert.match(html, /฿250/);
+    const seen = await visit(browser, { me: "nobody", look: "poster", size, more, credits: true });
+    const { page, asked } = seen;
+    await looksRight(seen, "guest pricing");
+    assert.equal(await page.$(".pr-notes, .pr-credits, .pr-me, .pk-nav, [data-classic-frame]"), null);
+    assert.equal(await page.$eval("#plan-free a", (link) => link.getAttribute("href")), "/register");
+    assert.equal(await page.$eval(".pr-guest nav a:last-child", (link) => link.getAttribute("href")), "/login?redirect_url=%2Fpricing%3Fperiod%3Dannual");
+    await shoot(seen, "guest-pricing");
+    await page.click(".pr-tog input[value=monthly]");
+    await page.click("#plan-business .pr-go");
+    await page.waitForFunction(() => location.pathname === "/login");
+    assert.equal(new URL(page.url()).searchParams.get("redirect_url"), "/pricing?period=monthly#plan-business");
+    assert.deepEqual(asked, [], "a public visitor made no account or billing requests");
+    await seen.end();
+  }]);
+}
 
 checks.push(["the account does not answer", async (browser) => {
   const seen = await visit(browser, { me: "silent", look: "poster", size: DESKTOP });

@@ -177,7 +177,7 @@ export default function BrandsPage() {
     <div className={cn("ve-no-padding pk bw", anuphan.variable, createFonts)} data-brands-page={stand}>
       <div ref={view} className="bw-view">
         <div className="bw-page">
-          <header className="bw-top">
+          <header className="bw-top lib-mast">
             <h1 className="pk-tt red sm" aria-label="แบรนด์ของฉัน"><Lettering rows={["แบรนด์ของฉัน"]} /></h1>
             <PaperTabs here="brands" />
             {stand !== "failed" && <p>ตั้งครั้งเดียว ทุกคลิปใช้เลย</p>}

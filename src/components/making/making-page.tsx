@@ -72,6 +72,11 @@ function Strip({ view, mark }: { view: WaitView; mark: ReactNode }) {
       {mark}
       <span className="w">
         <b>{strip.text}</b>
+        {view.step > 0 && (view.state === "working" || view.state === "long") && (
+          <span className="mk-passes" aria-hidden="true">
+            {view.steps.map(({ text, is }) => <i key={text} data-pass={is} />)}
+          </span>
+        )}
         <small>
           {strip.time && <span>{strip.time}</span>}
           {strip.usual && <span>{strip.usual}</span>}

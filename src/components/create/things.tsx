@@ -20,12 +20,30 @@ function useArt(name: keyof typeof THING_ART) {
   return useMemo(() => ({ __html: THING_ART[name].replaceAll("__ID__", `${id}-`) }), [name, id]);
 }
 
+const SPARKS = [
+  ["M75 40 Q49 33 27 5", "var(--pk-paper)", 13, 0],
+  ["M99 15 Q78 -12 80 -61", "var(--pk-action)", 16, 65],
+  ["M132 3 Q122 -10 125 -34", "var(--pk-paper)", 9, 140],
+] as const;
+
 function Figure({ art, kind, className, style }: ThingProps & { art: keyof typeof THING_ART; kind: string }) {
   const html = useArt(art);
   return (
     <div className={["pk-thing", "fig", kind, className].filter(Boolean).join(" ")} style={style} aria-hidden="true">
       <div>
-        <div className="bo" dangerouslySetInnerHTML={html} />
+        <div className="bo">
+          <div dangerouslySetInnerHTML={html} />
+          {art === "box" && (
+            <svg className="pk-unbox" viewBox="0 0 340 366" focusable="false" aria-hidden="true">
+              {SPARKS.map(([d, paint, width, lag]) => (
+                <g key={d} style={{ "--lag": `${lag}ms` } as CSSProperties}>
+                  <path d={d} pathLength="1" stroke="var(--pk-ink)" strokeWidth={width + 6} />
+                  <path d={d} pathLength="1" stroke={paint} strokeWidth={width} />
+                </g>
+              ))}
+            </svg>
+          )}
+        </div>
       </div>
     </div>
   );

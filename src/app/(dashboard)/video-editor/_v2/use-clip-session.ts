@@ -5,6 +5,7 @@ import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { isStillBroll } from "@/lib/broll-playback";
 import { HERO_AI_IMAGE_CREDITS } from "@/lib/credit-costs";
 import { customerSentence } from "@/lib/customer-api-error";
+import { CURRENT_LOOK, isFirstLookClip } from "@/lib/look";
 import { isInlineFixableSubtitleCode, subtitleQualityInlineCopy } from "@/lib/mcp/subtitle-quality";
 import { MOTION_URI_PREFIX, isMotionBrollUri, normalizeMotionTemplateConfig, parseMotionTemplateIdFromUri } from "@/lib/motion-broll-catalog";
 import type { PendingWindowMedia } from "@/lib/pending-broll-media";
@@ -23,7 +24,7 @@ import type {
 } from "./clip-session-types";
 import { PICTURE_KEYS, webPendingWindowEdits } from "./pending-edit-view";
 import { PICTURES_DRAFT_RESTORE_COPY, SUBTITLE_DRAFT_RESTORE_COPY } from "./subtitle-draft-storage";
-import { enforceV2ExportCardLineBudget, type V2Caption } from "./subtitle-style";
+import { enforceV2ExportCardLineBudget, restyleSubtitles, type V2Caption } from "./subtitle-style";
 import { usePendingEditDraft } from "./usePendingEditDraft";
 import { usePostPhaseEditor, type PostPhaseEditor, type WindowEdit } from "./usePostPhaseEditor";
 import { useV2Job } from "./useV2Job";
@@ -325,10 +326,10 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
   const ready = status === "ready";
 
   const { captions, overrides, cardLen, effectiveWords, effectiveFullText, windowEdits, previewConfig, brollTimelineSpans } = editor;
-  const { fontSize } = editor.cfg;
+  const { fontSize, look } = editor.cfg;
   const shown = useMemo(
-    () => enforceV2ExportCardLineBudget(captions, overrides, effectiveWords, effectiveFullText, cardLen, fontSize),
-    [captions, overrides, effectiveWords, effectiveFullText, cardLen, fontSize],
+    () => enforceV2ExportCardLineBudget(captions, overrides, effectiveWords, effectiveFullText, cardLen, fontSize, { look }),
+    [captions, overrides, effectiveWords, effectiveFullText, cardLen, fontSize, look],
   );
   const durationMs = ready || status === "file_only" ? editor.preview ? editor.totalDurationMs : 0 : 0;
   const presenterSpans = useMemo(
@@ -566,7 +567,7 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
         });
         return landed;
       }) satisfies ClipSessionFromHook["moveJoint"],
-      setLook: ((patch) => change((editor) => editor.setCfg((look) => ({ ...look, ...patch })))) satisfies ClipSessionFromHook["setLook"],
+      setLook: ((patch) => change((editor) => editor.setCfg((look) => restyleSubtitles(look, patch)))) satisfies ClipSessionFromHook["setLook"],
       setHeadline: ((patch) => change((editor) => editor.setHeadlineHook(patch))) satisfies ClipSessionFromHook["setHeadline"],
       setLogo: ((next) => change((editor) => editor.setLogoOverlay(next ?? undefined))) satisfies ClipSessionFromHook["setLogo"],
       upload: (async (file) => {
@@ -631,7 +632,9 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
       layerVisibility: editor.layerVisibility,
       plannedStatCards: editor.plannedStatCards,
       subtitleSuppressionEndMs: editor.subtitleSuppressionEndMs,
+      motionCards: editor.motionCards,
       onVideoError: actions.onVideoError,
+      words: editor.preview?.words,
     },
     durationMs,
     captions: ready ? captions : NO_CAPTIONS,
@@ -646,6 +649,7 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
     moveJoint: actions.moveJoint,
     presenterSpans: ready ? presenterSpans : NO_SPANS,
 
+    wordLook: isFirstLookClip({ config: previewConfig }) ? undefined : CURRENT_LOOK,
     look: editor.cfg,
     madeLook: editor.madeLook,
     setLook: actions.setLook,

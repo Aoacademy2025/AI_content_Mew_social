@@ -1,3 +1,5 @@
+import { positionOpeningTitle } from "../lib/title-placement";
+import { rememberedPlan } from "./remembered-plan";
 import {clipGrade as GRADE_FILTER} from "./MotionBackdrop";
 import React, { useCallback, useRef } from "react";
 import { backgroundGradientCss } from "../lib/render-background";
@@ -11,19 +13,23 @@ import {
   OffthreadVideo,
   Sequence,
   interpolate,
-  spring,
   staticFile,
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
 import type { ShortVideoConfig, SubtitleStylePreset, SubtitleTextEffect } from "./types";
+import { firstLookMotionStyle, subtitleMotionStyle } from "../lib/subtitle-motion";
+import { isCurrentLook, type Look } from "../lib/look";
 import { renderSubtitle } from "./renderSubtitle";
 import { BROLL_SEQUENCE_GUARD_FRAMES } from "../lib/broll-coverage";
 import { isStillBroll, resolveBrollPlaybackPlan } from "../lib/broll-playback";
-import { brollCutAfter, effectiveBrollFit, type BrollFit } from "../lib/broll-window-style";
+import { effectiveBrollFit, type BrollFit } from "../lib/broll-window-style";
 import { bgmEnvelopeGainAt, speechSegments } from "../lib/background-music";
 import { headlineHookEndFrame } from "../lib/headline-hook";
-import { planStatCardsForCaptions } from "../lib/stat-cards";
+import { planStatCardsForCaptions, type StatCardItem } from "../lib/stat-cards";
+import { overlayCaptionTop, settleCaptions } from "../lib/overlay-caption-placement";
+import { cardArtContext, cardsBefore } from "../lib/motion-session";
+import { cardDips, captionsSpeakForCard, captionTrackPopups, clipEnding, firstLookCaptionCover, overlayMotionCards, pictureCutAfter } from "../lib/motion-visible-copy";
 import { effectiveSfxMode, getTransitionSfxDataUrl, planTransitionSfxCues } from "../lib/transition-sfx";
 import { HeadlineHookOverlay } from "./HeadlineHookOverlay";
 import { StatCardOverlay } from "./StatCardOverlay";
@@ -255,6 +261,7 @@ type VideoClipProps = {
   segDurFrames: number;
   tailFrames: number;
   headFrames: number;
+  staysUnder?: boolean;
   clipDurFrames: number | null;
   clipIndex: number;
   kenBurns?: boolean;
@@ -270,7 +277,7 @@ type VideoClipProps = {
 
 function VideoClip(props: VideoClipProps) {
   const {
-    src, startFrom, segDurFrames, tailFrames, headFrames, clipDurFrames, clipIndex,
+    src, startFrom, segDurFrames, tailFrames, headFrames, staysUnder = false, clipDurFrames, clipIndex,
     kenBurns = false, stillImage = false, keepClipAudio = false, clipAudioVolume = 1,
     playbackRate = 1, freezeAtEndFrames = 0, fit = "cover", timelineAligned = false, skipGrade = false,
   } = props;
@@ -290,7 +297,7 @@ function VideoClip(props: VideoClipProps) {
 
   const ease = Easing.inOut(Easing.ease);
   const fadeIn = headFrames > 0 ? interpolate(frame, [0, headFrames], [0, 1], { easing: ease, extrapolateRight: "clamp" }) : 1;
-  const fadeOut = tailFrames > 0
+  const fadeOut = tailFrames > 0 && !staysUnder
     ? interpolate(frame, [segDurFrames, segDurFrames + tailFrames], [1, 0], { easing: ease, extrapolateLeft: "clamp", extrapolateRight: "clamp" })
     : 1;
   const opacity = Math.min(fadeIn, fadeOut);
@@ -710,7 +717,9 @@ export function AnimatedSubtitle({
   outlineSize = 2,
   highlightKeywords = false,
   sequenceStartFrame,
+  statCards,
   staticResting = false,
+  look,
 }: {
   popup: NonNullable<ShortVideoConfig["keywordPopups"]>[number];
   preset: SubtitleStylePreset;
@@ -723,100 +732,43 @@ export function AnimatedSubtitle({
   outlineSize?: number;
   highlightKeywords?: boolean;
   sequenceStartFrame?: number;
+  statCards?: readonly StatCardItem[];
   /** Fast-burn static master render (HERO-150): draw the settled resting frame (scale=1,
    *  translateY=-50%, opacity=1) so Node can synthesize 2D entrance/exit animation frames. */
   staticResting?: boolean;
+  look?: Look;
 }) {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  let transform = "translateY(-50%)";
-  let opacity = 1;
-  let extra: React.CSSProperties = {};
+  const topPercent = overlayCaptionTop(
+    popup.text, popup.topPercent ?? 72, (((sequenceStartFrame ?? popup.start) + frame) / fps) * 1000,
+    statCards,
+  );
+  if (topPercent === null) return null;
 
-  if (!staticResting) {
-    // ── per-effect container animation ──────────────────────────────────────────
-
-    // "pop" — default: scale bounce + slight slide up
-    const popSpring = spring({ frame, fps, config: { mass: 0.6, damping: 10, stiffness: 180 }, durationInFrames: 12 });
-
-    // "bounce" — overshoot spring (bouncier)
-    const bounceSpring = spring({ frame, fps, config: { mass: 0.5, damping: 6, stiffness: 220 }, durationInFrames: 18 });
-
-    // "quick" — ultra-fast snap, 4-frame spring
-    const quickSpring = spring({ frame, fps, config: { mass: 0.4, damping: 18, stiffness: 400 }, durationInFrames: 6 });
-
-    // "slide" — slide up from below (no scale)
-    const slideSpring = spring({ frame, fps, config: { mass: 0.7, damping: 14, stiffness: 140 }, durationInFrames: 16 });
-
-    // "flip" — perspective flip from 90deg
-    const flipSpring = spring({ frame, fps, config: { mass: 0.6, damping: 12, stiffness: 160 }, durationInFrames: 14 });
-
-    const fadeIn = popup.contiguousPrev
-      ? 1
-      : interpolate(frame, [0, 5], [0, 1], { extrapolateRight: "clamp" });
-    const fadeOut = popup.contiguousNext
-      ? 1
-      : interpolate(frame, [captionDurFrames - 4, captionDurFrames], [1, 0], { extrapolateLeft: "clamp" });
-    const baseFade = Math.min(fadeIn, fadeOut);
-
-    opacity = baseFade;
-
-    if (textEffect === "pop") {
-      const sc = interpolate(popSpring, [0, 1], [0.76, 1.0]);
-      const sy = interpolate(popSpring, [0, 1], [6, 0]);
-      transform = `translateY(calc(-50% + ${sy}px)) scale(${sc})`;
-    } else if (textEffect === "bounce") {
-      const sc = interpolate(bounceSpring, [0, 1], [0.5, 1.0]);
-      const sy = interpolate(bounceSpring, [0, 1], [14, 0]);
-      transform = `translateY(calc(-50% + ${sy}px)) scale(${sc})`;
-    } else if (textEffect === "quick") {
-      const sc = interpolate(quickSpring, [0, 1], [0.6, 1.0]);
-      const sy = interpolate(quickSpring, [0, 1], [8, 0]);
-      transform = `translateY(calc(-50% + ${sy}px)) scale(${sc})`;
-    } else if (textEffect === "fade") {
-      opacity = Math.min(interpolate(frame, [0, 8], [0, 1], { extrapolateRight: "clamp" }), fadeOut);
-      transform = "translateY(-50%)";
-    } else if (textEffect === "slide") {
-      const sy = interpolate(slideSpring, [0, 1], [40, 0]);
-      opacity = Math.min(interpolate(frame, [0, 8], [0, 1], { extrapolateRight: "clamp" }), fadeOut);
-      transform = `translateY(calc(-50% + ${sy}px))`;
-    } else if (textEffect === "flip") {
-      const angle = interpolate(flipSpring, [0, 1], [90, 0]);
-      opacity = Math.min(interpolate(frame, [0, 6], [0, 1], { extrapolateRight: "clamp" }), fadeOut);
-      transform = `translateY(-50%) perspective(600px) rotateX(${angle}deg)`;
-      extra = { transformOrigin: "center top" };
-    } else if (textEffect === "glow-pulse") {
-      // No entry animation — glow pulses via CSS animation approximated with sine via frame
-      const pulse = 0.7 + 0.3 * Math.sin((frame / fps) * Math.PI * 2 * 1.5);
-      extra = { filter: `brightness(${pulse + 0.3})` };
-      transform = "translateY(-50%)";
-    } else if (textEffect === "highlight") {
-      // Slide-in for container, highlight bar handled in renderSubtitle
-      const sc = interpolate(popSpring, [0, 1], [0.92, 1.0]);
-      transform = `translateY(-50%) scale(${sc})`;
-    } else {
-      // karaoke / typewriter — pop container
-      const sc = interpolate(popSpring, [0, 1], [0.92, 1.0]);
-      const sy = interpolate(popSpring, [0, 1], [4, 0]);
-      transform = `translateY(calc(-50% + ${sy}px)) scale(${sc})`;
-    }
-  }
+  const { transform, ...motion } = (isCurrentLook(look) ? subtitleMotionStyle : firstLookMotionStyle)({
+    textEffect,
+    localFrame: staticResting ? -1 : frame,
+    captionDurFrames,
+    fps,
+    contiguousPrev: popup.contiguousPrev,
+    contiguousNext: popup.contiguousNext,
+  });
 
   return (
     <AbsoluteFill style={{ pointerEvents: "none" }}>
       <div style={{
         position: "absolute",
-        top: `${popup.topPercent ?? 72}%`,
+        top: `${topPercent}%`,
         left: 0,
         right: 0,
-        transform,
+        transform: `translateY(-50%) ${transform}`,
         transformOrigin: "center center",
-        opacity,
+        ...motion,
         display: "flex",
         justifyContent: "center",
         alignItems: "center",
-        ...extra,
       }}>
         {/* Width MUST match the editor preview (page.tsx uses left:4% / right:4%
             → 92% usable). Earlier this was maxWidth 80% with 10% padding each
@@ -828,6 +780,8 @@ export function AnimatedSubtitle({
             outline,
             outlineSize,
             highlightKeywords,
+            look,
+            pointNumber: popup.pointNumber,
             ...(popup.words?.length
               ? {
                   wordTimings: popup.words.map((w) => {
@@ -848,11 +802,9 @@ export function AnimatedSubtitle({
 }
 
 // ─── Fade to black at end ─────────────────────────────────────────────────────
-const FADE_OUT_FRAMES = 12; // 0.4s at 30fps
-
-function EndFade({ totalFrames }: { totalFrames: number }) {
+function EndFade({ totalFrames, fadeFrames }: { totalFrames: number; fadeFrames: number }) {
   const frame = useCurrentFrame();
-  const fadeStart = totalFrames - FADE_OUT_FRAMES;
+  const fadeStart = totalFrames - fadeFrames;
   const opacity = interpolate(frame, [fadeStart, totalFrames], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
@@ -865,7 +817,7 @@ function EndFade({ totalFrames }: { totalFrames: number }) {
 export function ShortVideoComposition({
   bgVideos,
   keywordPopups,
-  headlineHook,
+  headlineHook: requestedTitle,
   voiceFile,
   voiceVolume = 1,
   bgmFile,
@@ -889,6 +841,10 @@ export function ShortVideoComposition({
   backgroundColors,
   brollTransition,
   thaiWordBreaks,
+  captionTrack,
+  cardNeighbours,
+  cardDip,
+  look,
 }: ShortVideoConfig) {
   if (thaiWordBreaks) {
     setDynamicLoanwords(thaiWordBreaks.loanwords, thaiWordBreaks.denylist);
@@ -896,36 +852,25 @@ export function ShortVideoComposition({
   }
   const { fps, durationInFrames } = useVideoConfig();
   const totalDurationMs = (durationInFrames / fps) * 1000;
-  const resolvedStoryOverlays = normalizeStoryOverlays(storyOverlays, totalDurationMs);
+  const resolvedStoryOverlays = rememberedPlan("stories", [storyOverlays, durationInFrames, fps], () => normalizeStoryOverlays(storyOverlays, totalDurationMs));
   const resolveFaceBoxesAtMs = (ms: number): readonly FaceBox[] | undefined => {
     const sec = ms / 1000;
     const hit = bgVideos.find((v) => v.brollEnabled !== false && sec >= v.start && sec < v.end);
     return hit?.faceBoxes?.length ? normalizeFaceBoxes(hit.faceBoxes) : undefined;
   };
   // EP5 #11: the last window set to "cut" ends the video on a hard cut instead of the fade.
-  const endsOnCut = bgVideos.length > 0 && brollCutAfter(bgVideos.slice(-1), brollTransition)[0] === true;
+  const { cut: endsOnCut, fadeFrames } = clipEnding({ bgVideos, brollTransition, look });
 
   const resolvedFont = fontFamily || "'Kanit', 'Noto Sans Thai', sans-serif";
   const preset = subtitleStylePreset ?? "stroke";
   const textEffect: SubtitleTextEffect = subtitleTextEffect ?? "pop";
   const accentColor = subtitleAccentColor ?? "#FFE500";
+  const headlineHook = requestedTitle && faceSafePlacement
+    ? rememberedPlan("title", [requestedTitle, bgVideos, keywordPopups, fps], () => positionOpeningTitle(requestedTitle, bgVideos, keywordPopups.length ? keywordPopups[0]?.topPercent : null, bgVideos,
+      keywordPopups.map(p => ({ text: p.text, startMs: p.start / fps * 1000, endMs: p.end / fps * 1000 })),
+      keywordPopups.flatMap(p => p.words ?? []).map(w => ({ startMs: w.startFrame / fps * 1000, endMs: w.endFrame / fps * 1000 }))))
+    : requestedTitle;
   const hookEndFrame = headlineHookEndFrame(headlineHook, fps, durationInFrames);
-
-  const plannedStatCards = subtitleStatCards
-    ? planStatCardsForCaptions(
-        keywordPopups.map((p) => ({
-          text: p.text,
-          startMs: (p.start / fps) * 1000,
-          endMs: (p.end / fps) * 1000,
-          tag: p.tag,
-        })),
-        {
-          enabled: true,
-          headlineHookEndMs: (hookEndFrame / fps) * 1000,
-          accentColor,
-        },
-      )
-    : [];
 
   const baseSfxCues = effectiveSfxMode(sfxMode) === "subtle"
     ? (sfxCues && sfxCues.length > 0
@@ -945,14 +890,46 @@ export function ShortVideoComposition({
   const storySfxCues = planStoryOverlaySfxCues(resolvedStoryOverlays, durationInFrames / fps);
   const activeSfxCues = [...baseSfxCues, ...storySfxCues];
   const hookEndMs = headlineHook?.enabled && hookEndFrame > 0 ? (hookEndFrame / fps) * 1000 : 0;
-  const coordinatedSubtitles = coordinateSubtitlePopups({
-    popups: keywordPopups,
-    fps,
-    faceSafePlacement: faceSafePlacement !== false,
-    resolveFaceBoxesAtMs,
-    headlineHook: headlineHook as { enabled?: boolean; topPercent?: number } | undefined,
-    hookEndFrame,
-    storyOverlays: resolvedStoryOverlays,
+  const { placedSubtitles, spokenCaptions, coordinatedSubtitles, plannedStatCards } = rememberedPlan("captions", [
+    keywordPopups, fps, faceSafePlacement, bgVideos, headlineHook, hookEndFrame, resolvedStoryOverlays, captionTrack,
+    durationInFrames, brollTransition, look, subtitleStatCards, accentColor,
+  ], () => {
+    const placedSubtitles = coordinateSubtitlePopups({
+      popups: keywordPopups,
+      fps,
+      faceSafePlacement: faceSafePlacement !== false,
+      resolveFaceBoxesAtMs,
+      headlineHook: headlineHook as { enabled?: boolean; topPercent?: number } | undefined,
+      hookEndFrame,
+      storyOverlays: resolvedStoryOverlays,
+    });
+    // A base video is rendered without captions. `captionTrack` tells its cards what the
+    // captions will say, so a card and the captions over it never repeat each other.
+    const spokenCaptions = placedSubtitles.length || !isCurrentLook(look) ? placedSubtitles : captionTrackPopups(captionTrack, fps);
+    const motionCards = placedSubtitles.length
+      ? overlayMotionCards({ bgVideos, durationInFrames, brollTransition, look }, { captions: placedSubtitles, fps, titleEndMs: hookEndMs }) : [];
+    const coordinatedSubtitles = settleCaptions(placedSubtitles, { fps, headlineHook, hookEndFrame, motionCards, look });
+    const plannedStatCards = subtitleStatCards
+      ? planStatCardsForCaptions(
+          keywordPopups.map((p) => ({
+            text: p.text,
+            startMs: (p.start / fps) * 1000,
+            endMs: (p.end / fps) * 1000,
+            tag: p.tag,
+          })),
+          {
+            enabled: true,
+            look,
+            headlineHookEndMs: (hookEndFrame / fps) * 1000,
+            totalDurationMs,
+            shots: faceSafePlacement ? bgVideos : undefined,
+            motionCards: motionCards.length ? motionCards : null,
+            titleTopPercent: headlineHook?.enabled ? headlineHook.topPercent : undefined,
+            accentColor,
+          },
+        )
+      : [];
+    return { placedSubtitles, spokenCaptions, coordinatedSubtitles, plannedStatCards };
   });
 
   return (
@@ -1027,7 +1004,8 @@ export function ShortVideoComposition({
           });
         }
         // EP5 #11: a window set to "cut" ends on a hard cut — no dissolve into the next one.
-        const cutAfter = brollCutAfter(segs, brollTransition);
+        const cutAfter = pictureCutAfter(segs, brollTransition, look);
+        const dips = cardDips(segs, segs.map((seg) => seg.endFrame - seg.startFrame), look);
 
         // 2. Render each segment as a Sequence
         //    - Each clip's Sequence starts AT its hard-cut frame (no early start)
@@ -1047,6 +1025,9 @@ export function ShortVideoComposition({
           const tailFrames = isLast || cutAfter[i] || !v.brollEnabled || !segs[i + 1].brollEnabled
             ? 0
             : cfAt(segDurFrames, nextDur);
+          // The next picture fades in over this one. Were this one to fade as well, whatever lies
+          // behind them both (a light brand colour) would flash through.
+          const staysUnder = isCurrentLook(look) && tailFrames > 0 && segs[i + 1].startFrame <= v.endFrame;
           const headFrames = i === 0 || cutAfter[i - 1] || !v.brollEnabled || !segs[i - 1].brollEnabled
             ? 0
             : cfAt(prevDur, segDurFrames);
@@ -1065,34 +1046,35 @@ export function ShortVideoComposition({
 
           if (v.motionTemplate || isMotionBrollUri(v.src)) {
             const fallbackId = parseMotionTemplateIdFromUri(v.src) ?? "doodle.hook-character";
-            const hookOverlapsMotion = Boolean(
-              headlineHook?.enabled
-                && hookEndFrame > 0
-                && seqFrom < hookEndFrame
-                && ((headlineHook as { topPercent?: number }).topPercent ?? 20) <= 45,
-            );
+            const hookOverCards = Boolean(headlineHook?.enabled)
+              && ((headlineHook as { topPercent?: number }).topPercent ?? 20) <= 45;
+            const hookOverlapsMotion = hookOverCards && hookEndFrame > 0 && seqFrom < hookEndFrame;
             return (
               <Sequence key={`${i}-${v.src}-${v.startFrame}`} from={seqFrom} durationInFrames={seqDur} layout="none">
                 <MotionBrollScene
                   motionTemplate={v.motionTemplate}
-                  artContext={bgVideos.slice(Math.max(0, i - 3), i + 4).flatMap(clip => {
-                    // Nearby source nouns can clarify an isolated clause. This
-                    // render-only hint never changes authored copy or timing.
-                    const props = clip.motionTemplate?.props;
-                    return props?.copySource === "script" && props.subtitle ? [props.subtitle] : [];
-                  })}
+                  artContext={cardNeighbours?.artContext ?? cardArtContext(bgVideos, i)}
+                  cardsBefore={cardNeighbours?.cardsBefore ?? (isCurrentLook(look) ? cardsBefore(bgVideos, i, { fps, captions: spokenCaptions, titleEndFrame: hookOverCards ? hookEndFrame : 0 }) : undefined)}
                   backdrop={bgVideos[i].motionBackdrop}
                   fallbackTemplateId={fallbackId}
                   segDurFrames={segDurFrames}
                   tailFrames={tailFrames}
                   headFrames={headFrames}
+                  staysUnder={staysUnder}
+                  dip={cardDip ?? dips[i]}
                   suppressTopHeader={hookOverlapsMotion}
-                  captionCues={coordinatedSubtitles
+                  titleUntilMs={hookOverlapsMotion ? (hookEndFrame - seqFrom) / fps * 1000 : undefined}
+                  captionCues={spokenCaptions
                     .filter(c => c.visibleStart >= v.startFrame && c.visibleStart < v.endFrame)
                     .map(c => ({ text: c.popup.text, from: c.visibleStart - seqFrom }))}
-                  coveredByCaptions={(!!v.motionTemplate?.brandCi?.direction || v.motionTemplate?.templateId === "bento.feature-matrix") && captionCoversMotion(
-                    v.motionTemplate.props?.subtitle, coordinatedSubtitles, v.startFrame, v.endFrame, fps,
-                  )}
+                  coveredByCaptions={!isCurrentLook(look)
+                    ? (!!v.motionTemplate?.brandCi?.direction || v.motionTemplate?.templateId === "bento.feature-matrix")
+                      && firstLookCaptionCover(v.motionTemplate.props?.subtitle, placedSubtitles, v.startFrame, v.endFrame, fps)
+                    : captionsSpeakForCard(v.motionTemplate, spokenCaptions, v.startFrame, v.endFrame, fps)
+                      || v.motionTemplate?.templateId === "bento.feature-matrix" && captionCoversMotion(
+                        v.motionTemplate.props?.subtitle, placedSubtitles, v.startFrame, v.endFrame, fps,
+                      )}
+                  look={look}
                 />
               </Sequence>
             );
@@ -1106,6 +1088,7 @@ export function ShortVideoComposition({
                 segDurFrames={segDurFrames}
                 tailFrames={tailFrames}
                 headFrames={headFrames}
+                staysUnder={staysUnder}
                 clipDurFrames={clipDurFrames}
                 clipIndex={i}
                 kenBurns={kenBurns && !v.alreadyAnimatedStill && !v.isUploadedMovingVideo}
@@ -1191,6 +1174,7 @@ export function ShortVideoComposition({
 
       {/* Subtitles (face-safe + coordinated so they never overlap Hero Freeze cards or center faces) */}
       {coordinatedSubtitles.map(({ popup: adjustedPopup, visibleStart, dur }) => {
+        if (dur <= 0) return null;
         const capPreset = adjustedPopup.stylePreset ?? preset;
         return (
           <Sequence key={`sub-${adjustedPopup.start}-${adjustedPopup.end}-${visibleStart}`} from={visibleStart} durationInFrames={dur} layout="none">
@@ -1206,13 +1190,15 @@ export function ShortVideoComposition({
               outlineSize={subtitleOutlineSize}
               highlightKeywords={subtitleHighlightKeywords}
               sequenceStartFrame={visibleStart}
+              statCards={plannedStatCards}
+              look={look}
             />
           </Sequence>
         );
       })}
 
       {/* Fade to black at end (unless the last window ends on a hard cut) */}
-      {!endsOnCut && <EndFade totalFrames={durationInFrames} />}
+      {!endsOnCut && <EndFade totalFrames={durationInFrames} fadeFrames={fadeFrames} />}
 
       {/* FREE-tier watermark — sits above all content, invisible on paid plans */}
       {watermark && (

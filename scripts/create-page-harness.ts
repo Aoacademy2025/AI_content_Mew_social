@@ -198,9 +198,9 @@ export async function startCreatePageHarness(name: string) {
   async function answer<Body>(response: Response): Promise<{ status: number; body: Body }> {
     return { status: response.status, body: await response.json() as Body };
   }
-  async function getPage<Body = import("../src/lib/create-page").CreatePageData>(user: Pick<User, "id"> | null, from?: string) {
+  async function getPage<Body = import("../src/lib/create-page").CreatePageData>(user: Pick<User, "id"> | null, from?: string, style?: string) {
     state.actingUserId = user?.id ?? null;
-    const query = from === undefined ? "" : `?from=${encodeURIComponent(from)}`;
+    const query = from ? `?from=${encodeURIComponent(from)}` : style ? `?style=${encodeURIComponent(style)}` : "";
     return answer<Body>(await pageRoute.GET(new Request(`http://localhost/api/create-page${query}`)));
   }
   function jsonRequest(path: string, body: unknown) {

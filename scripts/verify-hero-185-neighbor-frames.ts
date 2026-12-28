@@ -74,7 +74,7 @@ async function main() {
     assert.ok(b > r + 50 && r2 > b2 + 50, JSON.stringify(edges));
     const canvas = createCanvas(270, 480);
     const pixel = (p: number) => {
-      paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, scene, p);
+      paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, scene, p, { look: 2 });
       return canvas.getContext("2d").getImageData(12, 440, 1, 1).data;
     };
     const a = pixel(0),

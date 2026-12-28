@@ -33,6 +33,30 @@ function check(name: string, ok: boolean, detail?: string) {
 
 console.log("HERO-187: Editor V2 regroupCaptions & export Card Line Budget");
 
+// A legacy upload has no per-word clock. Keep its original intervals and
+// punctuation while applying the same Thai phrase protections as new clips.
+{
+  const original = [
+    { text: "ยอดเข้าวันนี้ 1470 บาท ลูกค้าให้ 5 ดาว", startMs: 200, endMs: 5200, tag: "hook" as const },
+    { text: "พรุ่งนี้ตอบใน 3 วิ!", startMs: 5800, endMs: 8100, tag: "cta" as const },
+  ];
+  const before = structuredClone(original);
+  for (const len of ["1", "2", "3", "4"] as const) {
+    const cards = regroupCaptions(original, len, []);
+    for (const phrase of ["วันนี้", "1470 บาท", "5 ดาว", "พรุ่งนี้", "3 วิ"]) {
+      assert.ok(cards.some(c => c.text.includes(phrase)), `${len} split ${phrase}`);
+    }
+    for (const source of original) {
+      const part = cards.filter(c => c.startMs >= source.startMs && c.endMs <= source.endMs);
+      assert.equal(part[0].startMs, source.startMs);
+      assert.equal(part.at(-1)!.endMs, source.endMs);
+      assert.equal(part.map(c => c.text).join("").replace(/\s/gu, ""), source.text.replace(/\s/gu, ""));
+    }
+  }
+  assert.deepEqual(regroupCaptions(original, "sentence", []), before);
+  assert.deepEqual(original, before);
+}
+
 // 1. Upload / wordless fallback (`words = []`) with 3 long tokens exceeding 24 base graphemes at 80px.
 {
   const longUploadCard = {
@@ -132,6 +156,24 @@ console.log("HERO-187: Editor V2 regroupCaptions & export Card Line Budget");
   );
 }
 
+// Reopening a word-mode preview must not undo the pipeline's timing repair.
+{
+  const words = [
+    { word: "hello", startChar: 0, endChar: 5, startMs: 0, endMs: 160 },
+    { word: "world", startChar: 6, endChar: 11, startMs: 160, endMs: 950 },
+  ];
+  const repaired = [
+    { text: "hello", startMs: 0, endMs: 240 },
+    { text: "world", startMs: 240, endMs: 950 },
+  ];
+  const reopened = regroupCaptions(repaired, "1", words, "hello world", 62);
+  assert.deepEqual(reopened.map(c => [c.startMs, c.endMs, c.tag]), [[0, 240, "hook"], [240, 950, "cta"]]);
+  const changed = regroupCaptions(repaired, "2", words, "hello world", 62);
+  assert.deepEqual(changed.map(c => c.text), ["hello world"]);
+  const overlapping = regroupCaptions([{ ...repaired[0], endMs: 500 }, repaired[1]], "1", words, "hello world", 62);
+  assert.equal(overlapping[1].startMs, 160);
+}
+
 // 3. computeInitialSubtitleState resolves cfg BEFORE regrouping captions and passes cfg.fontSize.
 {
   const editorSrc = fs.readFileSync(
@@ -150,8 +192,8 @@ console.log("HERO-187: Editor V2 regroupCaptions & export Card Line Budget");
     `cfgIdx=${cfgIdx}, regroupIdx=${regroupIdx}`,
   );
   check(
-    "3b. computeInitialSubtitleState passes cfg.fontSize into regroupCaptions",
-    /regroupCaptions\(\s*raw,\s*cardLen,\s*preview\?\.words,\s*preview\?\.fullText,\s*cfg\.fontSize,?\s*\)/.test(fnBody),
+    "3b. computeInitialSubtitleState passes the text size and the whole style into regroupCaptions",
+    /regroupCaptions\(\s*raw,\s*cardLen,\s*preview\?\.words,\s*preview\?\.fullText,\s*cfg\.fontSize,\s*cfg,?\s*\)/.test(fnBody),
   );
 }
 

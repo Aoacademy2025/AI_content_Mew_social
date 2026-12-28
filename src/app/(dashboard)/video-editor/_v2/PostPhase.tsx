@@ -22,10 +22,11 @@ import {
   HERO_AI_SOCIAL_SCHEDULER_URL,
 } from "@/lib/social-post-handoff";
 import { OpeningReview } from "./OpeningReview";
+import { useStudioLook } from "@/lib/use-studio-look";
 import { color, font, radius } from "./tokens";
 import { BtnPrimary, BtnSecondary, BtnGhost, Card, GroupLabel, Segmented } from "./ui";
 import {
-  V2_QUICK_STYLES, PRESETS_DATA, EFFECTS_DATA, FONTS_LIST,
+  V2_QUICK_STYLES, PRESETS_DATA, EFFECTS_DATA, FONTS_LIST, subtitleFontOption,
   EDITABLE_EFFECT_PRESETS_DATA, BUILT_IN_EFFECT_PRESETS_DATA,
   V2_TEXT_COLORS, V2_ACCENT_COLORS,
   LOCKED_EFFECT_PRESETS, LOCKED_COLOR_PRESETS, LOCKED_ACCENT_PRESETS,
@@ -49,6 +50,7 @@ import { EditorStylePresetShelf } from "./EditorStylePresetShelf";
 import {
   BrollWindowInspector,
   PendingBrollChangesDialog,
+  PicturesFirst,
   WindowEditsBottomBar,
 } from "./BrollWindowInspector";
 import type { MeData } from "@/lib/use-me";
@@ -213,6 +215,11 @@ export function PostPhase({
     autoExportOnReady,
     onAutoExportTriggered,
   });
+  const newLook = useStudioLook(false) === "poster";
+  const { pendingBrollEditCount, applyingWindowsLabel, applyingWindows } = ed;
+  const { plannedStatCards, headlineHook: previewTitle } = ed;
+  const picturesWait = brollEditEnabled && pendingBrollEditCount > 0;
+  const picturesFirst = newLook && picturesWait;
   const handleRightTabChange = (next: "hook" | "subtitle" | "logo" | "music") => {
     setRightTab(next);
     if (next === "logo" && !logoPanelOpenedRef.current) {
@@ -404,6 +411,7 @@ export function PostPhase({
                 style={{ cursor: "pointer" }}
               >
                 <Card
+                  data-caption-card={i === ed.selected || i === ed.activeIdx ? "selected" : ""}
                   selected={i === ed.selected || i === ed.activeIdx}
                   style={i === ed.activeIdx ? { boxShadow: `inset 2.5px 0 0 ${color.primary300}` } : undefined}
                 >
@@ -477,7 +485,7 @@ export function PostPhase({
                 title={ed.canInsertCaption ? "เพิ่มการ์ดซับที่ตำแหน่ง Playhead" : (ed.insertCaptionBlockedReason ?? undefined)}
                 className="flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                 style={{
-                  background: "rgba(139,92,246,.08)",
+                  background: color.tintFaint,
                   border: `1px dashed ${color.selectedBorderStrong}`,
                   color: color.primary300,
                   fontSize: 11,
@@ -581,6 +589,11 @@ export function PostPhase({
                 playing={ed.playing}
                 onVerticalPos={(p) => ed.set("verticalPos", p)}
                 suppressUntilMs={ed.subtitleSuppressionEndMs}
+                motionCards={ed.motionCards}
+                statCards={plannedStatCards}
+                headlineHook={previewTitle}
+                words={ed.preview?.words}
+                clipMs={ed.totalDurationMs}
               />
               {ed.adjustingAvatar && ed.canAdjustAvatar && ed.preview && (
                 <AvatarAdjustOverlay
@@ -728,13 +741,13 @@ export function PostPhase({
               <div className="flex items-center justify-between gap-1.5">
                 <span className="flex items-center gap-1.5" style={{ font: `600 11.5px ${font.heading}`, color: color.text }}>
                   <Sparkles size={12} strokeWidth={1.8} style={{ color: color.primary300 }} />
-                  เทมเพลตสไตล์วิดีโอ (1 คลิกทั้งคลิป)
+                  {newLook ? "เลือกสไตล์ทั้งคลิป" : "เทมเพลตสไตล์วิดีโอ (1 คลิกทั้งคลิป)"}
                 </span>
               </div>
               <span style={{ fontSize: 10, color: color.textFaint }}>
                 แปลงซับ + ไฮไลต์คำสำคัญ + พาดหัว + เอฟเฟกต์เสียงพร้อมกันทันที
               </span>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div data-editor-presets="" className="grid grid-cols-2 gap-1.5">
                 {activeStylePacks().map((pack) => {
                   const active = ed.activeTemplateId === pack.id;
                   return (
@@ -937,8 +950,8 @@ export function PostPhase({
                 }}
                 className="flex items-center justify-center gap-2"
                 style={{
-                  padding: "9px 0", borderRadius: radius.control, background: "rgba(139,92,246,.10)",
-                  border: "1px solid rgba(139,92,246,.45)", color: color.primary300,
+                  padding: "9px 0", borderRadius: radius.control, background: color.tint,
+                  border: `1px solid ${color.tintBorder}`, color: color.primary300,
                   fontSize: 12, cursor: "pointer",
                 }}
               >
@@ -971,7 +984,7 @@ export function PostPhase({
                 return (
                   <button
                     key={s.key}
-                    onClick={() => ed.setCfg((c) => ({ ...c, preset: s.preset, effect: s.effect }))}
+                    onClick={() => ed.chooseSubtitles({ preset: s.preset, effect: s.effect })}
                     className="flex flex-col items-start gap-1 text-left"
                     style={{
                       borderRadius: radius.card, padding: "10px 12px",
@@ -1068,7 +1081,7 @@ export function PostPhase({
             <GroupLabel>ฟอนต์ · น้ำหนัก · ขนาด ({ed.cfg.fontSize}px)</GroupLabel>
             <div className="flex items-center gap-2">
               <select
-                value={ed.cfg.fontFamily}
+                value={subtitleFontOption(ed.cfg.fontFamily)}
                 onChange={(e) => ed.set("fontFamily", e.target.value)}
                 className="flex-1 min-w-0"
                 style={{ padding: "8px 10px", borderRadius: radius.control, fontSize: 12.5, background: "rgba(255,255,255,.05)", border: "1px solid rgba(255,255,255,.10)", color: color.text, fontFamily: font.body }}
@@ -1187,6 +1200,17 @@ export function PostPhase({
                   enabled={Boolean(ed.cfg.statCards)}
                 />
               </label>
+              {ed.hasPointNumbers && (
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(ed.cfg.numberPoints)}
+                    onChange={(e) => ed.set("numberPoints", e.target.checked)}
+                    style={{ accentColor: color.primary500 }}
+                  />{" "}
+                  เลขลำดับบนซับ
+                </label>
+              )}
               <label className="flex cursor-pointer items-center gap-1.5">
                 <input
                   type="checkbox"
@@ -1310,10 +1334,11 @@ export function PostPhase({
       {/* DOM order keeps export after editor controls; flex order preserves its top-bar position. */}
       <div
         data-desktop-export-bar="true"
+        data-pictures-waiting={picturesWait ? "" : undefined}
         className="order-first flex shrink-0 items-center justify-between gap-4 px-5 py-2"
         style={{ borderBottom: `1px solid ${color.cardBorder}` }}
       >
-        <span className="flex min-w-0 flex-col gap-0.5" style={{ fontSize: 12 }}>
+        {picturesFirst ? <PicturesFirst count={pendingBrollEditCount} label={applyingWindowsLabel} busy={!!applyingWindows} /> : <span className="flex min-w-0 flex-col gap-0.5" style={{ fontSize: 12 }}>
           <span className="flex items-center gap-2">
             <CheckCircle2 size={14} color={color.success} />
             <span style={{ color: color.success }}>พรีวิวพร้อมแต่ง</span>
@@ -1322,7 +1347,7 @@ export function PostPhase({
           <span style={{ fontSize: 11, color: color.primary300 }}>
             ฝังซับไว ~20–30 วินาที · แก้และส่งออกซ้ำฟรีไม่เสียโควตา
           </span>
-        </span>
+        </span>}
         {!ed.adjustingAvatar && (
           <div className="flex items-center gap-3">
             <label
@@ -1352,7 +1377,7 @@ export function PostPhase({
                   ? `กำลังฝังซับ ${ed.exp.progress}%`
                   : ed.exp.phase === "saving"
                     ? "กำลังบันทึก…"
-                    : "ส่งออกวิดีโอ"}
+                    : picturesFirst ? "ขั้น 2: ส่งออกวิดีโอ" : "ส่งออกวิดีโอ"}
             </BtnPrimary>
           </div>
         )}
@@ -1360,6 +1385,7 @@ export function PostPhase({
 
       {/* Timeline หลายแทร็ก (P6b) — พาดหัว/ซับลากเวลาได้ และเลเยอร์ที่แยกได้เปิด–ปิดได้ */}
       <TimelinePanel
+        newLook={newLook}
         captions={ed.captions}
         onCaptionsChange={ed.handleCaptionsChange}
         onUndo={() => ed.undoCaptions()}
@@ -1403,9 +1429,9 @@ export function PostPhase({
         onLayerVisibilityChange={ed.setLayerEnabled}
         layerControlsDisabled={ed.exp.phase === "burning" || ed.exp.phase === "saving" || ed.logo.saving}
         headlineHook={ed.headlineHook}
-        onHeadlineHookDurationChange={(durationMs) => ed.setHeadlineHook({ durationMs })}
+        onHeadlineHookDurationChange={(durationMs) => ed.setHeadlineHook({ durationMs, timeChosen: true })}
       />
-      {brollEditEnabled && <WindowEditsBottomBar ed={ed} />}
+      {brollEditEnabled && <WindowEditsBottomBar ed={ed} newLook={newLook} />}
       {brollEditEnabled && <PendingBrollChangesDialog ed={ed} />}
     </div>
   );

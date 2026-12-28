@@ -12,8 +12,8 @@ export function generateMetadata(): Metadata {
   return newHomeState() === "on" ? { title: "สมัครใช้งาน | HERO AI Creator Studio" } : {};
 }
 
-export default async function RegisterPage() {
-  if (newHomeState() === "on") return <NewDoor mode="register" />;
+export default async function RegisterPage({ searchParams }: { searchParams: Promise<{ redirect_url?: string | string[] }> }) {
+  if (newHomeState() === "on") return <NewDoor mode="register" redirectUrl={(await searchParams)?.redirect_url} />;
   return (
     <AuthShell mode="register" founding={await getFoundingSeats()}>
       <ClerkForm mode="register" appearance={CLERK_APPEARANCE} />
