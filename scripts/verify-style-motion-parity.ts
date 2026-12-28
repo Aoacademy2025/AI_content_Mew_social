@@ -316,11 +316,16 @@ test("the largest thing on a number card is the amount the sentence is about", (
   const price = motionInsertCopy("hyperframe.kinetic-stat", "กระเป๋าใบนี้ จากปกติ 2,490 บาท เหลือ 1,590 บาท");
   assert.equal(price?.badgeText, "1,590 บาท");
   assert.match(price?.title ?? "", /2,490 บาท/u);
+  // What it was yesterday is no news next to what it is today, whichever is said first.
+  assert.equal(large("ค่าไข่เมื่อวานแผงละ 110 บาท วันนี้ขึ้นเป็น 125 บาท"), "125 บาท");
+  assert.equal(large("วันนี้ไข่แผงละ 125 บาท จากเมื่อวาน 110 บาท"), "125 บาท");
+  assert.equal(large("เดือนที่แล้วขายได้ 90 กล่อง"), "90 กล่อง");
 });
 
 test("a number keeps its unit and a date its month", () => {
   assert.deepEqual(spokenPhrases("ลดราคาวันที่ 5 มกราคมนี้"), ["ลดราคาวันที่ 5 มกราคมนี้"]);
   assert.deepEqual(spokenPhrases("วิ่งได้ 400 เมตร"), ["วิ่งได้ 400 เมตร"]);
+  assert.deepEqual(spokenPhrases("ลูกค้ากลับมาซื้อซ้ำ 88% จาก 640 คน"), ["ลูกค้ากลับมาซื้อซ้ำ 88% จาก 640 คน"]);
   assert.deepEqual(spokenPhrases("เปิดร้าน วันที่ 5 มีนาคม ลูกค้าแน่น"), ["เปิดร้าน", "วันที่ 5 มีนาคม", "ลูกค้าแน่น"]);
 });
 

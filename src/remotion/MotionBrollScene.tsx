@@ -11,6 +11,7 @@ import { isFirstLookText, withLookText } from "../lib/look";
 import type { CardBefore } from "../lib/motion-session";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
+import { asksFirst } from "../lib/motion-number-scene";
 import { motionTextBoundaries } from "../lib/motion-text";
 import {
   DEFAULT_THEME_BRAND_CI,
@@ -1072,8 +1073,12 @@ function paintCard(canvas: HTMLCanvasElement | null, config: MotionTemplateConfi
         ctx.stroke();
       }
     }
+    // Below a question the lines wait until they are said, so the card does not give the answer away.
+    const total = options?.durationMs ?? 0, spoken = !firstLook && pages === 1 && total > 0 && asksFirst(lead) ? props.revealAtMs?.slice(-rows.length) ?? [] : [];
     slots.forEach((line, i) => {
-      const enter = reveal(page / pages + .09 + i * .09);
+      const enter = spoken.length === rows.length
+        ? easeOutCubic(clamp01((p * total - Math.min(spoken[i] - 140, total - 1000)) / 400))
+        : reveal(page / pages + .09 + i * .09);
       if (!enter) return;
       const y = start + step * (i + .5);
       const metric = line === badge && glass;

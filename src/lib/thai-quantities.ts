@@ -10,6 +10,9 @@ const QUANTITY = new RegExp(
   "giu",
 );
 
+/** What an amount was before. Next to the new one it is no news: "จากเมื่อวาน 130 บาท". */
+export const THEN_RE = /เมื่อ(?:วาน|ก่อน|คืน)|ก่อนหน้า|แต่ก่อน|(?:ปี|เดือน|สัปดาห์|อาทิตย์|วัน|ครั้ง|ไตรมาส|รอบ)(?:ที่แล้ว|ก่อน|ที่ผ่านมา)|(?<!กว่า|เหมือน|เช่น|เท่า)เดิม(?!พัน)|เคย(?!ชิน)|(?<!ผิด)ปกติ|ราคาเต็ม|\b(?:yesterday|last (?:week|month|year)|used to|was|were|before|originally)\b/iu;
+
 export function motionQuantities(text: string): RegExpMatchArray[] {
   return [...text.matchAll(QUANTITY)];
 }

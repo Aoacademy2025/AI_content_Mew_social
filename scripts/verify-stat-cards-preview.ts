@@ -514,6 +514,12 @@ for (const [shown, amount, same] of [
     assert.ok(Math.min(...lengths) >= Math.max(...lengths) * 0.4, `${id}: ${lines.map(row => row.text).join(" | ")}`);
   }
 
+  // The answer below a question waits until it is said, also on a card without a picture of its own.
+  const quiz: MotionSceneProps = { title: "รู้ไหมว่าผึ้งหนึ่งรังมีกี่ตัว", items: ["คำตอบคือ 40,000 ตัว", "จากการนับ 300 รัง"], revealAtMs: [0, 4000, 5600] };
+  const seen = (seconds: number, props = quiz) => draw("bento.glass-metrics", props, seconds, 8).filter(row => quiz.items!.includes(row.text)).map(row => row.text);
+  assert.deepEqual([seen(3.5), seen(4.6), seen(6.5)], [[], quiz.items!.slice(0, 1), quiz.items!]);
+  assert.equal(seen(3.5, { ...quiz, title: "ผึ้งหนึ่งรังมีหลายตัว" }).length, 2, "a statement brings its lines in at its own pace");
+
   // The tag on the shop's phone turns to the amount to pay when that is said, and never shows a discount.
   for (const [items, tags] of [
     [["ราคาปกติ 1,200 บาท", "วันนี้ราคา 890 บาท", "ทักมาได้เลย"], ["1,200 บาท", "890 บาท", "890 บาท"]],
@@ -1106,6 +1112,10 @@ assert.ok(hiddenLayerHintHtml.includes('data-stat-cards-hint="subtitles-hidden"'
   assert.deepEqual(at(steps.map(([text, long], i) => [text, i === 1 ? 800 : long])), [], "one of three is too short to read");
   assert.deepEqual(at([["เลือกแบบไหนดี", 3000], ["ตู้เล็กกินไฟ", 900], ["เดือนละ 300 บาท", 1500], ["ตู้ใหญ่กินไฟ", 900], ["เดือนละ 700 บาท", 1500]]),
     [["300บาท", "ตู้เล็กกินไฟเดือนละ"], ["700บาท", "ตู้ใหญ่กินไฟเดือนละ"]], "each says what it is about");
+
+  assert.deepEqual(at([["ลองทำแบบนี้", 1200], ["ยกแขน 8 วินาที", 1500], ["ค้างไว้ 8 วินาที", 1500], ["ปล่อยลง 12 วินาที", 1500]], { headlineHookEndMs: 1500 }), [], "the headline leaves no room for the first of three");
+  assert.deepEqual(at([["จ่ายค่าเทอม 9,000 บาท", 1600], ["ซื้อหนังสือ 2,000 บาท", 1600], ["ที่เหลือ 4,000 บาท", 1600]]).map(([value]) => value), ["9,000บาท", "2,000บาท", "4,000บาท"], "the rest is one more part");
+  assert.deepEqual(at([["จ่ายค่าเทอม 9,000 บาท", 1600], ["ซื้อหนังสือ 2,000 บาท", 1600], ["เดือนนี้เหลือ 4,000 บาท", 1600]], { maxCards: 1 }).map(([value]) => value), ["4,000บาท"], "what is left is the result");
 
   // Next to the new amount the old one is no news.
   const price: [string, number][] = [["วันนี้มะนาวลูกละ 4 บาท", 2000], ["จากเมื่อวาน 7 บาท", 2000], ["รีบซื้อนะ", 3000]];

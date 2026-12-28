@@ -2,6 +2,7 @@ import { isCurrentLook, lookField, type Look } from "./look";
 import { narrativeMotionDirection } from "./motion-narrative";
 import { facesDuringOverlay, overlayFaceZones, type OverlayShot } from "./overlay-face-zones";
 import { phraseBreaks } from "./phrase-breaks";
+import { THEN_RE } from "./thai-quantities";
 import { mendWordEdges } from "./thai-word-pieces";
 
 /**
@@ -400,8 +401,6 @@ function losesItsStart(before: StatCaptionInput | undefined, startMs: number): b
   return /(?:ไม่|อย่า|ห้าม|หยุด|เลิก|งด|ไม่ได้|ไม่ใช่|ไม่ถึง|ไม่มี|\b(?:not|never|no))$/iu.test(lead);
 }
 
-/** What an amount was before. Next to the new one it is no news: "จากเมื่อวาน 130 บาท". */
-const THEN_RE = /เมื่อ(?:วาน|ก่อน|คืน)|ก่อนหน้า|แต่ก่อน|(?:ปี|เดือน|สัปดาห์|อาทิตย์|วัน|ครั้ง|ไตรมาส|รอบ)(?:ที่แล้ว|ก่อน|ที่ผ่านมา)|(?<!กว่า|เหมือน|เช่น|เท่า)เดิม(?!พัน)|เคย(?!ชิน)|(?<!ผิด)ปกติ|ราคาเต็ม|\b(?:yesterday|last (?:week|month|year)|used to|was|were|before|originally)\b/iu;
 /** The amounts that only say what was, while the clip also says what is now. */
 function oldAmounts(beats: readonly StatBeat[], captions: readonly StatCaptionInput[]): Set<StatBeat> {
   const amounts = amountBeats(beats).map((amount) => {
@@ -430,8 +429,8 @@ function statBeats(captions: readonly StatCaptionInput[]): StatBeat[] {
   return beats;
 }
 
-/** What a sum comes to: a total, what is left, what a month or a year makes of it. */
-const RESULT_RE = /รวม|ทั้งหมด|ทั้งสิ้น|สรุป|ครบ(?=\s*(?:ปี|เดือน|หนึ่ง|[0-9๐-๙]))|เหลือ|เงินเก็บ|คุ้มทุน|คืนทุน|เท่ากับ|กลายเป็น|\b(?:total|adds up|left over)\b/iu;
+/** What a sum comes to: a total, what is left, what a month or a year makes of it. "ที่เหลือ" is one more part. */
+const RESULT_RE = /รวม|ทั้งหมด|ทั้งสิ้น|สรุป|ครบ(?=\s*(?:ปี|เดือน|หนึ่ง|[0-9๐-๙]))|(?<!(?:^|\s)(?:ส่วน)?ที่)เหลือ|เงินเก็บ|คุ้มทุน|คืนทุน|เท่ากับ|กลายเป็น|\b(?:total|adds up|left over)\b/iu;
 /** These name a result only when no amount comes after them. */
 const LAST_RESULT_RE = /ประหยัด|กำไร|เก็บได้|\b(?:save|profit)\b/iu;
 const MONEY_RE = /[$฿€¥]|บาท|ดอลลาร์/u;
@@ -454,7 +453,8 @@ const amountBeats = (beats: readonly StatBeat[]) => beats.flatMap((beat) => {
 function series(beats: readonly StatBeat[], result: StatBeat | undefined, old: ReadonlySet<StatBeat>, fromMs: number): StatBeat[][] {
   const runs: ReturnType<typeof amountBeats>[] = [];
   for (const amount of amountBeats(beats)) {
-    if (amount.beat === result || old.has(amount.beat) || amount.beat.caption.startMs < fromMs) continue;
+    // One that is still read when the headline goes belongs to the list, though it has no room for a card.
+    if (amount.beat === result || old.has(amount.beat) || amount.beat.caption.endMs <= fromMs) continue;
     const run = runs.at(-1), last = run?.at(-1);
     const between = last && amount.beat.index - last.beat.index - (last.beat.joined ? 2 : 1);
     if (last && last.unit === amount.unit && between! <= 1 && amount.beat.caption.startMs - last.beat.caption.endMs <= 2000) run!.push(amount);
