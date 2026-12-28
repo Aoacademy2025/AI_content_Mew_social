@@ -32,7 +32,7 @@ const SPOKEN_NUMBER = "(?:หนึ่ง|สอง|สาม|สี่|ห้�
 const longestFirst = (words: string) => words.split(" ").sort((a, b) => b.length - a.length).join("|");
 /** What is counted, right after its number. */
 const COUNTED = longestFirst(
-  "ปี เดือน สัปดาห์ อาทิตย์ วัน คืน ชั่วโมง ชม นาที วินาที วิ บาท สตางค์ ดอลลาร์ เหรียญ เยน วอน ยูโร หยวน ล้าน แสน หมื่น พัน ร้อย เปอร์เซ็นต์ เปอร์เซนต์ เท่า "
+  "หลัก ล้อ ปี เดือน สัปดาห์ อาทิตย์ วัน คืน ชั่วโมง ชม นาที วินาที วิ บาท สตางค์ ดอลลาร์ เหรียญ เยน วอน ยูโร หยวน ล้าน แสน หมื่น พัน ร้อย เปอร์เซ็นต์ เปอร์เซนต์ เท่า "
   + "กระปุก ขวด ซอง แพ็ก แพ็ค แพค กล่อง ลัง ถุง แก้ว จาน ชาม ถ้วย ชิ้น อัน คน ท่าน ราย คู่ หลอด แท่ง แผ่น เม็ด แคปซูล กระป๋อง โหล ห่อ มัด ม้วน ก้อน แผง หยด คัน ลำ เรือน เส้น ผืน ใบ ดอก ฟอง ซีก กลีบ ช้อน ช้อนโต๊ะ ช้อนชา ทัพพี "
   + "รายการ ท่า มื้อ หัวข้อ ฉาก บริษัท ร้าน สาขา แห่ง เมนู สูตร วิธี ข้อ ขั้น ขั้นตอน สเต็ป อย่าง เรื่อง สิ่ง จุด เหตุผล สาเหตุ เทคนิค เคล็ดลับ ทริค ครั้ง รอบ หน ประเทศ จังหวัด หมู่บ้าน เล่ม ฉบับ คำ ประโยค บรรทัด ตัวอักษร คลิป โพสต์ ออเดอร์ คำสั่งซื้อ โปรเจกต์ "
   + "คะแนน ดาว แต้ม วิว ไลก์ กรัม กก กิโล กิโลกรัม มิลลิกรัม ขีด ตัน ปอนด์ ลิตร มิลลิลิตร มล ซีซี ออนซ์ เมตร เซนติเมตร เซน เซนต์ ซม มิลลิเมตร กิโลเมตร กม ฟุต นิ้ว ไมล์ ไร่ ตารางวา ตารางเมตร ตร\\.ม\\. ตร\\.ว\\. องศา แคลอรี แคลอรี่ วัตต์ โวลต์ แอมป์ หน่วย ยูนิต พิกเซล เฟรม",
@@ -42,6 +42,8 @@ const OFTEN_COUNTED = longestFirst(
   "ตัว ชุด เซต เซ็ต เครื่อง หลัง สาย ต้น ลูก กอง กำ หยิบ รุ่น แบบ สี ไซซ์ ไซส์ ขนาด กลิ่น รส แบรนด์ ยี่ห้อ ภาษา เมือง ห้อง ชั้น ตึก อาคาร หน้า บท ตอน ภาพ รูป เพลง เกม แอป เว็บ ไฟล์ โฟลเดอร์ ช่อง เพจ บัญชี งาน "
   + "ลูกค้า คนไข้ นักเรียน นักศึกษา พนักงาน ผู้ใช้ ผู้ติดตาม ครอบครัว ทีม กลุ่ม ที่นั่ง ระดับ เลเวล เสียง แชร์ คอมเมนต์",
 );
+const ENGLISH_MANY = "hundred|thousand|million|billion|trillion";
+const ENGLISH_UNITS = `(?:baht|dollars?|percent|seconds?|minutes?|hours?|days?|weeks?|months?|years?|people|times|pieces|items|steps|tips|ways|reasons|things|${ENGLISH_MANY})(?![A-Za-z])`;
 const MONTH = "มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม|มกรา|กุมภา|มีนา|เมษา|พฤษภา|มิถุนา|กรกฎา|สิงหา|กันยา|ตุลา|พฤศจิกา|ธันวา|ม\\.ค\\.?|ก\\.พ\\.?|มี\\.ค\\.?|เม\\.ย\\.?|พ\\.ค\\.?|มิ\\.ย\\.?|ก\\.ค\\.?|ส\\.ค\\.?|ก\\.ย\\.?|ต\\.ค\\.?|พ\\.ย\\.?|ธ\\.ค\\.?"
   + "|(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)(?![a-z])";
 const WEEKDAY = "จันทร์|อังคาร|พุธ|พฤหัสบดี|พฤหัส|ศุกร์|เสาร์|อาทิตย์";
@@ -55,6 +57,11 @@ const VALUES = [
   `(?<!(?:ปี|ศ\\.?|รุ่น|เบอร์|เวอร์ชัน|ห้อง|ชั้น)${GAP})${NOT_IN_NUMBER}${NUMBER}\\+?${GAP}(?:${COUNTED})(?!${GAP}ละ)`,
   `(?<![A-Za-z]${GAP}|(?:รุ่น|ขนาด|ปี|อายุ|ราคา|เหลือ|เบอร์|ไซซ์|ไซส์|เวอร์ชัน|อันดับ|ชั้น|ห้อง)${GAP}|${DIGIT}|[.,])${DIGIT}{1,3}(?:,${DIGIT}{3})*\\+?${GAP}(?:${OFTEN_COUNTED})`,
   `(?:(?<![ก-๙])|(?<=ทั้ง|อีก|แค่|เพียง|เหลือ|ครบ|มี|เอา|ใน|สัก))${SPOKEN_NUMBER}(?:${COUNTED}|${OFTEN_COUNTED})`,
+  // "081-234-5678 ได้เลย".
+  `(?<!${DIGIT})0${DIGIT}{1,2}[- ]?${DIGIT}{3,4}[- ]?${DIGIT}{3,4}(?!${DIGIT})`,
+  // "5 hours", "1 million tokens".
+  `${NOT_IN_NUMBER}${NUMBER}${GAP}${ENGLISH_UNITS}`,
+  `${NOT_IN_NUMBER}${NUMBER}${GAP}(?:${ENGLISH_MANY})(?:${GAP}[a-z]+)?(?![a-z])`,
   // "16% ต่อปี", "300 บาทต่อคน".
   `${NOT_IN_NUMBER}${NUMBER}${GAP}(?:(?:%|บาท)${GAP}|[ก-๙]{2,8})?ต่อ${GAP}(?:ปี|เดือน|สัปดาห์|วัน|คืน|ชั่วโมง|นาที|คน|ครั้ง|ชิ้น|กล่อง|ขวด|ท่าน|หน่วย|ตัว|ห้อง|ลิตร|กิโล)`,
   // "ม. 1", "ป.6/2".
@@ -71,7 +78,7 @@ const VALUES = [
   `(?:บ่าย${GAP})?(?:${NOT_IN_NUMBER}${DIGIT}{1,2}|${SPOKEN_NUMBER})${GAP}(?:โมง|ทุ่ม)(?:${GAP}(?:ครึ่ง|ตรง|เช้า|เย็น))?`,
   `(?:ตี|บ่าย)${GAP}(?:[1-5](?!${DIGIT})|หนึ่ง|สอง|สาม|สี่|ห้า)(?:${GAP}ครึ่ง)?`,
   // "iPhone 17", "SPF 50", but not "Shopee 500 บาท".
-  `(?<![A-Za-z])[A-Za-z][A-Za-z.&+-]+${GAP}${DIGIT}{1,4}(?![,.:/-]?${DIGIT})(?!${GAP}(?:%|${COUNTED}))`,
+  `(?<![A-Za-z])[A-Za-z][A-Za-z.&+-]+${GAP}${DIGIT}{1,4}(?![,.:/-]?${DIGIT})(?!${GAP}(?:%|${COUNTED}|${ENGLISH_UNITS}))`,
   `(?:วัน(?:${WEEKDAY})?ที่${GAP})?${NOT_IN_NUMBER}${DIGIT}{1,2}(?:${GAP}[-–]${GAP}${DIGIT}{1,2})?${GAP}(?:${MONTH})(?:${GAP}${ERA}${DIGIT}{2,4}(?!${DIGIT}))?`,
   `(?:เดือน${GAP})?(?:${MONTH})(?:${GAP}${ERA}${DIGIT}{4}(?!${DIGIT}))?`,
   `(?:${MONTH})${GAP}${DIGIT}{1,2}(?!${DIGIT}|[.:])`,
@@ -99,7 +106,7 @@ const PLAIN = new RegExp(`\\((${DIGIT}{1,2})\\)|#(${DIGIT}{1,2})(?![0-9๐-๙]|
 const BARE = new RegExp(`(?<=^|\\s)(?:(${DIGIT}{1,2})|(${spokenOnly}))(?=[^\\S\\r\\n]+[A-Za-zก-ฮเ-ไ])`, "gu");
 const ORDER = /(?<=^|[.!?\n]\s*)(first|second|third|fourth|fifth|sixth|seventh|finally|lastly)(?:,|:)?(?=\s)/giu;
 /** A bullet belongs to what follows it. A tick can also close a line (ส่งฟรี ✅), so it must open the text or a line. */
-const BULLET = /(?<=^|\s)(?:[•●○▪▫◦‣▸►➤🔸🔹🔶🔷◆◇■□👉]|(?<=(?:^|\n)[^\S\n]*)[-–—*✅☑✔✓📌⭐🔥])\uFE0F?(?=\s*[\p{L}\p{N}])/gu;
+const BULLET = /(?<=^|\s)(?:[•●○▪▫◦‣▸►➤🔸🔹🔶🔷◆◇■□👉]|(?=[-–—*✅☑✔✓📌⭐🔥])(?<=(?:^|\n)[^\S\n]*)[-–—*✅☑✔✓📌⭐🔥])\uFE0F?(?=\s*[\p{L}\p{N}])/gu;
 const TICK = /[✅☑✔✓📌⭐🔥]\uFE0F?(?=\s*[\p{L}\p{N}])/gu;
 const COUNTS = new RegExp(`^${GAP}(?:${COUNTED}|${OFTEN_COUNTED})(?![ะ-ฺ็-๎])`, "u");
 const LEANS_ON = /(?:ใน|ตาม|จาก|ของ|ดู|กับ|และ|หรือ|ที่|ถึง|ทำ|คือ|เป็น|ได้|แก้|ข้าม|ย้อน|อ่าน)\s*$/u;
@@ -122,11 +129,16 @@ const ROOMS = new RegExp(`(?:ห้อง${GAP})?${NOT_IN_NUMBER}[1-9๑-๙]${G
 const ORDINAL = new RegExp(`ที่${GAP}(${DIGIT}{1,3})(?![,.:/-]?${DIGIT}|${GAP}%)`, "gu");
 /** "ท่าที่สอง", "ปีสอง", "ชั้นสาม". */
 const ORDINAL_SPOKEN = new RegExp(`(?:ที่|ปี|ชั้น|รุ่น|อนุบาล|ประถม|มัธยม|ม\\.|ป\\.)${SPOKEN_NUMBER}(?!${SPOKEN_NUMBER}|${COUNTED}|${OFTEN_COUNTED})`, "gu");
-/** A name on LINE or another app is read in one go. */
-const ACCOUNT = /(?:[A-Za-z]+|ไลน์|ไอจี|เพจ|เฟซ|เฟส)?[^\S\r\n]*[:：]?[^\S\r\n]*@[A-Za-z0-9._-]+/gu;
+/** "กางเกงยีนส์หนึ่งตัว", but "บ้านหลังหนึ่ง คน…" and "ท่าที่สอง คน…" have their word already. */
+const SPOKEN_COUNT = new RegExp(`(?<=[ก-๎])(?<!${COUNTED}|${OFTEN_COUNTED}|ที่|${SPOKEN_NUMBER})${SPOKEN_NUMBER}(?:${COUNTED}|${OFTEN_COUNTED})(?!${GAP}ละ)`, "gu");
+/** "350 มก. ต่อวัน". */
+const SHORT_UNITS = new RegExp(`${NOT_IN_NUMBER}${NUMBER}${GAP}(?:ชม|มก|กก|ซม|กม|มม|มล|ตร\\.?ม|ตร\\.?ว)(?:\\.|(?![ก-๙]))(?:${GAP}ต่อ${GAP}(?:ปี|เดือน|สัปดาห์|วัน|คืน|ชั่วโมง|นาที|คน|ครั้ง))?`, "gu");
+/** A name on LINE or another app is read in one go, with the app before it. */
+const ACCOUNT = /@[A-Za-z0-9._-]+/gu;
+const ACCOUNT_ON = /(?:[A-Za-z]{1,20}|ไลน์|ไอจี|เพจ|เฟซ|เฟส)[^\S\r\n]{0,3}(?:[:：][^\S\r\n]{0,3})?$/u;
 
 /** These turn what follows into its opposite, so a caption without them says the wrong thing: "หยุด | ซื้อ 3 วัน". */
-const TURNS = /^(?:ยังไม่|ไม่(?!้)|อย่า(?!ง)|ห้าม|หยุด|เลิก|งด(?!งาม)|ปิด(?!เทอม|ท้าย|ฉาก|การขาย|ดีล|จ๊อบ|จ็อบ|ยอด|เกม)|แทนที่จะ|แทนที่)/u;
+const TURNS = /^(?:ยังไม่|ไม่(?!้)|อย่า(?!ง)|ห้าม|หยุด|เลิก|งด(?!งาม)|ปิด(?!เทอม|ท้าย|ฉาก|การขาย|ดีล|จ๊อบ|จ็อบ|ยอด|เกม|ผ่าน)|แทนที่จะ|แทนที่)/u;
 const TURNS_ENGLISH = /(?<![A-Za-z'’])(?:stop|don['’]?t|doesn['’]?t|didn['’]?t|won['’]?t|can['’]?t|cannot|isn['’]?t|aren['’]?t|wasn['’]?t|shouldn['’]?t|not|never|no|without)[^\S\r\n]+(?=[A-Za-z])/giu;
 /** Here the word names a thing or closes a thought, and turns nothing: "วันหยุด", "ใช่หรือไม่". */
 const TURNS_NOTHING = /(?:วัน|หรือ|ฝา|เปิด|จุด|เรื่อย|กล้องวงจร)$/u;
@@ -148,9 +160,6 @@ export const AWAITS_NUMBER = /(?:เหลือ|ลด|ราคา|เพี�
 const valueOf = (digits: string | undefined, spoken?: string) => digits
   ? Number([...digits].map((digit) => THAI_DIGITS.includes(digit) ? THAI_DIGITS.indexOf(digit) : digit).join(""))
   : spoken ? SPOKEN.indexOf(spoken) : 0;
-
-/** Whether a new phrase surely starts here. */
-const opensPhrase = (text: string, at: number) => phraseBreaks(text).some(({ index, cost }) => index === at && cost <= 1);
 
 type Found = ListMark & { number: number; kind: string; opens: boolean };
 
@@ -219,11 +228,13 @@ export function countsNothing(text: string, match: RegExpMatchArray): boolean {
   if (/^[0-9๐-๙]/u.test(match[0]) && /[ก-๙]$/u.test(match[0]) && (YEAR_OF_DATE.test(text.slice(Math.max(0, match.index! - 24), match.index)) && /^[0-9๐-๙]{4}/u.test(match[0]) || TELEPHONE.test(match[0]))) return true;
   // "15,500 อันไหนคุ้มกว่า": it asks which one.
   if (/^[0-9๐-๙].*[ก-๙]$/u.test(match[0]) && /^(?:ไหน|ใด)/u.test(text.slice(match.index! + match[0].length))) return true;
+  // "ข่าวที่สอง แอปแปลภาษา": the second one, and then what it says.
+  if (/^[ก-๎]+[^\S\r\n]+[ก-๎]+$/u.test(match[0]) && /ที่$/u.test(text.slice(Math.max(0, match.index! - 3), match.index))) return true;
   // "รัชดา 19 ห้อง 1 นอน": the room has its own number.
   if (/^[0-9๐-๙].*(?:ห้อง|ชั้น|หน้า|ข้อ|ตอน|บท|รุ่น)$/u.test(match[0]) && /^[^\S\r\n]*[0-9๐-๙]/u.test(text.slice(match.index! + match[0].length))) return true;
   // "ไม่ต่ำกว่า 30 บรรทัดที่สอง…": the second line starts there.
   if (/^[0-9๐-๙].*[ก-๙]$/u.test(match[0]) && NEXT_ONE.test(text.slice(match.index! + match[0].length))) return true;
-  if (/^[0-9๐-๙]/u.test(match[0]) && LABELLED.test(text.slice(0, match.index)) && LABEL_COUNTS_NO.test(match[0])) return true;
+  if (/^[0-9๐-๙]/u.test(match[0]) && LABELLED.test(text.slice(Math.max(0, match.index! - 24), match.index)) && LABEL_COUNTS_NO.test(match[0])) return true;
   const unit = match[0].search(/[ก-๙]+$/u);
   const digits = match[0].match(/^[0-9๐-๙,]+/u)?.[0].replace(/,/gu, "") ?? "";
   return unit > 0 && digits.length > 1 && valueOf(digits) > 31 && TODAY.test(text.slice(match.index! + unit));
@@ -237,9 +248,11 @@ const DURATION = /^(?:second|minute|hour|day|week|month|year|วินาที|
 const LENGTH = /^(?:มิลลิเมตร|เซน|ซม|เมตร|กิโล|กม|ฟุต|นิ้ว|ไมล์|km|cm|mm|m)/u;
 const PER = `(?:${GAP}ต่อ${GAP}(?:ปี|เดือน|สัปดาห์|วัน|คืน|ชั่วโมง|นาที|คน|ครั้ง|ชิ้น|กล่อง|ขวด|ท่าน|หน่วย|ตัว|ห้อง|ลิตร|กิโล))?`;
 const AT_LEAST = "สูงสุด|ต่ำสุด|เริ่มต้น|มากกว่า|น้อยกว่า|อย่างน้อย|อย่างมาก|ไม่เกิน|ไม่ถึง|ขั้นต่ำ|ขั้นสูง|เกิน|ต่ำกว่า";
-const SHORT_UNIT = "ตร\\.?ม\\.?|ตร\\.?ว\\.?|(?:ชม|มก|กก|ซม|กม|มม|มล|ลบ\\.ม)(?:\\.|(?![ก-๙]))|(?:GB|TB|MB|kg|km|cm|mm|ml|mg|mAh|kW|Hz|fps|MP|W|V|L|g)(?![A-Za-z])";
-const UNITS = `%|เปอร์เซ็นต์|ห้องนอน|ห้องน้ำ|${SHORT_UNIT}|${COUNTED}|${OFTEN_COUNTED}|เที่ยว|ที่นั่ง|โรงงาน|(?:baht|dollars?|percent|seconds?|minutes?|hours?|days?|weeks?|months?|years?|people|times|pieces|items|steps|tips|ways|reasons|things)(?![A-Za-z])`;
-const SPAN_OF = (source: string) => `${source}(?:${GAP}(?:[-–—]|ถึง)${GAP}${source})?`;
+const SHORT_UNIT = "ตร\\.?ม\\.?|ตร\\.?ว\\.?|(?:ชม|มก|กก|ซม|กม|มม|มล|ลบ\\.ม)(?:\\.|(?![ก-๙]))|(?:GB|TB|MB|KB|kg|km|cm|mm|ml|cc|mg|mAh|kWh|Wh|kW|Hz|GHz|MHz|fps|bpm|rpm|mph|Mbps|Gbps|MP|px|inch|ft|sqm|oz|lbs?|k?cal|BTU|pcs|W|V|L|g)(?![A-Za-z])";
+const UNITS = `%|เปอร์เซ็นต์|ห้องนอน|ห้องน้ำ|${SHORT_UNIT}|${COUNTED}|${OFTEN_COUNTED}|เที่ยว|ที่นั่ง|โรงงาน|${ENGLISH_UNITS}`;
+const UNTIL = `${GAP}(?:[-–—]|ถึง)${GAP}`;
+const SPAN_OF = (source: string) => `${source}(?:${UNTIL}${source})?`;
+const TIME = `${DIGIT}{1,2}[.:]${DIGIT}{2}`;
 const LABELS = "ม\\.|ป\\.|อ\\.|เบอร์|รุ่น|รุ่นที่|เวอร์ชัน|เวอร์ชั่น|อันดับ|อันดับที่|ห้อง|ชั้น|ชั้นที่|ข้อ|ข้อที่|หน้า|บท|ตอน|ตอนที่|ระดับ|เลเวล|สาย|ที่|ปี|ซอย|ประตู|เลขที่|พ\\.ศ\\.|ค\\.ศ\\.|วันที่|อายุ";
 
 const READ: { kind: string; weight: number; pattern: RegExp }[] = ([
@@ -250,9 +263,10 @@ const READ: { kind: string; weight: number; pattern: RegExp }[] = ([
   ["date", 4, `${NOT_IN_NUMBER}${DIGIT}{1,2}(?:${GAP}[-–]${GAP}${DIGIT}{1,2})?${GAP}(?:${MONTH})(?:${GAP}${ERA}${DIGIT}{2,4}(?!${DIGIT}))?`],
   ["date", 4, `${NOT_IN_NUMBER}${DIGIT}{1,2}\\/${DIGIT}{1,2}(?:\\/${DIGIT}{2,4})?(?![\\/${DIGIT.slice(1, -1)}])`],
   ["date", 4, `(?:${MONTH})${GAP}${ERA}${DIGIT}{4}(?!${DIGIT})`],
-  ["clock", 4, `${NOT_IN_NUMBER}${SPAN_OF(`${DIGIT}{1,2}[.:]${DIGIT}{2}`)}${GAP}(?:น\\.?(?![ก-๙])|นาฬิกา|a\\.?m|p\\.?m)`],
+  ["clock", 4, `${NOT_IN_NUMBER}${SPAN_OF(TIME)}${GAP}(?:น\\.?(?![ก-๙])|นาฬิกา|a\\.?m|p\\.?m)`],
   ["clock", 4, `${NOT_IN_NUMBER}${DIGIT}{1,2}:${DIGIT}{2}(?!${DIGIT})`],
-  ["clock", 4, `${NOT_IN_NUMBER}${SPAN_OF(`${DIGIT}{1,2}[.:]${DIGIT}{2}`)}(?<=[-–—ถึง].*)(?!${DIGIT})`],
+  // "10.00-20.00", but not "35.50-40.00 บาท".
+  ["clock", 4, `${NOT_IN_NUMBER}${TIME}${UNTIL}${TIME}(?!${DIGIT}|${GAP}(?:%|บาท|ดอลลาร์|พัน|หมื่น|แสน|ล้าน|เปอร์|กรัม|กิโล|เมตร|เซน|ลิตร))`],
   ["clock", 4, `${NOT_IN_NUMBER}${SPAN_OF(`${DIGIT}{1,2}`)}${GAP}(?:โมง|ทุ่ม)(?:ครึ่ง|ตรง|เช้า|เย็น)?`],
   ["clock", 4, `(?:ตี|บ่าย)${GAP}[1-5](?!${DIGIT})(?:${GAP}โมง)?(?:${GAP}ครึ่ง)?`],
   ["", 0, "(?:(?:ตี|บ่าย)(?:หนึ่ง|สอง|สาม|สี่|ห้า)|(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|สิบเอ็ด)(?:โมง|ทุ่ม))(?:ครึ่ง|ตรง|เช้า|เย็น|สิบห้า|สามสิบ)*"],
@@ -264,7 +278,7 @@ const READ: { kind: string; weight: number; pattern: RegExp }[] = ([
   // "4-7-8" is one thing to remember.
   ["number", 3, `${NOT_IN_NUMBER}${DIGIT}+(?:-${DIGIT}+){2,}(?!${DIGIT})`],
 ] as [string, number, string][]).map(([kind, weight, source]) => ({ kind, weight, pattern: new RegExp(source, "gu") }));
-const AMOUNT = new RegExp(`(?:(?:${AT_LEAST})${GAP})?[+−-]?(?:[฿$€¥]${GAP})?${NOT_IN_NUMBER}${SPAN_OF(NUMBER)}\\+?(?:${GAP}(?:ร้อย|พัน|หมื่น|แสน|ล้าน)(?![ก-๙]*ละ))*(?:${GAP}กว่า)?`, "gu");
+const AMOUNT = new RegExp(`(?:(?:${AT_LEAST})${GAP})?[+−-]?(?:[฿$€¥]${GAP})?${NOT_IN_NUMBER}${SPAN_OF(NUMBER)}\\+?(?:${GAP}(?:ร้อย|พัน|หมื่น|แสน|ล้าน)(?![ก-๙]*ละ))*(?:${GAP}(?:${ENGLISH_MANY})(?![A-Za-z]))*(?:${GAP}กว่า)?`, "gu");
 const SPOKEN_AMOUNT = new RegExp(`(?:(?:${AT_LEAST}|หลาย)${GAP})?(?<!${SPOKEN_NUMBER})${SPOKEN_NUMBER}(?:กว่า|เศษ)?`, "gu");
 /** "15,500 อันไหนคุ้มกว่า" and "2498 ชามละ…" count nothing. */
 const UNIT_AFTER = new RegExp(`^${GAP}(${UNITS})(?!${GAP}(?:ละ|ไหน|ใด))${PER}`, "u");
@@ -287,10 +301,12 @@ export function readValues(text: string, edges: ReadonlySet<number>): ReadValue[
     const start = match.index!, digits = match[0].search(/[0-9๐-๙฿$€¥+−-]/u);
     const number = start + Math.max(0, spoken ? 0 : digits);
     let end = start + match[0].length;
-    const signed = /[฿$€¥]/u.test(match[0]), many = /(?:พัน|หมื่น|แสน|ล้าน)/u.test(match[0]);
+    const signed = /[฿$€¥]/u.test(match[0]), many = /(?:พัน|หมื่น|แสน|ล้าน|thousand|illion)/u.test(match[0]);
     const unit = UNIT_AFTER.exec(text.slice(end));
     // "ชั้น 1", but "ตลอดสาย 65 บาท" and "อายุ 25 ปี".
-    const labelled = !spoken && LABEL_BEFORE.test(text.slice(0, number)) && !(unit && (/^(?:money|percent|length)$/u.test(kindOfUnit(unit[1], signed)) || /อายุ\s*$/u.test(text.slice(0, number))));
+    const labelled = !spoken && LABEL_BEFORE.test(text.slice(0, number)) && !(unit && (/^(?:money|percent|length)$/u.test(kindOfUnit(unit[1], signed)) || /อายุ\s*$/u.test(text.slice(0, number)) && DURATION.test(unit[1])
+      // "ตั้งเป้าไว้ที่ 60,000 ถุง" aims at an amount.
+      || /(?<!เลข|อันดับ|[ก-๎](?:คน|ครั้ง|วัน|รุ่น|ตอน|ข้อ|ชั้น))ที่\s*$/u.test(text.slice(0, number)) && /^[0-9๐-๙]{3}|^[0-9๐-๙]{1,3},/u.test(text.slice(number))));
     if (unit && !labelled) {
       let to = end + unit[0].length;
       if (!wordEnds(to)) to = end + unit[0].indexOf(unit[1]) + unit[1].length;
@@ -328,21 +344,24 @@ function ordinalMarks(text: string, edges: readonly number[], hold: (from: numbe
 
 /** A word that turns the meaning, with all it turns, or as much of that as one caption can hold. */
 function turnedSpans(text: string, edges: readonly number[], widest: number): [number, number][] {
-  const spans: [number, number][] = [];
+  const spans: [number, number][] = [], breaks = new Map(phraseBreaks(text).map(({ index, cost }) => [index, cost]));
   edges.forEach((from, index) => {
     const turn = TURNS.exec(text.slice(from, from + 14))?.[0];
-    let last = edges.findIndex((edge) => edge >= from + (turn?.length ?? 0));
-    if (!turn || last <= index || last >= edges.length - 1 || TURNS_NOTHING.test(text.slice(0, from))) return;
+    if (!turn) return;
+    let last = index;
+    while (last < edges.length && edges[last] < from + turn.length) last++;
+    if (last <= index || last >= edges.length - 1 || TURNS_NOTHING.test(text.slice(Math.max(0, from - 12), from))) return;
     for (let taken = 0; last < edges.length - 1; last++, taken++) {
       const at = edges[last], next = text.slice(at, edges[last + 1]);
       // "ไม่ใช่ | เพราะ…": that word says nothing yet.
       const hangs = !taken && text.endsWith("ไม่ใช่", at) && /^(?:เพราะ|ที่|เพื่อ|ตอน)/u.test(text.slice(at));
       if (!/^[ก-๎]/u.test(next) || NEW_THOUGHT.test(text.slice(at)) && !hangs || text.endsWith("เด็ดขาด", at)) break;
       if (taken > (widest > TURNED_WIDTH_OF_LINE ? 1 : 0) && baseGraphemeCount(text.slice(from, edges[last + 1])) > widest) break;
-      if (taken > 0 && opensPhrase(text, at)) break;
+      if (taken > 0 && (breaks.get(at) ?? 4) <= 1) break;
     }
     // "ขาย | ไม่ได้", "นอน | ไม่หลับ": it turns the verb before it.
-    const verb = turn === "ไม่" && /[ก-๎]$/u.test(text.slice(0, from)) && !NO_VERB.test(text.slice(0, from)) && !phraseBreaks(text).some(({ index: at }) => at === from) ? edges[index - 1] ?? from : from;
+    const before = text.slice(Math.max(0, from - 12), from);
+    const verb = turn === "ไม่" && /[ก-๎]$/u.test(before) && !NO_VERB.test(before) && !breaks.has(from) ? edges[index - 1] ?? from : from;
     if (edges[last] > from + turn.length) spans.push([baseGraphemeCount(text.slice(verb, edges[last])) <= widest + 2 ? verb : from, edges[last]]);
   });
   for (const match of text.matchAll(TURNS_ENGLISH)) {
@@ -366,7 +385,14 @@ export function captionHolds(text: string, edges: readonly number[], turnedWidth
       if (words.has(end) && !countsNothing(text, match)) hold(match.index, end);
     }
   }
-  for (const pattern of [SHARE, ROOMS, ORDINAL_SPOKEN, ACCOUNT]) {
+  for (const match of text.matchAll(ACCOUNT)) {
+    hold(match.index - (ACCOUNT_ON.exec(text.slice(Math.max(0, match.index - 27), match.index))?.[0].length ?? 0), match.index + match[0].length);
+  }
+  for (const match of text.matchAll(SPOKEN_COUNT)) {
+    const end = match.index + match[0].length;
+    if (words.has(match.index) && words.has(end) && !countsNothing(text, match)) hold(match.index, end);
+  }
+  for (const pattern of [SHARE, ROOMS, SHORT_UNITS, ORDINAL_SPOKEN]) {
     for (const match of text.matchAll(pattern)) {
       const start = match.index + match[0].search(/\S/u), end = match.index + match[0].length;
       if (words.has(end) || !/[ก-๙]$/u.test(match[0])) hold(start, end);

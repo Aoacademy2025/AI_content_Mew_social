@@ -100,6 +100,48 @@ for (const frame of [0, 30, 59]) {
 assert.equal(markup("stroke", "typewriter", 45), markup("stroke", "typewriter", -1));
 console.log("PASS subtitle edges, Thai marks, word emphasis, motion and frame reuse at 24/30/60 fps");
 
+// ── The words that are lit say the same as the caption ──
+{
+  const drawn = (line: string, accent = "#FFE500", preset: SubtitleStylePreset = "stroke", size = 80) => renderToStaticMarkup(renderSubtitle(
+    line, "#FFFFFF", size, false, preset, "Kanit", 900, 10, 60, "pop", accent, { look: 2, highlightKeywords: true, lineBudgetSize: size }));
+  const lit = (line: string) => drawn(line).replace(/<span[^>]*data-keyword-highlight="true"[^>]*>(.*?)<\/span>/gu, "[$1]").replace(/<[^>]+>|[\u2060\u200b]/gu, "");
+  for (const [line, expected] of [
+    ["ไม่ควรเกิน 1,000 มก. ต่อวัน", "[ไม่ควรเกิน 1,000 มก. ต่อวัน]"], // the amount alone would read as the dose
+    ["ไม่เคยหยุดสักวัน", "[ไม่เคยหยุด]สักวัน"],
+    ["แถมสบู่ฟรี 1 ก้อน", "แถมสบู่[ฟรี] 1 ก้อน"],
+    ["ดื่มกาแฟแก้วเดียว", "ดื่ม[กาแฟ]แก้วเดียว"],
+    ["ปั๊มน้ำทำงานทั้งคืน", "[ปั๊มน้ำ]ทำงานทั้งคืน"],
+    ["ดูพระอาทิตย์ตก", "ดู[พระอาทิตย์ตก]"],
+    ["handles 2 million tokens", "handles [2 million] tokens"],
+  ]) assert.equal(lit(line), expected);
+
+  // A dark accent is made light enough to read on a dark picture (4.5 to 1), a light one stays as chosen.
+  const colour = (accent: string, preset: SubtitleStylePreset = "stroke") => /data-keyword-highlight="true"[^>]*?(?:^|[;"])color:(#[0-9a-f]{6})/iu.exec(drawn("ราคา 590 บาท", accent, preset))?.[1] ?? "";
+  const light = (hex: string) => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255)
+    .map(part => part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4).reduce((sum, part, i) => sum + part * [0.2126, 0.7152, 0.0722][i], 0);
+  // The ground is the dark wash of the style, or a dark picture where the style has none.
+  for (const [preset, ground] of [["stroke", 0.022], ["plain", 0.05], ["outline-only", 0.05]] as const) for (const accent of ["#B91C1C", "#7F1D1D", "#1E3A8A"])
+    assert.ok((light(colour(accent, preset)) + 0.05) / (ground + 0.05) >= 4.5, `${preset}: ${accent} became ${colour(accent, preset)}`);
+  assert.equal(colour("#FFE500").toUpperCase(), "#FFE500");
+
+  // A plate that cannot hold the line follows two lines of it, broken where a phrase ends.
+  const plate = (preset: SubtitleStylePreset) => drawn("เลิกรูดของที่ไม่จำเป็นสักสามเดือน", "#FFE500", preset, 72).replace(/<[^>]+>|[\u2060\u200b]/gu, "").split("\n");
+  assert.equal(plate("box").length, 2);
+  assert.equal(plate("stroke").length, 1);
+  assert.ok(plate("box").every(line => !/(?:ที่|ซึ่ง|จะ)$/u.test(line)), plate("box").join(" / "));
+}
+console.log("PASS lit words, dark accents and plates");
+
+// The preview starts and ends a caption on the frame the file does.
+for (const fps of [24, 30, 60]) for (const ms of [2050, 1016, 3983, 4350]) {
+  const list = [{ text: "ลองดูนะ", startMs: 0, endMs: ms, tag: "body" as const }, { text: "ง่ายมาก", startMs: ms, endMs: 6000, tag: "body" as const }];
+  const file = buildV2BurnConfig("base.mp4", list, 6000, { ...DEFAULT_V2_SUB, effect: "none", look: 2 }, fps).keywordPopups;
+  const card = { startMs: 7000, endMs: 8000, texts: [{ text: "จบแล้ว", fromMs: 7000, toMs: 8000 }] };
+  const web = previewCaptions(list, { fps, topPercent: 78, look: 2, motionCards: [card] });
+  assert.deepEqual(web.map(({ visibleStart, dur }) => [visibleStart, visibleStart + dur]), file.map(({ start, end }) => [start, end]), `${ms} ms at ${fps} fps`);
+}
+console.log("PASS caption frames of the preview and the file");
+
 // ── A caption stays away while the picture already shows all of its words ──
 for (const [caption, texts, covered] of [
   ["จัดไฟ เช็กเสียง", ["เตรียมถ่ายคลิป", "จัดไฟ", "เช็กเสียง"], true],
