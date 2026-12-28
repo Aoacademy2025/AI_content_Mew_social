@@ -1,17 +1,4 @@
-import { motionTextBoundaries } from "../lib/motion-text";
-import { getActiveCompounds } from "../lib/thai-compounds";
-import { getActiveLoanwords, loanwordSpansForTerms } from "../lib/thai-loanwords";
-
-const words = new Intl.Segmenter("th", { granularity: "word" });
-
-/** These open a phrase, so they start the next line and never end one. */
-const OPENERS = "สำหรับ|ทั่ว|จาก|ใน|ที่|ตอน|ถึง|กับ|โดย|เพื่อ|ของ|และ|หรือ";
-const STARTS = new RegExp(`^(?:${OPENERS}|หน้า|แต่|ก่อน|หลัง|ภายใน|ด้วย|เพราะ|เมื่อ|ให้)`, "u");
-const DANGLES = new RegExp(`(?:${OPENERS}|แต่|ไม่|การ|ความ|ร้าน|คน|ต้อง|นั่ง|เป็น|ทุก|ทั้ง|หลาย|นอก|ลูก|แม่|อย่า|จะ|กำลัง|\\d)$`, "u");
-const CLOSERS = /^(?:ไหม|นะ|ค่ะ|คะ|ครับ|แล้ว|ๆ|จ้า|เอง|เลย|กัน|มาก)/u;
-
-/** Everyday words the dictionary reads as two, or glues to the next one. */
-const WHOLE = ["แชต", "แชท", "ลูกค้า", "ลูกบ้าน", "แม่ค้า", "พ่อค้า", "ร้านค้า", "คนไข้", "น้ำเงิน", "ห้องสมุด", "หม้อหุงข้าว", "ไม้แขวนเสื้อ", "ตู้เย็น"];
+import { lineCuts } from "../lib/phrase-breaks";
 
 export type BrokenLines = { lines: string[]; size: number };
 
@@ -32,21 +19,13 @@ export function breakLines(
     return value;
   };
   const full = wide(text);
-  const kept = new Set(motionTextBoundaries(text));
-  const whole = loanwordSpansForTerms(text, [...getActiveLoanwords(), ...getActiveCompounds(), ...WHOLE]);
-  const starts = new Set([...words.segment(text)].filter(part => part.isWordLike).map(part => part.index));
-  for (const span of whole) {
-    for (let i = span.start + 1; i < span.end; i++) starts.delete(i);
-    starts.add(span.start).add(span.end);
-  }
-  const cuts = [...starts].filter(i => i > 0 && i < text.length).sort((a, b) => a - b).map(i => {
-    const before = text.slice(0, i), after = text.slice(i);
-    if (/\s$/u.test(before)) return { i, cost: /\d$/u.test(before.trim()) ? .5 : 0 };
-    if (/(?:เริ่ม|เกิด|ได้|มา|ออก)จาก$/u.test(before)) return { i, cost: .1 };
-    if (/(?:เริ่ม|เกิด|ได้|มา|ออก)$/u.test(before) && /^จาก/u.test(after)) return { i, cost: .5 };
-    const cost = STARTS.test(after) ? .05 : kept.has(i) ? .12 : .3;
-    return { i, cost: cost + (DANGLES.test(before) || CLOSERS.test(after) ? .5 : 0) };
-  });
+  const cuts = lineCuts(text);
+  const costAt = new Map(cuts.map(({ index, cost }) => [index, cost]));
+  // "ทุกวันประหยัด" between two others reads as one phrase, while its real edge lies inside the line.
+  const crosses = (from: number, to: number) => {
+    const edge = Math.max(costAt.get(from) ?? 0, costAt.get(to) ?? 0);
+    return cuts.some(({ index, cost }) => index > from && index < to && cost < edge - 0.04) ? 0.6 : 0;
+  };
   type Found = { lines: string[]; cost: number } | null;
   // A last line of one short word reads as a mistake.
   const score = ({ lines, cost }: { lines: string[]; cost: number }) => {
@@ -55,16 +34,16 @@ export function breakLines(
   };
   const seen = new Map<number, Found>();
   const best = (count: number, from: number): Found => {
-    if (count === 1) return { lines: [text.slice(from).trim()], cost: 0 };
+    if (count === 1) return { lines: [text.slice(from).trim()], cost: crosses(from, text.length) };
     const key = count * 1000 + from;
     if (seen.has(key)) return seen.get(key)!;
     let found: Found = null;
     for (const cut of cuts) {
-      if (cut.i <= from) continue;
-      const line = text.slice(from, cut.i).trim();
-      const rest = line ? best(count - 1, cut.i) : null;
+      if (cut.index <= from) continue;
+      const line = text.slice(from, cut.index).trim();
+      const rest = line ? best(count - 1, cut.index) : null;
       if (!rest) continue;
-      const next = { lines: [line, ...rest.lines], cost: rest.cost + cut.cost };
+      const next = { lines: [line, ...rest.lines], cost: rest.cost + cut.cost + crosses(from, cut.index) };
       if (!found || score(next) < score(found)) found = next;
     }
     seen.set(key, found);

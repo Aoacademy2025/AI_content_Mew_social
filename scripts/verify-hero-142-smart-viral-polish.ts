@@ -369,9 +369,18 @@ console.log("\n[2] Auto-Seeded 3s HeadlineHook Opener & User Opt-Out Persistence
   }
 
   // Post-Phase wiring: fresh session auto-seeds -> user toggles OFF (enabled: false) -> reload NEVER turns back on
+  const openingCaptions = [{ ...longThaiHookCaptions[0], text: "ทำไมแพลตฟอร์มไม่ดันคลิปสั้นของเรา?!" }, ...longThaiHookCaptions.slice(1)];
+  check(
+    "an opening question that is too long and has no safe place to stop gives no automatic title",
+    resolveInitialPostPhaseHeadlineHook({
+      captions: longThaiHookCaptions,
+      headlineSourceText: longThaiHookCaptions.map((c) => c.text).join(" "),
+      totalDurationMs: 15_000,
+    }).enabled === false,
+  );
   const initialFreshResolved = resolveInitialPostPhaseHeadlineHook({
-    captions: longThaiHookCaptions,
-    headlineSourceText: longThaiHookCaptions.map((c) => c.text).join(" "),
+    captions: openingCaptions,
+    headlineSourceText: openingCaptions.map((c) => c.text).join(" "),
     totalDurationMs: 15_000,
   });
   check(
@@ -384,7 +393,7 @@ console.log("\n[2] Auto-Seeded 3s HeadlineHook Opener & User Opt-Out Persistence
     applyHeadlineHookPatchWithFallback(
       initialFreshResolved,
       { enabled: false },
-      longThaiHookCaptions.map((c) => c.text).join(" "),
+      openingCaptions.map((c) => c.text).join(" "),
       15_000,
     ),
     15_000,
@@ -392,8 +401,8 @@ console.log("\n[2] Auto-Seeded 3s HeadlineHook Opener & User Opt-Out Persistence
   const persistedInProjectDraft = normalizeHeadlineHook(toggledOffDraft, 15_000)!;
   const afterReloadResolved = resolveInitialPostPhaseHeadlineHook({
     initialHeadlineHook: persistedInProjectDraft,
-    captions: longThaiHookCaptions,
-    headlineSourceText: longThaiHookCaptions.map((c) => c.text).join(" "),
+    captions: openingCaptions,
+    headlineSourceText: openingCaptions.map((c) => c.text).join(" "),
     totalDurationMs: 15_000,
   });
   check(
@@ -406,8 +415,8 @@ console.log("\n[2] Auto-Seeded 3s HeadlineHook Opener & User Opt-Out Persistence
   // Saved editSnapshot without a headlineHook decision never retroactively turns HeadlineHook ON
   const legacyExportSnapshotResolved = resolveInitialPostPhaseHeadlineHook({
     hasSavedSnapshot: true,
-    captions: longThaiHookCaptions,
-    headlineSourceText: longThaiHookCaptions.map((c) => c.text).join(" "),
+    captions: openingCaptions,
+    headlineSourceText: openingCaptions.map((c) => c.text).join(" "),
     totalDurationMs: 15_000,
   });
   check(
@@ -428,8 +437,8 @@ console.log("\n[2] Auto-Seeded 3s HeadlineHook Opener & User Opt-Out Persistence
   )!;
   const step1Resolved = resolveInitialPostPhaseHeadlineHook({
     initialHeadlineHook: step1Hook,
-    captions: longThaiHookCaptions,
-    headlineSourceText: longThaiHookCaptions.map((c) => c.text).join(" "),
+    captions: openingCaptions,
+    headlineSourceText: openingCaptions.map((c) => c.text).join(" "),
     totalDurationMs: 15_000,
   });
   check(

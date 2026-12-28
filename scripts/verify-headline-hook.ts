@@ -386,9 +386,7 @@ const oversized = boundary + " หรือ " + "Supercalifragilistic".repeat(3)
 assert.equal(createDefaultHeadlineHook(oversized, 30000).headline, boundary);
 assert.equal(normalizeHeadlineHookSuggestions({ suggestions: [{headline: oversized}] })[0]?.headline, boundary);
 const thai = "ไม่ว่าจะเริ่มต้นเรียนรู้ภาษาในวันนี้หรือวันไหนก็ยังไม่สายเกินไปที่จะลอง";
-const cut = createDefaultHeadlineHook(thai, 20000).headline;
-assert.ok(cut && thai.startsWith(cut) && !cut.endsWith("หรือ"));
-assert.ok([...new Intl.Segmenter("th", {granularity:"word"}).segment(thai)].some(s => s.index === cut.length));
+assert.equal(createDefaultHeadlineHook(thai, 20000).headline, "", "half of \"no matter whether\" is no title");
 const typed = "ก".repeat(60) + "หรือ";
 assert.equal(normalizeHeadlineHook({enabled:true, headline:typed}, 20_000)?.headline, typed);
 assert.deepEqual(normalizeHeadlineHookSuggestions({suggestions: [{headline: "รู้จัก AI และ"}]}), [{headline: "รู้จัก AI"}]);
@@ -414,20 +412,33 @@ for (const [script, headline, leadText] of [
   // An amount at the end is the point, so it has the large line to itself.
   ["รู้ไหม แมวนอนวันละ 16 ชั่วโมง", "รู้ไหม แมวนอนวันละ 16 ชั่วโมง", "รู้ไหม แมวนอนวันละ"],
   ["ร้านเรา ลดเหลือ 1,290 บาท", "ร้านเรา ลดเหลือ 1,290 บาท", "ร้านเรา ลดเหลือ"],
-  ["ก่อนอายุ 30 เก็บเงินได้ 1 ล้าน", "ก่อนอายุ 30 เก็บเงินได้ 1 ล้าน", "ก่อนอายุ 30 เก็บเงินได้"],
+  ["ก่อนอายุ 30 เก็บเงินได้ 1 ล้าน", "ก่อนอายุ 30 เก็บเงินได้ 1 ล้าน", "ก่อนอายุ 30"],
   ["วันนี้ เปิดร้านวันที่ 5 มกราคม", "วันนี้ เปิดร้านวันที่ 5 มกราคม", "วันนี้"],
   ["โปรเดือนนี้ ซื้อ 2 แถม 1", "โปรเดือนนี้ ซื้อ 2 แถม 1", "โปรเดือนนี้"],
   ["สวัสดีครับ วันนี้พาไปดูบ้านไม้เก่า", "วันนี้พาไปดูบ้านไม้เก่า", "วันนี้พาไป"],
   // A question stays whole, and a space after its mark changes nothing.
   ["ใช้เงินเท่าไหร่? ถึงจะเที่ยวได้ทั้งเดือน", "ใช้เงินเท่าไหร่?", ""],
   ["ใช้เงินเท่าไหร่?ถึงจะเที่ยวได้ทั้งเดือน", "ใช้เงินเท่าไหร่?", ""],
-  ["คนที่ประสบความสำเร็จส่วนใหญ่ตื่นก่อนหกโมงเช้าจริงหรือเปล่า", "คนที่ประสบความสำเร็จส่วนใหญ่ตื่นก่อนหกโมงเช้าจริงหรือเปล่า", ""],
+  ["คนที่ประสบความสำเร็จส่วนใหญ่ตื่นก่อนหกโมงเช้าจริงหรือเปล่า", "คนที่ประสบความสำเร็จส่วนใหญ่ตื่นก่อนหกโมงเช้าจริงหรือเปล่า", "คนที่ประสบความสำเร็จส่วนใหญ่"],
   // Without spaces it still ends where a clause ends, and keeps a number with its unit.
   ["หมาจรจัดตัวหนึ่งนั่งรอเจ้าของหน้าสถานีรถไฟทุกวัน", "หมาจรจัดตัวหนึ่งนั่งรอเจ้าของ", "หมาจรจัดตัวหนึ่ง"],
-  ["ตลาดหุ้นไทยวันนี้ปิดลบ 12 จุดท่ามกลางแรงขายหุ้นธนาคาร", "ตลาดหุ้นไทยวันนี้ปิดลบ 12 จุด", "ตลาดหุ้นไทยวันนี้ปิดลบ"],
-  ["iPhone 17 Pro ดีจริงไหม ใช้มาแล้วสามเดือน", "iPhone 17 Pro ดีจริงไหม", "iPhone 17 Pro"],
+  ["ตลาดหุ้นไทยวันนี้ปิดลบ 12 จุดท่ามกลางแรงขายหุ้นธนาคาร", "ตลาดหุ้นไทยวันนี้ปิดลบ 12 จุด", "ตลาดหุ้นไทยวันนี้"],
+  ["iPhone 17 Pro ดีจริงไหม ใช้มาแล้วสามเดือน", "iPhone 17 Pro ดีจริงไหม", ""],
+  // Never inside "เสียเวลา", a model name or a name, never on "ผม", a list number or a word that waits for a date.
+  ["บริษัทของคุณเสียเวลากับงานเอกสารเดือนละกี่ชั่วโมงคะ ลูกค้าเราเคยใช้ 120 ชั่วโมง", "บริษัทของคุณเสียเวลากับงานเอกสารเดือนละกี่ชั่วโมงคะ", "บริษัทของคุณเสียเวลา"],
+  ["แกะกล่องหูฟัง Bose QC45 Ultra ตัดเสียงได้ไหม", "แกะกล่องหูฟัง Bose QC45 Ultra ตัดเสียงได้ไหม", "แกะกล่อง"],
+  ["6 เมนูไมโครเวฟสำหรับคนอยู่หอ 1. ไข่ตุ๋น 2. ข้าวต้ม 3. โจ๊ก", "6 เมนูไมโครเวฟสำหรับคนอยู่หอ", ""],
+  ["ห้อง 509 ไม่มีใครพักมาสองปีแล้ว แต่ไฟเปิดทุกคืน", "ห้อง 509 ไม่มีใครพักมาสองปีแล้ว", ""],
+  ["สะพานนี้เปิดใช้ครั้งแรกปี 2475 คนสมัยนั้นต่อแถวข้าม", "สะพานนี้เปิดใช้ครั้งแรกปี 2475", undefined],
+  ["ลิฟต์ตัวที่ 3 ของตึกนี้ไม่มีใครกล้ากดชั้น 13 คืนนั้นแม่บ้านลืมของไว้", "ลิฟต์ตัวที่ 3 ของตึกนี้ไม่มีใครกล้ากดชั้น 13", undefined],
+  ["รัฐบาลประกาศขึ้นค่าแรงขั้นต่ำเป็น 450 บาททั่วประเทศเริ่ม 1 มกราคม นายจ้างขอเวลาปรับตัว", "รัฐบาลประกาศขึ้นค่าแรงขั้นต่ำเป็น 450 บาททั่วประเทศ", undefined],
+  ["พัสดุหายใครรับผิดชอบ ร้านค้าหรือขนส่ง", "พัสดุหายใครรับผิดชอบ", "พัสดุหาย"],
   ["Stop scrolling. This one habit saves an hour a day.", "Stop scrolling", ""],
 ] as const) {
+  if (leadText === undefined) {
+    assert.equal(scriptHeadline(script).headline, headline, script);
+    continue;
+  }
   assert.deepEqual(scriptHeadline(script), { headline, leadText }, script);
   const seeded = createDefaultHeadlineHook(script, 20_000);
   assert.deepEqual([seeded.headline, seeded.leadText], [headline, leadText], "the hook carries both lines");
@@ -435,6 +446,19 @@ for (const [script, headline, leadText] of [
   assert.deepEqual([filled.headline, filled.leadText], [headline, leadText], "and so does one that waited for the script");
 }
 assert.deepEqual(scriptHeadline("???"), { headline: "" });
+{
+  // No safe title in the script: none appears by itself, but somebody who switches one on gets words to edit.
+  const none = createDefaultHeadlineHook(thai, 20_000);
+  assert.equal(none.enabled, false);
+  const on = applyHeadlineHookPatchWithFallback(none, { enabled: true }, thai, 20_000);
+  assert.ok(on.enabled && on.headline && thai.startsWith(on.headline));
+  // The first caption is only a part of the sentence. The title is made from the sentence.
+  const script = "บริษัทของคุณเสียเวลากับงานเอกสารเดือนละกี่ชั่วโมงคะ ลูกค้าเราเคยใช้ 120 ชั่วโมง";
+  const smart = deriveSmartDefaultHeadlineHook({
+    totalDurationMs: 20_000, enabledByEnv: true, sourceText: script, captions: [{ text: "บริษัทของคุณเสีย", startMs: 0, endMs: 900 }],
+  });
+  assert.equal(smart?.headline, "บริษัทของคุณเสียเวลากับงานเอกสารเดือนละกี่ชั่วโมงคะ");
+}
 assert.deepEqual(keyLines("เริ่มวันละ 20 บาท"), ["เริ่มวันละ", "20 บาท"], "a number stays with its unit on the second line");
 assert.deepEqual(keyLines("ส่งฟรี"), ["ส่งฟรี"], "too short to divide");
 

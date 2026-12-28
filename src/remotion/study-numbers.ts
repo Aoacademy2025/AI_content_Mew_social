@@ -1,7 +1,8 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { mixFrameColor as mix } from "../lib/motion-frames";
 import { countDigits, digitsValue, HELD_STEP_MS, noteStart, numberParts, readNumberScene, resultStart, savingDoneLine, savingLinesFrom, savingLineTimes, type NumberScene, type PriceScene, type SavingScene, type ValueScene, type VersusScene } from "../lib/motion-number-scene";
-import { motionQuantities, motionTextBoundaries } from "../lib/motion-text";
+import { motionTextBoundaries } from "../lib/motion-text";
+import { lineCuts } from "../lib/phrase-breaks";
 import { inkFor } from "./ClipMotionArt";
 import { paintAction } from "./MotionAction";
 import { headlineHoldMs, versusPlace, versusSubjects, type VersusPlace } from "./number-scene-picture";
@@ -147,10 +148,7 @@ const READABLE = 22;
  * then a little smaller. Cuts stand between words and never inside an amount.
  */
 function packed(c: Ctx, font: string, copy: string, width: number, min: number, heavy: number, max: number) {
-  const known = new Set(motionTextBoundaries(copy)), amounts = motionQuantities(copy);
-  const words = [...new Intl.Segmenter("th", { granularity: "word" }).segment(copy)].filter(({ segment }) => !/^[ๆ\s.,!?:;)”"']/u.test(segment)).map(({ index }) => index);
-  const cuts = [0, ...new Set([...known, ...words])].filter((cut, i) => !i || cut > 0 && !amounts.some(found => cut > found.index! && cut < found.index! + found[0].length)).sort((a, b) => a - b);
-  cuts.push(copy.length);
+  const breaks = lineCuts(copy), cuts = [0, ...breaks.map(({ index }) => index), copy.length];
   c.font = `${heavy} 100px ${font}`;
   const wide = cuts.map((a, i) => cuts.map((b, j) => j > i ? c.measureText(copy.slice(a, b).trim()).width : 0)), whole = wide[0][cuts.length - 1];
   const split = (n: number) => {
@@ -162,7 +160,7 @@ function packed(c: Ctx, font: string, copy: string, width: number, min: number, 
       best = cuts.map((_, j) => {
         let least = Infinity;
         for (let i = row; i < j; i++) {
-          const next = best[i] + wide[i][j] ** 2 + (known.has(cuts[i]) ? 0 : 0.12 * (whole / n) ** 2);
+          const next = best[i] + wide[i][j] ** 2 + 0.24 * breaks[i - 1].cost * (whole / n) ** 2;
           if (next < least) { least = next; last[j] = i; }
         }
         return least;
@@ -190,7 +188,7 @@ function layout(c: Ctx, font: string, text: string, width: number, size: number,
   if (single >= Math.max(min, size * 0.8) || max < 2) return { rows: [copy], size: Math.max(12, single), weight: heavy };
   const known = motionTextBoundaries(copy);
   // Thai without a known phrase edge still wraps between words rather than turning tiny.
-  const words = [...new Intl.Segmenter("th", { granularity: "word" }).segment(copy)].map(word => word.index).slice(1);
+  const words = lineCuts(copy).map(({ index }) => index);
   // Phrase edges that force much smaller type, or leave a stub between two long lines, give way to even lines.
   const balanced = (rows: string[], s: number) => {
     const w = rows.map(measure), stub = rows.length > 2 && Math.min(...w) < Math.max(...w) * 0.5;

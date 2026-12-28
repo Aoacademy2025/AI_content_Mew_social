@@ -76,6 +76,8 @@ export type LogoEditorStylePreset = {
 
 export type HeadlineStylePresetConfig = {
   preset: HeadlineHookPreset;
+  /** Somebody picked the preset, so its colour stays, whatever cards the next clip has. */
+  presetChosen?: true;
   look?: Look;
   durationMs: number;
   timeChosen?: true;
@@ -283,6 +285,7 @@ export function normalizeHeadlineStylePresetConfig(
 
   return {
     preset: value.preset as HeadlineHookPreset,
+    ...(value.presetChosen === true ? { presetChosen: true as const } : {}),
     ...lookField(value.look),
     durationMs: Math.round(value.durationMs),
     ...(value.timeChosen === true ? { timeChosen: true as const } : {}),
