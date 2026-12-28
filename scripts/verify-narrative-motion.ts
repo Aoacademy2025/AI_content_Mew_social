@@ -8,14 +8,17 @@ import { mixesPaint, readPaintMix } from "../src/lib/paint-mix";
 import { placeStyleMotionCard } from "../src/lib/style-motion-card";
 import { spokenClock } from "../src/lib/thai-clock";
 import { boardStepArt } from "../src/remotion/board-step-art";
+import { neutralTurn } from "../src/remotion/ClipMotionArt";
 import { clipArtSubject, sceneSubject } from "../src/remotion/clip-art-subject";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
+import { stepPicture } from "../src/remotion/expert-steps";
+import { withLookText } from "../src/lib/look";
 import { motionQuantities, motionTextBoundaries } from "../src/lib/motion-text";
 import { breakLines } from "../src/remotion/motion-lines";
 import { paintStudyBento } from "../src/remotion/study-bento";
 import { chatNoticeKind, chatSides, chatStars } from "../src/remotion/study-chat";
-import { doodleMood, doodleProp } from "../src/remotion/study-doodle";
-import { clueKind } from "../src/remotion/study-paper-art";
+import { doodleMood, doodleProp, heldProp } from "../src/remotion/study-doodle";
+import { clueKind, pressPicture } from "../src/remotion/study-paper-art";
 import { shopScreen } from "../src/remotion/study-shop-screens";
 import { createCanvas } from "@napi-rs/canvas";
 
@@ -50,9 +53,10 @@ for (const [styleSlug, text, direction] of stories) {
   const windows = captions.map((text, i) => ({ text, startMs: i * 4000, endMs: (i + 1) * 4000 }));
   const card = { templateId: "bento.glass-metrics", itemSlug: "clip-finance-clear", palette: null, version: "1.0.0" } as const;
   // A story card is a scene: with nothing to draw the footage stays.
-  assert.equal(placeStyleMotionCard({ card, windows, headlineEndMs: 0 }), undefined);
-  const scene = { night: "มีคนเปิดประตูบ้าน", archive: "เขาเปิดจดหมายที่เก็บไว้ในบ้าน", editorial: "รถไฟวิ่งออกจากสถานี" }[direction];
-  const placed = placeStyleMotionCard({ card, windows: windows.map((window, i) => i === 1 ? { ...window, text: scene } : window), headlineEndMs: 0 });
+  assert.equal(placeStyleMotionCard({ card, windows, headlineEndMs: 0 }), undefined, "words that name nothing to draw keep their footage");
+  assert.equal(withLookText(undefined, () => placeStyleMotionCard({ card, windows, headlineEndMs: 0 }))?.["1"]?.itemSlug, card.itemSlug, "a clip without a look keeps the card it had");
+  const seen = { night: "มีคนเปิดประตูบ้าน", archive: "เขาเปิดจดหมายที่เก็บไว้ในบ้าน", editorial: "รถไฟวิ่งออกจากสถานี" }[direction];
+  const placed = placeStyleMotionCard({ card, windows: windows.map((window, i) => i === 1 ? { ...window, text: seen } : window), headlineEndMs: 0 });
   assert.equal(placed?.["1"]?.motionTemplate.brandCi?.direction, direction);
   const picked = placeStyleMotionCard({ card, windows, headlineEndMs: 0, explicitOverrides: {
     "1": { motionTemplate: { templateId: card.templateId, title: "ตั้งใจเลือกเอง" }, itemSlug: "motion-picked", version: card.version },
@@ -184,6 +188,26 @@ const pictures: Record<string, string[]> = {
 };
 for (const [kind, texts] of Object.entries(pictures))
   for (const text of texts) assert.equal(doodleProp(text) ?? "none", kind, text);
+assert.equal(doodleProp("แล้วนัดรถ Flash มารับ"), "van", "a parcel is not picked up by a private car");
+assert.equal(doodleProp("รอรถมารับของหน้าบ้าน"), "van");
+// Money in the arms says it was earned.
+for (const [text, kind] of [["ล้างรถ 150 บาท", "car"], ["จ่ายเดือนละ 900 บาท", null], ["ขายได้วันละ 900 บาท", "cash"], ["เก็บเงินได้เดือนละสามพันบาท", "cash"]] as const)
+  assert.equal(heldProp(text), kind, text);
+// A step gets a picture only where its word starts, and only when it can mean nothing else.
+for (const [text, kind] of [
+  ["คุณภาพชีวิตแย่", undefined], ["ทำใจให้สงบ", undefined], ["แผนกอื่นได้มากกว่า", undefined], ["วางไว้ข้างบน", undefined], ["ย้ายระบบขึ้นคลาวด์", undefined],
+  ["ทดลองใช้ก่อน", "try"], ["วางแผนก่อนเริ่ม", "plan"], ["ตรวจสอบอีกครั้ง", "check"],
+] as const) assert.equal(stepPicture(text), kind, text);
+// Watching eyes only for being watched, anger and suspicion.
+for (const [text, kind] of [
+  ["ค่ารถไฟฟ้า BTS ปรับขึ้น", "train"], ["ไข่ไก่ขึ้นแผงละ 6 บาท", "eggs"], ["น้ำมันขึ้นลิตรละ 50 สตางค์", "coins"],
+  ["ศาลนัดอ่านคำพิพากษา", "papers"], ["ตำรวจจับตาชายคนหนึ่ง", "eyes"], ["มีคนแอบมองอยู่", "eyes"],
+] as const) assert.equal(pressPicture(text), kind, text);
+// Words without a picture take turns between three neutral ones.
+const plain = ["ข้อแรก", "ข้อสอง", "ข้อสอง ", "อีกข้อหนึ่ง", "ข้อสุดท้าย", "แล้วก็จบ"];
+const turns = plain.map(text => neutralTurn(text, plain));
+assert.ok(turns.every((turn, i) => turn !== turns[i - 1]) && new Set(turns).size === 3, String(turns));
+
 // The same traps in the other picture lists, and in the mood of the drawn figure.
 for (const text of ["ท้องฟ้าเปลี่ยนสีได้ยังไง", "ช้างตัวใหญ่ที่สุดในโลก", "กินข้าวเช้าทุกวัน", "ภาชนะแบบไหนเข้าไมโครเวฟได้", "แสงเดินทางไกลขึ้นสีฟ้าหายไป"])
   assert.equal(doodleMood(text), null, text);
@@ -229,6 +253,11 @@ for (const [direction, text, subject] of [
   ["editorial", "เดินกลับจากตลาด", "market"], ["editorial", "ตลาดน้ำยามเช้า", "market"],
   ["editorial", "ตลาดหุ้นวันนี้", null], ["editorial", "คนหายไปจากตลาดแรงงาน", null],
   ["editorial", "แป้งบางแค่ไหน", null], ["editorial", "ถึงลานกว้าง", null], ["editorial", "เริ่มเป็นตอนไหน", null],
+  // Hills and a moon are a picture of hills or of the night, not of any other sentence.
+  ["archive", "ข่าวลงหนังสือพิมพ์ทุกฉบับ", null], ["archive", "ราคา 2 ล้านบาท ฟรีค่าโอน", null], ["archive", "ได้คืนเงินทุกบาท", null], ["archive", "ขอบคุณน้ำใจทุกคน", null],
+  ["archive", "ห้องนอนใหญ่สองห้อง", null], ["archive", "เต่าเข้าเส้นชัยไปแล้ว", null], ["night", "เขาเดินไปเก็บเงิน", null],
+  ["archive", "กองทัพข้ามภูเขา", "hills"], ["archive", "น้ำหลากเข้าท่วมเมือง", "river"], ["archive", "ชาวนาหนีเข้าหมู่บ้าน", "house"],
+  ["night", "คืนนั้นเงียบมาก", "moon"], ["night", "ตอนตีสาม", "moon"], ["night", "มีคนเคาะประตู", "house"],
   ["editorial", "คนในบ้านล็อกอินไม่ได้", null], ["editorial", "ไม่ต้องพกร่ม", null], ["editorial", "หยิบร่มหรือหมวก", null],
 ] as const) assert.equal(clipArtSubject(direction, text), subject, text);
 

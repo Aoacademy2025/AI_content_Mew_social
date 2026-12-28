@@ -112,7 +112,7 @@ export function StagedBrollPreview({
   // The new base video is made the same way: a card leaves its words to the captions.
   const coveredByCaptions = useMemo(() => captionsSpeakForCard(
     motionConfig, captionTrackPopups((config as { captionTrack?: unknown } | null)?.captionTrack, 30),
-    startFrame, startFrame + Math.round(durationSec * 30), 30,
+    startFrame, startFrame + Math.round(durationSec * 30), 30, (config as { look?: unknown } | null)?.look ?? null,
   ), [config, durationSec, motionConfig, startFrame]);
   const look = (config as { look?: unknown } | null)?.look;
   useEffect(() => {

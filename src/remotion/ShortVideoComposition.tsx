@@ -28,7 +28,7 @@ import { headlineHookEndFrame } from "../lib/headline-hook";
 import { planStatCardsForCaptions, type StatCardItem } from "../lib/stat-cards";
 import { overlayCaptionTop, settleCaptions } from "../lib/overlay-caption-placement";
 import { cardArtContext, cardsBefore } from "../lib/motion-session";
-import { captionsSpeakForCard, captionTrackPopups, clipEnding, firstLookCaptionCover, overlayMotionCards, pictureCutAfter } from "../lib/motion-visible-copy";
+import { cardDips, captionsSpeakForCard, captionTrackPopups, clipEnding, firstLookCaptionCover, overlayMotionCards, pictureCutAfter } from "../lib/motion-visible-copy";
 import { effectiveSfxMode, getTransitionSfxDataUrl, planTransitionSfxCues } from "../lib/transition-sfx";
 import { HeadlineHookOverlay } from "./HeadlineHookOverlay";
 import { StatCardOverlay } from "./StatCardOverlay";
@@ -842,6 +842,7 @@ export function ShortVideoComposition({
   thaiWordBreaks,
   captionTrack,
   cardNeighbours,
+  cardDip,
   look,
 }: ShortVideoConfig) {
   if (thaiWordBreaks) {
@@ -901,7 +902,7 @@ export function ShortVideoComposition({
   // captions will say, so a card and the captions over it never repeat each other.
   const spokenCaptions = placedSubtitles.length || !isCurrentLook(look) ? placedSubtitles : captionTrackPopups(captionTrack, fps);
   const motionCards = placedSubtitles.length
-    ? overlayMotionCards({ bgVideos, durationInFrames, brollTransition }, { captions: placedSubtitles, fps, titleEndMs: hookEndMs }) : [];
+    ? overlayMotionCards({ bgVideos, durationInFrames, brollTransition, look }, { captions: placedSubtitles, fps, titleEndMs: hookEndMs }) : [];
   const coordinatedSubtitles = settleCaptions(placedSubtitles, { fps, headlineHook, hookEndFrame, motionCards, look });
   const plannedStatCards = subtitleStatCards
     ? planStatCardsForCaptions(
@@ -996,6 +997,7 @@ export function ShortVideoComposition({
         }
         // EP5 #11: a window set to "cut" ends on a hard cut — no dissolve into the next one.
         const cutAfter = pictureCutAfter(segs, brollTransition, look);
+        const dips = cardDips(segs, segs.map((seg) => seg.endFrame - seg.startFrame), look);
 
         // 2. Render each segment as a Sequence
         //    - Each clip's Sequence starts AT its hard-cut frame (no early start)
@@ -1051,6 +1053,7 @@ export function ShortVideoComposition({
                   tailFrames={tailFrames}
                   headFrames={headFrames}
                   staysUnder={staysUnder}
+                  dip={cardDip ?? dips[i]}
                   suppressTopHeader={hookOverlapsMotion}
                   titleUntilMs={hookOverlapsMotion ? (hookEndFrame - seqFrom) / fps * 1000 : undefined}
                   captionCues={spokenCaptions

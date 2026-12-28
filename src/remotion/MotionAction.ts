@@ -3,6 +3,7 @@ import type { MotionBrandCi } from "../lib/motion-broll-catalog";
 import { isFirstLookText } from "../lib/look";
 import { mixesPaint } from "../lib/paint-mix";
 import { paintPaintMix } from "./paint-mix-art";
+import { pictureWords } from "./picture-words";
 import { objectSubject, OBJECTS, remindedText, paintObject, type ObjectArt } from "./object-art";
 import { previewMotionSubject, paintPreviewMotion } from "./PreviewMotionArt";
 
@@ -116,7 +117,7 @@ export function motionSubject(direction: Direction, text: string, context: reado
     if (/ฝาขวด|ฝาแก้ว|เปิดฝา(?!ก|กล่อง|ตู้|เครื่อง|รถ|ประตู)/.test(noun)) return "lid";
   }
   if (direction === "archive") {
-    if (/บันทึก|หนังสือ|สมุด|เอกสาร|จดหมาย/.test(noun)) return "book";
+    if (/บันทึก|หนังสือ|สมุด|เอกสาร|จดหมาย/.test(firstLook ? noun : pictureWords(noun))) return "book";
     if (/แพไม้|แพล่อง|แพไผ่/.test(noun)) return "raft";
     if (/ประตูเมือง|กำแพงเมือง/.test(noun)) return "gate";
     if (/เตาเผา|ช่างปั้น|เครื่องปั้น/.test(noun)) return "pottery";

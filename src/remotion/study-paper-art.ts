@@ -562,3 +562,137 @@ export function paintPressClock(ctx: Surface, w: number, h: number, time: Spoken
   ctx.restore();
   ctx.restore();
 }
+
+/** Watching eyes are a claim about somebody: only for being watched, anger and suspicion. */
+const EYES = /จับตา|จ้องมอง|เฝ้า(?:มอง|ดู|จับ)|แอบ(?:มอง|ดู|ถ่าย|ฟัง|ตาม)|สะกดรอย|สอดแนม|จับผิด|ผู้ต้องสงสัย|น่าสงสัย|พิรุธ|ระแวง|ไม่ไว้(?:ใจ|วางใจ)|โกรธ|โมโห|เดือดดาล|แค้น|เกรี้ยวกราด/u;
+const PRESS = [
+  ["eyes", EYES],
+  ["train", /รถไฟ(?!เหาะ)|บีทีเอส|(?<![A-Za-z])(?:BTS|MRT)(?![A-Za-z])/u],
+  ["eggs", /ไข่(?:ไก่|เป็ด|แผง|ฟอง|เบอร์)|(?:แผง|ฟอง|โหล)ไข่/u],
+  ["coins", /[\d๐-๙]\s*(?:บาท|สตางค์)|ราคา/u],
+] as const;
+export type PressPicture = typeof PRESS[number][0] | "papers";
+/** What a press cut may show for these words. Papers are always true of a news story. */
+export function pressPicture(text: string): PressPicture {
+  const copy = pictureWords(text);
+  return PRESS.find(([, words]) => words.test(copy))?.[0] ?? "papers";
+}
+
+/** A press cut of a thing, set to fill any crop from a strip to a half page. */
+export function paintPressPicture(ctx: Surface, w: number, h: number, kind: Exclude<PressPicture, "eyes">, now: number): void {
+  const { fill, pen, oval, slab, ramp, at } = tools(ctx);
+  const most = { train: 1.42, eggs: 1.3, coins: 1.26, papers: 1.12 }[kind];
+  const cx = w / 2, zoom = Math.min(most, Math.max(.3, h / 226)) * (1.03 - .03 * Math.min(1, now / 4));
+  const ground = h / 2 + 72 * zoom;
+  slab(0, 0, w, h, 0, ramp(0, 0, w * .3, h, "#8d8678", "#d9d1be", "#f3ecd9"));
+  if (kind === "train") {
+    for (let i = 0; i < 13; i++) {
+      const x = i * 41 - 30 - now * 1.5, tall = (46 + i * 37 % 78) * zoom;
+      slab(x, ground - tall - 20 * zoom, 34, h, 0, "#b4ab98");
+      for (let a = 0; a < 3; a++) for (let b = 0; b < 5; b++) if ((a * 5 + b * 3 + i * 7) % 4 === 0) slab(x + 5 + a * 9, ground - tall - 11 * zoom + b * 14, 5, 7, 0, "#8a8271");
+    }
+  } else {
+    slab(0, ground - 26 * zoom, w, h, 0, ramp(0, ground - 26 * zoom, 0, h, "#6f685b", "#3c3831"));
+    pen("M0 " + (ground - 26 * zoom) + " H" + w, "#2a2722", 2);
+  }
+  at(cx - (kind === "train" ? 150 * Math.max(0, zoom - 1) : 0), h / 2, 0, zoom);
+  if (kind === "train") {
+    const shift = -14 + 22 * (1 - Math.exp(-now * .7));
+    slab(-420, 62, 840, 20, 0, ramp(0, 62, 0, 82, "#efe7d4", "#8b8373"), ink, 2.6);
+    for (const x of [-250, -84, 82, 248]) slab(x, 82, 34, 190, 0, ramp(x, 0, x + 34, 0, "#cfc7b4", "#7d7567"), ink, 2.4);
+    slab(-420, 55, 840, 7, 0, "#37332c");
+    at(shift, 0);
+    const body = "M-440 48 V-52 Q-440 -60 -430 -60 H86 C132 -60 164 -24 178 20 Q184 48 162 48Z";
+    fill(body, ramp(0, -60, 0, 48, "#fffdf3", "#e8e0cd", "#a59d8b"));
+    fill("M-440 22 H179 Q183 48 162 48 H-440Z", "#24211d");
+    fill("M100 -43 C130 -36 150 -10 158 12 H108 Q98 12 98 2 V-42Z", "#1b1a19");
+    fill("M108 -36 L124 -30 112 6 H104Z", "#8b8576");
+    for (const x of [-404, -292, -180, -68]) {
+      slab(x, -38, 78, 40, 6, "#1f1d1b");
+      fill("M" + (x + 10) + " -36 h16 l-14 36 h-10z M" + (x + 40) + " -36 h8 l-14 36 h-8z", "#8b8576");
+    }
+    for (const x of [-318, -206, -94, 18]) {
+      slab(x, -42, 22, 86, 3, "#cfc6b3", ink, 2);
+      slab(x + 4, -34, 14, 34, 3, "#1f1d1b");
+    }
+    slab(50, -38, 34, 40, 6, "#1f1d1b");
+    pen(body, ink, 3.6);
+    pen("M-440 14 H176", ink, 2.4);
+    oval(164, 30, 8, 5, "#fffbe8", ink, 1.6);
+    for (const x of [-380, -330, -230, -180, -40, 10, 90, 132]) oval(x, 52, 10, 8, "#141313");
+    ctx.restore();
+  } else if (kind === "eggs") {
+    const shell = (x: number, y: number, r: number, turn: number) => {
+      at(x, y, turn);
+      const g = ctx.createRadialGradient(-r * .3, -r * .5, r * .1, 0, 0, r * 1.35);
+      g.addColorStop(0, "#fffdf5");
+      g.addColorStop(.5, "#d8cfbb");
+      g.addColorStop(1, "#6a6356");
+      fill("M0 " + -r * 1.28 + " C" + r * .66 + " " + -r * 1.28 + " " + r + " " + -r * .3 + " " + r + " " + r * .22 + " C" + r + " " + r * .8 + " " + r * .56 + " " + r + " 0 " + r + " C" + -r * .56 + " " + r + " " + -r + " " + r * .8 + " " + -r + " " + r * .22 + " C" + -r + " " + -r * .3 + " " + -r * .66 + " " + -r * 1.28 + " 0 " + -r * 1.28 + "Z", g);
+      pen("M0 " + -r * 1.28 + " C" + r * .66 + " " + -r * 1.28 + " " + r + " " + -r * .3 + " " + r + " " + r * .22 + " M0 " + -r * 1.28 + " C" + -r * .66 + " " + -r * 1.28 + " " + -r + " " + -r * .3 + " " + -r + " " + r * .22, ink, 2.6);
+      ctx.restore();
+    };
+    fill("M-128 -40 H128 L180 66 H-180Z", "#4b463d");
+    for (let row = 0; row < 3; row++) {
+      const r = 21 + row * 4.4, y = -44 + row * 38, gap = r * 2.12;
+      for (let i = 0; i < 6; i++) shell((i - 2.5) * gap, y, r, (i * 7 + row * 5) % 5 * .05 - .1);
+      const half = gap * 3 + 5, lip = y + r * .5;
+      let wall = "M" + -half + " " + lip;
+      for (let i = 0; i < 6; i++) wall += " q" + gap / 2 + " " + r * .62 + " " + gap * (i === 5 ? 1 + 10 / gap : 1) + " 0";
+      fill(wall + " L" + (half + 4) + " " + (lip + r * .95) + " H" + (-half - 4) + "Z", ramp(0, lip, 0, lip + r, "#c3baa6", "#7e7667"));
+      pen(wall, ink, 2.4);
+    }
+    pen("M-178 " + 66 + " H178", ink, 3);
+  } else if (kind === "coins") {
+    const stack = (x: number, y: number, count: number, r: number) => {
+      oval(x + 10, y + 6, r * 1.15, r * .32, "#1a171480");
+      for (let i = 0; i < count; i++) {
+        const cy = y - i * 13, dx = x + (i * 5 % 3 - 1) * 2;
+        slab(dx - r, cy - 11, r * 2, 12, 5, ramp(dx - r, 0, dx + r, 0, "#5a5347", "#fffaea", "#8c8473"), ink, 2);
+        for (let j = 1; j < 14; j++) pen("M" + (dx - r + j * r / 7) + " " + (cy - 9) + " v8", "#2a262180", 1.3);
+        oval(dx, cy - 12, r, r * .28, i === count - 1 ? "#f7f0dd" : "#b9b09d", ink, 2.2);
+      }
+      oval(x + ((count - 1) * 5 % 3 - 1) * 2, y - (count - 1) * 13 - 12, r * .76, r * .2, null, "#7c7566", 1.8);
+    };
+    stack(-108, 66, 4, 44);
+    stack(-6, 70, 8, 46);
+    at(108, 22, .1 + .03 * Math.sin(now * .8));
+    oval(8, 4, 55, 58, "#4b463d", ink, 3);
+    oval(0, 0, 55, 58, ramp(-50, -50, 50, 50, "#fffdf3", "#d5ccb8", "#8b8372"), ink, 3.2);
+    oval(0, 0, 45, 48, null, "#5d564a", 2.4);
+    for (let j = 0; j < 40; j++) { ctx.rotate(tau / 40); slab(-.8, -56, 1.6, 6, 0, "#3a352e"); }
+    pen("M-13 -26 V26 M-13 -26 H4 C20 -26 20 -2 4 -2 H-13 M4 -2 C24 -2 24 26 4 26 H-13 M-2 -36 V36", ink, 6.5);
+    ctx.restore();
+    oval(-52, 88, 34, 10, "#efe7d4", ink, 2.4);
+    oval(-52, 86, 25, 6.5, null, "#7c7566", 1.6);
+  } else {
+    // A tied bundle of the day's papers. Bars stand for type, so it says nothing of its own.
+    fill("M-176 78 H190 L168 90 H-150Z", "#1a171470");
+    for (let i = 0; i < 7; i++) {
+      const y = 66 - i * 11, x = (i * 7 % 5 - 2) * 3;
+      slab(-166 + x, y, 332, 12, [6, 2, 2, 6], ramp(0, y, 0, y + 12, "#fffaea", "#b9b09d"), ink, 2);
+      pen("M" + (-150 + x) + " " + (y + 6) + " H" + (160 + x), "#6e675980", 1.3);
+    }
+    fill("M-124 -78 H124 L168 2 H-168Z", ramp(0, -78, 0, 2, "#e6decb", "#fffdf4"));
+    const flat = (u: number, v: number) => (u * (124 + 44 * v)).toFixed(1) + " " + (-78 + 80 * v).toFixed(1);
+    const bar = (u: number, v: number, u2: number, v2: number, color: string) => fill("M" + flat(u, v) + " L" + flat(u2, v) + " " + flat(u2, v2) + " " + flat(u, v2) + "Z", color);
+    bar(-.72, .09, .72, .25, ink);
+    pen("M" + flat(-.9, .32) + " L" + flat(.9, .32), ink, 2);
+    bar(-.9, .4, -.04, .93, "#8a8271");
+    fill("M" + flat(-.9, .93) + " L" + flat(-.66, .58) + " " + flat(-.44, .8) + " " + flat(-.26, .62) + " " + flat(-.04, .93) + "Z", "#4b463d");
+    for (let i = 0; i < 6; i++) for (const [a, b] of [[.05, .45], [.52, .9]]) bar(a, .41 + i * .093, i === 5 ? (a + b) / 2 : b, .44 + i * .093, "#6e6759");
+    pen("M-124 -78 H124 L168 2 H-168Z", ink, 3.2);
+    pen("M18 -78 L24 2 V76 M-146 -36 L146 -36 M146 -36 L166 20 V74", "#fffaf0", 6);
+    pen("M18 -78 L24 2 V76 M-146 -36 L146 -36", "#5a5244", 2.6);
+    pen("M21 -36 C-4 -66 -30 -46 21 -36 C46 -66 70 -46 21 -36 L4 -14 M21 -36 L42 -14", ink, 4.4);
+  }
+  ctx.restore();
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, w, h);
+  ctx.clip();
+  ctx.translate(cx, h / 2);
+  ctx.rotate(.28);
+  for (let i = -330; i < 330; i += 3.8) pen("M" + i + " -330 V330", "#1916113b", 1.3);
+  ctx.restore();
+}

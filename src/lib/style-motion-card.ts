@@ -18,7 +18,6 @@ import {
   type Beat, type InsertWindow, type PhraseClock,
 } from "./motion-insert-copy";
 import { motionAction, motionSubject } from "@/remotion/MotionAction";
-import { archiveEvent } from "@/remotion/archive-art";
 import { checklistMarks, marksInScript } from "./spoken-list";
 import { isFirstLookText } from "./look";
 import { narrativeMotionDirection, type NarrativeMotionDirection } from "./motion-narrative";
@@ -128,7 +127,7 @@ const drawnBy = (look: MotionBrandCi | undefined) => (text: string) => Boolean(l
   && (motionAction(look.direction, text) ?? motionSubject(look.direction, text)));
 
 const drawnInStory = (story: NarrativeMotionDirection) => (text: string) =>
-  Boolean(motionAction(story, text) ?? motionSubject(story, text) ?? (story === "archive" ? archiveEvent(text) : undefined));
+  Boolean(story === "editorial" ? motionAction(story, text) ?? motionSubject(story, text) : clipArtSubject(story, text));
 
 /** A story card is one scene under the words that tell it, so it needs something to draw. */
 const storyBeats = (phrases: readonly string[], draws: (text: string) => boolean): Beat[] =>

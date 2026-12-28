@@ -41,17 +41,37 @@ function motionCards(value: unknown) {
   });
 }
 
+/** Far above a 30-minute clip with one word a caption. Only a broken or hostile request gets near. */
+const MOST = { bgVideos: 5_000, keywordPopups: 30_000, storyOverlays: 5_000 };
+const MOST_BREAK_WORDS = 20_000;
+const MOST_WORDS_IN_A_CAPTION = 2_000;
+
+/** The first list of a sent config that no real clip can fill, or null. The request is refused, never cut. */
+export function oversizedRenderList(config: unknown): string | null {
+  if (!isRecord(config)) return null;
+  for (const [name, most] of Object.entries(MOST)) {
+    const list = config[name];
+    if (Array.isArray(list) && (list.length > most || list.some((item) => isRecord(item)
+      && (typeof item.text === "string" && item.text.length > 10_000 || Array.isArray(item.words) && item.words.length > MOST_WORDS_IN_A_CAPTION)))) return name;
+  }
+  const breaks = config.thaiWordBreaks;
+  if (isRecord(breaks) && Object.values(breaks).some((list) => Array.isArray(list)
+    && (list.length > MOST_BREAK_WORDS || list.some((word) => typeof word === "string" && word.length > 200)))) return "thaiWordBreaks";
+  return null;
+}
+
 /**
  * A render config as it may come from outside: a request, a chat tool, a saved project or a
- * queued job. `burn` and `cardNeighbours` belong to the server, which adds its own later; a
+ * queued job. `burn`, `cardNeighbours` and `cardDip` belong to the server, which adds its own later; a
  * sent one would make the renderer open any address it names. The fields that only describe
  * the picture are rebuilt from plain texts and times. Everything else is left as it is.
  */
 export function clientRenderConfig<T>(config: T): T {
   if (!isRecord(config)) return config;
-  const { burn: _burn, cardNeighbours: _neighbours, look, ...rest } = config;
+  const { burn: _burn, cardNeighbours: _neighbours, cardDip: _dip, look, ...rest } = config;
   void _burn;
   void _neighbours;
+  void _dip;
   const out: Record<string, unknown> = { ...rest, ...lookField(look) };
   if (Object.hasOwn(out, "captionTrack")) out.captionTrack = captionTrack(out.captionTrack);
   // `null` and a missing list mean different things to the number cards.

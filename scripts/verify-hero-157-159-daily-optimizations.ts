@@ -132,11 +132,12 @@ check("HERO-157: two card windows in a row are joined on a cut, a card and foota
     const plan = planFastBrollMotionHybrid(cfg, { width: 1080, height: 1920, fps: 30, durationInFrames: 480 });
     assert.ok(plan.eligible);
     const joined = applyPrerenderedMotionWindows(cfg, new Map(plan.windows.map((item) => [item.bgVideoIndex, { mp4Path: item.cachePath, durationSec: item.durationSec }])));
-    return [plan.windows.map((item) => item.tailFrames), joined.bgVideos.map((item) => item.transition)];
+    return [plan.windows.map((item) => item.tailFrames), joined.bgVideos.map((item) => item.transition), plan.windows.map((item) => Object.keys(item.singleWindowShortConfig.cardDip ?? {}).join())];
   };
-  assert.deepEqual(run(2), [[0, 8], ["cut", undefined, undefined]]);
-  assert.deepEqual(run(2, "dissolve"), [[8, 8], ["dissolve", undefined, undefined]]);
-  assert.deepEqual(run(), [[8, 8], [undefined, undefined, undefined]], "an older clip keeps its fades");
+  assert.deepEqual(run(2), [[0, 8], ["cut", undefined, undefined], ["", ""]]);
+  // A fade chosen by hand is drawn into both cards, so the two are still joined on a cut.
+  assert.deepEqual(run(2, "dissolve"), [[0, 8], ["cut", undefined, undefined], ["out", "in"]]);
+  assert.deepEqual(run(), [[8, 8], [undefined, undefined, undefined], ["", ""]], "an older clip keeps its fades");
 });
 
 check("HERO-157: a card window is drawn and cached in the look of its clip", () => {

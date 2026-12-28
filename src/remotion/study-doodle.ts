@@ -55,11 +55,21 @@ const PROPS = {
   bowl: /(?<!เ)กิน(?=ข้าว|อาหาร|มื้อ|อะไร|อิ่ม|อร่อย|ดึก|เย็น|เช้า|เที่ยง|เส้น|ก๋วย|บะหมี่|มาม่า|ราเมน|คลีน|จุ|เผ็ด|ร้าน|ที่ร้าน|$|\s)|อาหาร(?!เป็นพิษ)|(?<!นา|ปลูก|ต้น|เกี่ยว|รวง|เมล็ด|ขาย)ข้าว(?!เกรียบ|หลาม|เปลือก|สาร)|ก๋วยเตี๋ยว|(?<!น้ำ)ต้ม(?!น้ำ|กาแฟ|ขวด|จุก|ยา)|เมนู(?!ตั้งค่า|บน|ใน|ด้าน|หลัก)|บะหมี่|ซุป|มื้อ/u,
   cup: /(?<!สี|กาก|ผง)กาแฟ|(?<!มือ|เท้า|ขา|แขน|รา)ชา(?:เขียว|เย็น|นม|ร้อน)|คาเฟ่|ลาเต้/u,
   book: /อ่าน(?!แช[ทต]|ไลน์|ข้อความ|คอมเมน|ข่าว|รีวิว)|หนังสือ(?!เดินทาง|พิมพ์|สัญญา|รับรอง|ค้ำ|มอบ)|เรียน(?!ขับ|ทำอาหาร|ดำน้ำ|ว่ายน้ำ|เต้น|ร้อง|มวย|ดนตรี|ตัดต่อ|ถ่าย)|(?<!ผล)สอบ(?!บัญชี)|ตำรา|ห้องสมุด/u,
+  van: /(?:นัด|เรียก|รอ)รถ(?=\s*(?:flash|แฟลช|kerry|เคอรี่|j&t|spx|dhl|ninja|นินจา|ไปรษณีย์|ขนส่ง|(?:มา)?(?:รับ|ส่ง)(?:ของ|พัสดุ)))|นัดรถ|รถ(?:ขนส่ง|(?:รับ|ส่ง)(?:ของ|พัสดุ))/iu,
   car: /ขับรถ(?!เมล์|บรรทุก|ไฟ|มอ|ตู้|สิบล้อ|ไถ|จักร|เครื่อง|บัส|ทัวร์)|(?<!ขับ|ล้อ|รอย|รอบ|รอ|นั่ง|ขึ้น|ต่อ|ที่จอด)รถ(?=$|\s|ยนต์|สี|เก๋ง|ติด|คัน|ใหม่|เก่า|ป้ายแดง|มือสอง|เสีย|พัง|ชน|หาย|เอง|ส่วนตัว|ไป|กลับ|ออก|ราคา|ให้|ดี|สวย|หรู|แรง|ช้า|เร็ว|ก่อน|แล้ว|ทุก|จะ|ของ|ที่|จอด|สตาร์ท|น้ำมันหมด)|(?:ล้าง|จอด|ผ่อน|เช่า|ออก|ซ่อม|ที่จอด)รถ(?!เข็น|ไฟ|มอ|จักร|ตู้|บรรทุก|บัส|ทัวร์|เมล์|เครื่อง)/u,
   house: /(?<!หลัง|งาน|ขนม)บ้าน(?!เรา(?=$|\s))/u,
   clock: /(?:เสีย|ประหยัด|ไม่มี|มี|ใช้|หมด|ตรง|เหลือ|ลด|จัด|บริหาร|คุ้ม|ตาม|ถึง|กำหนด|ดึง|ซื้อ|เซฟ|เปลือง|รักษา|แบ่ง|หา|คืน|จับ|ตั้ง|ทัน|กับ|ให้|เท่ากับ|คือ|ขอ|รอ)เวลา|เวลา(?=$|\s|ไป|หาย|ไหน|ผ่าน|เหลือ|หมด|เดิน|ทำงาน|พัก|นอน|เปิด|ปิด|เท่าไ|·|กี่|น้อย|มาก|ไม่|คือ|เป็น|ต่างหาก|\d)|นาฬิกา|ชั่วโมง|นาที|ตื่น|เข้านอน|(?:มา|ตื่น|ไป|เข้างาน|เข้าเรียน|ออก)สาย|สาย(?:แล้ว|ตลอด|ทุก)|ทันไหม/u,
 } as const;
 export type DoodleProp = keyof typeof PROPS;
+
+const EARNS = /กำไร|รายได้|ขาย|ออม|ยอด(?:เงิน|โอน|เข้า)|เงิน(?:เก็บ|เหลือ|เข้า|เดือน|ฝาก)|(?:เก็บ|ได้|มี)เงิน/u;
+const SPENDS = /จ่าย|เสีย|ค่า|ราคา|\d\s*บาท|[฿$]|ผ่อน|เช่า|หนี้|ขาดทุน/u;
+/** What a figure may hold in its arms. Money there says it was earned: a price or a payment shows the next thing named. */
+export function heldProp(copy: string): DoodleProp | null {
+  const kind = doodleProp(copy), text = pictureWords(copy);
+  if (kind !== "cash" || EARNS.test(text) || !SPENDS.test(text)) return kind;
+  return doodleProp(copy.replace(new RegExp(PROPS.cash, "gu"), said => "·".repeat(said.length)));
+}
 
 /** The thing a phrase is about, or null when it names none this style can draw. */
 export function doodleProp(copy: string): DoodleProp | null {
@@ -838,6 +848,21 @@ export function paintStudyDoodle(
       d("M0 2C-24 -18 -56 -16 -77 -6V-74C-54 -84 -24 -82 0 -64C24 -82 54 -84 77 -74V-6C56 -16 24 -18 0 2Z", white, ink, 4);
       line("M0 -64V2", ink, 4);
       for (let i = 0; i < 4; i++) line("M-64 " + (-61 + i * 13) + "Q-36 " + (-69 + i * 13) + " -13 " + (-53 + i * 13) + "M64 " + (-61 + i * 13) + "Q36 " + (-69 + i * 13) + " 13 " + (-53 + i * 13), "#817389", 3.5);
+    } else if (kind === "van") {
+      group(0, 3 * abs(beat), 1, 0, () => {
+        d("M-94 -2V-84Q-94 -92 -86 -92H34Q42 -92 46 -86L70 -48Q90 -44 92 -32V-2Z", white, ink, 6);
+        d("M44 -46V-76L63 -46Z", "#c8f3ff", ink, 4);
+        rect(-91, -22, 180, 9, red);
+        line("M34 -89V-5", ink, 4);
+        rect(78, -34, 13, 10, yellow, 4, ink, 3);
+        d("M-52 -72H-8V-32H-52Z", "#e8a65c", ink, 4);
+        d("M-35 -72H-25V-56L-30 -60L-35 -56Z", "#fff0c4", ink, 2.5);
+        line("M44 -30h9", ink, 4);
+      });
+      for (const x of [-52, 54]) {
+        disc(x, 0, 19, ink);
+        disc(x, 0, 9, "#c9ccdb");
+      }
     } else if (kind === "car") {
       group(0, 3 * abs(beat), 1, 0, () => {
         d("M-90 -2V-30Q-88 -40 -70 -42L-52 -74Q-46 -82 -34 -82H28Q38 -82 46 -74L66 -44Q88 -40 91 -28V-2Z", red, ink, 6);
@@ -888,7 +913,7 @@ export function paintStudyDoodle(
       if (!ok && !calm) group(-56, -34 + 9 * sin(t * 5), 1, 0, () => d("M0 -17Q-22 13 -1 13Q16 12 0 -17Z", "#64e5fe", ink, 3));
     });
     // Tall things stand lower and aside, so the face stays whole.
-    if (kind) group(kind === "phone" ? 26 : 0, 122, kind === "phone" || kind === "house" ? 0.88 : kind === "mic" ? 0.95 : 1.08, 0, () => prop(kind, t, true));
+    if (kind) group(kind === "phone" ? 26 : 0, 122, kind === "phone" || kind === "house" ? 0.88 : kind === "mic" ? 0.95 : kind === "clock" ? 0.84 : 1.08, 0, () => prop(kind, t, true));
     if (ok) {
       star(-98, -108, 22 + sin(t * 7) * 6, white, ink);
       star(100, -84, 16 + 5 * sin(t * 6), white, ink, 0.25);
@@ -958,7 +983,7 @@ export function paintStudyDoodle(
     const top = bands ? 230 + (tagFoot - 12 - 230) * open : heading ? 232 : suppress ? 268 : 96;
     const bottom = bands ? 866 - 216 * open : timed.spoken ? 866 : 728;
     const middle = bands ? 548 + ((top + bottom) / 2 + 14 - 548) * open : top + (bottom - top) * (suppress || heading ? 0.45 : 0.42);
-    const leftProp = doodleProp(left), rightProp = doodleProp(right);
+    const leftProp = heldProp(left), rightProp = heldProp(right);
     const zoom = bands ? (1.34 + (leftProp ? 0.16 : 0.08) * work) * (1 - open) + open * (1 - 0.42 * win) : suppress || heading ? 1 - 0.08 * open : 1.18 - 0.2 * open;
 
     rect(0, 0, 540, 960, paper);

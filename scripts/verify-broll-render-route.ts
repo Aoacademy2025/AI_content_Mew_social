@@ -26,7 +26,7 @@ function compileRenderRoute(source: string): string {
 }
 
 function checkClientConfig(): void {
-  const { clientRenderConfig } = clientConfig;
+  const { clientRenderConfig, oversizedRenderList } = clientConfig;
   const plain = { bgVideos: [{ src: "/api/renders/a.mp4", start: 0, end: 1 }], voiceFile: "/v.mp3", durationInFrames: 30 };
   assert.deepEqual(clientRenderConfig(plain), plain, "a config from before the new fields stays as it was sent");
   assert.equal(clientRenderConfig(undefined), undefined);
@@ -38,6 +38,7 @@ function checkClientConfig(): void {
     look: 2,
     burn: { logoOverlay: { enabled: true, src: address } },
     cardNeighbours: { cardsBefore: address },
+    cardDip: { in: { frames: 5, color: address } },
     captionTrack: [
       { text: "สวัสดี", startMs: 0, endMs: 900, src: address },
       { text: "x".repeat(5_000), startMs: 0, endMs: 900 },
@@ -62,6 +63,20 @@ function checkClientConfig(): void {
   assert.ok(!("look" in clientRenderConfig<Record<string, unknown>>({ ...plain, look: "2" })), "an unknown look is no look");
   const many = clientRenderConfig({ captionTrack: Array.from({ length: 200_000 }, () => ({ text: "a", startMs: 0, endMs: 1 })) });
   assert.ok(many.captionTrack.length <= 10_000, "an endless list is cut");
+
+  // Half an hour, a new picture every 1.5 seconds and one word a caption.
+  const rows = (length: number, row: unknown) => Array.from({ length }, () => row);
+  const halfHour = {
+    bgVideos: rows(1_200, plain.bgVideos[0]), storyOverlays: rows(1_200, {}), thaiWordBreaks: { words: rows(8_000, "สวัสดี") },
+    keywordPopups: rows(7_200, { text: "สวัสดี", words: rows(12, "คำ") }),
+  };
+  assert.equal(oversizedRenderList(halfHour), null, "a long clip is rendered");
+  for (const value of [undefined, null, "x", {}, { bgVideos: "x", thaiWordBreaks: 5 }]) assert.equal(oversizedRenderList(value), null);
+  for (const [name, value] of Object.entries({
+    bgVideos: rows(5_001, {}), storyOverlays: rows(5_001, {}), thaiWordBreaks: { words: rows(20_001, "a") },
+    keywordPopups: rows(30_001, {}),
+  })) assert.equal(oversizedRenderList({ ...halfHour, [name]: value }), name, `${name} has no end`);
+  assert.equal(oversizedRenderList({ keywordPopups: [{ text: "ก".repeat(10_001) }] }), "keywordPopups");
 
   const worker = readFileSync("src/lib/render/run-render.ts", "utf8");
   assert.match(worker, /const resolvedShortConfig = clientRenderConfig\(givenShortConfig\)/u);
@@ -306,6 +321,15 @@ async function main(): Promise<void> {
       uncoveredTailSec: 1,
       coverageRejected: true,
     });
+
+    const tooLarge = await POST(new Request("https://example.test/api/videos/render", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fps: 30, shortVideoConfig: { bgVideos: Array.from({ length: 5_001 }, () => ({})), keywordPopups: [], voiceFile: "/v.mp3", durationInFrames: 30 } }),
+    }));
+    assert.equal(tooLarge.status, 400);
+    assert.equal((await tooLarge.json()).error, "render_config_too_large");
+    assert.equal(refundCount, 1, "nothing was reserved for it");
 
     console.log("All broll render route checks passed.");
   } finally {

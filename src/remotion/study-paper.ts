@@ -1,11 +1,11 @@
-import type { MotionSceneProps, MotionTemplateConfig } from "../lib/motion-broll-catalog";
+import { motionCopyIsCatalogSample, type MotionSceneProps, type MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { motionQuantities } from "../lib/motion-text";
 import { spokenClock } from "../lib/thai-clock";
 import { isFirstLookText } from "../lib/look";
 import { ownMark } from "../lib/waiting-rows";
 import { breakLines as breakSpoken } from "./motion-lines";
 import { motionClock } from "./motion-reveal";
-import { clueKind, paintClue, paintPressClock, pressPlace } from "./study-paper-art";
+import { clueKind, paintClue, paintPressClock, paintPressPicture, pressPicture, pressPlace } from "./study-paper-art";
 
 type Surface = CanvasRenderingContext2D;
 type Paint = string | CanvasGradient;
@@ -325,6 +325,19 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
     }
   }
 
+  /** The press picture of a story that has no time of day. The sample text of the catalog keeps its eyes. */
+  function pressCut(y: number, h: number, story: string) {
+    const kind = motionCopyIsCatalogSample(config) ? "eyes" : pressPicture(story);
+    if (kind === "eyes") return portrait(y, h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(52, y, 436, h);
+    ctx.clip();
+    ctx.translate(52, y);
+    paintPressPicture(ctx, 436, h, kind, now);
+    ctx.restore();
+  }
+
   // An original two-ink illustration. The hair, irises and screen move on
   // separate planes within a fixed press crop.
   function portrait(y: number, h: number) {
@@ -415,7 +428,7 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
     const bottom = 836 - body - (cutline ? 31 : 0);
     const photoY = top + (title ? Math.min(rows.length ? 235 : 305, (bottom - top) * .57) : 0);
     if (title) headlineType(title, top, photoY - top);
-    portrait(photoY + 5, bottom - photoY - 18);
+    pressCut(photoY + 5, bottom - photoY - 18, [title, ...rows].join(" "));
     if (cutline) label(cutline, 270, bottom + 3, 429, 18, 600);
     const start = 836 - body;
     line(53, start, 487, start, ink, 2);
@@ -859,7 +872,7 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
         ctx.translate(52, top);
         paintPressClock(ctx, 436, h, time.time, pressPlace(story), now, now - time.at);
         ctx.restore();
-      } else portrait(top, h);
+      } else pressCut(top, h, story);
     };
     const listH = rest.length * rowH;
     // Without spoken times a caption may still run over the lower part, so the

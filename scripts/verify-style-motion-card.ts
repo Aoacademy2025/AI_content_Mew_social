@@ -197,6 +197,10 @@ console.log("\n2. Where the card goes");
     placed !== undefined && Object.keys(placed).join(",") === "2",
     JSON.stringify(placed && Object.keys(placed)),
   );
+  const unpictured = windows.map((window, index) => index === 2 ? { ...window, text: "แต่สงครามครั้งเดียวเปลี่ยนทุกอย่าง จนเหลือเพียงซากปรักหักพัง" } : window);
+  const moved = placeStyleMotionCard({ card, windows: unpictured, headlineEndMs: 3_000 });
+  check("words the story card has no picture for keep their footage, and the card takes the next window that has one",
+    Object.keys(moved ?? {}).join(",") === "3", JSON.stringify(moved && Object.keys(moved)));
   const noHeadline = placeStyleMotionCard({ card, windows, headlineEndMs: 0 });
   check(
     "with no headline it takes the window right after the opening hook",
