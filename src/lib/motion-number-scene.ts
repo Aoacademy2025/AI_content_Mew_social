@@ -28,6 +28,10 @@ export type ValueScene = {
   parts?: NumberParts;
   share?: NumberShare;
   trend?: "up" | "down";
+  /** The words before the amount ask for it, so nothing on the card may give it away early. */
+  asks?: boolean;
+  /** The share is what the battery has lost. */
+  drains?: boolean;
   art: NumberArt;
 };
 export type PriceSide = { label: string; value: string; note: string; parts: NumberParts };
@@ -66,6 +70,15 @@ const LOOSE = /(?<!งบ)ประมาณ|คร่าว|เกือบ|ป
 const LOOSE_AFTER = /^(?:กว่า|หรือ)|โดยประมาณ|คร่าว|ขึ้นไป|ลงมา|อย่าง(?:น้อย|มาก|ต่ำ|สูง)|ขั้นต่ำ|เป้าหมาย/u;
 const RISING = /เพิ่ม|โต(?!๊)|(?:สูง|มาก|ดี|เร็ว|แพง|ไว)ขึ้น/u;
 const FALLING = /ลด|หดตัว|(?:น้อย|ถูก|ช้า|ต่ำ)ลง|ตก(?!แต่ง|ลง|หลุม)/u;
+/**
+ * A chart that climbs or falls needs a verb that surely means the amount: one that says its direction
+ * ("ลดลง"), or a bare one with only small words up to the amount ("เพิ่มเป็น"). "ลดหย่อนได้" is neither.
+ */
+const TO_AMOUNT = "(?:ไป|มา|แล้ว|อีก|ได้|เป็น|เหลือ|ถึง|จาก|เฉลี่ย|ราว|ทันที|(?:วัน|เดือน|ปี)ละ|\\s)*$";
+const CLIMBS = new RegExp(`(?:เพิ่ม|เติบโต|โต|พุ่ง|สูง|มาก|ดี|เร็ว|แพง|ไว)ขึ้น|(?:เพิ่ม|เติบโต|โต(?!๊)|พุ่ง)${TO_AMOUNT}`, "u");
+const DROPS = new RegExp(`(?:ลด|หด|น้อย|ถูก|ช้า|ต่ำ)ลง|(?:ลด|หดตัว|ตก(?!ลง))${TO_AMOUNT}`, "u");
+const ASKS = /เท่า(?:ไร|ไหร่)|(?<!เ)กี่|อะไร|ใคร|ที่ไหน|ยังไง|อย่างไร|รู้(?:ไหม|มั้ย|ยัง|หรือ)|(?:ลอง|ให้)?(?:ทาย|เดา)(?:สิ|ดู|กัน|ว่า|ซิ)|\b(?:how (?:much|many)|guess|what)\b/iu;
+const DRAINS = /กิน|หมด|เปลือง|ดูด|ใช้(?:ไป|แบต)|เสีย|หายไป/u, REMAINS = /เหลือ|อยู่ที่|ชาร์จ|เต็ม/u;
 const RATE = /กำไร|ดอกเบี้ย|ผลตอบแทน|เงินคืน|คืนเงิน|ภาษี|อัตรา|เร็วกว่า/u;
 const COUNTED = /^(?:คน|ราย|ท่าน|ชิ้น|ครั้ง|ข้อ|เรื่อง|กล่อง|สี|แห่ง|เที่ยว|ดาว|แอป|คลิก|ซีน|ขั้น|ขั้นตอน|ตอน|หน้า|สัปดาห์|เดือน|ปี|เล่ม|บท|แก้ว|จาน|ชาม|ถุง|ขวด|แผ่น|ใบ|ตัว|คู่|ชุด|สาขา|ร้าน|รายการ|งาน|รอบ|เครื่อง|คัน|ห้อง|ออร์เดอร์|ออเดอร์|คำ|ภาพ|รูป|คลิป|วิดีโอ|โพสต์|สูตร|เมนู|อย่าง|วิธี|จุด|แต้ม|ต้น|ดอก|ลูก|เม็ด|แพ็ก|มื้อ|ประเทศ|จังหวัด)$/u;
 const SECONDS: Record<string, number> = { วินาที: 1, วิ: 1, นาที: 60, ชั่วโมง: 3600, ชม: 3600, "ชม.": 3600, วัน: 86400, สัปดาห์: 604800, เดือน: 2592000, ปี: 31536000 };
@@ -81,36 +94,14 @@ export function numberParts(value: string): NumberParts | undefined {
   return { head: match[1].trim(), digits: match[2], unit: match[3].trim(), amount, decimals: plain.split(".")[1]?.length ?? 0 };
 }
 
-/** What the digits say, without ล้าน or พัน. */
-export const digitsValue = (parts: NumberParts) => Number(latin(parts.digits).replace(/,/g, "").replace("−", "-"));
-
-/** The digits a counter shows on its way, always short of the amount. The last step is the script's own text. */
-export function countDigits(parts: NumberParts, progress: number): string {
-  if (progress >= 1) return parts.digits;
-  const target = digitsValue(parts);
-  const unit = 10 ** parts.decimals, steps = Math.round(Math.abs(target) * unit);
-  const now = Math.sign(target) * Math.max(0, Math.min(steps - 1, Math.floor(steps * progress + 1e-6))) / unit || 0;
-  const text = now.toLocaleString("en-US", {
-    minimumFractionDigits: parts.decimals, maximumFractionDigits: parts.decimals, useGrouping: parts.digits.includes(","),
-  });
-  return /[๐-๙]/u.test(parts.digits) ? text.replace(/\d/g, n => String.fromCharCode(0x0e50 + Number(n))) : text;
-}
-
-/** Words that make the number after them a name, an age or a place in a row. */
-const NAMES_IT = /(?:อายุ|ชั้น|ข้อ|อันดับ|ลำดับ|(?<!ไว้|อยู่)ที่|รุ่น|เบอร์|หมายเลข|เลข|ตอน|บท|หน้า|ห้อง|ปี|วัน|เวอร์ชัน|โค้ด|รหัส)\s*$/u;
-/** Words about something that grows: savings, sales, a total. */
-const GROWS = /อ่าน|สะสม|เก็บ|ออม|หยอด|ฝาก|ยอด|ขาย(?:ได้|ไป|แล้ว|ครบ)|รวม|ทั้งหมด|กำไร|รายได้|ประหยัด|เพิ่ม|โต(?!๊)|กลายเป็น|ครบ|มีเงิน|ผู้ติดตาม|ก้าว|\b(?:save[ds]?|sold|total|earn(?:ed|s)?|have|made)\b/iu;
-/**
- * Whether an amount may run up before it stands: money and things that are counted up in the sentence,
- * with so many steps that nobody reads one of them. Books being read count one by one. A price, a small
- * number ("69 บาท" on the way to 99), a time, an age, a date or a rank is a fact from the first frame it is seen.
- */
-export function countsUp({ parts, art, label, note }: ValueScene): boolean {
-  if (!parts || parts.amount < 0) return false;
-  if (art === "books") return parts.amount > 1 && /อ่าน|สะสม/u.test(`${label} ${note}`) && !/อีก|เหลือ|ต้อง|ควร|อยาก|ตั้งใจ|เป้า|ซื้อ|ยืม/u.test(label);
-  const unit = parts.unit.replace(/^(?:ล้าน|แสน|หมื่น|พัน)/u, "");
-  return GROWS.test(`${label} ${parts.unit}`) && !parts.decimals && digitsValue(parts) >= 100 && !SECONDS[unit]
-    && (/^(?:บาท|%|เปอร์เซ็นต์)$/u.test(unit) || SIGN.test(parts.head) && !unit || COUNTED.test(unit) && !NAMES_IT.test(`${label} ${parts.head}`.trim()));
+const wordsOf = new Intl.Segmenter("th", { granularity: "word" });
+/** Which way the amount after `label` went, by the phrase right before it. */
+function trendOf(label: string): "up" | "down" | undefined {
+  const phrases = label.split(/\s+/u), last = phrases.length > 1 && /^(?:จาก|เป็น|ถึง|อีก|เหลือ)/u.test(phrases.at(-1)!) ? phrases.slice(-2).join(" ") : phrases.at(-1)!;
+  const starts = new Set([...wordsOf.segment(last)].map(({ index }) => index));
+  const says = (verb: RegExp) => { const at = last.search(verb); return at >= 0 && starts.has(at); };
+  const up = says(CLIMBS), down = says(DROPS);
+  return up === down ? undefined : up ? "up" : "down";
 }
 
 /** Fewest boxes that show the share exactly; ten with one part-filled box otherwise. */
@@ -148,7 +139,6 @@ function savedBaht(title: string, before: PriceSide, after: PriceSide): string |
 /** What may stand next to a new amount without naming another thing. */
 const FILLER = /^(?:ใช้|เวลา|ทำ|เสร็จ|ได้|มี|ใน|ภายใน|จะ|ทั้งหมด|ทันที|เร็ว|ขึ้น|ลง|กลาย|เรา|ร้าน|จ่าย|จริง|ซื้อ|รับ|ไป|เลย|สุทธิ|หลัง|ช่วง|รอบ|ไลฟ์|นี้|เดียว|ทุก|คน|เงิน|ยัง|ถึง|กับ|ให้|คุณ|แต่|และ|โปร|ต่ำ|กว่า|ประมาณ|เกือบ|ราว|ๆ)$/u;
 const RENEWED = /(?:รุ่น|แบบ|สูตร|ร้าน|สาขา|เจ้า|ที่|งาน|บ้าน|ตัว|อัน|ชุด|กล่อง|เครื่อง|แพ็กเกจ|เมนู|คน)(?:ใหม่|เดิม|เก่า|อื่น)|คู่แข่ง|(?:ท้อง|ราคา)ตลาด|ทั่วไป/u;
-const wordsOf = new Intl.Segmenter("th", { granularity: "word" });
 /**
  * Whether the second amount takes the place of the first. A discount, a fee or a rate is
  * no new price, and what costs 80 baht has to be the thing that cost 120.
@@ -277,14 +267,6 @@ export function resultStart(scene: NumberScene, times: readonly number[], durati
   return Math.max(word, early(cut && place ? before + (times[place] - before) * (1 - 0.7 * (1 - cut / label.length)) : before));
 }
 
-/** The line that says the saving is done ("ครบสิบวัน"). The total next to it can only be the final one, so it waits for its own phrase. -1 without such a line. */
-export function savingDoneLine({ lines }: SavingScene): number {
-  const amount = lines.findIndex(line => new RegExp(`[${DIGIT}]`, "u").test(line)), last = lines.length - 2;
-  const done = lines.findIndex((line, i) => i > amount && i <= last && !/ทุก|ละ(?:\s|$)|บาท/u.test(line)
-    && /ครบ|ผ่าน|สิ้น|จบ|ถึง|ภายใน|หลังจาก|วัน|สัปดาห์|เดือน|ปี/u.test(line));
-  return done >= 0 ? done : last > amount && !/บาท/u.test(lines[last]) ? last : -1;
-}
-
 /** The first line above the total that a card brings in once its headline has gone. The lines
  * said under the headline were read as captions; the last one always stays, so the total is explained. */
 export function savingLinesFrom(scene: SavingScene, said: (i: number, count: number) => number, held: number): number {
@@ -318,7 +300,7 @@ function value(props: MotionSceneProps): ValueScene | undefined {
   const scope = `${label} ${parts?.head ?? ""}`;
   const plain = !DENIED.test(sentence) && !LOOSE.test(scope) && !LOOSE_AFTER.test(note);
   const up = RISING.test(label), down = FALLING.test(label);
-  const trend = plain && up !== down ? (up ? "up" as const : "down" as const) : undefined;
+  const trend = plain ? trendOf(label) : undefined;
   const done = /เสร็จ|สำเร็จ|ผ่าน|ครบ|คืบหน้า|ทำ|ส่ง|เรียน|ตอบ|เช็ก|ตรวจ|เตรียม|แพ็ก/u.test(sentence);
   const share = !plain || up || down || RATE.test(label) ? undefined
     : counted ? shareOf(Number(latin(counted[1]).replace(/,/g, "")), Number(latin(counted[4]).replace(/,/g, "")), true)
@@ -333,8 +315,9 @@ function value(props: MotionSceneProps): ValueScene | undefined {
     : /บาท$/u.test(shown) ? "coins"
     : /(?:วินาที|วิ|นาที|ชั่วโมง|ชม\.?)$/u.test(shown) ? "clock"
     : unit === "วัน" && whole > 0 && whole <= 31 ? "days"
-    : COUNTED.test(unit) && whole > 1 && whole <= 60 ? "tiles" : "wave";
-  return { kind: "value", label, value: shown, note, ...(items.length > 1 && note === items.join(" ") ? { notes: items } : {}), order: { value: title ? 1 : 0, count: inOrder.length }, ...(parts ? { parts } : {}), ...(share ? { share } : {}), ...(trend ? { trend } : {}), art };
+    : plain && COUNTED.test(unit) && whole > 1 && whole <= 60 ? "tiles" : "wave";
+  return { kind: "value", label, value: shown, note, ...(items.length > 1 && note === items.join(" ") ? { notes: items } : {}), order: { value: title ? 1 : 0, count: inOrder.length }, ...(parts ? { parts } : {}), ...(share ? { share } : {}), ...(trend ? { trend } : {}), ...(ASKS.test(label) ? { asks: true } : {}),
+    ...(art === "battery" && DRAINS.test(label.split(/\s+/u).at(-1)!) && !REMAINS.test(label.split(/\s+/u).at(-1)!) ? { drains: true } : {}), art };
 }
 
 /**

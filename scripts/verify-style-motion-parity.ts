@@ -364,6 +364,8 @@ test("a waiting row hides a price, a share or a result, and a step keeps the num
   assert.equal(readableEarly(["ต้มน้ำ", "บดเมล็ด", "เทน้ำวน"], step), 3);
   assert.equal(readableEarly(["ต้มน้ำ", "พักไว้ 5 นาที", "เทน้ำวน"], step), 3, "an amount inside a step is something to do");
   assert.equal(readableEarly(["สมัครวันนี้", "ลด 40%", "ส่งฟรี"], step), 1);
+  const answer = ["ลูกค้าเก่าใช้ 90 นาที", "พอเปลี่ยนวิธี"];
+  assert.deepEqual([readableEarly(answer, plain), readableEarly(answer, plain, 1.2)], [2, 0], "the first row waits too when the question before it is still being asked");
   assert.equal(withoutOwnMark("3. บดเมล็ด", "3"), "บดเมล็ด");
   assert.equal(withoutOwnMark("สอง ตั้งราคา", "2"), "ตั้งราคา");
   assert.equal(withoutOwnMark("สองคนช่วยกัน", "2"), "สองคนช่วยกัน");

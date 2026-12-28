@@ -644,7 +644,9 @@ const unitOf = (text: string) => spokenValues(text).at(-1)!.text.replace(/[0-9�
 
 /** Amounts of the same thing said close together grow or shrink on one card. */
 function amountBeats(phrases: readonly string[]): Beat[] {
-  const stated = phrases.flatMap((phrase, i) => statesAmount(phrase) ? [i] : []);
+  // "3 อย่างที่คนชอบลืม": a card for the amount of one point alone would leave the others out.
+  const points = new Set(phrases.flatMap((phrase, at) => Array.from({ length: announcedList(phrase)?.count ?? 0 }, (_, i) => at + 1 + i)));
+  const stated = phrases.flatMap((phrase, i) => !points.has(i) && statesAmount(phrase) ? [i] : []);
   const groups: number[][] = [];
   for (const i of stated) {
     const group = groups[groups.length - 1];

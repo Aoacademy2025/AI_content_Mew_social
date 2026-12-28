@@ -1,7 +1,7 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { motionTextBoundaries } from "../lib/motion-text";
 import { currencySign, spokenMoney } from "../lib/spoken-price";
-import { readableEarly, withoutOwnMark } from "../lib/waiting-rows";
+import { readableEarly, startsLate, withoutOwnMark } from "../lib/waiting-rows";
 import { breakLines } from "./motion-lines";
 import { motionClock } from "./motion-reveal";
 import { remindedText } from "./object-art";
@@ -428,10 +428,10 @@ export function paintExpertSteps(
   picture(current, .8 + .2 * closed, clamp(closed * 2 - 1), "summary");
   c.restore();
 
-  const early = clock.spoken ? readableEarly(items, (i) => Boolean(markOf(i))) : count;
+  const early = clock.spoken ? readableEarly(items, (i) => Boolean(markOf(i)), at[0]) : count;
   items.forEach((text, i) => {
     const rowH = heights[i];
-    const lit = i === 0 ? 1 : ease(t, at[i], .34);
+    const lit = i === 0 && early && !(clock.spoken && !heading && startsLate(at[0])) ? 1 : ease(t, at[i], .34);
     // At the end the light goes over the lines once more and stays on none of them.
     const mark = marked(i);
     const active = Math.max(i === current ? lit * (1 - marked(0)) : 0, .8 * Math.sin(Math.PI * mark));

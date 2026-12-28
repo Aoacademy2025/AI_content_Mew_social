@@ -2449,7 +2449,8 @@ function paintCard(canvas: HTMLCanvasElement | null, config: MotionTemplateConfi
       // Written from the script, the unit is the one the script states — a bare number
       // is not turned into a percentage, and no "100%" appears when no number was said.
       const unitSuffix = metricMatch?.[2] ? ` ${metricMatch[2]}` : sample("%");
-      const animatedVal = Math.max(1, Math.round(sweep * targetNum));
+      // The steps of a counter are wrong amounts, so only a clip of the first look still has one.
+      const animatedVal = firstLook ? Math.max(1, Math.round(sweep * targetNum)) : targetNum;
       const formattedMetric =
         fromScript && !hasMetric
           ? ""

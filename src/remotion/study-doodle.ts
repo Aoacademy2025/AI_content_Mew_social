@@ -1,7 +1,7 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { currencySign } from "../lib/spoken-price";
 import { spokenClock, type SpokenClock } from "../lib/thai-clock";
-import { readableEarly, withoutOwnMark } from "../lib/waiting-rows";
+import { readableEarly, startsLate, withoutOwnMark } from "../lib/waiting-rows";
 import { boardStepArt, paintBoardStep } from "./board-step-art";
 import { breakLines } from "./motion-lines";
 import { motionClock } from "./motion-reveal";
@@ -1548,7 +1548,8 @@ export function paintStudyDoodle(
       setFont(46, 700);
       const brief = timed && Boolean(heading) && rows.every(row => c.measureText(row).width < 300);
       // The first step is lit from the start, the next one when its turn comes.
-      const turnAt = (i: number) => (i ? tickAt(i) - 0.24 : -1);
+      const early = timed ? readableEarly(rows, (i) => Boolean(markOf(i)), tickAt(0)) : rows.length;
+      const turnAt = (i: number) => (i || !early || timed && !heading && startsLate(tickAt(0)) ? tickAt(i) - 0.24 : -1);
       const set = rows.map((str, i) => {
         const featured = !heading && i === 0 && step > 115;
         const size = Math.min(featured ? 54 : brief ? 46 : heading ? 31 : 37, step * 0.56);
@@ -1556,7 +1557,6 @@ export function paintStudyDoodle(
         const lines = wide(str) <= 350 ? [str] : breakLines(str, wide, { width: 350, height: step - 14, max: size, lines: 3, leading: 1.16 }).lines;
         return { featured, lines, h: Math.min(size, (step - 14) / lines.length / 1.16) };
       });
-      const early = timed ? readableEarly(rows, (i) => Boolean(markOf(i))) : rows.length;
       if (timed) {
         const leave = 1 - smooth(ramp(tickAt(rows.length - 1) + 0.4, tickAt(rows.length - 1) + 0.7));
         // Each step has a bar of its own, so the light is never seen between two rows.

@@ -4,6 +4,8 @@ import { isCurrentLook, type Look } from "../lib/look";
 import { statLabelLines, type StatCardItem } from "../lib/stat-cards";
 import { OverlayGlint } from "./OverlayGlint";
 
+export { statLabelLines };
+
 export type StatCardMotion = {
   opacity: number;
   scale: number;
