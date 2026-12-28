@@ -68,6 +68,7 @@ import {
 } from "@/lib/headline-hook";
 import { titleForPreview } from "@/lib/title-placement";
 import { motionCardsField } from "@/lib/motion-visible-copy";
+import { retimeMotionWindows } from "@/lib/motion-insert-copy";
 import { overlayFaceZones, type OverlayShot } from "@/lib/overlay-face-zones";
 import { subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
 import type { SubmitExportInput, SubmitResult, V2JobState } from "./useV2Job";
@@ -610,6 +611,17 @@ export function usePostPhaseEditor(
     || captions.map((caption) => caption.text).join(" ").trim()
   ), [captions, effectiveFullText, script]);
   const hasSavedSnapshot = Boolean(editSnapshot || agentDraft);
+  const [configOverride, setConfigOverride] = useState<Record<string, unknown> | null>(null);
+  const previewConfig = configOverride ?? preview?.config ?? null;
+  /** The base as the next file has it: with the pictures that still wait. */
+  const nextConfig = useMemo(() => {
+    const base = previewConfig as { bgVideos?: unknown[] } | null;
+    const merged = windowEdits.size && Array.isArray(base?.bgVideos) ? mergeWindowEdits(
+      base.bgVideos, Array.from(windowEdits, ([index, e]) => ({ ...e, index, start: e.startSec, end: e.endSec })),
+    ) : null;
+    return merged && !("error" in merged)
+      ? { ...base, bgVideos: retimeMotionWindows(merged.bgVideos, preview?.words, preview?.captions) } : base;
+  }, [previewConfig, windowEdits, preview?.words, preview?.captions]);
   /** The title a style puts on the screen over these cards, also when none is saved. */
   const titleOnScreen = useCallback(
     ({ title, cfg: design, templateId }: StyleInUse, cards: V2Caption[]) => {
@@ -628,9 +640,9 @@ export function usePostPhaseEditor(
         accentColor: design.accentColor,
         firstLook: isFirstLookClip(preview),
       }), design.look);
-      return titleForPreview(asked, preview?.config, cards.length ? design.verticalPos : null, cards, preview?.words);
+      return titleForPreview(asked, nextConfig, cards.length ? design.verticalPos : null, cards, preview?.words);
     },
-    [hasSavedSnapshot, headlineSourceText, totalDurationMs, preview],
+    [hasSavedSnapshot, headlineSourceText, totalDurationMs, preview, nextConfig],
   );
   const savedTitle = headlineOverride ?? headlineHook;
   const [headlineSuggestions, setHeadlineSuggestions] = useState<HeadlineHookSuggestion[]>([]);
@@ -872,8 +884,6 @@ export function usePostPhaseEditor(
         ? "กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll"
         : applyingWindows ? "กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll" : null;
   const [pendingBrollIntent, setPendingBrollIntent] = useState<PendingBrollIntent | null>(null);
-  const [configOverride, setConfigOverride] = useState<Record<string, unknown> | null>(null);
-  const previewConfig = configOverride ?? preview?.config ?? null;
   // EP5 #11: a staged project-default transition (null = keep the base's). Applied with the
   // window edits through the same free re-render; counts as one pending B-roll change.
   const [brollTransitionDraft, setBrollTransitionDraft] = useState<BrollTransition | null>(pendingDraft?.brollTransition ?? null);
@@ -3498,15 +3508,13 @@ export function usePostPhaseEditor(
     onNewProject();
   }
 
-  const { motionCards, presenterTurns } = useMemo(() => {
-    const base = previewConfig as { bgVideos?: unknown[] } | null;
-    const merged = windowEdits.size && Array.isArray(base?.bgVideos) ? mergeWindowEdits(
-      base.bgVideos, Array.from(windowEdits, ([index, e]) => ({ ...e, index, start: e.startSec, end: e.endSec })),
-    ) : null;
-    return motionCardsField(merged && !("error" in merged) ? { ...base, bgVideos: merged.bgVideos } : base, {
+  const { motionCards, presenterTurns } = useMemo(() => ({
+    // Named even when none is in view: a number card would else read cards a presenter covers.
+    motionCards: [],
+    ...motionCardsField(nextConfig, {
       presenter: preview && effectiveLayerVisibility.avatar ? { ...preview, cutawayPersonRanges } : null,
-    });
-  }, [cutawayPersonRanges, effectiveLayerVisibility.avatar, preview, previewConfig, windowEdits]);
+    }),
+  }), [cutawayPersonRanges, effectiveLayerVisibility.avatar, preview, nextConfig]);
   const headlineEndMs = headlineHookEndMs(resolvedHeadlineHook, totalDurationMs);
   // As in the file: subtitles are hidden under the headline only where the two would touch.
   const subtitleSuppressionEndMs = subtitleWaitsForHeadline(cfg.verticalPos, resolvedHeadlineHook) ? headlineEndMs : 0;

@@ -35,7 +35,7 @@ export type StatCaptionInput = {
   tag?: string;
 };
 
-export type ShownMotionCard = { startMs: number; endMs: number; texts?: readonly { text: string }[] };
+export type ShownMotionCard = { startMs: number; endMs: number; texts?: readonly { text: string }[]; said?: readonly string[] };
 
 export type PlanStatCardsOptions = {
   enabled?: boolean;
@@ -345,7 +345,7 @@ export function planStatCardsForCaptions(
 
     // The picture is already a card about this amount.
     if (motionCards.some(card => card.startMs < endMs && card.endMs > startMs
-      && card.texts?.some(({ text }) => showsAmount(text, extracted.valueText)))) continue;
+      && [...card.texts?.map(({ text }) => text) ?? [], ...card.said ?? []].some(text => showsAmount(text, extracted.valueText)))) continue;
 
     const faces = facesDuringOverlay(zones, startMs, endMs);
     // Reserve 16% either side for the rim, entrance overshoot and a wrapped

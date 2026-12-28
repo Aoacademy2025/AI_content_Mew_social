@@ -210,6 +210,21 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     assert.deepEqual(motionCardsField(config, { presenter }), {}, "nothing is added to the export");
   }
 
+  // A new style over an older video: its pictures have no look, the text has the current one.
+  {
+    const presenter = { avatarMode: "bookend", avatarIntroSecs: 5 };
+    const drawn = { start: 6, end: 11, src: "motion://doodle.hook-character", motionTemplate: { templateId: "doodle.hook-character", props: { copySource: "script", title: "ประหยัดได้ 500 บาท" } } };
+    const older = (shot: object) => motionCardsField({ ...base, look: undefined, bgVideos: [{ start: 0, end: 6 }, shot, { start: 11, end: 20 }] }, { presenter });
+    const plain = older({ start: 6, end: 11 });
+    assert.deepEqual(plain, { presenterTurns: [{ startMs: 0, endMs: 5000 }] }, "a presenter counts whatever look the video has");
+    assert.deepEqual(tops(plain), [17, 50]);
+    assert.deepEqual(tops({ ...plain, look: undefined }), [18, 18], "text that kept the older look stays as it is");
+    const field = older(drawn);
+    assert.deepEqual(field.motionCards?.map(({ startMs, endMs, texts, said }) => [startMs, endMs, texts, said]), [[6000, 11_000, [], ["ประหยัดได้ 500 บาท"]]]);
+    assert.deepEqual(tops(field), [17], "the picture is already a card about this amount");
+    assert.deepEqual(tops({ ...field, look: undefined }), [18, 18]);
+  }
+
   const cfg = { videoUrl: "test.mp4", durationInFrames: 600, look: 2 as const, subtitleStatCards: true, shotFaceZones: highFace, keywordPopups: [{ text: longText, startMs: 1000, endMs: 4000 }].map(c => ({
     start: c.startMs * .03, end: c.endMs * .03, text: c.text, size: 72, color: "#fff", isHighlight: false, tag: "body" as const,
   })) };
@@ -221,6 +236,8 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
   assert.match(remotion, /planStatCardsForCaptions\([\s\S]*?motionCards,\s*presenterTurns,/, "and so does the full export");
   const editor = readFileSync(path.join(process.cwd(), "src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor.ts"), "utf8");
   assert.match(editor, /planEditorStatCards\(\{[\s\S]*?motionCards,\s*presenterTurns,/, "and the preview");
+  assert.match(editor, /motionCards: \[\],\s*\.\.\.motionCardsField\(nextConfig,/, "a card behind the presenter does not count there either");
+  assert.match(editor, /titleForPreview\(asked, nextConfig,/, "the title fits the pictures that still wait, as in the next file");
 }
 
 // What a script-written number card says, for scripts that are not in the gallery.

@@ -262,6 +262,8 @@ export interface ShortVideoConfig {
    *  own; an illustration card leaves its words to them. Absent = the card keeps its text. */
   captionTrack?: CaptionTrackItem[];
   headlineHook?: HeadlineHookConfig | null;
+  /** A preview still only: the export's burn, drawn over these pictures. */
+  burn?: SubtitleOverlayConfig;
   voiceFile: string;
   voiceVolume: number;
   bgmFile?: string;

@@ -282,6 +282,8 @@ export type OverlayMotionCard = {
   endMs: number;
   /** In ms of the clip. */
   texts: VisibleText[];
+  /** What a card from before looks were numbered says, for the number cards alone. */
+  said?: string[];
   /** Where a caption stays clear of this card, when the usual place does not. */
   captionTop?: number;
 };
@@ -341,17 +343,18 @@ function baseLengthMs(base: unknown, fps = 30): number {
     : Math.max(0, ...(Array.isArray(bgVideos) ? bgVideos as Shot[] : []).map(shot => (shot?.end ?? 0) * 1000));
 }
 
-/** `motionCards` for the captions that are drawn over this base video, and when a presenter stands in front of it.
- * Cards from before looks were numbered are drawn otherwise, so no caption makes room for what
- * they are thought to show. */
+/** `motionCards` for what is drawn over this base video, and when a presenter stands in front of it.
+ * Cards from before looks were numbered are drawn otherwise: no caption makes room for what they are
+ * thought to show, and only a number card leaves its amount to them. */
 export function motionCardsField(
   ...args: Parameters<typeof overlayMotionCards>
 ): { motionCards?: OverlayMotionCard[]; presenterTurns?: { startMs: number; endMs: number }[] } {
-  if (!isCurrentLook((args[0] as { look?: unknown } | null | undefined)?.look)) return {};
-  const motionCards = overlayMotionCards(...args);
-  const totalMs = baseLengthMs(args[0], args[1]?.fps);
-  const faceSafe = (args[0] as { faceSafePlacement?: boolean } | null | undefined)?.faceSafePlacement !== false;
-  const presenterTurns = presenterSpans(faceSafe ? args[1]?.presenter ?? null : null, totalMs)
+  const base = args[0] as { look?: unknown; faceSafePlacement?: boolean } | null | undefined;
+  const cards = overlayMotionCards(...args);
+  const motionCards = isCurrentLook(base?.look) ? cards
+    : cards.map(({ startMs, endMs, texts }) => ({ startMs, endMs, texts: [], said: texts.map(({ text }) => text) }));
+  const totalMs = baseLengthMs(base, args[1]?.fps);
+  const presenterTurns = presenterSpans(base?.faceSafePlacement === false ? null : args[1]?.presenter ?? null, totalMs)
     .map(({ startMs, endMs }) => ({ startMs, endMs: Math.min(endMs, totalMs) }));
   return { ...(motionCards.length ? { motionCards } : {}), ...(presenterTurns.length ? { presenterTurns } : {}) };
 }

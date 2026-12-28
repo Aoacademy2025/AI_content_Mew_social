@@ -140,7 +140,8 @@ check("HERO-157: a card window is drawn and cached in the look of its clip", () 
   // The key an older clip had: its drawn segments are still the right ones.
   assert.equal(windowOf().cacheKey, "12ed70af228ae44de729c3538ae5f182");
   assert.notEqual(windowOf(2).cacheKey, windowOf().cacheKey);
-  assert.deepEqual(motionCardsField({ bgVideos: [stock, card] }), {}, "captions stay whole over cards of an older clip");
+  const older = motionCardsField({ bgVideos: [stock, card] }).motionCards ?? [];
+  assert.deepEqual(older.map(({ texts, captionTop }) => [texts, captionTop]), [[[], undefined]], "captions stay whole over cards of an older clip");
   assert.equal(motionCardsField({ look: 2, bgVideos: [stock, card] }).motionCards?.length, 1);
 });
 

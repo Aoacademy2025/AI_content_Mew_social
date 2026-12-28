@@ -26,8 +26,14 @@ function overlayFonts({ fontFamily, headlineHook }: ShortVideoConfig | SubtitleO
   ];
 }
 
-const ShortVideo = withRenderFonts(ShortVideoComposition, props => [
+/** A preview still draws both steps of an export in one: the pictures, and the burn over them. */
+function ShortVideoWithBurn({ burn, ...base }: ShortVideoConfig) {
+  return <><ShortVideoComposition {...base} />{burn && <SubtitleOverlayComposition {...burn} omitBaseVideo />}</>;
+}
+
+const ShortVideo = withRenderFonts(ShortVideoWithBurn, props => [
   ...overlayFonts(props),
+  ...(props.burn ? overlayFonts(props.burn) : []),
   "Kanit",
   ...props.bgVideos.map(clip => clip.motionTemplate?.brandCi?.fontFamily),
   props.bgVideos.some(clip => clip.motionTemplate || clip.src?.startsWith("motion://")) ? "JetBrains Mono" : null,
