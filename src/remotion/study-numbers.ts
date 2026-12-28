@@ -1,6 +1,6 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { mixFrameColor as mix } from "../lib/motion-frames";
-import { countDigits, HELD_STEP_MS, readNumberScene, savingDoneLine, savingLinesFrom, savingLineTimes, type NumberScene, type PriceScene, type SavingScene, type ValueScene, type VersusScene } from "../lib/motion-number-scene";
+import { countDigits, digitsValue, HELD_STEP_MS, noteStart, numberParts, readNumberScene, resultStart, savingDoneLine, savingLinesFrom, savingLineTimes, type NumberScene, type PriceScene, type SavingScene, type ValueScene, type VersusScene } from "../lib/motion-number-scene";
 import { motionQuantities, motionTextBoundaries } from "../lib/motion-text";
 import { inkFor } from "./ClipMotionArt";
 import { paintAction } from "./MotionAction";
@@ -27,6 +27,8 @@ type Stage = {
   said: (i: number, count: number) => number;
   /** When the statement about each side of a comparison is spoken. */
   statements?: readonly number[];
+  /** When the phrase with the result of the card starts: the result is not readable before it. */
+  result: number;
   /** Whether each of `count` texts has its own time from the voice. */
   timed: (count: number) => boolean;
   /** When that text may be on the card: never while the clip's headline is still over it. */
@@ -71,6 +73,8 @@ const chroma = (color: string) => {
 };
 
 const HOLD = 0.9;
+/** What still moves once a counter is on its amount. */
+const LANDED = 0.15;
 const BOTTOM = 738;
 /** First free height below a headline. */
 const UNDER_TITLE = 296;
@@ -232,6 +236,31 @@ function write(
   const step = l.size * lead;
   l.rows.forEach((row, i) => c.fillText(row, x, y + (i - (l.rows.length - 1) / 2) * step));
   return l.rows.length * step;
+}
+/** Writes what comes after the amount. Every text of it has its place from the start and comes in when it is said. */
+function writeNote(s: Stage, scene: ValueScene, x: number, y: number, width: number, size: number, style: { min: number; weight: number; max?: number; ink?: string }) {
+  const { value: place, count } = scene.order, { notes } = scene;
+  if (!notes || !s.timed(count)) return enter(s, s.at(place + 1, count), () => write(s, scene.note, x, y, width, size, style));
+  const { c } = s, l = layout(c, s.font, scene.note, width, size, style.min, style.weight, style.max ?? 2), step = l.size * 1.32;
+  let part = 0, left = notes[0].replace(/\s/gu, "").length;
+  l.rows.forEach((row, i) => {
+    c.font = `${l.weight} ${l.size}px ${s.font}`;
+    const from = x - c.measureText(row).width / 2;
+    for (let start = 0; start < row.length;) {
+      let end = start;
+      while (end < row.length && (left || /\s/u.test(row[end]))) if (!/\s/u.test(row[end++])) left--;
+      const text = row.slice(start, end), textX = from + c.measureText(row.slice(0, start)).width;
+      enter(s, s.at(place + 1 + part, count), () => {
+        c.textAlign = "left";
+        c.textBaseline = "middle";
+        c.fillStyle = style.ink ?? s.ink;
+        c.fillText(text, textX, y + (i - (l.rows.length - 1) / 2) * step);
+      });
+      if (!left && part < notes.length - 1) left = notes[++part].replace(/\s/gu, "").length;
+      if (end === start) break;
+      start = end;
+    }
+  });
 }
 /** Runs `draw` with the entrance of something that starts at `start`. */
 function enter(s: Stage, start: number, draw: (shown: number) => void, rise = 18, span = 0.4) {
@@ -674,28 +703,30 @@ function waves(s: Stage, y: number, h: number, q: number) {
 }
 
 /** The counter is on the exact value when that is said: from then on no caption has to say it. One said at once counts in quickly. */
-const numberLands = (s: Stage, spoken: number) => Math.min(s.settle, Math.max(0.3, Math.min(spoken, s.total - 1.2)));
+const numberLands = (s: Stage, spoken: number) => Math.min(s.settle - LANDED, Math.max(0.3, s.result, spoken));
 function numberProgress(s: Stage, spoken: number, from = 0.2) {
   const end = numberLands(s, spoken), start = Math.min(from, end - 0.4);
   const x = end > start ? clamp((s.t - start) / (end - start)) : 1;
   return 1 - (1 - x) ** 1.5;
 }
 
-/** Finished books and the open one on top. A book counts once it lies in the pile; `next` is the way of the one coming in. */
+/** Finished books and the open one on top. A book counts once it lies in the pile, the last one as the amount is said; `next` is the way of the one coming in. */
 function bookPile(s: Stage, spoken: number, whole: number) {
-  const lands = numberLands(s, spoken), start = Math.min(0.15, lands - 0.3), end = start + (lands - start) * 0.75;
-  const done = (whole - 1) * (1 - (1 - clamp((s.t - start) / (end - start))) ** 1.25), under = Math.min(whole - 1, Math.floor(done + 0.6));
+  const lands = numberLands(s, spoken), start = Math.min(0.15, lands - 0.3), read = s.t >= lands, tail = Math.max(0.12, Math.min(0.35, s.settle - lands));
+  const done = read ? whole - 1 - Math.min(0.4, whole - 1) * (1 - out((s.t - lands) / tail))
+    : Math.max(0, whole - 1.4) * (1 - (1 - clamp((s.t - start) / (lands - start))) ** 1.25);
+  const under = read ? whole - 1 : Math.max(0, Math.min(whole - 2, Math.floor(done + 0.4)));
   // With all of them read, one more page turns before the picture rests.
-  const last = end + 0.25, stop = Math.min(last + 1.1, s.total - HOLD);
-  return { count: 1 + under, under: Math.floor(done), next: done % 1, page: done < whole - 1 ? done % 1 : stop - last > 0.6 ? clamp((s.t - last) / (stop - last)) : 0 };
+  const last = lands + tail + 0.2, stop = Math.min(last + 1.1, s.total - HOLD);
+  return { count: 1 + under, under: Math.floor(done + 1e-6), next: done % 1, page: done < whole - 1 ? done % 1 : stop - last > 0.6 ? clamp((s.t - last) / (stop - last)) : 0 };
 }
 
 function valueScene(s: Stage, scene: ValueScene) {
   const { c, top, low, primary, accent, ink } = s;
-  const place = scene.order.value, said = s.at(place, scene.order.count), noted = s.at(place + 1, scene.order.count);
-  const { parts, share } = scene, spoken = s.said(place, scene.order.count);
+  const place = scene.order.value, said = s.at(place, scene.order.count);
+  const { parts, share } = scene, spoken = s.said(place, scene.order.count), lands = numberLands(s, spoken);
   // The dial is already on its way in the first frame.
-  if (share && scene.art !== "battery") return ringScene(s, scene, numberProgress(s, spoken, -0.35), noted);
+  if (share && scene.art !== "battery") return ringScene(s, scene, numberProgress(s, spoken, -0.35));
   const pile = scene.art === "books" && parts ? bookPile(s, spoken, parts.amount) : undefined;
   const q = pile ? pile.count / parts!.amount : numberProgress(s, spoken);
   backdrop(s, low ? 470 : 400);
@@ -703,12 +734,15 @@ function valueScene(s: Stage, scene: ValueScene) {
   let used = 0;
   enter(s, s.held, () => { used = write(s, scene.label, 270, labelY, 452, low ? 38 : 44, { min: 26, max: 3 }); }, 14);
   const size = low ? 170 : scene.label ? 262 : 300, y = labelY + used / 2 + (low ? 92 : 148);
-  const shown = pile && parts ? countDigits(parts, q) : parts && q < 1 ? countDigits(parts, parts.decimals || Math.abs(parts.amount) > 20 ? Math.max(q, 0.02) : Math.max(1, Math.ceil(q * Math.abs(parts.amount))) / Math.abs(parts.amount)) : parts?.digits ?? scene.value;
+  const steps = parts ? Math.abs(digitsValue(parts)) : 0, shown = pile && parts ? countDigits(parts, q) : parts && q < 1 ? countDigits(parts, parts.decimals || steps > 20 ? Math.max(q, 0.02) : Math.max(1, Math.min(steps - 1, Math.ceil(q * steps))) / steps) : parts?.digits ?? scene.value;
+  // "1 เล่ม" has nothing to count up to, so it comes in when it is said.
+  const sudden = !!parts && !parts.decimals && steps <= 1;
   const light = s.dark ? fade(c, 0, y - size * 0.4, 0, y + size * 0.4, "#FFFFFF", mix("#FFFFFF", primary, 0.28)) : ink;
   let numberBottom = y + size * 0.4;
   c.save();
   // Under the headline only the picture counts up.
   if (s.held) c.globalAlpha *= out((s.t - Math.min(said, s.held + HELD_STEP_MS / 1000)) / 0.35);
+  if (sudden) c.globalAlpha *= out((s.t - lands) / 0.25);
   if (parts && !s.glass) {
     // Digits and unit share a baseline; the unit is a little under half the digits.
     c.font = `800 100px ${s.font}`;
@@ -748,7 +782,7 @@ function valueScene(s: Stage, scene: ValueScene) {
     c.save();
     c.shadowColor = s.dark ? `${primary}88` : "#00000022";
     c.shadowBlur = 30;
-    if (parts || s.t >= said) write(s, text, 270, middle, 452, l.size, { min: Math.min(44, l.size), weight: 800, ink: light, lead: 1.2 });
+    if (parts || s.t >= Math.max(said, s.result)) write(s, text, 270, middle, 452, l.size, { min: Math.min(44, l.size), weight: 800, ink: light, lead: 1.2 });
     c.restore();
     numberBottom = middle + block / 2 - l.size * 0.18;
   }
@@ -757,7 +791,7 @@ function valueScene(s: Stage, scene: ValueScene) {
   if (scene.note) {
     const noteStyle = [low ? 30 : 36, low ? 24 : 26] as const, l = layout(c, s.font, scene.note, 448, ...noteStyle, 600, 3);
     const tall = l.rows.length * l.size * 1.32;
-    enter(s, noted, () => { write(s, scene.note, 270, artTop + tall / 2 - 8, 448, noteStyle[0], { min: noteStyle[1], weight: 600, max: 3, ink: mix(ink, primary, 0.2) }); });
+    writeNote(s, scene, 270, artTop + tall / 2 - 8, 448, noteStyle[0], { min: noteStyle[1], weight: 600, max: 3, ink: mix(ink, primary, 0.2) });
     artTop += tall + 16;
   } else {
     const w = 118 * out(q * 1.6) * s.free;
@@ -800,7 +834,7 @@ function valueScene(s: Stage, scene: ValueScene) {
   } else waves(s, artTop, Math.min(h, 220), Math.max(q, 0.35));
 }
 
-function ringScene(s: Stage, scene: ValueScene, q: number, noted: number) {
+function ringScene(s: Stage, scene: ValueScene, q: number) {
   const { c, top, low, primary, accent, ink, dark } = s, share = scene.share!;
   // A closing phrase gets its own line in the panel, so the dial gives up some room.
   const extra = scene.note ? (low ? 52 : 78) : 0, r = (low ? 118 : 156) - extra * 0.32, labelY = top + (low ? 26 : 74) - extra * 0.3;
@@ -861,13 +895,17 @@ function ringScene(s: Stage, scene: ValueScene, q: number, noted: number) {
   c.translate(270, cy + 4);
   c.scale(landed, landed);
   if (parts) {
+    // Nothing counts up to 0 %, so it comes in when it is said.
+    if (q < 1 && !digitsValue(parts)) c.globalAlpha = 0;
     c.font = `800 100px ${s.font}`;
     const f = Math.min(low ? 84 : 116, (r * 2 - 62) * 100 / c.measureText(scene.value).width);
     write({ ...s }, scene.value.replace(parts.digits, countDigits(parts, q)), 0, 0, r * 2 - 40, f, { min: Math.min(30, f), weight: 800, max: 1, ink: digits });
   } else {
     // "3 จาก 5 ข้อ": the first number leads, the whole sits under it.
     const cut = scene.value.search(/จาก|ใน/u), first = scene.value.slice(0, cut).trim(), rest = scene.value.slice(cut).trim();
-    write(s, first, 0, -r * 0.16, r * 1.5, low ? 92 : 128, { min: 40, weight: 800, max: 1, ink: digits });
+    const count = numberParts(first), steps = count ? Math.abs(digitsValue(count)) : 0;
+    const shown = count && q < 1 && steps > 1 ? first.replace(count.digits, countDigits(count, Math.max(1, Math.min(steps - 1, Math.ceil(q * steps))) / steps)) : first;
+    if (q >= 1 || steps > 1) write(s, shown, 0, -r * 0.16, r * 1.5, low ? 92 : 128, { min: 40, weight: 800, max: 1, ink: digits });
     write(s, rest, 0, r * 0.44, r * 1.4, low ? 30 : 38, { min: 24, weight: 600, max: 1, ink: mix(ink, accent, 0.45) });
   }
   c.restore();
@@ -886,7 +924,7 @@ function ringScene(s: Stage, scene: ValueScene, q: number, noted: number) {
     box(c, x - size / 2, rowY - size / 2, size, size, size * 0.27, undefined, accent, 2.4);
     if (share.done && full >= 1) tick(c, x, rowY, size * 0.58, "#FFFFFF", size * 0.11, clamp((on - 0.5) * 2));
   }
-  if (scene.note) enter(s, noted, () => { write(s, scene.note, 270, noteY, 424, low ? 28 : 32, { min: 24, weight: 600 }); });
+  if (scene.note) writeNote(s, scene, 270, noteY, 424, low ? 28 : 32, { min: 24, weight: 600 });
   c.restore();
 }
 
@@ -1225,27 +1263,37 @@ function savingScene(s: Stage, scene: SavingScene) {
   // After a headline only the lines it did not cover stand above the total, and the jar keeps its size.
   const from = s.held && s.timed(scene.count) ? savingLinesFrom(scene, s.said, s.held) : 0;
   let y = top + (low ? 10 : s.held ? 6 : 56);
-  // "ครบสิบวัน" names the finished saving, so it comes in with the last coin and stands next to the final total only.
   const spoken = Math.min(said[Math.max(0, lines.findIndex(isAmount))] + (s.held ? 0.04 : 0.35), s.settle - 0.6);
   const target = Number(goal.parts.digits.replace(/[^0-9.]/gu, "")), total = scene.coins ?? 15;
   const step = target / total * 10 ** goal.parts.decimals;
-  const runs = scene.coins ? Math.abs(step - Math.round(step)) < 1e-6 : target >= 100;
-  const done = runs ? savingDoneLine(scene) : -1;
-  // The sum is final, and its name is written, before the picture rests.
-  const rest = s.settle - 0.3;
-  const land = Math.min(rest, Math.max(spoken + (done >= 0 && s.held ? 0.3 : 0.6), done >= 0 ? Math.min(said[done], end) : end));
-  const paid = done >= 0 ? Math.min(rest, Math.max(land, end)) : land;
+  // "ครบสิบวัน" next to a running total is wrong, and next to the final one gives the result away:
+  // with such a line the coins fall alone and the total comes in with its own phrase.
+  const waits = savingDoneLine(scene) >= 0;
+  const runs = !waits && (scene.coins ? Math.abs(step - Math.round(step)) < 1e-6 : target >= 100);
+  // The sum is final before the picture rests, and never before its phrase.
+  const land = Math.min(s.settle, Math.max(Math.min(s.settle - 0.3, spoken + 0.6), end)), paid = land;
+  const boxH = low ? 150 : s.held ? 184 : 178, gap = low ? 8 : s.held ? 12 : 18;
+  // Until the total comes in, its lines stand larger in the middle of the free room.
+  const alone = waits ? 1 - smooth((s.t - end + 0.25) / 0.35) : 0;
+  c.save();
+  if (alone) {
+    const middle = y + rowH * (lines.length - 2 - from) / 2, grown = 1 + 0.16 * alone;
+    c.translate(270, middle + (boxH + gap) / 2 * alone);
+    c.scale(grown, grown);
+    c.translate(-270, -middle);
+  }
   lines.slice(from, -1).forEach((line, i) => {
     const lead = isAmount(line), size = lead ? (low ? 38 : 50) : low ? 31 : 40, weight = lead ? 700 : 600;
     // A long line takes a second row before it turns too small to read.
     const max = layout(c, s.font, line, 460, size, 25, weight, 1).size < 24 ? 2 : 1, tall = max > 1 ? rowH * 0.42 : 0;
     y += tall / 2;
-    enter(s, done >= 0 && from + i >= done ? Math.max(land, said[from + i]) : said[from + i], () =>
+    enter(s, said[from + i], () =>
       write(s, line, 270, y, 460, max > 1 ? Math.min(size, 30) : size, { min: 24, max, lead: 1.2, weight, ink: lead ? mix(hue, "#FFFFFF", dark ? 0.12 : 0) : ink }), 14);
     y += rowH + tall / 2;
   });
+  c.restore();
   // The total climbs coin by coin and reaches the script's amount as it is said.
-  const boxY = y - rowH * 0.5 + (low ? 8 : s.held ? 12 : 18), boxH = low ? 150 : s.held ? 168 : 178;
+  const boxY = y - rowH * 0.5 + gap;
   // Under the headline the coins fall from the start; the sum joins them when the headline has gone.
   const begin = s.held ? 0.1 : spoken;
   const landed = s.t < begin ? 0 : Math.min(total, 1 + (total - 1) * clamp((s.t - begin) / (land - begin)) ** 0.9);
@@ -1272,12 +1320,12 @@ function savingScene(s: Stage, scene: SavingScene) {
     const figures = full > 0.5 ? onHue : ink;
     // A coin counts from the moment it lies on the others, a little before it stops moving in the jar.
     const touch = s.held ? 0.28 : 0;
-    const text = s.t >= land || !runs ? goal.value : goal.value.replace(goal.parts.digits, countDigits(goal.parts, Math.floor(landed + touch) / total));
+    const text = s.t >= land || !runs ? goal.value : goal.value.replace(goal.parts.digits, countDigits(goal.parts, Math.min(total - 1, Math.floor(landed + touch)) / total));
     c.font = `800 100px ${s.font}`;
     const size = Math.min(low ? 94 : 112, 41600 / c.measureText(goal.value).width);
     write(s, text, 270, boxY + boxH * (goal.label ? 0.52 + (s.held ? 0.135 : 0.12) * named : 0.52), 430, size, { min: Math.min(40, size), weight: 800, max: 1, ink: figures });
     c.globalAlpha *= named;
-    write(s, goal.label, 270, boxY + boxH * (s.held ? 0.215 : 0.235), 400, low ? 29 : 36, { min: 24, weight: 600, max: 1, ink: full > 0.5 ? onHue : mix(ink, hue, 0.35) });
+    write(s, goal.label, 270, boxY + boxH * (s.held ? 0.255 : 0.235), 400, low ? 29 : 36, { min: 24, weight: 600, max: 1, ink: full > 0.5 ? onHue : mix(ink, hue, 0.35) });
     c.restore();
   }
   const artTop = boxY + boxH + (s.held ? 16 : 40);
@@ -1302,17 +1350,19 @@ export function paintStudyNumbers(c: Ctx, config: MotionTemplateConfig, p: numbe
   const scene = times && config.props && readNumberScene(config.templateId, config.props);
   const brand = config.brandCi;
   if (!scene || !brand?.primaryColor || !brand.accentColor || !brand.backgroundColor) return false;
-  const total = durationMs && durationMs > 0 ? durationMs / 1000 : 5, latest = Math.max(total * 0.4, total - HOLD - 0.45);
+  const total = durationMs && durationMs > 0 ? durationMs / 1000 : 5, result = resultStart(scene, times, total * 1000, config.props?.statementAtMs) / 1000;
+  const room = Math.max(total * 0.4, total - HOLD - 0.45), noted = noteStart(scene, times, total * 1000) / 1000, latest = Math.max(room, scene.kind === "value" ? noted : result);
   const ink = inkFor(brand.backgroundColor);
   // Under a headline whose end is known the card is all picture first. It takes the room of the
   // headline, and brings in its words, from the first frame without it.
   const held = shifted ? headlineHoldMs(scene, config.titleUntilMs, total * 1000) / 1000 : 0;
-  const stop = Math.max(total * 0.8, total - HOLD), t = Math.min(clamp(p) * total, stop), low = shifted && !held;
+  // A result that is said near the end still gets the time to come in.
+  const stop = Math.max(total * 0.8, total - HOLD, Math.min(total - 0.15, Math.max(result > room ? result + (scene.kind === "value" ? LANDED : 0.35) : 0, noted > room ? noted + 0.35 : 0))), t = Math.min(clamp(p) * total, stop), low = shifted && !held;
   const said = (i: number, count: number) => Math.min(latest, times.length === count ? times[i] / 1000
     : scene.kind === "value" ? 0 : count < 2 ? 0 : i * Math.min(latest, total * (scene.kind === "saving" ? 0.55 : 0.42)) / (count - 1));
   c.save();
   draw[scene.kind]({
-    c, t, now: clamp(p) * total, total, said, held,
+    c, t, now: clamp(p) * total, total, said, held, result,
     statements: scene.kind === "versus" && times.length === 2 + (scene.title ? 1 : 0) ? config.props?.statementAtMs?.map(ms => ms / 1000) : undefined,
     timed: count => times.length === count,
     at: (i, count) => held ? Math.max(said(i, count), held + i * HELD_STEP_MS / 1000) : said(i, count),

@@ -21,6 +21,8 @@ export type ValueScene = {
   value: string;
   /** What is said after the value. */
   note: string;
+  /** The texts the note is made of, when there are more than one. */
+  notes?: string[];
   /** Place of the value among the texts of the card, and how many texts there are. */
   order: { value: number; count: number };
   parts?: NumberParts;
@@ -77,11 +79,15 @@ export function numberParts(value: string): NumberParts | undefined {
   return { head: match[1].trim(), digits: match[2], unit: match[3].trim(), amount, decimals: plain.split(".")[1]?.length ?? 0 };
 }
 
-/** The digits a counter shows on its way. The last step is the script's own text. */
+/** What the digits say, without ล้าน or พัน. */
+export const digitsValue = (parts: NumberParts) => Number(latin(parts.digits).replace(/,/g, "").replace("−", "-"));
+
+/** The digits a counter shows on its way, always short of the amount. The last step is the script's own text. */
 export function countDigits(parts: NumberParts, progress: number): string {
   if (progress >= 1) return parts.digits;
-  const target = Number(latin(parts.digits).replace(/,/g, "").replace("−", "-"));
-  const now = target * Math.max(0, progress);
+  const target = digitsValue(parts);
+  const unit = 10 ** parts.decimals, steps = Math.round(Math.abs(target) * unit);
+  const now = Math.sign(target) * Math.max(0, Math.min(steps - 1, Math.floor(steps * progress + 1e-6))) / unit || 0;
   const text = now.toLocaleString("en-US", {
     minimumFractionDigits: parts.decimals, maximumFractionDigits: parts.decimals, useGrouping: parts.digits.includes(","),
   });
@@ -223,7 +229,34 @@ export function savingLineTimes({ starts, count }: SavingScene, at: (i: number, 
   });
 }
 
-/** The line that says the saving is done ("ครบสิบวัน"): from there on the total is the final one. -1 without such a line. */
+/** A result stands at least this long, even when its phrase starts later. */
+const RESULT_LEFT_MS = 500;
+/** A single amount can wait for its own word until this long before the end of the card. */
+const AMOUNT_LEFT_MS = 1050;
+
+/** When the text after the amount that has another amount in it is said; 0 without one. */
+export function noteStart(scene: NumberScene, times: readonly number[], durationMs: number): number {
+  return scene.kind === "value" && times.length === scene.order.count && new RegExp(`[${DIGIT}]`, "u").test(scene.note)
+    ? Math.max(0, Math.min(times[times.length - 1], durationMs - RESULT_LEFT_MS)) : 0;
+}
+
+/**
+ * From when a card may show its result, from the time each text of the card is said: never before the
+ * phrase that brings it. 0 when the card has no times for its own texts.
+ */
+export function resultStart(scene: NumberScene, times: readonly number[], durationMs: number, statements: readonly number[] = []): number {
+  const early = (ms: number) => Math.max(0, Math.min(ms, durationMs - RESULT_LEFT_MS));
+  if (scene.kind === "price" || scene.kind === "versus") return times.length === (scene.title ? 3 : 2) ? early(Math.max(...times, ...statements)) : 0;
+  if (scene.kind === "saving") return times.length === scene.count ? early(savingLineTimes(scene, i => times[i]).at(-1)!) : 0;
+  const { order: { value: place, count }, label } = scene;
+  if (times.length !== count) return 0;
+  const before = place ? times[place - 1] : 0, word = Math.min(times[place], durationMs - AMOUNT_LEFT_MS);
+  // The words right before an amount belong to its phrase; the voice rests before that phrase.
+  const cut = label.lastIndexOf(" ") + 1;
+  return Math.max(word, early(cut && place ? before + (times[place] - before) * (1 - 0.7 * (1 - cut / label.length)) : before));
+}
+
+/** The line that says the saving is done ("ครบสิบวัน"). The total next to it can only be the final one, so it waits for its own phrase. -1 without such a line. */
 export function savingDoneLine({ lines }: SavingScene): number {
   const amount = lines.findIndex(line => new RegExp(`[${DIGIT}]`, "u").test(line)), last = lines.length - 2;
   const done = lines.findIndex((line, i) => i > amount && i <= last && !/ทุก|ละ(?:\s|$)|บาท/u.test(line)
@@ -280,7 +313,7 @@ function value(props: MotionSceneProps): ValueScene | undefined {
     : /(?:วินาที|วิ|นาที|ชั่วโมง|ชม\.?)$/u.test(shown) ? "clock"
     : unit === "วัน" && whole > 0 && whole <= 31 ? "days"
     : COUNTED.test(unit) && whole > 1 && whole <= 60 ? "tiles" : "wave";
-  return { kind: "value", label, value: shown, note, order: { value: title ? 1 : 0, count: inOrder.length }, ...(parts ? { parts } : {}), ...(share ? { share } : {}), ...(trend ? { trend } : {}), art };
+  return { kind: "value", label, value: shown, note, ...(items.length > 1 && note === items.join(" ") ? { notes: items } : {}), order: { value: title ? 1 : 0, count: inOrder.length }, ...(parts ? { parts } : {}), ...(share ? { share } : {}), ...(trend ? { trend } : {}), art };
 }
 
 /**

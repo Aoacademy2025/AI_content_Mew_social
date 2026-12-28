@@ -30,8 +30,10 @@ export function StatCardOverlay({
   const active = findActiveStatCard(cards, currentMs);
   if (!active) return null;
 
-  const elapsedMs = Math.max(0, currentMs - active.startMs);
-  const durationMs = Math.max(1, active.endMs - active.startMs);
+  const shownMs = active.startMs + (active.waitMs ?? 0);
+  if (currentMs < shownMs) return null;
+  const elapsedMs = currentMs - shownMs;
+  const durationMs = Math.max(1, active.endMs - shownMs);
   const motion = statCardMotionAt(elapsedMs, durationMs, active.look);
   const frameScale = width / 1080;
 

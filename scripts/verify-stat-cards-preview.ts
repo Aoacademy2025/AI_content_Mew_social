@@ -9,9 +9,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { overlayCaptionTop, previewCaptions } from "../src/lib/overlay-caption-placement";
 import { overlayFaceZones } from "../src/lib/overlay-face-zones";
 import { normalizeMotionTemplateConfig, type MotionSceneProps, type MotionTemplateId } from "../src/lib/motion-broll-catalog";
-import { countDigits, numberParts, readNumberScene, savingDoneLine } from "../src/lib/motion-number-scene";
+import { countDigits, digitsValue, numberParts, readNumberScene, resultStart, savingDoneLine } from "../src/lib/motion-number-scene";
 import { versusPlace } from "../src/remotion/number-scene-picture";
-import { motionCardsField, motionVisibleCopy } from "../src/lib/motion-visible-copy";
+import { motionCardsField, motionVisibleCopy, overlayMotionCards } from "../src/lib/motion-visible-copy";
 import { timeMotionCard } from "../src/lib/motion-insert-copy";
 import { positionOpeningTitle, titleOfPair, titleOver } from "../src/lib/title-placement";
 import { boardStepArt } from "../src/remotion/board-step-art";
@@ -24,6 +24,7 @@ import {
   formatStatCardToggleStatus,
   planEditorStatCards as planEditorCards,
   planStatCardsForCaptions as planCards,
+  showsAmount,
   statCardTop,
   type StatCardItem,
 } from "../src/lib/stat-cards";
@@ -164,7 +165,10 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
   const on = (text: string, startMs = 0, endMs = 8000) => ({ motionCards: [{ startMs, endMs, texts: [{ text }] }] });
   assert.equal(count({}), 1);
   for (const text of ["ก็มีเงิน 200 บาท", "200 บาท", "๒๐๐ บาท"]) assert.equal(count(on(text)), 0, text);
-  for (const text of ["ก็มีเงิน 1,200 บาท", "20 บาท", "ครบสิบวัน"]) assert.equal(count(on(text)), 1, text);
+  for (const text of ["ก็มีเงิน 1,200 บาท", "20 บาท", "ครบสิบวัน"]) {
+    assert.equal(count(on(text, 0, 6000)), 1, text);
+    assert.equal(count(on(text)), 0, `${text}: two cards never share the screen, the amount stays in its caption`);
+  }
   assert.equal(count(on("200 บาท", 0, 6000)), 1, "the card has left");
   assert.equal(count({ motionCards: [{ startMs: 0, endMs: 8000 }] }), 1);
   const shot = (props: object, brollEnabled = true) => ({ shots: [{ start: 0, end: 8, brollEnabled, motionTemplate: { props } }] });
@@ -314,6 +318,39 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
   assert.equal(countDigits(numberParts("๕๐ บาท")!, 0.5), "๒๕");
 }
 
+// The same amount in another spelling is the same amount. Another amount never is.
+for (const [shown, amount, same] of [
+  ["ราคา 1290 บาท", "1,290บาท", true], ["ราคา 1,290 บาท", "1290บาท", true], ["ราคา ฿1,290", "1290บาท", true], ["เหลือ 990 บาท", "฿990", true], ["เหลือ ฿ 990", "990บาท", true],
+  ["เหลือ 990฿ เท่านั้น", "990บาท", true], ["งบ ฿2 ล้าน", "2ล้านบาท", true], ["ยอด 1,234,567 บาท", "1234567บาท", true], ["ลด 50 เปอร์เซ็นต์", "50%", true], ["โต ๒๐๐ %", "200%", true],
+  ["ราคา 12,90 บาท", "1,290บาท", false], ["ราคา 1.290 บาท", "1,290บาท", false], ["ราคา 1290 บาท", "1.290บาท", false], ["ราคา 1290 บาท", "290บาท", false], ["ราคา 1,290 บาท", "290บาท", false],
+  ["ลูกค้า 990 คน", "990บาท", false], ["รุ่น 1 290 บาท", "1290บาท", false], ["เหลือ ฿990", "99บาท", false], ["เหลือ 9.90 บาท", "990บาท", false],
+] as const) assert.equal(showsAmount(shown, amount), same, `"${shown}" ${same ? "shows" : "does not show"} ${amount}`);
+
+// No number card stands on a motion card that still shows words: it waits for the one before it and leaves before the next one.
+{
+  const captions = [{ text: "เหลือหลอดละ 233 บาท", startMs: 4600, endMs: 6400 }];
+  const at = (cards: object[], current = true) => planCards(captions, { enabled: true, totalDurationMs: 9000, ...(current ? { look: 2 } : {}), motionCards: cards as { startMs: number; endMs: number }[] })
+    .map(card => [card.startMs, card.waitMs ?? 0, card.endMs].join());
+  const texts = [{ text: "ซื้อ 2 แถม 1" }];
+  const [free] = at([]), closes = Number(free.split(",")[2]);
+  assert.equal(free, `4600,0,${closes}`);
+  assert.deepEqual(at([{ startMs: 0, endMs: 4500, texts }]), [free], "a card that has gone");
+  assert.deepEqual(at([{ startMs: 0, endMs: 4500, goneMs: 4767, texts }]), [`4600,167,${closes}`], "a card that is still fading");
+  assert.deepEqual(at([{ startMs: 0, endMs: 4614, goneMs: 4881, texts }]), [`4600,281,${closes}`]);
+  assert.deepEqual(at([{ startMs: 0, endMs: 5300, texts }]), [], "too late to wait for: the amount stays in the caption");
+  assert.deepEqual(at([{ startMs: 5600, endMs: 9000, texts }]), ["4600,0,5600"], "the next card finds an empty screen");
+  assert.deepEqual(at([{ startMs: 4900, endMs: 9000, texts }]), [], "no time to read it before the next card");
+  assert.deepEqual(at([{ startMs: 0, endMs: 9000, texts: [] }]), [free], "a drawing without words carries the number");
+  assert.deepEqual(at([{ startMs: 0, endMs: 4614, goneMs: 4881, texts }], false), at([], false), "a design saved without look is not touched");
+  const shots = (transition?: string) => ({ bgVideos: [
+    { start: 0, end: 4.6, src: "motion://x", ...(transition ? { transition } : {}), motionTemplate: { templateId: "bento.feature-matrix", themeId: "bento-grid-tech", props: { copySource: "script", items: ["ซื้อ 2 แถม 1"], revealAtMs: [0] } } },
+    { start: 4.6, end: 9, src: "stock.mp4" },
+  ], durationInFrames: 270 });
+  assert.equal(overlayMotionCards(shots())[0].goneMs, 4867, "eight frames of fade");
+  assert.equal(overlayMotionCards(shots("cut"))[0].goneMs, undefined, "a hard cut leaves nothing behind");
+  assert.equal(overlayMotionCards({ ...shots(), brollTransition: "cut" })[0].goneMs, undefined);
+}
+
 // Nothing is shown before it is said, everything stays, and the end holds still.
 {
   type Drawn = { text: string; alpha: number; at: string };
@@ -343,9 +380,13 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     ["bento.pricing-verdict", { leftText: "จากเดิม 1,500 บาท", rightText: "เหลือแค่ 900 บาท", revealAtMs: [2400, 0] }, 5, [["900", 0], ["1,500", 2.4]]],
     ["cue.before-after-split", { leftText: "กาแฟดำ แคลอรีต่ำ", rightText: "ชานม แคลอรีสูง", revealAtMs: [0, 2600] }, 6, [["กาแฟดำ", 0], ["ชานม", 2.6]]],
     ["cue.before-after-split", { leftText: "กาแฟดำ แคลอรีต่ำ", rightText: "ชานม แคลอรีสูง", revealAtMs: [2600, 0] }, 6, [["ชานม", 0], ["กาแฟดำ", 2.6]]],
-    ["hyperframe.kinetic-stat", { title: "สมมติว่าเรา ออมวันละ", badgeText: "20 บาท", items: ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], revealAtMs: [0, 2667, 4000, 6000] }, 8, [["สมมติว่าเรา", 0], ["ครบสิบวัน", 4], ["200", 4], ["ก็มีเงิน", 6]]],
+    ["hyperframe.kinetic-stat", { title: "สมมติว่าเรา ออมวันละ", badgeText: "20 บาท", items: ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], revealAtMs: [0, 2667, 4000, 6000] }, 8, [["สมมติว่าเรา", 0], ["ครบสิบวัน", 4], ["200", 6], ["ก็มีเงิน", 6]]],
     ["hyperframe.kinetic-stat", { title: "ปีนี้วิ่งไปแล้ว", badgeText: "420 กิโลเมตร", items: ["เหลืออีก 80 กิโลเมตร"], revealAtMs: [0, 1500, 3000] }, 6, [["ปีนี้วิ่งไปแล้ว", 0], ["420", 1.5], ["เหลืออีก", 3]]],
     ["bento.glass-metrics", { title: "โครงการนี้ เสร็จไปแล้ว", badgeText: "60%", revealAtMs: [0, 3333] }, 5, [["โครงการนี้", 0], ["60%", 3.3]]],
+    ["bento.glass-metrics", { title: "หยอดกระปุกวันละ", badgeText: "10 บาท", items: ["ครบหนึ่งปี", "ได้เงิน 3,650 บาท"], revealAtMs: [0, 1500, 3000, 4200] }, 6, [["หยอดกระปุกวันละ", 0], ["ครบหนึ่งปี", 3], ["3,650", 4.2]]],
+    ["bento.glass-metrics", { title: "เดือนนี้ อ่านหนังสือจบ", badgeText: "8 เล่ม", revealAtMs: [0, 3333] }, 5, [["เดือนนี้", 0], ["8", 3.3]]],
+    ["bento.glass-metrics", { title: "ลูกค้าที่กลับมาซื้อซ้ำ", badgeText: "3 จาก 5 คน", revealAtMs: [0, 2600] }, 5, [["ลูกค้าที่กลับมาซื้อซ้ำ", 0], ["3 จาก 5", 2.6]]],
+    ["bento.pricing-verdict", { leftText: "จากราคา 1,290 บาท", rightText: "เหลือ 990 บาท", revealAtMs: [0, 2000] }, 4, [["1,290", 0], ["990", 2]]],
   ];
   for (const [id, props, total, texts] of cases) {
     const at = (seconds: number) => draw(id, props, seconds, total);
@@ -355,6 +396,43 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
       for (let t = said + 0.75; t <= total; t += 0.4) assert.ok(shows(t, text), `${id}: ${text} is on screen at ${t.toFixed(1)}`);
     }
     assert.deepEqual(at(total - 0.75), at(total), `${id}: the finished picture holds still`);
+  }
+
+  // A counter may run up, but the final amount of a result is never readable before its own phrase, however late that is said.
+  // One amount in a single sentence waits for its word, and is still there for the last second.
+  for (const [title, badgeText, items, times, total, final] of [
+    ["ออมวันละ", "20 บาท", ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], [0, 900, 2000, 3400], 4.2, "200"],
+    ["เก็บเงินวันละ", "50 บาท", ["ครบ 30 วัน", "มีเงิน 1,500 บาท"], [0, 700, 1500, 2300], 3.2, "1,500"],
+    ["ยอดขายเดือนนี้", "12,500 บาท", [], [0, 2900], 3.8, "12,500"], ["ส่วนลดวันนี้", "5%", [], [0, 1800], 3, "5%"], ["อ่านจบ", "1 เล่ม", [], [0, 1700], 3, "1 เล่ม"],
+    ["วิ่งครบ", "42.5 กิโลเมตร", [], [0, 2100], 3.4, "42.5"], ["คนที่ตอบใช่", "4 ใน 5 คน", [], [0, 2000], 3.4, "4 ใน 5"],
+  ] as [string, string, string[], number[], number, string][]) for (const id of ["bento.glass-metrics", "hyperframe.kinetic-stat", "cue.chart-vs-reality"] as const) {
+    const props = { title, badgeText, ...(items.length ? { items } : {}), revealAtMs: times }, said = times[times.length - 1] / 1000;
+    const words = (t: number) => draw(id, props, t, total).map(row => row.text).join(" ");
+    const readable = (text: string) => new RegExp(`(?<![\\d.,])${final.replace(/\s/gu, "").replace(/[.]/gu, "\\.")}`, "u").test(text.replace(/\s/gu, ""));
+    const first = items.length ? said : Math.min(said, total - 1.05);
+    for (let t = 0; t < first - 0.05; t += 1 / 30) assert.ok(!readable(words(t)), `${id}: ${final} at ${t.toFixed(2)}, said at ${said} (${words(t)})`);
+    for (let t = Math.min(said + 0.5, total - 0.2); t <= total; t += 0.1) assert.ok(readable(words(t)), `${id}: ${final} is there at ${t.toFixed(2)} (${words(t)})`);
+    // Captions make room for the amount only once it is there.
+    const card = normalizeMotionTemplateConfig({ templateId: id, props: { copySource: "script", ...props }, catalogSample: {} })!;
+    const shown = motionVisibleCopy(card, total * 1000).find(row => readable(row.text));
+    if (shown) assert.ok(readable(words(Math.min(total, shown.fromMs / 1000 + 0.5))) && shown.fromMs >= first * 1000 - 50, `${id}: ${final} is claimed from ${shown.fromMs}`);
+  }
+  // What follows the amount comes in text by text, each in its own place, and a second amount never before it is said.
+  for (const [items, times, total] of [[["ได้กำไร 2,500 บาท", "ใน 3 เดือน"], [0, 700, 2600, 4800], 7], [["ดีต่อผิว", "ลดหิว", "จ่ายแค่ 15 บาท"], [0, 500, 1400, 2300, 3300], 4]] as [string[], number[], number][]) {
+    const props = { title: "ใช้เงิน", badgeText: "40 บาท", items, revealAtMs: times };
+    const row = (t: number) => draw("hyperframe.kinetic-stat", props, t, total).map(({ text }) => text.trim()).join(" ");
+    items.forEach((item, i) => {
+      assert.ok(!row(times[i + 2] / 1000 - 0.05).includes(item), `${item} waits`);
+      assert.ok(row(Math.min(total, times[i + 2] / 1000 + 0.45)).includes(item), `${item} is there when it is said`);
+    });
+    const card = normalizeMotionTemplateConfig({ templateId: "hyperframe.kinetic-stat", props: { copySource: "script", ...props }, catalogSample: {} })!;
+    assert.deepEqual(motionVisibleCopy(card, total * 1000).slice(2).map(({ fromMs }) => fromMs), times.slice(2).map(ms => Math.min(ms, total * 1000 - 500)), items.join());
+  }
+  assert.equal(resultStart(readNumberScene("bento.glass-metrics", { copySource: "script", title: "ออมวันละ", badgeText: "20 บาท" }), [], 5000), 0, "without times there is nothing to wait for");
+  for (const text of ["200", "8 เล่ม", "3,650 บาท", "12.5%", "1"]) for (let i = 0; i < 100; i++) {
+    const [value] = [numberParts(text)!];
+    assert.notEqual(countDigits(value, i / 100), countDigits(value, 1), `${text} is not final at ${i} %`);
+    assert.ok(digitsValue(value) > 0);
   }
 
   // The amount is final the moment it is said, so no caption has to say it below. Said at once, it counts in half a second.
@@ -414,17 +492,20 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     assert.equal(rows.filter(row => row.at.startsWith("0,")).map(row => row.text).join(" "), tag, `the tag at "${items[i]}"`);
   });
 
-  // A line that says the saving is done only stands next to the final total, with a headline or without.
+  // A line that says the saving is done comes in when it is said, and the total waits for its own phrase, with a headline or without.
   for (const [items, times, final] of [
     [["ครบสิบวัน", "ก็มีเงิน 200 บาท"], [0, 1500, 4000, 6000], "200"], [["ครบสิบวัน", "ก็มีเงิน 200 บาท"], [0, 900, 2000, 2700], "200"], [["ผ่านไปครึ่งปี", "ได้เงิน 3,600 บาท"], [0, 1500, 3300, 4400], "3,600"],
   ] as [string[], number[], string][]) for (const gone of [undefined, 3000]) {
-    let ran = false, seen = false;
+    let alone = false;
     for (let t = 0; t <= 8; t += 1 / 30) {
       const texts = draw("hyperframe.kinetic-stat", { title: "ออมวันละ", badgeText: "20 บาท", items, revealAtMs: times }, t, 8, gone).map(row => row.text);
-      const total = texts.find(text => /^[\d,]+ บาท$/u.test(text)), done = texts.includes(items[0]) || texts.includes(items[1].split(" ")[0]);
-      if (done) { seen = true; assert.equal(total, `${final} บาท`, `${items[0]} at ${t.toFixed(2)}`); } else ran ||= !!total && total !== `${final} บาท`;
+      const total = texts.find(text => /^[\d,]+ บาท$/u.test(text)), result = Math.max(times[3], gone ?? 0) / 1000;
+      if (t < result) assert.equal(total, undefined, `${items[0]}: no total at ${t.toFixed(2)}`);
+      if (t > result + 0.4) assert.equal(total, `${final} บาท`, `${items[0]} at ${t.toFixed(2)}`);
+      if (t > Math.max(times[2], gone ?? 0) / 1000 + 0.3) assert.ok(texts.includes(items[0]), `${items[0]} is there at ${t.toFixed(2)}`);
+      alone ||= !total && texts.includes(items[0]);
     }
-    assert.ok(seen && ran, `${items[0]}: the total runs first and is final from then on`);
+    assert.ok(alone || times[3] < (gone ?? 0), `${items[0]}: stands alone until the total is said`);
   }
   // The saved amount closes a price cut, and never comes before both prices are read.
   {

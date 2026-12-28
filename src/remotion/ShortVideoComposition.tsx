@@ -898,7 +898,7 @@ export function ShortVideoComposition({
   // captions will say, so a card and the captions over it never repeat each other.
   const spokenCaptions = placedSubtitles.length || !isCurrentLook(look) ? placedSubtitles : captionTrackPopups(captionTrack, fps);
   const motionCards = placedSubtitles.length
-    ? overlayMotionCards({ bgVideos, durationInFrames }, { captions: placedSubtitles, fps, titleEndMs: hookEndMs }) : [];
+    ? overlayMotionCards({ bgVideos, durationInFrames, brollTransition }, { captions: placedSubtitles, fps, titleEndMs: hookEndMs }) : [];
   const coordinatedSubtitles = settleCaptions(placedSubtitles, { fps, headlineHook, hookEndFrame, motionCards, look });
   const plannedStatCards = subtitleStatCards
     ? planStatCardsForCaptions(

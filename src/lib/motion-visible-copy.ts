@@ -4,7 +4,7 @@ import {
 } from "./motion-broll-catalog";
 import { brollCutAfter } from "./broll-window-style";
 import { isCurrentLook } from "./look";
-import { HELD_STEP_MS, readNumberScene, savingLinesFrom, savingLineTimes } from "./motion-number-scene";
+import { HELD_STEP_MS, noteStart, readNumberScene, resultStart, savingLinesFrom, savingLineTimes } from "./motion-number-scene";
 import { shownPieces, type VisibleText } from "./shown-text";
 import { motionClock } from "../remotion/motion-reveal";
 import { headlineHoldMs } from "../remotion/number-scene-picture";
@@ -245,9 +245,11 @@ export function motionVisibleCopy(
     if (scene) {
       // Under the clip's headline a number card is all picture; its words come in one after the other once that has gone.
       const held = headed ? headlineHoldMs(scene, options.titleUntilMs ?? config.titleUntilMs, durationMs) : 0;
-      const at = (i: number) => Math.max(Math.min(latest, times[i] ?? 0), held && held + i * HELD_STEP_MS);
+      // A result said near the end of the card comes with its phrase, later than other texts may.
+      const last = Math.max(latest, noteStart(scene, times, durationMs), resultStart(scene, times, durationMs, props.statementAtMs));
+      const at = (i: number) => Math.max(Math.min(last, times[i] ?? 0), held && held + i * HELD_STEP_MS);
       const inPlace = times.length === (scene.kind === "saving" ? scene.count : order.length);
-      const from = held && scene.kind === "saving" && inPlace ? savingLinesFrom(scene, i => Math.min(latest, times[i] ?? 0), held - 100) : 0;
+      const from = held && scene.kind === "saving" && inPlace ? savingLinesFrom(scene, i => Math.min(last, times[i] ?? 0), held - 100) : 0;
       const lines = scene.kind === "saving" && inPlace ? savingLineTimes(scene, at).map((ms, i) => ({ text: scene.lines[i], ms })).slice(from)
         : order.map((text, i) => ({ text, ms: at(i) }));
       return lines.map(({ text, ms }) => ({ text, fromMs: Math.round(Math.max(ENTER_MS, ms)), toMs: Math.round(durationMs) }))
@@ -284,12 +286,14 @@ export type OverlayMotionCard = {
   texts: VisibleText[];
   /** Where a caption stays clear of this card, when the usual place does not. */
   captionTop?: number;
+  /** When its picture has faded into the next one, if that is after `endMs`. */
+  goneMs?: number;
 };
 
 export type CaptionTrackItem = { text: string; startMs: number; endMs: number };
 type Shot = {
   src?: string; start?: number; end?: number; brollEnabled?: boolean; motionTemplate?: MotionTemplateConfig | null;
-  timelineAligned?: boolean; provider?: string;
+  timelineAligned?: boolean; provider?: string; transition?: unknown;
 };
 type Presenter = {
   avatarModel?: string | null; avatarMode?: string | null; avatarIntroSecs?: number | null; avatarTailSecs?: number | null;
@@ -313,6 +317,8 @@ export function captionTrackField(shots: unknown, captions: readonly CaptionTrac
   return { captionTrack: captions.map(({ text, startMs, endMs }) => ({ text, startMs, endMs })) };
 }
 
+/** Pictures of the base video fade into each other over this many frames. */
+const FADE_FRAMES = 8;
 const hasCard = (shot: Shot | null | undefined) => !!shot && (!!shot.motionTemplate || !!shot.src?.startsWith("motion:"));
 
 /**
@@ -372,7 +378,7 @@ export function overlayMotionCards(
     fps?: number;
   } = {},
 ): OverlayMotionCard[] {
-  const config = (base ?? {}) as { bgVideos?: unknown; captionTrack?: unknown };
+  const config = (base ?? {}) as { bgVideos?: unknown; captionTrack?: unknown; brollTransition?: unknown };
   const shots = Array.isArray(config.bgVideos) ? config.bgVideos as Shot[] : [];
   if (!shots.some(hasCard)) return [];
   const track = captions ?? captionTrackPopups(config.captionTrack, fps);
@@ -404,7 +410,14 @@ export function overlayMotionCards(
       fromMs: Math.round(Math.max(openMs, startMs + text.fromMs)),
       toMs: Math.round(Math.min(closeMs, startMs + text.toMs)),
     })).filter(text => text.toMs > text.fromMs);
-    return [{ startMs: Math.round(openMs), endMs: Math.round(closeMs), texts, ...(captionTop ? { captionTop } : {}) }];
+    // The next picture fades in over this one, for at most a third of the shorter of the two.
+    const frames = (part: Shot) => Math.round((part.end ?? 0) * fps) - Math.round((part.start ?? 0) * fps);
+    const fades = closeMs === endMs && after && after.brollEnabled !== false && !brollCutAfter([shot], config.brollTransition)[0];
+    const fade = fades ? Math.min(FADE_FRAMES, Math.floor(Math.min(frames(shot), frames(after)) / 3)) : 0;
+    return [{
+      startMs: Math.round(openMs), endMs: Math.round(closeMs), texts, ...(captionTop ? { captionTop } : {}),
+      ...(fade > 0 ? { goneMs: Math.round(endMs + fade * 1000 / fps) } : {}),
+    }];
   });
 }
 

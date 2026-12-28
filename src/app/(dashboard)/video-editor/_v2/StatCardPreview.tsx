@@ -59,12 +59,13 @@ export const StatCardPreview = memo(function StatCardPreview({
 
   const currentMs = rafVideoMs ?? timeMs;
   const active = findActiveStatCard(cards, currentMs);
-  if (!active) {
+  const shownMs = active ? active.startMs + (active.waitMs ?? 0) : 0;
+  if (!active || playing && currentMs < shownMs) {
     return <div ref={rootRef} className="hidden" aria-hidden="true" />;
   }
 
-  const elapsedMs = Math.max(0, currentMs - active.startMs);
-  const durationMs = Math.max(1, active.endMs - active.startMs);
+  const elapsedMs = Math.max(0, currentMs - shownMs);
+  const durationMs = Math.max(1, active.endMs - shownMs);
   const previewElapsed = statCardPreviewElapsedMs(elapsedMs, durationMs, playing, active.look);
   const motion = statCardMotionAt(previewElapsed, durationMs, active.look);
 
