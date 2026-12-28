@@ -239,7 +239,8 @@ check("heavy-mark run is 64 code units but 24 base graphemes", HEAVY.length === 
   // Word mode at size 160 (one line = 12 base): "ที่นั่นนี่นั่น" is 14 code units, 6 base.
   const heavyWords = buildWordsFromTiming(geminiTiming(HEAVY, 5_000), HEAVY);
   const cards = cardsByWordCount(heavyWords, 4, HEAVY, 160);
-  check("(c) word mode 4 at size 160 keeps 4-word heavy-mark groups whole (5 cards)", cards.length === 5,
+  check("(c) word mode 4 at size 160 keeps a group of 14 code units and 6 base whole", cards.some((c) => c.text === "ที่นั่นนี่นั่น")
+    && cards.every((c) => baseGraphemeCount(c.text) <= 12),
     cards.map((c) => `${c.text.length}u/${baseGraphemeCount(c.text)}b "${c.text}"`).join(" | "));
 }
 

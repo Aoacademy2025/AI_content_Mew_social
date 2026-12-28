@@ -8,6 +8,7 @@ import { HELD_STEP_MS, noteStart, readNumberScene, resultStart, savingLinesFrom,
 import { shownPieces, type VisibleText } from "./shown-text";
 import { motionClock } from "../remotion/motion-reveal";
 import { motionAction, motionSubject } from "../remotion/MotionAction";
+import { hookPages } from "../remotion/study-doodle";
 import { headlineHoldMs } from "../remotion/number-scene-picture";
 
 type Layout = {
@@ -65,9 +66,10 @@ const EMPTY_HEADING_TOP = 18;
  */
 function captionPlace({ templateId }: Card, { props, brand, script, times, study, picture }: ReturnType<typeof readCard>, headed: boolean): number | undefined {
   if (study) {
-    // Rows drawn with `captionBelow` leave the usual place free themselves.
+    // Rows drawn with `captionBelow` leave the usual place free themselves. A picture without rows does so too:
+    // the captions of one card stay in one place when the clip's title above it leaves.
     const rows = props.listStyle && !props.captionBelow && brand.study !== "shop" ? props.items?.length ?? 0 : 0;
-    return headed || rows && !props.title ? EMPTY_HEADING_TOP : rows > 1 ? 94 : undefined;
+    return rows && (headed || !props.title) ? EMPTY_HEADING_TOP : rows > 1 ? 94 : undefined;
   }
   if (picture) return undefined;
   // The third line of these stands where their captions do, and four lines fill the usual place.
@@ -100,10 +102,15 @@ function chatScrollsAt(texts: readonly string[], times: readonly number[], notic
 const DRAWN_BY = [.06, .25, .38, .52, .52];
 const LAST_HOLD_MS = 1_200;
 const LINE_CHARS = 70;
+/** A phrase of a hook card is readable this long after it starts to come in, and until this long before the page turns. */
+const PHRASE_IN_MS = 120, PAGE_OUT_MS = 100;
 /** A text needs this long to come in. */
 const ENTER_MS = 300;
 /** "ราคาเดิม 990 บาท ลดเหลือ 590 บาท" keeps its amounts on the card. */
 const PRICE_CHANGE = /^ราคา(?:เดิม)?\s*\d[\d,.]*\s*บาท\s*(?:ลด)?เหลือ\s*\d[\d,.]*\s*บาท$/u;
+
+/** The instructions ClipMotionArt draws one step at a time: sowing, folding, turning a map. */
+const TAKES_TURNS_RE = /^(?:\S*เตรียมดิน\S*\s+\S*เมล็ด\S*\s+\S*กลบ|\S+\s+\S*(?:รีดสัน\S*\s+\S*(?:กางออก|คลี่ออก)|ทิศเหนือ\S*\s+\S*ลากเส้น))/u;
 
 type Card = Pick<MotionTemplateConfig, "templateId" | "themeId" | "props" | "brandCi" | "catalogSample" | "copySource" | "suppressTopHeader" | "titleUntilMs">;
 
@@ -250,7 +257,7 @@ export function motionVisibleCopy(
       return title && !leftText ? [until(title, from, to)] : [];
     }
     // Three short instructions can take turns on the card.
-    if (sentence.split(/\s+/u).length === 3) return [];
+    if (sentence.split(/\s+/u).length === 3 && (options.amountsInWords === false || TAKES_TURNS_RE.test(sentence))) return [];
     if (/\d/u.test(sentence) || !items.length) return [until(sentence, from, to)];
     return title ? [until(title, from, to)] : [];
   }
@@ -267,6 +274,14 @@ export function motionVisibleCopy(
   if (ownPicture && config.templateId === "doodle.hook-character") {
     // The line is brought in breath by breath, and a long one turns the page.
     if (!title || items.length || sides.length || !times && (title.length > 36 || /[?？]\s*\S/u.test(title))) return [];
+    if (options.amountsInWords !== false) {
+      const { at, total } = motionClock({ ...config, props: { ...props, revealAtMs: times ?? undefined } } as MotionTemplateConfig, 1, durationMs);
+      const { pages } = hookPages([title], title, at, total);
+      return pages.flatMap((page, i) => page.map(({ text, at: from }) => ({
+        text, fromMs: i || from > .2 ? Math.round(from * 1000 + PHRASE_IN_MS) : 0,
+        toMs: Math.round(pages[i + 1] ? pages[i + 1][0].at * 1000 - PAGE_OUT_MS : durationMs),
+      }))).filter(({ fromMs, toMs }) => toMs > fromMs);
+    }
     const start = times?.[0] ?? 0, speech = durationMs - start - ENTER_MS;
     const breaths = [...title.matchAll(/\S+/gu)];
     const at = breaths.map(({ index }) => Math.max(ENTER_MS, start + speech * index / title.length));
@@ -280,6 +295,14 @@ export function motionVisibleCopy(
       .map(order => order.filter((text): text is string => !!text));
     const order = orders.find((order, i) => order.length === times.length && (i || sides.length));
     if (!order) return [];
+    if (config.templateId === "bento.glass-metrics" && !figures && !ownPicture && options.amountsInWords !== false) {
+      // Without an amount it is a heading that stands from the first frame, and up to three rows at a pace of their own.
+      const rows = order.slice(title ? 1 : 0);
+      return [
+        ...(title && readable(title) ? [{ ...until(title, 0), atCut: true }] : []),
+        ...(rows.length <= 3 ? rows.filter(readable).map((text) => until(text, .16 + rows.indexOf(text) * .09)) : []),
+      ];
+    }
     const latest = Math.max(durationMs * .45, durationMs - LAST_HOLD_MS);
     // Without an amount these cards bring their lines in at a pace of their own.
     const rows = ownPicture || figures ? 9 : amounts ? 0 : layout?.rows ?? 0;

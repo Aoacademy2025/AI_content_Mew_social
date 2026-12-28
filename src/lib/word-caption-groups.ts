@@ -1,6 +1,7 @@
-import { AWAITS_NUMBER, captionHolds, countsNothing } from "./caption-holds";
+import { AWAITS_NUMBER, TURNED_WIDTH_OF_ONE, captionHolds, countsNothing } from "./caption-holds";
 import { DEFAULT_CARD_SUBTITLE_SIZE, baseGraphemeCount, maxCardCharsFor } from "./card-line-budget";
 import { isFirstLookText } from "./look";
+import { phraseBreaks, type BreakCost } from "./phrase-breaks";
 import { motionQuantities } from "./thai-quantities";
 import { mendWordEdges } from "./thai-word-pieces";
 
@@ -39,7 +40,7 @@ const THAI_NUMERAL_RE = /^(?:[0-9๐-๙][0-9๐-๙,.]*|(?:หนึ่ง|ส�
 const THAI_QUANTIFIERS = new Set(["สัก", "ทุก", "หลาย", "บาง", "แต่ละ", "กี่", "ครึ่ง", "ตี", "ทั้ง", "อีก", "เกือบ", "ประมาณ", "แค่", "เพียง"]);
 const THAI_LEADS_VERB = new Set(["ค่อย", "เคย", "ยัง", "อย่า", "ก็", "จึง", "ที่", "ซึ่ง", "ผ่าน"]);
 /** The same for the current look, where more words are known to promise the next one. */
-const LEANS_NEXT = new Set(["ตอน", "ลอง", "ไร้", "ปลอด"]);
+const LEANS_NEXT = new Set(["ตอน", "ลอง", "ไร้", "ปลอด", "สูตร", "โดน"]);
 /** Written against the word they describe (ค่าโดยสารใหม่, บ้านเก่า). */
 const DESCRIBES_PREVIOUS = new Set(["ใหม่", "เก่า", "สุดท้าย", "ล่าสุด"]);
 /** "31 มกราคม", "590 บาท": a whole amount, after which something new can start. */
@@ -149,6 +150,109 @@ interface CaptionUnit {
 
 const COUNTED_POINT_RE = /^(?:จุด|ข้อ|อย่าง|เรื่อง|วิธี|ขั้นตอน|สิ่ง)$/u;
 
+/** One syllable. Two of them side by side are more often one word (เด็ด|ขาด, ลา|งาน) than two phrases. */
+const SYLLABLE_RE = /^[เแโใไ]?(?:ห[งญนมยรลว]|อย|[กขคตปผพจซทศส]ร|[กขคปผพ]ล|[กขค]ว|[ก-ฮ])[ัิ-ู็-๋]*[ยวอ]?[ะาำ]?[่-๋]?(?:[ก-ฮ](?:[ิุ]?์)?)?(?:[ก-ฮ]์)?$/u;
+/** A telephone number, a share, a full date or a time is complete: what follows after a space is something new. */
+const COMPLETE_VALUE_RE = /(?:(?<![0-9])0[0-9]{1,2}[- ]?[0-9]{3}[- ]?[0-9]{3,4}|[0-9๐-๙]%|(?:คม|ยน|พันธ์|[ก-ฮ]\.)[^\S\r\n]*(?:พ\.ศ\.[^\S\r\n]*)?[0-9๐-๙]{4}|(?:ปี|ศ\.)[^\S\r\n]*[0-9๐-๙]{4}|[0-9๐-๙]{1,2}[.:][0-9๐-๙]{2}[^\S\r\n]*น\.)[^\S\r\n]+$/u;
+const GOES_WITH_VALUE_RE = /^(?:ต่อ|ของ|นี้|ถึง|ได้|แล้ว|เลย|อยู่|ขึ้นไป|เท่านั้น|ทันที|ใน|ที่|เป็นต้นไป|ครับ|ค่ะ|คะ|นะ|จ้า|น\.|ๆ)/u;
+/** "500 บาท | อยู่ในตะกร้า": where it is. */
+const PLACED_RE = /^อยู่(?:ใน|ที่|บน|ตรง|ข้าง|หน้า|หลัง|ใต้|ริม|แถว|ใกล้)/u;
+
+/** "ชื่อร้าน…", "ชื่อเพจ…": the name is told now. */
+const TELLS_NAME_RE = /^ชื่อ(?:ร้าน|เพจ|ช่อง|แบรนด์|ไลน์|บริษัท|เฟส|เฟซ|ไอจี|บัญชี)/u;
+/** "สามคน | วันนี้ผม…": time words that start telling something new. */
+const TIME_OPENS_RE = /^(?:วันนี้|ตอนนี้|ตอนนั้น|เดี๋ยวนี้|ทุกวันนี้|ปีนี้|เดือนนี้)/u;
+const PLACE_NAME_RE = /^(?:จังหวัด|อำเภอ|ตำบล|ประเทศ|เกาะ)[ก-๎]{2,}$/u;
+/** "คู่เดียว", "ตัวเดียว" say how many of the word before. */
+const ONLY_ONE_RE = /^(?:คู่|ตัว|คน|ครั้ง|ชิ้น|อัน|เล่ม|ใบ|ลูก|แก้ว|จาน|คำ|ห้อง|หลัง|เครื่อง|ข้อ|อย่าง|เรื่อง|แผ่น|ขวด)เดียว/u;
+/** "อาทิตย์ที่สี่ | เสื้อ…", "บรรทัดแรก | ดู…": which one it is, then what it says. */
+const WHICH_ONE_RE = /(?:^|\s)[ก-๎]{2,12}(?:ที่(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)|แรก|สุดท้าย)$/u;
+/** "ราคาเท่าไหร่ | …", "คุณเป็นใคร | …": the question is asked. */
+const ASKED_RE = /(?:เท่าไหร่|เท่าไร|ยังไง|อย่างไร|(?:เป็น|คือ|ของ|กับ)ใคร)$/u;
+const GOES_WITH_ASKED_RE = /^(?:ก็|ดี|บ้าง|กัน|ถึง|ให้|กับ|ต่อ|ของ|แน่|นะ|ครับ|ค่ะ|คะ|จ้า|ๆ)/u;
+/** "10 นาที | ไม่เสียสักบาท", but "3 วันไม่พอ". */
+const DENIES_RE = /^ไม่(?!พอ|ถึง|เกิน|แพง|มาก|ขาด|รวม|ครบ|ได้)[ก-ฮเ-ไ]/u;
+/** "แล้ว…" before a verb: and then. */
+const AND_THEN_RE = /^แล้ว(?!(?:ครับ|ค่ะ|คะ|นะ|จ้า|จ้ะ|ล่ะ|หรือ|ยัง|ว่า|แต่|เลย|กัน|แต่ง|ที่|ใน|จริง|มัน|ด้วย|ทั้ง|ๆ))[ก-ฮเ-ไ]/u;
+/** "…เลย | สุดท้ายแม่…": how it ended. */
+const FINALLY_RE = /^สุดท้าย(?=[ก-ฮเ-ไ])/u;
+/** "ก่อนสี่ทุ่ม", "ก่อนสิ้นเดือน": before when. */
+const WHEN_RE = /^(?:[0-9๐-๙]|(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)(?:เอ็ด|สอง)?(?:ทุ่ม|โมง)|เที่ยง|บ่าย|ตี|สิ้น|วัน|นอน|เช้า|ค่ำ|มืด)/u;
+/** "ครับ", "นะคะ": the sentence is over. */
+const POLITE_END_RE = /(?:ครับ|ค่ะ|คะ|จ้า|จ้ะ)[^\S\r\n]*$/u;
+
+/** How well a card can end before `at`, as far as the words around it tell. Undefined: it never should. */
+function knownBreaks(text: string): (at: number) => BreakCost | undefined {
+  const known = new Map(phraseBreaks(text).map(({ index, cost }) => [index, cost]));
+  return (at) => {
+    const before = text.slice(Math.max(0, at - 32), at), after = text.slice(at, at + 12);
+    if (COMPLETE_VALUE_RE.test(before) && /^[ก-ฮเ-ไ"“(]/u.test(after) && !GOES_WITH_VALUE_RE.test(after)) return 0;
+    if (POLITE_END_RE.test(before) && /^[ก-ฮเ-ไ"“(]/u.test(after) && !/^(?:ครับ|ค่ะ|คะ|จ้า|จ้ะ|นะ|เลย|ๆ)/u.test(after)) return 0;
+    if (TELLS_NAME_RE.test(after)) return 0;
+    if (/(?:เลย|แล้ว|นะ|บาท)$/u.test(before) && (FINALLY_RE.test(after) || TIME_OPENS_RE.test(after))) return 0;
+    if (/^[ก-ฮเ-ไ]/u.test(after) && (WHICH_ONE_RE.test(before) && !/^(?:ที่|ของ|ใน|นี้|นั้น|เลย|คือ|เท่านั้น|กับ|จาก)/u.test(after)
+      || ASKED_RE.test(before) && !GOES_WITH_ASKED_RE.test(after) || WHOLE_AMOUNT_RE.test(before) && DENIES_RE.test(after) || AND_THEN_RE.test(after))) return 1;
+    if (/(?:ครั้ง|คน|ตัว|วัน|คำ|ที่|อัน|ใบ|ชิ้น)เดียว$|เด็ดขาด$/u.test(before) && /^[ก-ฮเ-ไ]/u.test(after) && !GOES_WITH_VALUE_RE.test(after)) return 1;
+    if (PLACED_RE.test(after) && WHOLE_AMOUNT_RE.test(before.trimEnd())) return 0;
+    return known.get(at);
+  };
+}
+
+/** The cost of a cut with what is known about phrases: a sure edge is cheap, two words that may be one are dear. */
+function knownCutCost(cost: number, known: BreakCost | undefined, left: string, right: string, spaced: boolean): number {
+  if (cost >= CUT_INSIDE_VALUE) return cost;
+  if (cost >= CUT_MOTION) return known === 0 ? cost - 2 : cost;
+  // A number says how much of what stands before it, so the space there says nothing about phrases.
+  if (/^[0-9๐-๙$฿]/u.test(right)) return known === 0 ? Math.min(cost, CUT_PLAIN) : cost;
+  if (PLACE_NAME_RE.test(left)) return Math.min(cost, 0.5);
+  if (known !== undefined && known < 4) {
+    const least = THAI_DIRECTIONS.has(right) ? 1.5 : 0;
+    return Math.max(least, Math.min(cost, known === 0 ? 0 : known === 1 ? 0.3 : 1.5));
+  }
+  if (spaced || !/[ก-๎]$/u.test(left) || !/^[ก-ฮเ-ไ]/u.test(right)) return cost + (known === undefined ? 0.5 : 0);
+  return cost + (SYLLABLE_RE.test(left) && SYLLABLE_RE.test(right) ? 2.5 : known === undefined ? 1.5 : 0.5);
+}
+
+/** Less than this between two places to rest is a leftover: "เริ่ม |", "| นะคะ". */
+const LEFTOVER_WIDTH = 6;
+
+/** "รปภ. เปิดกล้อง", "ม. 1": the dot ends a short form and no sentence. */
+const THAI_SHORT_FORM_RE = /(?:^|[^ก-๎])[ก-ฮ]{1,4}\.\s*$/u;
+/** "15,500 | อันไหนคุ้มกว่า". */
+const ASKS_NEXT_RE = /^(?:[ก-๎]{2,5}ไหน|ใคร|อะไร|ทำไม|แต่|เพราะ|แล้ว)/u;
+/** "บรรทัด | ที่สอง", "เปิด | มา 35 ปี". */
+const AWAITS_REST_RE = /(?:^|\s)(?:the|an?|of|to|in|on|at|for|from|with|and|or|my|your|his|her|our|their|this|that|is|are)\s+$|อย่าง$/iu;
+const UNFINISHED_RE = /^(?:ที่\s*(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|[0-9๐-๙])|(?:มา|ไป)\s*[0-9๐-๙])/u;
+
+/**
+ * How much a reader loses when a sentence card ends before a place in the text, from 0 for the end of
+ * a phrase to 6 for the middle of one. A word left behind by its phrase costs as much.
+ */
+export function sentenceCutCost(text: string): (at: number) => number {
+  const known = knownBreaks(text), costs = new Map<number, number>();
+  const rests = (at: number) => at <= 0 || at >= text.length || /[\n,.!?…;:]\s*$/u.test(text.slice(Math.max(0, at - 4), at)) && !THAI_SHORT_FORM_RE.test(text.slice(Math.max(0, at - 9), at))
+    || known(at) === 0 && !/[A-Za-z]\s+$/u.test(text.slice(Math.max(0, at - 4), at))
+    || /[ก-๎]\s+$/u.test(text.slice(Math.max(0, at - 4), at)) && /^[ก-ฮเ-ไ]/u.test(text.slice(at, at + 1))
+    || /[0-9๐-๙%]\s+$/u.test(text.slice(Math.max(0, at - 4), at)) && ASKS_NEXT_RE.test(text.slice(at, at + 9));
+  const short = (from: number, to: number) => baseGraphemeCount(text.slice(from, to).trim()) <= LEFTOVER_WIDTH;
+  const cost = (at: number): number => {
+    if (/\n\s*$/u.test(text.slice(Math.max(0, at - 4), at))) return 0;
+    const k = known(at), spaced = /\s/u.test(text.charAt(at - 1)), number = /^[0-9๐-๙$฿]/u.test(text.slice(at, at + 1));
+    if (rests(at)) return 0;
+    const before = text.slice(Math.max(0, at - 9), at);
+    if (THAI_SHORT_FORM_RE.test(before) || AWAITS_REST_RE.test(before) || !spaced && UNFINISHED_RE.test(text.slice(at, at + 12))) return 5;
+    let cost = number ? (spaced ? 3.5 : 5) : k === 1 ? 0.7 : k === 2 ? 1.5 : k === 4 ? 3 : spaced ? 2 : 5;
+    for (let from = at - 1; from > 0 && short(from, at); from--) if (rests(from)) { cost += 2.5; break; }
+    if (at < text.length) for (let to = at + 1; short(at, to); to++) if (to >= text.length || rests(to)) { cost += 2.5; break; }
+    return Math.min(cost, 6);
+  };
+  return (at) => {
+    const found = costs.get(at) ?? cost(at);
+    costs.set(at, found);
+    return found;
+  };
+}
+
 /** How much a reader loses when a card ends between two words of one phrase. */
 function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, afterRight: string, opensPhrase: boolean, n: number): number {
   const left = before.tail ? { ...before, word: before.tail } : before;
@@ -163,9 +267,20 @@ function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, aft
   const leaning = n === 1 ? CUT_PLAIN : CUT_BOUND;
   if (THAI_QUANTIFIERS.has(left.word)) return THAI_BINDS_NEXT.has(left.word) ? CUT_BOUND : leaning;
   if (THAI_CONNECTS_CLAUSE_RE.test(right.word + afterRight)) return 0;
+  if (n > 1 && !spaced && AND_THEN_RE.test(right.word + afterRight)) return 1;
+  if (!spaced && /(?:เลย|แล้ว|นะ)$/u.test(left.word) && FINALLY_RE.test(right.word + afterRight)) return 0;
+  if (n > 1 && !spaced && left.word === "ก่อน" && WHEN_RE.test(right.word + afterRight)) return CUT_BOUND;
+  // "เปิดมา 35 ปี".
+  if (n > 1 && !spaced && /^(?:มา|ไป)$/u.test(right.word) && /^\s*[0-9๐-๙]/u.test(afterRight)) return CUT_BOUND;
   if (left.word === "ได้") return CUT_PLAIN;
+  if (left.word === "อยู่" && PLACED_RE.test(left.word + right.word)) return leaning;
   if (left.word === "แล้ว" && (opensPhrase || /^(?:ค่อย|ก็|จึง)$/u.test(right.word)) || left.word.endsWith("ผู้ที่")) return leaning;
   if (THAI_BINDS_NEXT.has(left.word)) return CUT_BOUND;
+  if (n > 1 && !spaced && left.word !== "หนึ่ง" && THAI_COUNT_RE.test(left.word) && thai) return CUT_BOUND;
+  if (n > 1 && left.word.endsWith("ชื่อ") && /^["“A-Za-z]/u.test(right.word)) return CUT_BOUND;
+  if (n > 1 && (THAI_DIRECTIONS.has(left.word) || left.word === "ขึ้น" || left.word === "ลง") && /^(?:ไป|มา)$/u.test(right.word)) return CUT_BOUND;
+  if (n > 1 && AWAITS_NUMBER.test(left.word) && /^(?:แค่|เพียง|ประมาณ|ราว|เกือบ|ไม่ถึง)/u.test(right.word)) return CUT_BOUND;
+  if (n > 1 && !spaced && ONLY_ONE_RE.test(right.word + afterRight)) return CUT_MOTION - 1;
   // "5 | ของที่ต้องมี": the number that opens a phrase counts what follows it.
   if (n > 1 && opensPhrase && /^[0-9๐-๙]+$/u.test(left.word)) return CUT_BOUND;
   if (n > 1 && !spaced && left.word === "มี" && !THAI_OPENS_PHRASE.has(right.word)) return /^(?:[0-9๐-๙]|มาก|เกือบ|ราว|(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ))/u.test(right.word) ? CUT_BOUND : CUT_MOTION;
@@ -173,6 +288,7 @@ function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, aft
   if (THAI_LEADS_VERB.has(left.word) || ENGLISH_BINDS_NEXT_RE.test(left.word)) return leaning;
   if (spaced && /[A-Za-z]$/.test(left.word) && /^(?:[0-9]|[A-Za-z-]*[0-9])/.test(right.word)) return CUT_BOUND;
   if (THAI_CLOSES_PHRASE.has(right.word) && !(n === 1 && !THAI_BINDS_PREVIOUS.has(right.word))) return CUT_BOUND;
+  if (PLACED_RE.test(right.word + afterRight) && /^(?:[0-9๐-๙].*|บาท|กล่อง|ชิ้น|อัน|ใบ|ตัว|คน)$/u.test(left.word)) return 0;
   if (THAI_BINDS_PREVIOUS.has(right.word) && !(spaced && /[A-Za-z]$/.test(left.word))) return CUT_BOUND;
   if (THAI_MOTION_VERBS.has(left.word) && THAI_DIRECTIONS.has(right.word)) return CUT_MOTION;
   // A number says how much of what stands before it (ประหยัดแบต 30%).
@@ -199,16 +315,16 @@ const TAIL_WIDTH = 6;
 const WHOLE_WIDTH = 18;
 
 /** Readability of one card holding `count` words when the customer asked for `n`. */
-function cardLengthCost(count: number, width: number, n: number, alone: boolean, repeated: boolean): number {
+function cardLengthCost(count: number, width: number, n: number, alone: boolean, repeated: boolean, counted: boolean): number {
   const over = count - n;
   // A short phrase is read in one glance, however many small words it is made of.
   const glance = alone && n >= 3 && over <= 2 && width <= GLANCE_WIDTH;
   const long = over <= 0 || glance ? 0
     : n === 1 ? 6 * over
-    : over === 1 ? 1.5
-    : over === 2 ? (n < 4 && width <= 12 ? 0.5 : width <= 18 ? 3.5 : 6)
+    : over === 1 ? (n === 2 && width <= 12 ? 0.5 : 1.5)
+    : over === 2 ? (n < 4 && width <= 12 ? 0.5 : width <= (counted ? 22 : 18) ? 3.5 : 6)
     : 6 * over;
-  const orphan = !alone && n > 1 && count === 1 && !repeated ? 4 : 0;
+  const orphan = !alone && n > 1 && count === 1 && !repeated ? (width <= 4 ? 5.5 : 4) : 0;
   const short = !alone && n > 2 && count > 1 && count < n ? 0.5 : 0;
   return long + orphan + short + width * width * 0.005;
 }
@@ -231,7 +347,7 @@ export function groupTimedCaptionWords(
   const timedEdges = [...new Set([0, ...words.flatMap(({ startChar, endChar }) => [startChar, endChar]), fullText.length])].sort((a, b) => a - b);
   // Words timed before a name was known can still end inside it.
   const wordEdges = new Set(mendWordEdges(fullText, timedEdges));
-  const holds = captionHolds(fullText, timedEdges);
+  const holds = captionHolds(fullText, timedEdges, n === 1 ? TURNED_WIDTH_OF_ONE : undefined);
   const quantityEdges = new Set([...captionQuantityEdges(fullText), ...holds.edges]);
   // "#4" and "(2)" start before their first timed word.
   const pointFrom = (end: number, nextStart: number) => holds.points.find(({ start }) => start >= end && start <= nextStart);
@@ -323,26 +439,43 @@ export function groupTimedCaptionWords(
   }
 
   // 4. Divide each phrase at its cheapest word edges.
+  const knownBreak = knownBreaks(fullText);
   for (const phrase of joined) {
+    const known = phrase.map((unit) => knownBreak(unit.startChar));
+    /** A new thought starts here, so what stands on both sides of it is not one card. */
+    const thought = phrase.map((unit, index) => index === 0 || known[index] === 0 ? 1
+      : known[index] === 1 && (THAI_CONNECTS_CLAUSE_RE.test(fullText.slice(unit.startChar, unit.startChar + 12))
+        || TIME_OPENS_RE.test(fullText.slice(unit.startChar, unit.startChar + 12)) || (phrase[index - 1].tail ?? phrase[index - 1].word).endsWith("ว่า")) ? 0.5 : 0);
+    const closing = phrase.map(({ word }) => /^(?:ครับ|ค่ะ|คะ|นะ|นะคะ|นะครับ|จ้า|จ้ะ)$/u.test(word));
     const best = [0], from = [0];
     for (let end = 1; end <= phrase.length; end++) {
       best[end] = Infinity;
-      let count = 0;
+      let count = 0, crossed = 0, closers = 0;
       for (let start = end - 1; start >= 0; start--) {
         const first = phrase[start], last = phrase[end - 1];
+        if (start < end - 1) crossed += thought[start + 1];
         count += first.count;
+        if (closing[start]) closers += first.count;
         const size = width(first.first, last.last);
         if (size > oneLine && start < end - 1) break;
         const alone = start === 0 && end === phrase.length;
-        const cut = start === 0 ? 0 : 1 + phraseCutCost(phrase[start - 1], first,
-          fullText.slice(phrase[start - 1].endChar, first.startChar), fullText.slice(first.endChar), start === 1, n);
+        const gap = start === 0 ? "" : fullText.slice(phrase[start - 1].endChar, first.startChar);
+        const plain = start === 0 ? 0 : phraseCutCost(phrase[start - 1], first, gap, fullText.slice(first.endChar), start === 1, n);
+        const cut = start === 0 ? 0 : 1 + (n === 1 ? plain : knownCutCost(plain, known[start], phrase[start - 1].tail ?? phrase[start - 1].word, first.word, /\s/u.test(gap)));
+        // Whole thoughts can share a card; the end of one and the start of the next cannot.
+        const whole = thought[start] > 0 && (end === phrase.length || thought[end] > 0);
+        const mixed = n === 1 ? 0 : crossed * (whole ? 1 : 7);
+        const digits = /[0-9๐-๙]/u.test(fullText.slice(first.startChar, last.endChar));
+        // A thought that is read in one look stays whole, however many small words it is made of.
+        const glance = n > 1 && whole && !crossed && size <= (n > 2 ? digits ? 22 : 20 : 14);
+        const read = glance ? Math.min(count, n + 2) : n > 1 && count - n > 2 ? Math.max(n + 2, count - closers) : count;
         // "…แล้วนะคะ | แอดมิน": a name called after the sentence stands by itself.
         const called = start > 0 && end === phrase.length && /^(?:ครับ|ค่ะ|คะ|นะ|จ้า|จ้ะ)$/u.test(phrase[start - 1].word);
         // "พอชน" alone promises a sentence and says none of it.
         const stub = start === 0 && !alone && n > 2 && count === 2 && /^(?:พอ|ถ้า|เมื่อ|หาก|เพราะ|แต่|และ|หรือ)$/u.test(first.word) ? 2 : 0;
         // Without a space to rest on, a line this long is drawn small and reads slowly.
-        const dense = n > 2 && size > WHOLE_WIDTH && !/[\s0-9๐-๙]/u.test(fullText.slice(first.startChar, last.endChar)) ? 6 : 0;
-        const cost = best[start] + cut + stub + dense + cardLengthCost(count, size, n, alone, called || last.word.endsWith("ๆ"));
+        const dense = n > 2 && !glance && size > WHOLE_WIDTH && !/[\s0-9๐-๙]/u.test(fullText.slice(first.startChar, last.endChar)) ? 6 : 0;
+        const cost = best[start] + cut + mixed + stub + dense + cardLengthCost(read, size, n, alone, called || last.word.endsWith("ๆ"), digits);
         if (cost < best[end]) { best[end] = cost; from[end] = start; }
       }
     }

@@ -260,7 +260,7 @@ for (const [text, preset, accent, expected] of [
   ["ค่อยคนจนเป็นสีเขียว", "box-white", "#075985", ""],
   ["หน้าแดงเพราะแดด", "box-white", "#075985", ""],
   // The letters of a colour in another word.
-  ["แกงเขียวหวานร้านดัง", "box-rounded", "#FACC15", "หวาน #FACC15"],
+  ["แกงเขียวหวานร้านดัง", "box-rounded", "#FACC15", "แกงเขียวหวาน #FACC15"],
   ["ศึกแดงเดือดคืนนี้", "box-rounded", "#FACC15", ""],
   ["พี่แดงขายผักสด", "box-rounded", "#FACC15", "ผักสด #FACC15"],
   ["ลดราคาเสื้อสีแดง 50%", "box-rounded", "#FACC15", "50% #FACC15"],
