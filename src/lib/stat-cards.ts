@@ -22,6 +22,8 @@ export type StatCardItem = {
   aboveText?: string;
   startMs: number;
   endMs: number;
+  /** The amount is said while the card before it is still leaving, so this one comes in this much after `startMs`. */
+  waitMs?: number;
   accentColor?: string;
   /** Omitted for a card in the usual place of its look. */
   topPercent?: number;
@@ -35,7 +37,13 @@ export type StatCaptionInput = {
   tag?: string;
 };
 
-export type ShownMotionCard = { startMs: number; endMs: number; texts?: readonly { text: string }[]; said?: readonly string[] };
+export type ShownMotionCard = {
+  startMs: number; endMs: number; texts?: readonly { text: string }[];
+  /** What the card says when its texts are not drawn as captions would be. */
+  said?: readonly string[];
+  /** When its picture has faded out, if that is after `endMs`. */
+  goneMs?: number;
+};
 
 export type PlanStatCardsOptions = {
   enabled?: boolean;
@@ -229,14 +237,37 @@ function shownMotionCards({ motionCards, shots }: PlanStatCardsOptions): ShownMo
   });
 }
 
+/** One spelling for an amount: "1,290 บาท", "1290บาท" and "฿1,290" are the same, "12,90" and "1.290" are not. */
+const amountKey = (raw: string) => toAsciiDigits(raw).toLowerCase()
+  .replace(/(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,])/gu, number => number.replace(/,/gu, ""))
+  .replace(/(?<=\d[.,]?)\s+(?=\d)/gu, "|").replace(/\s+/gu, "")
+  .replace(/เปอร์เซ็นต์|percent/gu, "%")
+  .replace(/฿(\d[\d.,]*(?:ล้าน|แสน|หมื่น|พัน|[km](?![a-z]))?)(?:บาท)?|(?<=\d)฿/gu, (_, amount = "") => `${amount}บาท`);
+
 /** Whether `text` shows this amount. "20บาท" is not shown by "120 บาท". */
-function showsAmount(text: string, valueText: string): boolean {
-  const plain = (raw: string) => toAsciiDigits(raw).replace(/\s+/gu, "").replace(/เปอร์เซ็นต์|percent/giu, "%").toLowerCase();
-  const shown = plain(text), amount = plain(valueText);
+export function showsAmount(text: string, valueText: string): boolean {
+  const shown = amountKey(text), amount = amountKey(valueText);
   for (let at = shown.indexOf(amount); at >= 0; at = shown.indexOf(amount, at + 1)) {
-    if (!/\d[.,]?$/u.test(shown.slice(0, at))) return true;
+    if (!/\d[.,]?$/u.test(shown.slice(0, at)) && !/^[.,]?\d/u.test(shown.slice(at + amount.length))) return true;
   }
   return false;
+}
+
+/** A longer wait than this would show the amount well after it is said. */
+const LONGEST_WAIT_MS = 400;
+/**
+ * The part of a number card's time without the words of a motion card below it: it comes in once the
+ * card before it has gone, and leaves before the next one. Null when that is too late or too short.
+ */
+function clearOfCards(cards: readonly ShownMotionCard[], startMs: number, endMs: number): { fromMs: number; endMs: number } | null {
+  let fromMs = startMs, toMs = endMs;
+  for (const card of cards) {
+    const goneMs = Math.round(card.goneMs ?? card.endMs), cameMs = Math.round(card.startMs);
+    if (!card.texts?.length || goneMs <= startMs || cameMs >= endMs) continue;
+    if (cameMs <= startMs) fromMs = Math.max(fromMs, goneMs);
+    else toMs = Math.min(toMs, cameMs);
+  }
+  return fromMs - startMs <= LONGEST_WAIT_MS && toMs - fromMs >= 700 ? { fromMs, endMs: toMs } : null;
 }
 
 /** The words left beside a split amount are a label only when they name something:
@@ -337,7 +368,11 @@ export function planStatCardsForCaptions(
     // Its caption comes back when the card goes. A rest too short to read stays with the card.
     const longestMs = current && rawDuration < 3800 ? 3800 : 3200;
     const durationMs = Math.min(Math.max(rawDuration, 1200), longestMs);
-    const endMs = Math.max(startMs + 700, Math.round(Math.min(cap.endMs, startMs + durationMs)));
+    const fullEndMs = Math.max(startMs + 700, Math.round(Math.min(cap.endMs, startMs + durationMs)));
+    const clear = opts.motionCards && current ? clearOfCards(motionCards, startMs, fullEndMs) : { fromMs: startMs, endMs: fullEndMs };
+    // Without room between two cards the amount stays in its caption.
+    if (!clear) continue;
+    const { endMs } = clear;
 
     if (current
       ? !cards.every(card => startMs - card.endMs >= minGapMs || card.startMs - endMs >= minGapMs)
@@ -361,6 +396,7 @@ export function planStatCardsForCaptions(
       ...(current && extracted.aboveText ? { aboveText: extracted.aboveText } : {}),
       startMs,
       endMs,
+      ...(clear.fromMs > startMs ? { waitMs: clear.fromMs - startMs } : {}),
       ...(topPercent === STAT_CARD_DEFAULT_TOP_PERCENT ? {} : { topPercent }),
       ...(opts.accentColor ? { accentColor: opts.accentColor } : {}),
       ...lookField(opts.look),

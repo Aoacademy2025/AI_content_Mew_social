@@ -1533,6 +1533,28 @@ console.log("\n10. A look that draws its own cards cuts them where the speaker s
     ["เงินเข้าแล้ว", "฿"], ["เงินเข้าแล้ว", "€", "ยอดขาย 40 ยูโร"], ["แลก 100 ดอลลาร์ เป็น 3,500 บาท", ""],
   ]) check(`the coin for "${text}" carries ${sign || "no sign"}`, currencySign(text, others) === sign, currencySign(text, others));
 
+  // A sign nobody says ("฿", "&", an emoji, a dash) stands with the phrase beside it; every other phrase keeps its own time.
+  for (const [script, phrases] of [
+    ["กันแดดตัวนี้ดี 🔥 เนื้อบางเบา ไม่เหนอะ", ["กันแดดตัวนี้ดี 🔥", "เนื้อบางเบา", "ไม่เหนอะ"]],
+    ["สบู่ & แชมพู ทำเองได้ที่บ้าน 😊", ["สบู่ & แชมพู", "ทำเองได้ที่บ้าน 😊"]],
+    ["ราคา 990 ฿ ส่งฟรี ❤️ วันนี้วันเดียว", ["ราคา 990 ฿", "ส่งฟรี ❤️", "วันนี้วันเดียว"]],
+    ["ของที่ใช้มีดังนี้\n- นมสด\n- ไข่ไก่", ["ของที่ใช้มีดังนี้", "- นมสด", "- ไข่ไก่"]],
+    ["✅ ส่งฟรี ✅ ผ่อนได้ ✅ เปลี่ยนไซซ์ได้", ["✅ ส่งฟรี", "✅ ผ่อนได้", "✅ เปลี่ยนไซซ์ได้"]],
+    ["… เคยไหม ง่วงทั้งวัน", ["… เคยไหม", "ง่วงทั้งวัน"]],
+    ["ตื่นเช้า ออกกำลัง กินดี", ["ตื่นเช้า", "ออกกำลัง", "กินดี"]],
+  ] as [string, string[]][]) {
+    // The transcript has only what can be heard, a second for each phrase.
+    const words = phrases.map((phrase, i) => ({ word: phrase.replace(/[^\p{L}\p{N}\u0e31-\u0e4e]/gu, ""), startMs: 200 + i * 1_000, endMs: 1_000 + i * 1_000 }));
+    const clock = phraseClock({ script, captions: words, words, audioEndMs: phrases.length * 1_000 + 200 });
+    check(`the clock survives "${script.replace(/\n/g, " ")}"`, clock?.phrases.join("|") === phrases.join("|")
+      && clock.at.join() === [0, ...phrases.slice(1).map((_, i) => 1_200 + i * 1_000), phrases.length * 1_000 + 200].join(), JSON.stringify(clock));
+  }
+  check("a script nobody can hear has no clock", phraseClock({ script: "🔥 & ฿", captions: [{ word: "ครับ", startMs: 0, endMs: 500 }], audioEndMs: 500 }) === null);
+  const signed = timeMotionCard({ templateId: "bento.feature-matrix", props: { copySource: "script", items: ["เลือกสี", "🔥", "จ่ายเงิน", "😊"] } } as never,
+    { startMs: 0, endMs: 3_000 }, [{ word: "เลือกสี", startMs: 100, endMs: 900 }, { word: "จ่ายเงิน", startMs: 1_500, endMs: 2_400 }]);
+  check("a row with only a sign comes with the words beside it", signed.props?.revealAtMs?.length === 4 && signed.props.revealAtMs[1] === 1_500
+    && signed.props.revealAtMs[3] >= 1_500 && signed.props.revealAtMs[3] <= 2_400, JSON.stringify(signed.props?.revealAtMs));
+
   const card = (study: "shop" | "expert", items: string[], suppressTopHeader = false) => normalizeMotionTemplateConfig({
     templateId: "bento.feature-matrix", themeId: "bento-grid-tech", suppressTopHeader,
     props: { items, listStyle: "lines", subtitle: items.join(" "), revealAtMs: [0, 2_000], copySource: "script" },
