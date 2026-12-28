@@ -313,7 +313,7 @@ function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, lef
   if (n > 1 && !spaced && /[0-9๐-๙]\s*ของที่$/u.test(left.word === "ที่" ? leftText : right.word === "ที่" ? leftText + "ที่" : "")) return CUT_BOUND + 6;
   if (THAI_BINDS_NEXT.has(left.word)) return CUT_BOUND;
   if (n > 1 && !spaced && left.word !== "หนึ่ง" && THAI_COUNT_RE.test(left.word) && thai) return CUT_BOUND;
-  if (n > 1 && left.word.endsWith("ชื่อ") && /^["“A-Za-z]/u.test(right.word)) return CUT_BOUND;
+  if (n > 1 && /(?:ชื่อ|แอป|แอพ|เพจ|เว็บ|แบรนด์|โปรแกรม)$/u.test(left.word) && /^["“A-Za-z]/u.test(right.word)) return CUT_BOUND;
   if (n > 1 && (THAI_DIRECTIONS.has(left.word) || left.word === "ขึ้น" || left.word === "ลง") && /^(?:ไป|มา)$/u.test(right.word)) return CUT_BOUND;
   if (n > 1 && AWAITS_NUMBER.test(left.word) && /^(?:แค่|เพียง|ประมาณ|ราว|เกือบ|ไม่ถึง)/u.test(right.word)) return CUT_BOUND;
   if (n > 1 && ABOUT_RE.test(right.word) && NUMBER_FIRST.test((right.word + afterRight).replace(ABOUT_RE, ""))) return 1;
@@ -353,6 +353,8 @@ function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, lef
 
 /** Read digit by digit, so it fills a card. */
 const PHONE_RE = /^0[0-9]{1,2}[- ]?[0-9]{3,4}[- ]?[0-9]{3,4}$/u;
+/** "Video Avatar" stays on one card, and is all of it where two words were asked for. */
+const LATIN_WORDS_RE = /^[A-Za-z][A-Za-z.&+-]*(?:\s+[A-Za-z][A-Za-z.&+-]*)+$/u;
 const GLANCE_WIDTH = 16;
 /** Shorter than this a caption is gone before it is read. */
 const BLINK_MS = 600;
@@ -448,7 +450,7 @@ export function groupTimedCaptionWords(
       unit.word = fullText.slice(unit.startChar, unit.endChar);
       if (point) unit.tail = numbered || gap ? next.word : (unit.tail ?? "") + next.word;
       // A relative-purpose introducer is indivisible, but still reads as three words.
-      unit.count = unit.word === "สำหรับผู้ที่" || PHONE_RE.test(unit.word) ? 3 : 1;
+      unit.count = unit.word === "สำหรับผู้ที่" || PHONE_RE.test(unit.word) ? 3 : n === 2 && LATIN_WORDS_RE.test(unit.word) ? unit.word.split(/\s+/u).length : 1;
     }
     units.push(unit);
     i = unit.last;
