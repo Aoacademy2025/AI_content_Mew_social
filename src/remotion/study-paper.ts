@@ -1,6 +1,8 @@
 import type { MotionSceneProps, MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { motionQuantities } from "../lib/motion-text";
 import { spokenClock } from "../lib/thai-clock";
+import { isFirstLookText } from "../lib/look";
+import { ownMark } from "../lib/waiting-rows";
 import { breakLines as breakSpoken } from "./motion-lines";
 import { motionClock } from "./motion-reveal";
 import { clueKind, paintClue, paintPressClock, pressPlace } from "./study-paper-art";
@@ -101,6 +103,9 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
   const { title, rows, header, badge, captions } = paperCopy(config.props ?? config, dossier);
   const authored = config.props ?? config;
   const script = authored.copySource === "script";
+  const firstLook = isFirstLookText();
+  // The number the script itself gives a row. A sentence that is no point of a list has none.
+  const markOf = (row: number, text: string) => authored.rowMarks?.[row] || ownMark(text);
   // A card that knows its spoken times carries the whole script of its span, in order.
   const spokenRows = (authored.items ?? []).map((text, i) => ({ text: text.trim(), slot: i + (authored.title?.trim() ? 1 : 0) }));
   const clock = motionClock(config, spokenRows.length + (authored.title?.trim() ? 1 : 0), durationMs);
@@ -682,12 +687,15 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
 
   type Line = { text: string; size: number; value: boolean }[];
   /** The figure or time of day a phrase turns on. */
-  function valueOf(text: string) {
+  function valueOf(whole: string) {
+    // "เบาะแสที่ 1 หน้าต่างเปิดอยู่": the row's place in the list is no figure of it.
+    const skip = !firstLook && ownMark(whole) ? /^\D*\d+/u.exec(whole)![0].length : 0;
+    const text = whole.slice(skip);
     const time = spokenClock(text);
-    if (time) return time;
+    if (time) return { ...time, index: time.index + skip };
     const found = /\d+\s*ใน\s*\d+(?:\s*(?:คน|ร้าน|ราย|ครั้ง|ข้อ|บ้าน))?/u.exec(text) ?? motionQuantities(text)[0]
       ?? /[฿$]?\d[\d.,:]*(?:\s*%|\s?\p{Script=Thai}{1,9}(?=\s|$))?/u.exec(text);
-    return found ? { text: found[0].trim(), index: found.index! + found[0].length - found[0].trimStart().length } : null;
+    return found ? { text: found[0].trim(), index: skip + found.index! + found[0].length - found[0].trimStart().length } : null;
   }
   function breakLines(text: string, w: number, max: number, h: number) {
     setFont(max, 800);
@@ -724,9 +732,9 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
   // A story from the script: its lead-in flies up to become the kicker, the next
   // phrase is the headline, and the figure or time in it is marked by hand.
   function pressCard() {
-    const list = clock.spoken
-      ? [...(authored.title?.trim() ? [{ text: authored.title.trim(), at: clock.at[0] }] : []), ...spokenRows.map(row => ({ text: row.text, at: clock.at[row.slot] }))]
-      : [title, ...rows].filter(Boolean).map((text, i, all) => ({ text, at: i * Math.min(clock.total * .5, 1.1 * (all.length - 1)) / Math.max(1, all.length - 1) }));
+    const list: { text: string; at: number; mark?: string }[] = clock.spoken
+      ? [...(authored.title?.trim() ? [{ text: authored.title.trim(), at: clock.at[0] }] : []), ...spokenRows.map((row, i) => ({ text: row.text, at: clock.at[row.slot], mark: markOf(i, row.text) }))]
+      : [title, ...rows].filter(Boolean).map((text, i, all) => ({ text, at: i * Math.min(clock.total * .5, 1.1 * (all.length - 1)) / Math.max(1, all.length - 1), mark: markOf(authored.items?.indexOf(text) ?? -1, text) }));
     const story = list.map(item => item.text).join(" ");
     const [first, ...others] = list;
     if (!first) return;
@@ -871,7 +879,9 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       setFont(36, 700);
       const { lines: parts, size } = breakLines(item.text, 372, 36, rowH - 8);
       const step = size * 1.3;
-      label(String(i + 1).padStart(2, "0"), 76, 0, 43, 32, 800, primary);
+      if (firstLook) label(String(i + 1).padStart(2, "0"), 76, 0, 43, 32, 800, primary);
+      else if (/^\d/u.test(item.mark ?? "") && !ownMark(item.text)) label(item.mark!.padStart(2, "0"), 76, 0, 43, 32, 800, primary);
+      else dot(76, 0, 6, primary);
       const value = valueOf(item.text)?.text ?? "";
       parts.forEach((s, j) => {
         const dy = (j - (parts.length - 1) / 2) * step;
@@ -955,7 +965,7 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       ctx.translate(91, 66);
       ctx.scale(push, push);
       ctx.translate(-91, -66);
-      if (developed > 0) paintClue(ctx, clueKind(clue.text), i, primaryColor, font, scale);
+      if (developed > 0) paintClue(ctx, clueKind(clue.text), firstLook ? i : Number(markOf(i, clue.text) || 0) - 1, primaryColor, font, scale);
       ctx.restore();
       if (developed < 1) {
         ctx.globalAlpha *= 1 - developed;

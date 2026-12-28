@@ -4281,10 +4281,14 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const rawScriptConfig = input.brollSource === "external"
       ? authorExternalMediaPlan(cfgRes.config)
       : cfgRes.config;
+    // A window that starts or ends inside a phrase shows its picture, and the captions say the words.
+    const tornWindows = currentLook ? motionCopyWindows(aligned.windows, input.script).map((window) => window.torn) : [];
     const scriptConfiguredBgVideos = motionThemeId && scriptMotionBrandCi && Array.isArray((rawScriptConfig as { bgVideos?: unknown }).bgVideos)
       ? ((rawScriptConfig as { bgVideos: Array<Record<string, unknown>> }).bgVideos).map((seg, idx, arr) => {
           // The presenter is on screen here.
           if (!cardsHaveRoom || studyCopy?.[idx] === null) return seg;
+          // The picked layout has no sure card for these words, so no other layout guesses one.
+          if (currentLook && starterWindows && !styleWindowOverrides?.[String(idx)]) return seg;
           const winText = aligned.windows[idx]?.text ?? captions[idx]?.text ?? String(seg.keyword ?? "");
           const planned = inJobLook(() => planMotionSceneForWindow({
             themeId: motionThemeId,
@@ -4302,7 +4306,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             src: buildMotionBrollUri(planned.templateId),
             provider: "motion" as const,
             brollEnabled: true,
-            motionTemplate: planned,
+            motionTemplate: tornWindows[idx] ? { ...planned, captionsSpeak: true } : planned,
           };
         })
       : undefined;

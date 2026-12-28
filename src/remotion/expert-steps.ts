@@ -435,7 +435,9 @@ export function paintExpertSteps(
     // At the end the light goes over the lines once more and stays on none of them.
     const mark = marked(i);
     const active = Math.max(i === current ? lit * (1 - marked(0)) : 0, .8 * Math.sin(Math.PI * mark));
-    const enter = ease(t, .035 * i, .36);
+    // A price or a result comes with its whole row when it is said, never as an empty one before.
+    const enter = i < early ? ease(t, .035 * i, .36) : ease(t, at[i] - .2, .34);
+    if (!enter) return;
     const y = top + ys[i] + 26 * (1 - enter);
     const middle = y + rowH / 2;
     c.save();
@@ -478,7 +480,6 @@ export function paintExpertSteps(
         else line("#10143a", r * .2, x, y, x + ax * short, y + ay * short);
       }
     } else star(left, middle, r * (.62 + .2 * Math.sin(Math.PI * mark)), lit > .5 ? "#a9e8ff" : "#8f9ae0");
-    if (i >= early) c.globalAlpha *= lit;
     const kind = kinds[i];
     if (kind) {
       c.save();

@@ -77,7 +77,7 @@ test("a stock job with window mode off still plans a picked card, using only the
   assert.equal(windows[0].text, "ยอดเข้าวัน นี้ 1470 บาท ลูกค้าให้ 5 ดาว");
   assert.equal(motionCopyWindows(windows, "บทอื่น"), windows);
   assert.deepEqual(motionCopyWindows([{ text: "วัน นี้" }, { text: "" }, { text: "5 ดาว" }], "วันนี้ 5 ดาว"),
-    [{ text: "วันนี้" }, { text: "" }, { text: "5 ดาว" }]);
+    [{ text: "วันนี้", torn: true }, { text: "" }, { text: "5 ดาว", torn: true }]);
   assert.equal(placeStyleMotionCard({ card: null, explicitOverrides, windows: [], headlineEndMs: 0 }), undefined);
 });
 

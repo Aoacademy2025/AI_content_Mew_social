@@ -79,7 +79,7 @@ assert.doesNotMatch(sceneContentPolicyPromptBlock(sceneContentPolicyFromPreferen
 async function verifyWiring() {
   const directory = mkdtempSync(join(tmpdir(), "scene-content-policy-"));
   process.env.DATABASE_URL ||= `file:${join(directory, "test.db")}`;
-  const { contentPreflightSourceHash } = await import("../src/lib/content-preflight.server");
+  const { contentPreflightSourceHash, planNarrativeVisualWindows } = await import("../src/lib/content-preflight.server");
   const narrative = "A founder explains one practical workflow.";
   const defaultHash = contentPreflightSourceHash("creator-script", narrative, { windowCount: 2 });
   const thaiHash = contentPreflightSourceHash("creator-script", narrative, {
@@ -92,6 +92,20 @@ async function verifyWiring() {
   });
   assert.notEqual(thaiHash, defaultHash, "changing people/location intent must invalidate the preflight identity");
   assert.notEqual(noPeopleHash, thaiHash, "different scene policies must never share generated assets");
+
+  // Thai without spaces is halved between two words, and an analysis saved before that is still found.
+  const unspaced = "ร้านก๋วยเตี๋ยวเรือเจ้านี้เปิดมาตั้งแต่รุ่นคุณยายและยังใช้สูตรเดิมทุกวัน";
+  const halves = planNarrativeVisualWindows(unspaced, 2).map((window) => window.text);
+  assert.equal(halves.join(""), unspaced);
+  const edges = new Set([0]);
+  for (const { index, segment } of new Intl.Segmenter("th", { granularity: "word" }).segment(unspaced)) edges.add(index + segment.length);
+  assert.ok(halves.length === 2 && edges.has(halves[0].length), `cut inside a word: ${halves.join(" | ")}`);
+  const letters = Array.from(unspaced), middle = Math.floor(letters.length / 2);
+  assert.equal(
+    contentPreflightSourceHash("creator-script", unspaced, { windowCount: 2 }),
+    contentPreflightSourceHash("creator-script", unspaced, { windows: [{ text: letters.slice(0, middle).join("") }, { text: letters.slice(middle).join("") }] }),
+    "a better cut must not lose the analyses that are already saved",
+  );
 
   const selectorSource = readFileSync("src/app/(dashboard)/video-editor/_v2/BrandVisualSelector.tsx", "utf8");
   assert.match(

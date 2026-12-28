@@ -1,3 +1,4 @@
+import { isFirstLookText } from "../lib/look";
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { currencySign } from "../lib/spoken-price";
 import { spokenClock, type SpokenClock } from "../lib/thai-clock";
@@ -90,6 +91,44 @@ export function doodleMood(copy: string): "sad" | "happy" | null {
 }
 
 const TIME_WORDS = /^(?:แต่|ส่วน)?\s*(?:เมื่อก่อน|แต่ก่อน|สมัยก่อน|ก่อนหน้านี้|ก่อน(?:ใช้|ทำ|ปรับ|แก้|เรียน)?|ตอนนี้|เดี๋ยวนี้|ทุกวันนี้|วันนี้|ปัจจุบัน|หลัง(?:จาก|ใช้|ทำ|ปรับ|แก้|เรียน)?|แบบเดิม|แบบใหม่|ของเดิม|ของใหม่|เดิมที|(?:ปี|เดือน|อาทิตย์|สัปดาห์)(?:ที่แล้ว|ก่อน|นี้)|before|after)(?=\s|[^\p{L}\p{M}]|\p{L})/iu;
+
+/** "ก่อนใช้แอป…": the word leans on what it is before. Standing apart it would turn the meaning. */
+const LEANING_TIME = /(?<!เมื่อ|สมัย|ปี|เดือน|อาทิตย์|สัปดาห์)(?:ก่อน|หลัง)(?:จาก|ใช้|ทำ|ปรับ|แก้|เรียน)?$|^(?:before|after)$/iu;
+/** The time word that opens one side of a comparison, when it can stand on its own. */
+export function timeHead(text: string): string {
+  const lead = TIME_WORDS.exec(text)?.[0] ?? "";
+  const rest = text.slice(lead.length);
+  if (rest.trim().length < 2) return "";
+  const leans = !isFirstLookText() && /^[\p{L}\p{M}]/u.test(rest) && LEANING_TIME.test(lead.trim()) && !/^แต่ก่อน$/u.test(lead.trim());
+  return leans ? "" : lead;
+}
+
+const EARLIER = /^(?:แต่|ส่วน)?\s*(?:เมื่อก่อน|สมัยก่อน|ก่อน|แบบเดิม|ของเดิม|เดิม|(?:ปี|เดือน|อาทิตย์|สัปดาห์)(?:ที่แล้ว|ก่อน)|before)/iu;
+const LATER = /^(?:แต่|ส่วน|พอ)?\s*(?:ตอนนี้|เดี๋ยวนี้|ทุกวันนี้|วันนี้|ปัจจุบัน|หลัง|แบบใหม่|ของใหม่|(?:ปี|เดือน|อาทิตย์|สัปดาห์)นี้|after|now)/iu;
+/** Desk work by hand is what a new way takes away. A thing made by hand is not. */
+const BY_HAND = /(?:จด|เขียน|พิมพ์|กรอก|นับ|คิดเลข|คัดลอก)(?:ด้วย|เอง)?\s*มือ|(?:write|count|type|copy)\S* by hand/iu;
+type Mood = "sad" | "happy" | "calm";
+/**
+ * How the two sides of a comparison feel. One of them is the loser only when the words say so:
+ * bad beside good, or a bad or good word in what is a before and an after. Otherwise both are calm.
+ */
+export function sideMoods(left: string, right: string): { left: Mood; right: Mood; turned: boolean } {
+  if (isFirstLookText()) {
+    const worse = doodleMood(right) === "sad" && doodleMood(left) !== "sad";
+    return { left: worse ? "happy" : "sad", right: worse ? "sad" : "happy", turned: true };
+  }
+  // Good and bad in one breath is no clear word.
+  const sure = (copy: string) => {
+    const mood = doodleMood(copy);
+    return mood === "happy" && BAD.test(pictureWords(copy).replace(RELIEF, " ").replace(GOOD, " ")) ? null : mood;
+  };
+  const [a, b] = [sure(left), sure(right)];
+  const turned = EARLIER.test(left) && LATER.test(right);
+  const eased = turned && !a && (b === "happy" || !b && BY_HAND.test(left) && !BY_HAND.test(right));
+  if (a === "sad" && b !== "sad" && (b || turned) || eased) return { left: "sad", right: "happy", turned };
+  if (b === "sad" && a !== "sad" && (a || turned)) return { left: "happy", right: "sad", turned };
+  return { left: "calm", right: "calm", turned };
+}
 
 function mix(a: string, b: string, amount: number) {
   return (
@@ -821,39 +860,39 @@ export function paintStudyDoodle(
     } else alarm(0, -46, 0.62, t, "", { time: null, spin: t * 0.12 });
   }
   /** The mascot with the thing the words name, or gesturing on its own when they name none. */
-  function mascot(kind: DoodleProp | null, mood: "sad" | "happy", t: number) {
-    const ok = mood === "happy", bob = sin(t * (ok ? 5 : 9)) * 5;
+  function mascot(kind: DoodleProp | null, mood: Mood, t: number) {
+    const calm = mood === "calm", ok = mood === "happy", bob = calm ? sin(t * 3) * 3 : sin(t * (ok ? 5 : 9)) * 5;
     oval(0, 141, kind ? 109 : 92, 13, "#41163150");
     if (!kind)
       for (const i of [-1, 1]) {
         line("M" + i * 13 + " 86V124", ink, 13);
         shoe(i * 19 - 6, 129, 0);
       }
-    group(0, (kind ? -30 : -46) + bob, 0.94, ok ? -0.1 + 0.05 * sin(t * 6) : 0.12 + 0.04 * cos(t * 7), () => {
+    group(0, (kind ? -30 : -46) + bob, 0.94, calm ? 0.03 * sin(t * 2) : ok ? -0.1 + 0.05 * sin(t * 6) : 0.12 + 0.04 * cos(t * 7), () => {
       scarf(t, ok ? 1 : -1);
       shirt();
-      face(ok ? "happy" : "sad", false, ok ? -6 : 0);
+      face(calm ? "smile" : ok ? "happy" : "sad", calm && t % 2.6 < 0.13, ok ? -6 : 0);
       collar();
       if (ok || !kind)
         for (const i of [-1, 1]) {
-          const y = ok ? 16 + i * 7 + sin(t * 8) * 7 : 62 + i * 3 + sin(t * 11) * 3;
+          const y = ok ? 16 + i * 7 + sin(t * 8) * 7 : calm ? 96 + i * 3 + sin(t * 3) * 3 : 62 + i * 3 + sin(t * 11) * 3;
           line("M" + i * 30 + " 108Q" + i * (ok ? 66 : 108) + " " + (ok ? 94 : 124) + " " + i * (ok ? 90 : 84) + " " + y, ink, 13);
           disc(i * (ok ? 90 : 84), y, 16, white, ink, 5);
         }
       else
         for (const i of [-1, 1]) {
-          const y = 110 + sin(t * 17 + i * 2) * 6;
+          const y = 110 + sin(t * (calm ? 3 : 17) + i * 2) * (calm ? 2 : 6);
           line("M" + i * 33 + " 111Q" + i * 100 + " 132 " + i * 80 + " " + y, ink, 13);
           disc(i * 80, y, 15, white, ink, 5);
         }
-      if (!ok) group(-56, -34 + 9 * sin(t * 5), 1, 0, () => d("M0 -17Q-22 13 -1 13Q16 12 0 -17Z", "#64e5fe", ink, 3));
+      if (!ok && !calm) group(-56, -34 + 9 * sin(t * 5), 1, 0, () => d("M0 -17Q-22 13 -1 13Q16 12 0 -17Z", "#64e5fe", ink, 3));
     });
     // Tall things stand lower and aside, so the face stays whole.
     if (kind) group(kind === "phone" ? 26 : 0, 122, kind === "phone" || kind === "house" ? 0.88 : kind === "mic" ? 0.95 : 1.08, 0, () => prop(kind, t, true));
     if (ok) {
       star(-98, -108, 22 + sin(t * 7) * 6, white, ink);
       star(100, -84, 16 + 5 * sin(t * 6), white, ink, 0.25);
-    } else
+    } else if (!calm)
       group(7, kind ? -146 : -160, 0.8, 0.12 * sin(t * 11), () =>
         line("M-51 0 C-66 -17 -31 -24 1 -14S67 2 53 10S-48 21 -37 6S19 -32 31 -16S0 19 -25 13S-18 -18 18 -7S28 7 1 7S-20 -10 -8 -8", ink, 5));
   }
@@ -863,10 +902,8 @@ export function paintStudyDoodle(
   };
   /** One side of a comparison: its time word on the page, the news on a ribbon. */
   function ribbonSet(text: string, h: number, w: number, max = 72) {
-    const lead = TIME_WORDS.exec(text)?.[0] ?? "";
-    const rest = text.slice(lead.length).trim();
-    const head = rest.length > 1 ? lead.trim() : "";
-    const body = head ? rest : text;
+    const lead = timeHead(text), head = lead.trim();
+    const body = head ? text.slice(lead.length).trim() : text;
     // A long line needs the room more than its time word does.
     const headSize = head ? Math.min(66, h * (body.length > 20 ? 0.26 : 0.36)) : 0;
     const set = breakLines(body, typeWidth(max), { width: w - 66, height: h - headSize * 1.25 - 20, max, lines: 3, leading: 1.24 });
@@ -894,21 +931,28 @@ export function paintStudyDoodle(
   }
   function splitCard(left: string, right: string, heading: string) {
     const timed = motionClock(config, heading ? 3 : 2, durationMs);
+    // "จ่ายไป 1.44 ล้าน ไม่ได้อะไรเลย": what came of it is added when it is said.
+    const said = (text: string, from: number, to: number) => {
+      if (!timed.spoken || isFirstLookText()) return text;
+      const gap = [...text.matchAll(/(?<=[ก-๎])\s+(?=[ก-๎])/gu)].find(({ index }) => index > 9 && text.length - index > 6);
+      return gap && now < from + (to - from) * gap.index / text.length - 0.15 ? text.slice(0, gap.index) : text;
+    };
     const [leftAt, rightAt] = !timed.spoken ? [0, timed.total * 0.36] : heading ? timed.at.slice(1) : timed.at;
     const now = sat(p) * timed.total, turn = Math.max(0.5, rightAt);
     const open = smooth(sat((now - turn + 0.42) / 0.5));
     // The old way piles up until the new one is said, then it steps back.
-    const work = smooth(sat(now / Math.max(0.6, turn - 0.4))), quiet = timed.spoken ? smooth(sat((now - turn + 0.05) / 0.5)) : 0;
+    const moods = sideMoods(left, right), calm = moods.left === "calm", worse = moods.right === "sad";
+    const work = smooth(sat(now / Math.max(0.6, turn - 0.4))), quiet = timed.spoken && !calm ? smooth(sat((now - turn + 0.05) / 0.5)) : 0;
     const past = timed.spoken && now > turn ? turn + (now - turn) * 0.4 : now;
     // Labels sit on the page above and below the picture. With the clip's own title or
     // captions on screen those strips are taken, so each label moves inside its panel.
     const bands = timed.spoken && !suppress && !heading;
     // Once both sides are read, the new way takes over most of the picture.
     const wins = turn + Math.max(0.95, (timed.total - turn) * 0.4);
-    const win = bands && timed.total - turn > 2 ? smooth(sat((now - wins) / 0.55)) : 0;
+    const win = bands && !calm && (!worse || isFirstLookText()) && timed.total - turn > 2 ? smooth(sat((now - wins) / 0.55)) : 0;
     const sep = 640 - 370 * open - 112 * win, cx = 270 - 138 * open - 66 * win;
     // The old label ends as a small tag in the corner over its own side.
-    const oldSet = bands ? ribbonSet(left, 196, 500) : null;
+    const oldSet = bands ? ribbonSet(said(left, leftAt, turn), 196, 500) : null;
     const tag = oldSet ? Math.min(1, 150 / oldSet.total, Math.max(0.56, 34 / oldSet.size)) : 1;
     const tagFoot = oldSet ? 46 + oldSet.total * tag : 0;
     const top = bands ? 230 + (tagFoot - 12 - 230) * open : heading ? 232 : suppress ? 268 : 96;
@@ -916,8 +960,6 @@ export function paintStudyDoodle(
     const middle = bands ? 548 + ((top + bottom) / 2 + 14 - 548) * open : top + (bottom - top) * (suppress || heading ? 0.45 : 0.42);
     const leftProp = doodleProp(left), rightProp = doodleProp(right);
     const zoom = bands ? (1.34 + (leftProp ? 0.16 : 0.08) * work) * (1 - open) + open * (1 - 0.42 * win) : suppress || heading ? 1 - 0.08 * open : 1.18 - 0.2 * open;
-    const leftMood = doodleMood(left), rightMood = doodleMood(right);
-    const worse = rightMood === "sad" && leftMood !== "sad";
 
     rect(0, 0, 540, 960, paper);
     dots(0, 0, 540, 960, 13, 1.55, "#ce967b65");
@@ -926,7 +968,7 @@ export function paintStudyDoodle(
     if (typeof Path2D !== "undefined") c.clip(new Path2D(pane));
     rect(0, top - 10, 540, bottom + 60 - top, primary === "#ef4444" ? "#ff9182" : mix(red, white, 0.44));
     dots(0, top - 10, 540, bottom + 60 - top, 10, 2.4, red + "8a");
-    if (!leftProp || leftProp === "notebook" || leftProp === "laptop" || leftProp === "book") {
+    if (!calm && (!leftProp || leftProp === "notebook" || leftProp === "laptop" || leftProp === "book")) {
       for (let i = 0; i < 8; i++) {
         const a = (random(i + 5) + now * 0.24) % 1;
         fade(0.62, () =>
@@ -938,7 +980,7 @@ export function paintStudyDoodle(
         pile(470, bottom - 14, z, Math.max(0.01, grown - 2.6));
       }
     }
-    group(cx, middle, zoom, 0, () => mascot(leftProp, worse ? "happy" : "sad", past));
+    group(cx, middle, zoom, 0, () => mascot(leftProp, moods.left, past));
     // The old side stands in the shade of the new one.
     if (quiet) fade(0.2 * quiet, () => rect(0, top - 10, 540, bottom + 60 - top, "#3a0f2c"));
     if (open > 0) {
@@ -947,16 +989,17 @@ export function paintStudyDoodle(
       c.save();
       if (typeof Path2D !== "undefined") c.clip(new Path2D(seam));
       const nx = 407 - 58 * win, hop = 34 * sin(PI * sat((now - wins - 0.2) / 0.42));
-      speed(nx, middle, 30, 118, 560, mix(yellow, white, 0.5), 1.7);
+      if (!calm) speed(nx, middle, 30, 118, 560, mix(yellow, white, 0.5), 1.7);
       dots(100, bottom - 130, 460, 180, 10, 2.2, mix(yellow, red, 0.3) + "99");
       if (win && !worse) for (let i = 0; i < 4; i++)
         star(nx + [-140, 158, -112, 140][i], middle + [96, 104, -196, -208][i], [20, 25, 15, 19][i] * back(sat((now - wins - 0.24 - i * 0.05) / 0.32)) * (1 + 0.1 * sin(now * 5 + i)), white, ink, 0.2 * sin(now * 2 + i));
-      group(nx + 150 * (1 - open), middle - 14 + 16 * win - (worse ? 0 : hop), (1 + 0.36 * win) * 1.02 * back(sat((now - turn + 0.24) / 0.46)) * (bands ? 1 : zoom) / (bands ? 1.02 : 0.98), 0, () => mascot(rightProp, worse ? "sad" : "happy", now));
+      group(nx + 150 * (1 - open), middle - 14 + 16 * win - (worse || calm ? 0 : hop), (1 + 0.36 * win) * 1.02 * back(sat((now - turn + 0.24) / 0.46)) * (bands ? 1 : zoom) / (bands ? 1.02 : 0.98), 0, () => mascot(rightProp, moods.right, now));
       c.restore();
       group(sep - 2, middle - 6, back(sat((now - turn - 0.1) / 0.34)) * (1 - 0.16 * win), -0.16, () => {
         disc(0, 3, 33, ink);
         disc(0, 0, 33, white, ink, 5);
-        line("M-15 0H15M1 -13L15 0L1 13", ink, 7);
+        // Two things side by side: neither leads to the other.
+        line(moods.turned ? "M-15 0H15M1 -13L15 0L1 13" : "M-16 0H16M-7 -10L-17 0L-7 10M7 -10L17 0L7 10", ink, moods.turned ? 7 : 6);
       });
     }
     if (!bands) {
@@ -967,8 +1010,8 @@ export function paintStudyDoodle(
         group(x, y, 0.5 + 0.5 * k, -0.045, () => set.lines.forEach((value, i) =>
           txt(value, 0, (i - (set.lines.length - 1) / 2) * set.size * 1.2, set.size, w, after ? ink : white, 900, after ? white : ink, after ? 7 : 8, after ? 0 : 4, "center", set.size * 1.16)));
       };
-      inside(left, 270 - 144 * open, 440 - 214 * open, false, back(sat((now - leftAt + 0.3) / 0.36)) * (1 - 0.24 * quiet));
-      inside(right, 402 + 150 * (1 - open), 232, true, back(sat((now - turn) / 0.42)));
+      inside(said(left, leftAt, turn), 270 - 144 * open, 440 - 214 * open, false, back(sat((now - leftAt + 0.3) / 0.36)) * (1 - 0.24 * quiet));
+      inside(said(right, rightAt, timed.total), 402 + 150 * (1 - open), 232, true, back(sat((now - turn) / 0.42)));
     }
     c.restore();
     line(pane, ink, 6);
@@ -977,7 +1020,7 @@ export function paintStudyDoodle(
       const settled = smooth(open);
       ribbon(oldSet, 270 + (34 + (oldSet.reach + 6) * tag - 270) * settled, 136 + (tagFoot - oldSet.total * tag / 2 - 136) * settled, red,
         enter(leftAt - 0.3, 0.36) * (1 + (tag - 1) * settled), -0.05, 1 - settled);
-      ribbon(ribbonSet(right, 214, 500, 94), 270, 798, yellow, enter(turn, 0.42) * (1 + 0.05 * sin(PI * sat((now - wins - 0.2) / 0.42))), -0.05);
+      ribbon(ribbonSet(said(right, rightAt, timed.total), 214, 500, 94), 270, 798, yellow, enter(turn, 0.42) * (1 + 0.05 * sin(PI * sat((now - wins - 0.2) / 0.42))), -0.05);
     } else if (heading) {
       const set = breakLines(heading, typeWidth(76), { width: 470, height: 172, max: 76, lines: 2, leading: 1.2 });
       group(270, suppress ? 190 : 134, back(sat((now + 0.3) / 0.36)) * (suppress ? 0.7 : 1), -0.05, () => set.lines.forEach((value, i) =>
@@ -1536,7 +1579,11 @@ export function paintStudyDoodle(
       d(framePath, grad(0, top, 0, bottom, "#17283eee", "#091127f9", "#0d1b32f2"), "#52718a", 1.6);
       line(`M30 ${top + 56}V${top + 16}L46 ${top}H119 M414 ${bottom}H484L509 ${bottom - 25}v-30`, ice, 3);
       for (let i = 0; i < 3; i++) line("M" + (457 + i * 9) + " " + (top + 10) + "l16 16", lime, 3);
-      rect(80, first, 3, last - first, "#304460");
+      const early = timed ? readableEarly(rows, (i) => Boolean(markOf(i))) : rows.length;
+      // The first step is lit from the start, the next one when its turn comes.
+      const turnAt = (i: number) => (i ? tickAt(i) - 0.24 : -1);
+      const shownAt = (i: number) => i < early ? 1 : ramp(turnAt(i), turnAt(i) + 0.2);
+      rect(80, first, 3, step * rows.reduce((sum, _, i) => sum + (i ? shownAt(i) : 0), 0), "#304460");
       // The line reaches a step together with its tick.
       let reached = ease(ramp(0.4, 3.36));
       if (timed && rows.length > 1) {
@@ -1547,8 +1594,6 @@ export function paintStudyDoodle(
       // Short steps are set larger, so a brief list still fills its panel.
       setFont(46, 700);
       const brief = timed && Boolean(heading) && rows.every(row => c.measureText(row).width < 300);
-      // The first step is lit from the start, the next one when its turn comes.
-      const turnAt = (i: number) => (i ? tickAt(i) - 0.24 : -1);
       const set = rows.map((str, i) => {
         const featured = !heading && i === 0 && step > 115;
         const size = Math.min(featured ? 54 : brief ? 46 : heading ? 31 : 37, step * 0.56);
@@ -1556,7 +1601,6 @@ export function paintStudyDoodle(
         const lines = wide(str) <= 350 ? [str] : breakLines(str, wide, { width: 350, height: step - 14, max: size, lines: 3, leading: 1.16 }).lines;
         return { featured, lines, h: Math.min(size, (step - 14) / lines.length / 1.16) };
       });
-      const early = timed ? readableEarly(rows, (i) => Boolean(markOf(i))) : rows.length;
       if (timed) {
         const leave = 1 - smooth(ramp(tickAt(rows.length - 1) + 0.4, tickAt(rows.length - 1) + 0.7));
         // Each step has a bar of its own, so the light is never seen between two rows.
@@ -1574,14 +1618,16 @@ export function paintStudyDoodle(
           v = ramp(start, start + 0.38),
           intro = ease(ramp(0.17 + i * 0.15, 0.55 + i * 0.15)),
           hit = sin(PI * v);
-        if (i) rect(129, y - step / 2, 335, 1, "#48617a");
+        const there = shownAt(i);
+        if (!there) return;
+        if (i) fade(there, () => rect(129, y - step / 2, 335, 1, "#48617a"));
         const { featured, lines, h } = set[i];
-        fade((0.8 + 0.2 * intro) * (i < early ? 1 : ramp(turnAt(i), turnAt(i) + 0.2)), () => {
+        fade((0.8 + 0.2 * intro) * there, () => {
           const x = 128 + 17 * (1 - intro),
             color = v > 0.12 || (timed && t >= turnAt(i)) ? white : "#bbccde";
           lines.forEach((words, row) => txt(words, x, y + (row - (lines.length - 1) / 2) * h * 1.16, h, 350, featured && !row ? lime : color, featured ? (row ? 800 : 900) : 700, null, 0, 0, "left", h));
         });
-        group(82, y, Math.min(1, step / 68) * (1 + 0.17 * hit), 0, () => {
+        group(82, y, Math.min(1, step / 68) * (1 + 0.17 * hit) * (0.6 + 0.4 * there), 0, () => fade(there, () => {
           halo(0, 0, 52, lime + (v > 0.25 ? "39" : "10"));
           const turn = timed && t >= turnAt(i);
           if (!markOf(i)) return disc(0, 0, 9, v > 0.05 || turn ? lime : "#64839e");
@@ -1589,7 +1635,7 @@ export function paintStudyDoodle(
           if (v < 0.45) txt(markOf(i).padStart(2, "0"), 0, 0, 20, 41, turn ? lime : ice, 700);
           if (v > 0) disc(0, 0, 25 * ease(v), lime);
           if (v > 0.24) check(0, 0, 23, ramp(0.24, 0.92, v), "#091425", 5);
-        });
+        }));
         if (v > 0 && v < 1) {
           fade(1 - v, () => disc(82, y, 26 + 28 * v, null, lime, 2));
           halo(140 + 318 * v, y, 73, lime + "2e");

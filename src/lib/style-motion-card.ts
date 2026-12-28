@@ -14,13 +14,14 @@ import {
 } from "@/lib/motion-broll-catalog";
 import { parseAppliedStyleSnapshot } from "@/lib/style-community-contract";
 import {
-  CALL_TO_ACTION, beatCopy, cardBeats, layoutFor, motionInsertCopy, phrasesInTitle, spokenKey, spokenPhrases,
+  CALL_TO_ACTION, asks, beatCopy, cardBeats, layoutFor, motionInsertCopy, phrasesInTitle, spokenPhrases, sureInsert, wholePhrases,
   type Beat, type InsertWindow, type PhraseClock,
 } from "./motion-insert-copy";
 import { motionAction, motionSubject } from "@/remotion/MotionAction";
+import { archiveEvent } from "@/remotion/archive-art";
 import { checklistMarks, marksInScript } from "./spoken-list";
 import { isFirstLookText } from "./look";
-import { narrativeMotionDirection } from "./motion-narrative";
+import { narrativeMotionDirection, type NarrativeMotionDirection } from "./motion-narrative";
 import {
   normalizeStyleCommunityWindowOverrides,
   type StyleCommunityWindowOverrideEntry,
@@ -102,7 +103,7 @@ function comparisonCardFromSnapshotJson(json: string | null | undefined): StyleM
   } : null;
 }
 
-type CardWindow = { startMs: number; endMs: number; text: string };
+type CardWindow = { startMs: number; endMs: number; text: string; torn?: boolean };
 
 /** One decision for stock planning and final placement, including accounts
  * using the legacy (per-caption) stock path. Story/external plans own their cuts. */
@@ -119,24 +120,38 @@ export function styleMotionPlan(input: {
   return { card, comparison, picked, needsWindows: input.automaticTimeline && (picked || Boolean(card)) };
 }
 
-const tellsStory = (card: StyleMotionCard, text: string, look: MotionBrandCi | undefined) =>
-  look?.narrative ? look.direction : narrativeMotionDirection(text, card.itemSlug);
+const tellsStory = (card: StyleMotionCard, text: string, look: MotionBrandCi | undefined): NarrativeMotionDirection | undefined =>
+  look?.narrative ? look.direction as NarrativeMotionDirection : narrativeMotionDirection(text, card.itemSlug);
 
 /** What a card in this look can really draw. Without a picture of its own it shows a blank page. */
 const drawnBy = (look: MotionBrandCi | undefined) => (text: string) => Boolean(look?.direction
   && (motionAction(look.direction, text) ?? motionSubject(look.direction, text)));
+
+const drawnInStory = (story: NarrativeMotionDirection) => (text: string) =>
+  Boolean(motionAction(story, text) ?? motionSubject(story, text) ?? (story === "archive" ? archiveEvent(text) : undefined));
+
+/** A story card is one scene under the words that tell it, so it needs something to draw. */
+const storyBeats = (phrases: readonly string[], draws: (text: string) => boolean): Beat[] =>
+  phrases.flatMap((phrase, i) => i > 0 && draws(phrase) && !CALL_TO_ACTION.test(phrase) ? [{ from: i, to: i + 1 }] : []);
+
+/** What one scene can stand for. More would be a paragraph, and an answer never stands beside its question. */
+const STORY_CHARS = 120;
+const oneScene = (phrases: readonly string[], draws: (text: string) => boolean) =>
+  phrases.join(" ").length <= STORY_CHARS && draws(phrases.join(" ")) && !phrases.slice(0, -1).some((phrase) => asks(phrase));
 
 /** Long enough to read, short enough to stay a beat. */
 const CARD_MIN_MS = 4_000;
 /** The shortest piece away from a presenter. */
 const PRESENTER_CARD_MIN_MS = 3_000;
 const CARD_MAX_MS = 9_000;
+/** A card is held at least 4.2 s. In a window much shorter than that it would stay for other words. */
+const FIXED_WINDOW_MIN_MS = 3_500;
 /** Two amounts or two sides are one picture, however long it takes to say them. */
 const BUILDING_CARD_MAX_MS = 12_000;
 
 const HEADLINE_OVERLAP_MS = 1_000;
 
-type StyleCardPlace = { templateId: MotionTemplateId; from: number; to: number; startMs: number; endMs: number };
+type StyleCardPlace = { templateId: MotionTemplateId; from: number; to: number; startMs: number; endMs: number; story?: NarrativeMotionDirection };
 
 /**
  * Where the style's card belongs, on whole phrases. Null keeps the footage: that is the answer
@@ -155,14 +170,15 @@ function styleCardPlace(input: {
   title?: string;
   /** A presenter opens and closes the clip in person. */
   keepEnds?: boolean;
+  story?: NarrativeMotionDirection;
   accepts?: (place: StyleCardPlace) => boolean;
 }): StyleCardPlace | null {
-  const { card, clock, minRestMs } = input;
+  const { card, clock, minRestMs, story } = input;
   if (!card || !clock) return null;
   const minCardMs = input.keepEnds ? PRESENTER_CARD_MIN_MS : CARD_MIN_MS;
   const { phrases, at } = clock;
   const count = phrases.length;
-  const draws = drawnBy(input.clipLook);
+  const draws = story ? drawnInStory(story) : drawnBy(input.clipLook);
   // A headline above the picture may still be leaving while the card arrives under it.
   const opensAtMs = Math.max(minRestMs, input.headlineEndMs - (input.headlineOnTop ? HEADLINE_OVERLAP_MS : 0));
 
@@ -185,13 +201,14 @@ function styleCardPlace(input: {
       else return null;
     }
     if (at[to] - at[from] > (beat.builds ? BUILDING_CARD_MAX_MS : CARD_MAX_MS)) return null;
-    const place = { templateId, from, to, startMs: at[from], endMs: at[to] };
-    return beatCopy(templateId, phrases.slice(from, to).join(" "), draws)
+    const place = { templateId, from, to, startMs: at[from], endMs: at[to], ...(story ? { story } : {}) };
+    const whole = phrases.slice(from, to);
+    return (story ? oneScene(whole, draws) : beatCopy(templateId, whole.join(" "), draws))
       && (!input.accepts || input.accepts(place)) ? place : null;
   };
   const said = phrasesInTitle(phrases, input.title);
-  for (const templateId of card.templateIds ?? [card.templateId]) {
-    for (const beat of cardBeats(templateId, phrases, draws, said)) {
+  for (const templateId of story ? [card.templateId] : card.templateIds ?? [card.templateId]) {
+    for (const beat of story ? storyBeats(phrases, draws) : cardBeats(templateId, phrases, draws, said)) {
       const place = settle(templateId, beat);
       if (place) return place;
     }
@@ -200,7 +217,7 @@ function styleCardPlace(input: {
 }
 
 type Caption = { startMs: number; endMs: number; text: string };
-type CardAt = { index: number; templateId: MotionTemplateId };
+type CardAt = { index: number; templateId: MotionTemplateId; story?: NarrativeMotionDirection };
 
 const captionsIn = (captions: readonly Caption[], startMs: number, endMs: number) =>
   captions.flatMap((caption, index) => {
@@ -258,7 +275,7 @@ const PRESENTER_REST_MS = 2_000;
  * The style's card on a clip whose cuts are still free: it starts and ends with the phrases it
  * shows, and the footage is planned around it. `at` says which window it got. When the script
  * gives the card nothing to show there is no card and the footage keeps its own cuts.
- * Story looks, and clips whose cuts are not ours to move, go on to `placeStyleMotionCard`.
+ * Clips whose cuts are not ours to move go on to `placeStyleMotionCard`.
  */
 export function planStyleCard<W extends InsertWindow>(input: {
   card: StyleMotionCard | null;
@@ -278,7 +295,7 @@ export function planStyleCard<W extends InsertWindow>(input: {
   const { clock, captions } = input;
   const card = input.card ?? input.comparison ?? null;
   const unchanged = { card: input.card, windows: input.windows };
-  if (!card || input.fixed || !clock || isFirstLookText() || tellsStory(card, clock.phrases.join(" "), input.clipLook)) return unchanged;
+  if (!card || input.fixed || !clock || isFirstLookText()) return unchanged;
   const around = (place: StyleCardPlace) => {
     const plan = windowsAroundCard({ place, clock, captions, cut: input.cut });
     // More shots than before would order more pictures than the clip was priced for.
@@ -286,12 +303,13 @@ export function planStyleCard<W extends InsertWindow>(input: {
   };
   const place = styleCardPlace({
     card, clock, clipLook: input.clipLook, minRestMs: input.card ? FOOTAGE_REST_MS : CARD_REST_MS,
+    story: input.card ? tellsStory(card, clock.phrases.join(" "), input.clipLook) : undefined,
     headlineEndMs: input.headlineEndMs, headlineOnTop: input.headlineOnTop, title: input.title,
     accepts: (candidate) => around(candidate) !== null,
   });
   const plan = place && around(place);
   return plan
-    ? { card, windows: plan.windows, at: { index: plan.index, templateId: place.templateId } }
+    ? { card, windows: plan.windows, at: { index: plan.index, templateId: place.templateId, story: place.story } }
     : { card: null, windows: input.windows };
 }
 
@@ -313,7 +331,7 @@ export function planPresenterCard(input: {
   keepFirstPiece?: boolean;
 }): { windows: InsertWindow[]; at: CardAt } | null {
   const { card, clock, captions } = input;
-  if (!card || !clock || tellsStory(card, clock.phrases.join(" "), input.clipLook)) return null;
+  if (!card || !clock) return null;
   const take = (place: StyleCardPlace) => {
     const { startMs, endMs } = place;
     const closes = place.to === clock.phrases.length;
@@ -339,10 +357,11 @@ export function planPresenterCard(input: {
         window.captionEndIdx = inside[inside.length - 1].index;
       }
     }
-    return { windows, at: { index, templateId: place.templateId } };
+    return { windows, at: { index, templateId: place.templateId, story: place.story } };
   };
   const place = styleCardPlace({
     card, clock, clipLook: input.clipLook, minRestMs: PRESENTER_REST_MS, keepEnds: true,
+    story: tellsStory(card, clock.phrases.join(" "), input.clipLook),
     headlineEndMs: input.headlineEndMs, headlineOnTop: input.headlineOnTop, title: input.title,
     accepts: (candidate) => take(candidate) !== null,
   });
@@ -382,30 +401,33 @@ export function stockWithCards(
 
 /** Timed captions may break a Thai word into two cards. Use the author's
  * spaces for motion copy only if every spoken character aligns in order.
- * Never move text between windows or fill a silent window from the script. */
-export function motionCopyWindows<T extends { text: string }>(windows: readonly T[], script?: string) {
+ * Never move text between windows or fill a silent window from the script.
+ * `torn`: the window starts or ends inside a phrase of the author. */
+export function motionCopyWindows<T extends { text: string }>(windows: readonly T[], script?: string): readonly (T & { torn?: boolean })[] {
   if (!script?.trim() || !windows.length) return windows;
   const spoken = windows.map(w => w.text.replace(/\s/gu, ""));
   if (spoken.join("") !== script.replace(/\s/gu, "")) return windows;
   let cursor = 0;
+  const whole = isFirstLookText() ? null : wholePhrases(windows, script);
   return windows.map((window, index) => {
     let remaining = spoken[index].length;
     if (!remaining) return window;
+    const torn = whole?.[index] === false;
     const start = cursor;
     while (cursor < script.length && remaining) {
       if (!/\s/u.test(script[cursor])) remaining--;
       cursor++;
     }
     const text = script.slice(start, cursor).trim();
-    return text === window.text ? window : { ...window, text };
+    return text === window.text && !torn ? window : { ...window, text, ...(torn ? { torn } : {}) };
   });
 }
 
 /**
- * What is said while a card is on screen. A card is held ~4 s, usually into the
- * next window, so a thin window reads the one after it as well.
+ * How a clip from before looks were numbered fills its card: a thin window reads the
+ * one after it as well.
  */
-function scriptForCard(
+function firstLookScript(
   windows: readonly { text: string }[],
   index: number,
   enoughPhrases: number,
@@ -428,6 +450,9 @@ export function wholeClipStarter(overrides: unknown): StyleCommunityWindowOverri
     && motionCopyIsCatalogSample(entry.motionTemplate) ? entry : null;
 }
 
+/** The layouts that can stand a number beside a row. */
+const NUMBERS_ROWS = new Set<MotionTemplateId>(["cue.step-checklist", "paper.headline-highlighter", "paper.evidence-dossier"]);
+
 /** One card, every line of it taken from `spokenText`. */
 function cardFromScript(input: {
   templateId: MotionTemplateId;
@@ -445,7 +470,7 @@ function cardFromScript(input: {
   const continued = input.continued === true;
   const copy = isFirstLookText() ? undefined : motionInsertCopy(input.templateId, input.spokenText, { continued })
     ?? motionInsertCopy(input.templateId, input.spokenText, { continued, crowded: true });
-  const rowMarks = !copy?.items || input.templateId !== "cue.step-checklist" ? undefined
+  const rowMarks = !copy?.items || !NUMBERS_ROWS.has(input.templateId) ? undefined
     : (continued ? undefined : checklistMarks(input.spokenText, copy.items)) ?? (input.script ? marksInScript(input.script, copy.items) : undefined);
   return planMotionSceneForWindow({
     themeId,
@@ -485,6 +510,7 @@ export function writePickedInsertsFromScript(
   const out: StyleCommunityWindowOverrideMap = {};
   type Part = { templateId: MotionTemplateId; steps: number };
   let part = null as Part | null;
+  const whole = isFirstLookText() ? null : wholePhrases(windows);
   for (const [key, entry] of Object.entries(overrides)) {
     if (entry.motionTemplate.copySource === "script" || entry.motionTemplate.props?.copySource === "script") {
       out[key] = entry;
@@ -499,6 +525,9 @@ export function writePickedInsertsFromScript(
     // A starter was picked for the clip, not for this window, so its layout may follow the words.
     const layout = entry.scope === "starter" && spokenText && !isFirstLookText() && motionCopyIsCatalogSample(entry.motionTemplate)
       ? layoutFor(templateId, spokenText) : templateId;
+    // Nobody placed this card on these words. Half a phrase, or a card that would say something else, stays footage.
+    if (whole && entry.scope === "starter" && spokenText && motionCopyIsCatalogSample(entry.motionTemplate)
+      && !(whole[index] && sureInsert(layout, spokenText))) continue;
     const { brandCi, backgroundVariant, mascot } = entry.motionTemplate;
     const base = layout === templateId ? entry.motionTemplate
       : normalizeMotionTemplateConfig({ ...motionTemplateEntry(layout).defaultProps, templateId: layout, brandCi, ...(backgroundVariant ? { backgroundVariant } : {}), ...(mascot ? { mascot } : {}) })!;
@@ -526,13 +555,20 @@ function fixedWindowForCard(
   windows: readonly CardWindow[],
   first: number,
   draws: (text: string) => boolean,
+  story: boolean,
 ): { index: number; templateId: MotionTemplateId } | null {
-  const whole = new Set(spokenPhrases(windows.map((window) => window.text).join(" ")).map(spokenKey));
-  for (const templateId of card.templateIds ?? [card.templateId]) {
+  const whole = wholePhrases(windows);
+  for (const templateId of story ? [card.templateId] : card.templateIds ?? [card.templateId]) {
     for (let index = first; index < windows.length - 1; index += 1) {
+      const { startMs, endMs } = windows[index];
+      if (!whole[index] || endMs - startMs < FIXED_WINDOW_MIN_MS) continue;
       const text = windows[index].text.trim();
       const phrases = spokenPhrases(text);
-      if (!phrases.length || !phrases.every((phrase) => whole.has(spokenKey(phrase)))) continue;
+      if (!phrases.length) continue;
+      if (story) {
+        if (oneScene(phrases, draws) && storyBeats(["", ...phrases], draws).length) return { index, templateId };
+        continue;
+      }
       // An opening line in front keeps the first phrase of the window from counting as the hook.
       if (cardBeats(templateId, ["", ...phrases, ""], draws).length && beatCopy(templateId, text, draws)) {
         return { index, templateId };
@@ -572,7 +608,7 @@ export function placeStyleMotionCard(input: {
 
   const headlineEndMs = Math.max(0, input.headlineEndMs);
   const firstLook = isFirstLookText();
-  const story = input.at ? undefined : tellsStory(card, windows.map(w => w.text).join(" "), input.clipLook);
+  const story = input.at ? input.at.story : tellsStory(card, windows.map(w => w.text).join(" "), input.clipLook);
   let index = input.at?.index ?? windows.findIndex(
     (window, i) => i >= 1 && i < windows.length - 1 && window.startMs >= headlineEndMs,
   );
@@ -580,13 +616,13 @@ export function placeStyleMotionCard(input: {
 
   let templateId = input.at?.templateId ?? card.templateId;
   let spokenText = (windows[index]?.text ?? "").trim();
-  if (story || firstLook) {
+  if (firstLook) {
     // The closing window is never borrowed: it is the sign-off, not part of this beat.
-    const read = scriptForCard(windows, index, 3, windows.length - 2);
+    const read = firstLookScript(windows, index, 3, windows.length - 2);
     if (read.phrases.length < 2) return undefined;
     spokenText = read.spokenText;
   } else if (!input.at) {
-    const chosen = fixedWindowForCard(card, windows, index, drawnBy(input.clipLook));
+    const chosen = fixedWindowForCard(card, windows, index, story ? drawnInStory(story) : drawnBy(input.clipLook), Boolean(story));
     if (!chosen) return undefined;
     ({ index, templateId } = chosen);
     spokenText = windows[index].text.trim();

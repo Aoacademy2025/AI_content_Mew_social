@@ -29,6 +29,7 @@ import {
   type SceneContentPolicyWarning,
 } from "@/lib/scene-content-policy";
 import { recordTelemetryEvent } from "@/lib/telemetry";
+import { phraseBreaks } from "@/lib/phrase-breaks";
 
 /** Bumped whenever extraction changes either a beat or a selectable Visual
  * Format, so a cached recommendation cannot keep creating retired formats.
@@ -1179,9 +1180,27 @@ export function splitNarrativeUnitsPreservingAbbreviations(line: string): string
   return folded.length > 0 ? folded : [trimmed];
 }
 
-export function planNarrativeVisualWindows(
+/** Where to halve a line without spaces: at the phrase edge nearest the middle, else between two words. */
+function wordSafeMiddle(line: string): number {
+  const middle = line.length / 2;
+  const reach = (index: number) => Math.abs(index - middle) / line.length;
+  const places = phraseBreaks(line).filter(({ index }) => reach(index) < 0.4)
+    .map(({ index, cost }) => ({ index, price: reach(index) + (cost <= 1 ? 0 : cost === 2 ? 0.15 : 0.3) }));
+  const best = places.sort((a, b) => a.price - b.price)[0];
+  return best ? Array.from(line.slice(0, best.index)).length : Math.floor(Array.from(line).length / 2);
+}
+
+export function planNarrativeVisualWindows(text: string, requestedCount?: number): NarrativeVisualWindow[] {
+  return narrativeWindows(text, requestedCount, wordSafeMiddle);
+}
+
+/** The cut an analysis is stored under. It never changes, or saved analyses would no longer be found. */
+const storedCut = (line: string) => Math.floor(Array.from(line).length / 2);
+
+function narrativeWindows(
   text: string,
-  requestedCount?: number,
+  requestedCount: number | undefined,
+  middleOf: (line: string) => number,
 ): NarrativeVisualWindow[] {
   const normalized = normalizedNarrative(text);
   if (!normalized) return [];
@@ -1200,7 +1219,7 @@ export function planNarrativeVisualWindows(
   const windows = units.length > 0 ? units : [normalized];
 
   // Grow at natural boundaries first. Thai often has no whitespace, so the
-  // fallback splits Unicode code points near the midpoint rather than bytes.
+  // fallback looks for a phrase or word edge near the midpoint.
   while (windows.length < count) {
     let longestIndex = -1;
     let longestLength = 0;
@@ -1222,7 +1241,7 @@ export function planNarrativeVisualWindows(
       .map((character, index) => (/\s/u.test(character) ? index : -1))
       .filter((index) => index > 0 && index < characters.length - 1)
       .sort((a, b) => Math.abs(a - midpoint) - Math.abs(b - midpoint));
-    const splitAt = whitespaceCandidates[0] ?? midpoint;
+    const splitAt = whitespaceCandidates[0] ?? middleOf(window);
     const left = characters.slice(0, splitAt).join("").trim();
     const right = characters.slice(splitAt).join("").trim();
     if (!left || !right) {
@@ -1276,7 +1295,7 @@ export function contentPreflightSourceHash(
 ): string {
   const normalized = normalizedNarrative(text);
   const windows = normalizedWindows(
-    options.windows ?? planNarrativeVisualWindows(normalized, options.windowCount),
+    options.windows ?? narrativeWindows(normalized, options.windowCount, storedCut),
   );
   const sceneContentPolicy = sceneContentPolicyFromPreference(options.sceneContentPolicy);
   return createHash("sha256")
@@ -1506,7 +1525,8 @@ export async function resolveContentPreflight(input: {
   }
   const sceneContentPolicy = sceneContentPolicyFromPreference(input.narrativeSource.sceneContentPolicy);
   const sourceHash = contentPreflightSourceHash(input.narrativeSource.kind, text, {
-    windows,
+    windows: input.narrativeSource.windows,
+    windowCount: input.narrativeSource.windowCount,
     sceneContentPolicy,
   });
   const cached = await prisma.contentPreflight.findUnique({

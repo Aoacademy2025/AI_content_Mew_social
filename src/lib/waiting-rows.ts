@@ -8,6 +8,12 @@ export function withoutOwnMark(row: string, mark: string): string {
   return /^\d+$/u.test(mark) ? row.replace(new RegExp(`^(?:0?${mark}[.)](?![0-9๐-๙])${word ? `|${word}(?=\\s)` : ""})\\s*(?=\\S)`, "u"), "") : row;
 }
 
+/** The number a row gives itself: "2. ล้าง", "ข้อที่ 2 …", "เบาะแสที่ 3 …". A date or an address is no place in a list. */
+export function ownMark(row: string): string {
+  const own = row.match(/^(?:0?([1-9]\d?)[.)](?!\d)|(?!วัน|เลข|บ้าน|ห้อง|ชั้น|ปี|เวลา|อายุ|เมื่อ)[ก-๎]{2,10}ที่\s*([1-9]\d?)(?=\s|$)(?!\s*(?:%|บาท|คน|ปี|เดือน|วัน|ชั่วโมง|นาที)))/u);
+  return own?.[1] ?? own?.[2] ?? "";
+}
+
 /** A price, a share, or what came out of it. */
 const TELLS = /[0-9๐-๙]\s*(?:%|บาท|ดอลลาร์|เหรียญ|เปอร์เซ็นต์)|[฿$€£]\s*[0-9]|ฟรี|^(?:แล้ว|และ|จน|ก็)*(?:เหลือ|เฉลย|คำตอบ|ผล(?:คือ|ลัพธ์|ที่ได้|ออกมา)|สรุป|กลายเป็น|ความจริง|ที่จริง|ที่แท้)/u;
 

@@ -205,6 +205,8 @@ export type MotionTemplateConfig = {
    * the preview is rendered before the headline is laid over it.
    */
   suppressTopHeader?: boolean;
+  /** The card starts or ends inside a phrase, so its picture stands under the captions without words of its own. */
+  captionsSpeak?: boolean;
   /** Ms from the card's start at which that headline is gone. Until then a number card keeps its words back. */
   titleUntilMs?: number;
   /** Frozen published copy at apply time; compare per field to preserve later edits. */
@@ -1123,6 +1125,7 @@ export function normalizeMotionTemplateConfig(
     props,
     ...props,
     ...(obj.suppressTopHeader === true ? { suppressTopHeader: true } : {}),
+    ...(obj.captionsSpeak === true ? { captionsSpeak: true } : {}),
     ...(obj.suppressTopHeader === true && Number.isFinite(obj.titleUntilMs) && Number(obj.titleUntilMs) > 0
       ? { titleUntilMs: Math.round(Number(obj.titleUntilMs)) } : {}),
     ...(obj.catalogSample && typeof obj.catalogSample === "object"

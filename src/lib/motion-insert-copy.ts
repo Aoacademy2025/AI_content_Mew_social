@@ -9,6 +9,8 @@ import { stripNonMetricDatesAndClockTimes } from "./motion-narrative";
 import { baseGraphemeCount } from "./card-line-budget";
 import { readNumberScene } from "./motion-number-scene";
 import { motionQuantities } from "./thai-quantities";
+import { isFirstLookText } from "./look";
+import { TIME } from "./phrase-breaks";
 
 /**
  * What a card says, written for the layout it is on.
@@ -82,7 +84,7 @@ export function spokenValues(text: string): Value[] {
     return { start: match.index! + lead, end: match.index! + lead + value.length, text: value };
   }).filter(value => /[0-9๐-๙]/u.test(value.text) || value.text.length > 3)
     // "390 วันนี้" is a price followed by a day, not 390 days.
-    .filter(value => !/^(?:นี้|นั้น|หน้า|ก่อน)/u.test(text.slice(value.end)))
+    .filter(value => !/^(?:นี้|นั้น|หน้า|ก่อน|ที่\s*[0-9๐-๙])/u.test(text.slice(value.end)))
     .filter(value => metric.includes(value.text.replace(/\s+/gu, " ")))
     .sort((a, b) => a.start - b.start || b.end - a.end);
   const out: Value[] = [];
@@ -98,6 +100,8 @@ const AMOUNT_END = "(?:บาท|฿|%|เปอร์เซ็นต์)";
 const PERIOD_START = "(?:[0-9๐-๙][0-9๐-๙,.]*|(?:ครึ่ง|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ยี่|เอ็ด|ร้อย)+)\\s*(?:นาที|ชั่วโมง|วัน|สัปดาห์|อาทิตย์|เดือน|ปี)(?=[ก-ฮเ-ไ])";
 /** "วันละ 20 บาท | สิบวันได้ 200 บาท": after an amount, a stretch of time with its own verb is news. */
 const NEXT_PERIOD = new RegExp(`(?<=${AMOUNT_END})\\s+(?=${PERIOD_START})`, "u");
+/** "1 ชิ้น 199 บาท | 3 ชิ้น 500 บาท": the next count has a price of its own. "ปรับ 500 | ครั้งที่ 3": which time, not how many. */
+const NEXT_OFFER = new RegExp(`(?<=${AMOUNT_END})\\s+(?=[0-9๐-๙][0-9๐-๙,.]*\\s*[ก-๎]+\\s*[0-9๐-๙][0-9๐-๙,.]*\\s*${AMOUNT_END})|(?<=[0-9๐-๙])\\s+(?=[ก-๎]{2,7}ที่\\s*(?:[0-9๐-๙]|$))`, "u");
 const ENDS_IN_AMOUNT = new RegExp(`${AMOUNT_END}$`, "u");
 const STARTS_PERIOD = new RegExp(`^${PERIOD_START}`, "u");
 
@@ -112,11 +116,25 @@ export function spokenPhrases(text: string): string[] {
   // Steps that carry their own marks are whole rows. What stands above the first one, and what is
   // said after the last one, is no part of a step.
   if ((rows.length > 1 || MARKED.test(text)) && rows.slice(1).every(row => MARKED.test(row))) {
-    const last = rows.length - 1;
-    return rows.flatMap((row, i) => i === 0 && !MARKED.test(row) ? joined(scriptBodyGroups(row))
-      : withoutNextSentence(joined(scriptBodyGroups(row)), i === last));
+    const last = rows.length - 1, parts = rows.map(row => joined(scriptBodyGroups(row)));
+    const before = parts.slice(MARKED.test(rows[0]) ? 0 : 1, last);
+    // Two or more steps of one phrase each: the last one is one phrase as well, and more is the next sentence.
+    const alike = !isFirstLookText() && before.length > 1 && before.every(part => part.length === 1);
+    return parts.flatMap((part, i) => i === 0 && !MARKED.test(rows[0]) || i === last && alike ? part : withoutNextSentence(part, i === last));
   }
   return joined(rows);
+}
+
+const CUTS = new Map<string, readonly string[]>();
+/** `spokenPhrases` for a text that is asked about again and again while cards are planned. */
+function phrasesOf(text: string): readonly string[] {
+  const key = `${isFirstLookText() ? 1 : 2}${text}`;
+  const known = CUTS.get(key);
+  if (known) return known;
+  if (CUTS.size > 2_000) CUTS.clear();
+  const phrases = spokenPhrases(text);
+  CUTS.set(key, phrases);
+  return phrases;
 }
 
 const ORDINALS = ["หนึ่ง", "สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด", "แปด", "เก้า", "สิบ"];
@@ -147,8 +165,10 @@ function withCountedNoun(rows: string[]): string[] {
 
 function joined(groups: readonly string[]): string[] {
   const rows = groups
-    .flatMap(row => row.split(/(?<=[0-9๐-๙])\s+(?=(?:วัน|เดือน|ปี)(?:นี้|นั้น|ก่อน))/u))
-    .flatMap(row => row.split(NEXT_PERIOD));
+    // "เมื่อ 3 ปีก่อน" is one time, "ขายได้ 1,200 เดือนก่อน" are two things.
+    .flatMap(row => row.split(/(?<=[0-9๐-๙])\s+(?=(?:วัน|เดือน|ปี)(?:นี้|นั้น))|(?<=[0-9๐-๙][0-9๐-๙,.]{2,})(?<!(?:เมื่อ|ราว|กว่า|ประมาณ)\s*[0-9๐-๙,.]+)\s+(?=(?:วัน|เดือน|ปี)ก่อน(?!คริสต))/u))
+    .flatMap(row => row.split(NEXT_PERIOD))
+    .flatMap(row => row.split(NEXT_OFFER));
   const out: string[] = [];
   for (const [i, row] of rows.entries()) {
     const prev = out[out.length - 1];
@@ -173,7 +193,10 @@ const ONE_ROW = 46;
 /** Opens the next sentence, unless it is one more thing to do in the same step. */
 const NEXT_SENTENCE = /^(?:ถ้า|หาก|ใคร|คุณ|เรา|สุดท้าย|(?:ทำ|เพียง)?(?:เท่านี้|แค่นี้)|เพียงเท่านี้|ทำ(?:ครบ|ตาม|แบบนี้|ได้|ทุก)|ครบ|ทั้งหมดนี้|รับรอง|(?:แล้ว)?อย่าลืม|(?:แล้ว)?ลอง(?:ทำ|ดู|เอา|นำ|ไป)|สรุป|ตอนนี้|พรุ่งนี้|หลังจากนั้น|เห็นผล|เซฟ|บันทึก(?:ไว้|คลิป)|[ก-๎]{0,14}จะ(?!ต้อง)|now\b|then\b|that)/iu;
 
-const QUESTION = /(?:[?？]|(?:ไหม|มั้ย|หรือยัง|หรือเปล่า|บ้าง|อะไร|ไหน|เท่าไร|เท่าไหร่|ยังไง|อย่างไร)(?:คะ|ครับ|ดี|นะ)*)$/u;
+const QUESTION = /(?:[?？]|(?:ไหม|มั้ย|หรือยัง|หรือเปล่า|บ้าง|อะไร|ไหน|เท่าไร|เท่าไหร่|ยังไง|อย่างไร|ไหน(?!ก็)[ก-๎]{0,12}(?:กว่า|ที่สุด)(?:กัน)?)(?:คะ|ครับ|ดี|นะ)*)$/u;
+
+/** The listener is asked something, so what follows can be the answer. */
+export const asks = (phrase: string) => QUESTION.test(phrase) || /(?:รู้|ทาย)(?:ไหม|มั้ย|หรือไม่|หรือเปล่า|สิ|ซิ)ว่า|^(?:แล้ว)?(?:ทำไม|ใคร(?=เป็นคน|คือ)|อะไรคือ)/u.test(phrase);
 
 /** The phrases of one marked step as one row, and the sentences after the last step on their own. */
 function withoutNextSentence(phrases: readonly string[], last: boolean): string[] {
@@ -185,7 +208,7 @@ function withoutNextSentence(phrases: readonly string[], last: boolean): string[
 }
 
 /** Things counted that only a list can know: "3 กระปุก", "400 บริษัท". */
-const COUNTED_THING = /^(?:ล้าน|แสน|หมื่น|พัน(?!ธ์)|คืน(?!นี้|นั้น|เงิน)|ห้อง(?:นอน|น้ำ|ครัว|พัก|เรียน|ประชุม)|กระปุก|กระสอบ|กระถาง|กระบอก|บริษัท|หลอด|โหล|กล่อง|ตลับ|ม้วน|ผืน|ตาราง(?:วา|เมตร)|เมตร|กิโล|กรัม|ลิตร|มิลลิ|เซน(?:ติ)?|นิ้ว|ฟุต|ไร่|องศา|วัตต์|แคล|เหรียญ|ดอลลาร์|ยูโร|เยน|หยวน|ประเทศ|จังหวัด|อำเภอ|ครอบครัว|ครัวเรือน|โรงเรียน|โรงแรม|โครงการ|หน่วย|ยูนิต|เที่ยว|ไฟล[ท์ต]|บรรทัด|ฉบับ|เล่ม|แท่ง|ก้อน|หุ้น|แพ็[กค]|เซ็[ตท]|ลัง|แบรนด์|สไลด์|เทมเพลต|ฟีเจอร์|บัญชี|ช่องทาง|ภาษา|ธนาคาร|เพจ|แอป|เว็บ|พนักงาน|ไซซ์|ไซส์|รสชาติ|กลิ่น|ตำแหน่ง|เมือง|หมู่บ้าน|เกม|แมตช์|ดาว|เฉดสี|โมเดล|มื้อ|ถัง|ซีซัน|ซีซั่น|ซีน|ฉาก|พาร์ต|แทร็ก|เพลง|เตียง|โต๊ะ|เก้าอี้|หลังคาเรือน|หลัง(?=(?:ใน|ที่|แล้ว|ต่อ|นะ|ค่ะ|ครับ)|$)|หน้า(?=(?:ใน|ที่|แล้ว|ต่อ|นะ|ค่ะ|ครับ)|$)|สี(?=(?:ให้|ที่|ใน|นะ|ค่ะ|ครับ)|$)|แบบ(?=(?:ให้|ที่|ใน|นะ|ค่ะ|ครับ)|$)|ราย(?=(?:ใน|ที่|แล้ว|ต่อ|นะ|ค่ะ|ครับ)|$)|ท่าน(?=(?:ใน|ที่|แล้ว|แรก|ต่อ|นะ|ค่ะ|ครับ)|$)|คำถาม)/u;
+const COUNTED_THING = /^(?:นอน(?=\s|$)|ล้าน|แสน|หมื่น|พัน(?!ธ์)|คืน(?!นี้|นั้น|เงิน)|ห้อง(?:นอน|น้ำ|ครัว|พัก|เรียน|ประชุม)|กระปุก|กระสอบ|กระถาง|กระบอก|บริษัท|หลอด|โหล|กล่อง|ตลับ|ม้วน|ผืน|ตาราง(?:วา|เมตร)|เมตร|กิโล|กรัม|ลิตร|มิลลิ|เซน(?:ติ)?|นิ้ว|ฟุต|ไร่|องศา|วัตต์|แคล|เหรียญ|ดอลลาร์|ยูโร|เยน|หยวน|ประเทศ|จังหวัด|อำเภอ|ครอบครัว|ครัวเรือน|โรงเรียน|โรงแรม|โครงการ|หน่วย|ยูนิต|เที่ยว|ไฟล[ท์ต]|บรรทัด|ฉบับ|เล่ม|แท่ง|ก้อน|หุ้น|แพ็[กค]|เซ็[ตท]|ลัง|แบรนด์|สไลด์|เทมเพลต|ฟีเจอร์|บัญชี|ช่องทาง|ภาษา|ธนาคาร|เพจ|แอป|เว็บ|พนักงาน|ไซซ์|ไซส์|รสชาติ|กลิ่น|ตำแหน่ง|เมือง|หมู่บ้าน|เกม|แมตช์|ดาว|เฉดสี|โมเดล|มื้อ|ถัง|ซีซัน|ซีซั่น|ซีน|ฉาก|พาร์ต|แทร็ก|เพลง|เตียง|โต๊ะ|เก้าอี้|หลังคาเรือน|หลัง(?=(?:ใน|ที่|แล้ว|ต่อ|นะ|ค่ะ|ครับ)|$)|หน้า(?=(?:ใน|ที่|แล้ว|ต่อ|นะ|ค่ะ|ครับ)|$)|สี(?=(?:ให้|ที่|ใน|นะ|ค่ะ|ครับ)|$)|แบบ(?=(?:ให้|ที่|ใน|นะ|ค่ะ|ครับ)|$)|ราย(?=(?:ใน|ที่|แล้ว|ต่อ|นะ|ค่ะ|ครับ)|$)|ท่าน(?=(?:ใน|ที่|แล้ว|แรก|ต่อ|นะ|ค่ะ|ครับ)|$)|คำถาม)/u;
 const MONTH_NAME = /^(?:มกรา|กุมภา|มีนา|เมษา|พฤษภา|มิถุนา|กรกฎา|สิงหา|กันยา|ตุลา|พฤศจิกา|ธันวา|[ก-ฮ]{1,2}\.[คพยม]\.)/u;
 const BARE_NUMBER = /(?<![0-9๐-๙.,:/-])[0-9๐-๙][0-9๐-๙,.]*$/u;
 /** A number after one of these still waits for what it counts. */
@@ -203,8 +226,38 @@ const LEANS_ON_NAME = /^(?:ที่|ให้|มา(?!ดูกัน|ลอ�
 /** Belongs to what was said before it, and says little without it. "ก็มีเงิน 200 บาท" is news with its own moment. */
 const COMPLETES = /^(?:ก็(?!คือ|.*[0-9๐-๙])|กับ|ภายใน(?=\S)|แบบ(?:ไม่|ที่|ง่าย|นี้|สบาย|จัดเต็ม)|โดย(?:ไม่|ที่ไม่)|ต่อ(?:ปี|เดือน|วัน|คน|ครั้ง|ชิ้น|สัปดาห์|ชั่วโมง|คืน)|(?:นี้|นั้น)(?!คือ)|เท่านั้น|อีกด้วย|เหมือนกัน|ด้วยกัน|ตลอด(?:ไป|เวลา|ทั้ง|ปี|ชีวิต)|(?:จริง|มาก|สุด|บ่อย|เรื่อย|ง่าย|ช้า|เบา)\s*ๆ)/u;
 
+/** Numbers that name a thing or a time. They count nothing: "ห้อง 407", "ปี 2498", "แผงละ 142". */
+const NAMED_NUMBER = /(?:ห้อง|สาย|เบอร์|ปี|พ\.ศ\.|ค\.ศ\.|อายุ|ที่|ชั้น|หน้า|ซอย|ถนน|เลข|โทร(?:แจ้ง|หา|ศัพท์)?|แจ้ง|ละ|รุ่น|ไซ[ซส]์|ถึง|หมู่|ตี|เวลา|ช่อง|บท|ตอน|ข้อ|ภาค|เกรด|สูตร|รหัส)\s*$/u;
+/** Ends the sentence before it, and starts none: "โทรแจ้ง 1441 | ทันที". */
+const SENTENCE_TAIL = /^(?:อยู่(?:เลย|แล้ว|ดี)?|ทันที|ทันใด|พอดี|ก่อน|ก่อนเสมอ|เป๊ะ|ถ้วน|โดยประมาณ|ขึ้นไป|เป็นต้น(?:ไป|มา)?|ด้วยซ้ำ|เสมอ|ตามเดิม|เหมือนเดิม|เท่าเดิม|อีกที|อีกครั้ง|ทุกครั้ง|ทุกคน|ไปเลย|มาแล้ว|ไปแล้ว|ได้ทันที|นาน\s*[0-9๐-๙].*)(?:\s*ๆ)?(?:เลย|นะ|คะ|ค่ะ|ครับ|จ้า|จ้ะ)*$/u;
+const FORBIDS = /^(?:จำไว้\s*)?(?:ห้าม|อย่า(?!ง)|ไม่(?:ต้อง|ควร))/u;
+/** Those who do something, with nothing said about them yet. */
+const SOMEONE = /^(?:คน|ผู้|ลูกค้า|สมาชิก|ใคร)(?:ที่)?(?:เคย|จะ)?(?:ใช้|ถือ|มี|ซื้อ|สมัคร|จอง|สั่ง|อยู่|เรียน|ทำ|ขับ|เลี้ยง|ชอบ|เป็น|ใส่|เล่น)/u;
+
+/** Half a name, a date or a count: it says nothing until the next word. */
+function unfinished(prev: string, row: string, next: string | undefined): boolean {
+  if (/^[0-9๐-๙]+$/u.test(prev) && /^[ก-๎]/u.test(row)) return true;
+  if (/^(?:[ก-ฮ]{1,4}\.)+$/u.test(prev) || /(?:พ|ค)\.\s?ศ\.$/u.test(prev) || /(?:ปี|เมื่อ|ใน|ตั้งแต่|ช่วง)$/u.test(prev) && /^(?:พ|ค)\.\s?ศ\./u.test(row)) return true;
+  if (/[0-9๐-๙]\s*\S+\.$/u.test(prev) && MONTH_START.test(prev.match(/[ก-๎.]+$/u)![0]) && /^(?:2[05])?[0-9]{2}(?![0-9,.])/u.test(row)) return true;
+  // "เบาะแสที่ 2 | มีขนนกตกบนพื้น", but not "สมัครก่อนวันที่ 15 | แถมเสื้อ".
+  if (/^(?!.*(?:วัน|เสาร์|อาทิตย์|จันทร์|อังคาร|พุธ|พฤหัส|ศุกร์|ชั้น|ปี|เดือน))[ก-๎]{2,14}ที่\s*[0-9๐-๙]+$/u.test(prev) && !/^[0-9๐-๙]/u.test(row)) return true;
+  if (/^(?:ตอน|เมื่อ)?อายุ\s*[0-9๐-๙]+(?:\s*ปี)?$/u.test(prev) && !/^[0-9๐-๙]/u.test(row) && !OWN_TIME.test(row)
+    && baseGraphemeCount(prev) + baseGraphemeCount(row) <= ONE_ROW) return true;
+  const number = prev.match(BARE_NUMBER);
+  if (!number || !/^[ก-๎]/u.test(row)) return false;
+  if (/^(?!(?:วัน|คืน|เดือน|ปี|ตอน|เช้า|เย็น|สัปดาห์|อาทิตย์|ช่วง|แบบ|ครั้ง))[ก-๎]{1,14}?(?:ต่อไป)?นี้$/u.test(row)) return true;
+  const named = NAMED_NUMBER.test(prev.slice(0, number.index));
+  // "ไข่เบอร์ 0 | แผงละ 142 บาท": the name has said nothing yet.
+  if (named) return baseGraphemeCount(prev) <= 9 && !/^(?:โทร|แจ้ง|ปี|เวลา|ถึง)/u.test(prev) && /^[ก-๎]{1,8}ละ\s*[0-9๐-๙]/u.test(row);
+  return /^[ก-๎]{1,7}$/u.test(row) && !/^[0-9๐-๙]/u.test(next ?? "") && !CLAUSE_START.test(row) && !ACTION.test(row) && !OWN_TIME.test(row) && !THOUGHT_ENDS.test(row);
+}
+
 /** A number and what it counts, a word and the name it needs, an English word and its Thai half. */
 function belongs(prev: string, row: string, next: string | undefined): boolean {
+  if (unfinished(prev, row, next)) return true;
+  if (SENTENCE_TAIL.test(row) && !CLOSED.test(prev)) return true;
+  if (/^[@#]/u.test(row) && !THOUGHT_ENDS.test(prev)) return true;
+  if (/(?:%|เปอร์เซ็นต์)$/u.test(prev) && /^จาก\s*[0-9๐-๙]/u.test(row) && !/^(?:ลด)?(?:ลง)?(?:เหลือ|เป็น)/u.test(next ?? "")) return true;
   if (/^(?:ได้(?:เลย|นะ|แล้ว|เลยนะ)(?:ค่ะ|คะ|ครับ)?|(?:นะ|เลย)(?:คะ|ครับ|ค่ะ)|ให้)$/u.test(row)) return true;
   if (/(?:บอก|นึก|เรียก)ว่า$/u.test(prev)) return true;
   // "ใครกำลังจะเปิดร้าน | เซฟคลิปนี้ไว้": who is meant, and what they are asked to do.
@@ -238,10 +291,22 @@ const CLOSED = /(?:ครับ|ค่ะ|คะ|นะ|จ้า|ไหม|ม�
 /** "350 มก.": this full stop does not end anything. */
 const ABBREVIATION = /(?:^|[\s0-9])(?:[ก-ฮ]{1,3}\.){1,3}$/u;
 
+/** "259 บาท | 2 กระปุก 450 บาท": the price before is complete, and this number counts what the next price is for. */
+function opensFact(prev: string, row: string, next: string | undefined): boolean {
+  if (/(?:ครับ|ค่ะ|คะ|จ้า)$/u.test(prev)) return true;
+  if (!ENDS_IN_AMOUNT.test(prev)) return false;
+  const rest = /^[$€£]?[0-9๐-๙][0-9๐-๙,.]*$/u.test(row) ? `${row} ${next ?? ""}` : row;
+  return /^[0-9๐-๙][0-9๐-๙,.]*\s*[ก-๎]+\s*[0-9๐-๙][0-9๐-๙,.]*\s*(?:บาท|฿|%)/u.test(rest);
+}
+
 function continues(prev: string, row: string, next?: string): boolean {
   if (/^[0-9๐-๙]+[.)]$/u.test(prev)) return true;
+  // What must not be done ends before what must be: "ห้ามบอก OTP | โทรแจ้ง 1441".
+  if (FORBIDS.test(prev) && !FORBIDS.test(row) && /\s|[A-Za-z]$/u.test(prev) && ACTION.test(row)) return false;
   // "เฉพาะวันที่ 12.12 | นี้เท่านั้น": nobody starts a phrase with "this".
   if (/^(?:นี้|นั้น)/u.test(row)) return true;
+  if (/[0-9๐-๙]$/u.test(prev) && /^[ก-๎]{2,7}ที่\s*(?:[0-9๐-๙]|$)/u.test(row)) return false;
+  if (/\.$/u.test(prev) && unfinished(prev, row, next)) return true;
   if (/[.!?…。]$/u.test(prev) && !(ABBREVIATION.test(prev) && COMPLETES.test(row)) || /[,;]$/u.test(prev)) return false;
   if (/^[0-9๐-๙]+[.)](?![0-9๐-๙])/u.test(row)) return false;
   // "5 tips for better sleep: no coffee": the first point stands by itself.
@@ -254,6 +319,9 @@ function continues(prev: string, row: string, next?: string): boolean {
   if (/^(?:ครับ|ค่ะ|คะ|นะ(?:คะ|ครับ)?|จ้า|จ้ะ|เลย|ด้วย|แล้ว|ไหม(?:คะ|ครับ)?|มั้ย|หรือ(?:ยัง|เปล่า)|ๆ)$/u.test(row)) return true;
   if (/^(?:แต่|ส่วน|เพราะ|ถ้า|หาก|คือ|เช่น|แล้วก็|ก็|พอ|โดย)$/u.test(prev)) return true;
   if (/(?:คือ|เช่น|(?<!ก)ว่า|ได้แก่|กับ|และ|หรือ|(?<!จำ)เป็น)$/u.test(prev)) return true;
+  // "พอถึง 60 | จะมีเงิน 1 ล้านบาท": what "จะ" is about was said before it.
+  if (/^(?:แต่|แล้ว)?(?:ถ้า|หาก|พอ(?!ดี|ใจ|เพียง))/u.test(prev) && /^(?:ก็)?จะ/u.test(row)
+    && baseGraphemeCount(prev) + baseGraphemeCount(row) <= ONE_ROW) return true;
   // The condition and what follows from it are one statement.
   if (/^(?:ถ้า|หาก|แม้|เพราะ)/u.test(prev) && !/\s/u.test(prev)) {
     // One that has said what follows already is over.
@@ -261,8 +329,11 @@ function continues(prev: string, row: string, next?: string): boolean {
     return baseGraphemeCount(prev) + baseGraphemeCount(row) <= ONE_ROW ? !(told && other) : !told && !other;
   }
   if (/[0-9๐-๙]$/u.test(prev) && (COUNTER_START.test(row) || MONTH_START.test(row) || STARTS_LIST.test(row) || /^(?:จาก|ใน|ถึง|ต่อ)(?=\s*[0-9๐-๙]|$)|^(?:น\.|โมง|ทุ่ม|นาฬิกา|[ap]m\b|[KMG]B\b|kg\b|cm\b)/iu.test(row))) return true;
-  if (/^[$€£]?[0-9๐-๙]/u.test(row)) return true;
+  if (/^[$€£]?[0-9๐-๙]/u.test(row)) return !opensFact(prev, row, next);
   const latinEnd = /[A-Za-z]$/u.test(prev);
+  // "คนใช้บัตร Rabbit | เติมเที่ยวได้ราคาเดิม": who it is about, and what they do.
+  if (latinEnd && SOMEONE.test(prev) && !/\s.*\s/u.test(prev) && (ACTION.test(row) || VERB_AFTER_SUBJECT.test(row))
+    && baseGraphemeCount(prev) + baseGraphemeCount(row) <= ONE_ROW + 14) return true;
   if (/^[A-Za-z]/u.test(row)) return latinEnd || !THOUGHT_ENDS.test(prev) && baseGraphemeCount(prev.split(/\s/u).at(-1)!) <= 14;
   // "เปิดแอป Canva | เลือกเทมเพลต" are two things to do, "ใช้ Canva ทำโปสเตอร์" is one.
   if (latinEnd && ACTION.test(row) && ACTION.test(prev) && !/^(?:ใช้|ให้|สั่ง|ลอง|ขอ)/u.test(prev)) return false;
@@ -272,7 +343,7 @@ function continues(prev: string, row: string, next?: string): boolean {
 // A first phrase that is itself an action belongs in the list, not above it.
 const STEP_MARK = /^(?:[0-9๐-๙]+[.)]|ขั้น(?:ตอน)?(?:แรก|ที่)|ข้อ(?:แรก|ที่)|สเต็ป|อย่างแรก|อันดับแรก|เริ่ม(?:จาก|ด้วย|ที่))/u;
 const TOPIC = /^ของ(?=ที่|ใช้|เข้า|ฝาก)|วิธี|ขั้นตอน|เคล็ดลับ|เทคนิค|สูตร|เช็กลิสต์|รายการ|สิ่งที่|(?:[0-9๐-๙]+|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)\s*(?:ข้อ|อย่าง|ขั้น|สเต็ป|วิธี|สิ่ง|จุด|เรื่อง)|^(?:ก่อน|หลัง|เวลา|อยาก|ใคร|ทำไม|มา(?=ทำ|ดู|ลอง))|^เตรียม(?:ตัว|พร้อม|ถ่าย|ออก|เดิน|เปิด|ทำ|ไป|นอน|สอบ|ขาย|ไลฟ์|สัมภาษณ์|พรีเซนต์|ประชุม|เที่ยว|ย้าย|แต่ง|จัด|รับ|ส่ง|เข้า)|[?？:]$/u;
-const ACTION = /^(?:แล้ว|จากนั้น|ค่อย|ก็|อย่าลืม|ห้ามลืม)*(?:จัด|จับ|เช็[กค]|ตรวจ|กด|เล่า|พูด|บอก|สรุป|ถาม|คุย|ใช้|ขอ|ยก|แก้|ปรับ|เปลี่ยน|ขึ้น|ลง|เซ็[ตท]|อัป|โหลด|เติม|หมัก|ตี|คั่ว|ละลาย|เคี่ยว|ตัก|เกริ่น|คิด|เริ่ม|วิเคราะห์|ทดสอบ|ทวน|ติดตั้ง|สั่ง|เปิด|ปิด|ล้าง|หั่น|ใส่|เท(?!ศ)|ผสม|ต้ม|ทอด|นวด|พัก|วาง(?!แผน)|ตั้ง|เลือก|พิมพ์|เขียน|ถ่าย|อัด|ตัด|ต่อ|โพสต์|แชร์|ดู|อ่าน|ฟัง|จด|คลิก|แตะ|เสียบ|ถอด|เช็ด|เก็บ|หยิบ|พับ|ม้วน|แพ็[กค]|ส่ง|โทร|นัด|จอง|ซื้อ|ชั่ง|ตวง|วัด|บด|ชง|คน(?=ให้|ส่วน)|กรอง|รอ|ปล่อย|ทา|ฉีด|ขัด|ย้าย|ลาก|หมุน|บันทึก|สมัคร|กรอก|ยืนยัน|โอน|จ่าย|ยืด|วิ่ง|เดิน|หายใจ|ลุก|นั่ง|ดื่ม|กิน|ลบ|เพิ่ม|ลด|แยก|รวม|เข้า|สแกน|ปัก|แช่|อบ|นึ่ง|ปอก|โรย|เตรียม|ลอง|หา|รีด|กวาด|ถู|พก|ทิ้ง|งด|(?:หลีก)?เลี่ยง|ฝึก|ซ้อม|สร้าง|ห่อ)/u;
+const ACTION = /^(?:แล้ว|จากนั้น|ค่อย|ก็|อย่าลืม|ห้ามลืม)*(?:จัด|จับ|เช็[กค]|ตรวจ|กด|เล่า|พูด|บอก|สรุป|ถาม|คุย|ใช้|ขอ(?!ง)|ยก|แก้|ปรับ|เปลี่ยน|ขึ้น|ลง|เซ็[ตท]|อัป|โหลด|เติม|หมัก|ตี|คั่ว|ละลาย|เคี่ยว|ตัก|เกริ่น|คิด|เริ่ม|วิเคราะห์|ทดสอบ|ทวน|ติดตั้ง|สั่ง|เปิด|ปิด|ล้าง|หั่น|ใส่|เท(?!ศ)|ผสม|ต้ม|ทอด|นวด|พัก|วาง(?!แผน)|ตั้ง|เลือก|พิมพ์|เขียน|ถ่าย|อัด|ตัด|ต่อ|โพสต์|แชร์|ดู|อ่าน|ฟัง|จด|คลิก|แตะ|เสียบ|ถอด|เช็ด|เก็บ|หยิบ|พับ|ม้วน|แพ็[กค]|ส่ง|โทร|นัด|จอง|ซื้อ|ชั่ง|ตวง|วัด|บด|ชง|คน(?=ให้|ส่วน)|กรอง|รอ|ปล่อย|ทา|ฉีด|ขัด|ย้าย|ลาก|หมุน|บันทึก|สมัคร|กรอก|ยืนยัน|โอน|จ่าย|ยืด|วิ่ง|เดิน|หายใจ|ลุก|นั่ง|ดื่ม|กิน|ลบ|เพิ่ม|ลด|แยก|รวม|เข้า|สแกน|ปัก|แช่|อบ|นึ่ง|ปอก|โรย|เตรียม|ลอง|หา|รีด|กวาด|ถู|พก|ทิ้ง|งด|(?:หลีก)?เลี่ยง|ฝึก|ซ้อม|สร้าง|ห่อ)/u;
 
 const THAI_COUNTS = ["สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด", "แปด", "เก้า", "สิบ"];
 const ENGLISH_COUNTS = ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
@@ -379,19 +450,84 @@ function contrasts(phrases: readonly string[]): boolean {
   const amount = (from: number, to: number) => phrases.slice(from, to).some(phrase => spokenValues(phrase).length);
   const at = (pattern: RegExp) => phrases.findIndex(phrase => phrase.search(pattern) === 0);
   const before = at(BEFORE), after = phrases.findIndex((phrase, i) => i !== before && phrase.search(AFTER) === 0);
+  // A question is no side, and "but … but …" turns more than once.
+  const sides = twoSides(phrases);
+  // "รู้ว่าเงินไปไหน" asks nothing.
+  const open = (phrase: string) => asks(phrase) && !/(?<!ไหม|มั้ย|หรือไม่|หรือเปล่า|สิ|ซิ)ว่า/u.test(phrase);
+  if (!sides || [sides.leftText, sides.rightText].some(side => phrasesOf(side ?? "").some(open))
+    || phrases.filter((phrase, i) => i > 0 && /^แต่(?!ละ|ก่อน)/u.test(phrase)).length > 1) return false;
   return before >= 0 && after >= 0 || phrases.some((phrase, i) => i > 0 && OTHER_SIDE.test(phrase))
-    || after > 0 && amount(0, after) && amount(after, phrases.length) || phrases.length < 2 && Boolean(twoSides(phrases));
+    || after > 0 && amount(0, after) && amount(after, phrases.length) || phrases.length < 2;
+}
+
+/** "เช่า 10 ปีจ่าย 1.4 ล้าน | … | ผ่อน 10 ปีจ่าย 1.8 ล้าน | …": the same thing said about two others, as much about the one as about the other. */
+function mirrored(phrases: readonly string[]): number {
+  const right = phrases.length / 2;
+  if (!Number.isInteger(right) || right > 2) return -1;
+  const [a, b] = [phrases[0], phrases[right]].map(phrase => phrase.match(/^([ก-๎A-Za-z]{2,12})\s*([0-9๐-๙][0-9๐-๙,.]*\s*[ก-๎]{4,})/u));
+  if (!a || !b || a[1] === b[1]) return -1;
+  let same = 0;
+  while (same < a[2].length && a[2][same] === b[2][same]) same += 1;
+  return same >= 6 && /[ก-๎]{3}$/u.test(a[2].slice(0, same)) ? right : -1;
+}
+
+/**
+ * Whether a card for these words says only what they say. Two panels want two sides, a large
+ * number wants its own words above it, and no line joins two sentences.
+ */
+export function sureInsert(templateId: MotionTemplateId, text: string): boolean {
+  const { kind, rows = 1 } = LAYOUTS[templateId];
+  if (kind === "planned" || kind === "sentence") return true;
+  const phrases = withSilentSigns(phrasesOf(text.trim()));
+  if (kind === "sides") return contrasts(phrases) || mirrored(phrases) > 0;
+  if (kind !== "number") return phrases.length < 2 || Boolean(motionInsertCopy(templateId, text) ?? motionInsertCopy(templateId, text, { continued: true }));
+  const copy = numberCopy(text.trim(), rows, true);
+  // A number card without its number is an empty dial.
+  if (!copy?.badgeText) return false;
+  if (phrasesOf(text.slice((copy.title?.length ?? 0) + copy.badgeText.length + 1)).length > rows) return false;
+  let at = 0, said = "";
+  const end = spokenKey(copy.title ?? "").length;
+  while (at < phrases.length && (said + spokenKey(phrases[at])).length <= end) said += spokenKey(phrases[at++]);
+  // When it was, or the thing itself, may stand before "ลด 44%". A sentence of its own may not.
+  const before = phrases.slice(0, at).filter(phrase => TIME.exec(phrase)?.[0] !== phrase), lead = phrases[at] ?? "";
+  return !before.length || !before.some(phrase => CLOSED.test(phrase) || QUESTION.test(phrase) || FORBIDS.test(phrase))
+    && (CHANGED.test(text) || before.length === 1 && !/[0-9๐-๙]/u.test(before[0]) && baseGraphemeCount(before[0]) <= 30
+      && /^(?:ลด|เหลือ|ราคา|แค่|เพียง|เริ่มต้น|พิเศษ|ขาย|ประหยัด|จ่าย)/u.test(lead));
 }
 
 const NUMBER_TWIN: Partial<Record<MotionTemplateId, MotionTemplateId>> = {
   "bento.pricing-verdict": "bento.glass-metrics", "cue.before-after-split": "cue.chart-vs-reality",
 };
+/** The layout of the same family that shows a sentence as it is said, with no number and no sides. */
+const PLAIN_TWIN: Partial<Record<MotionTemplateId, MotionTemplateId>> = {
+  "doodle.before-after-split": "doodle.hook-character",
+  "bento.glass-metrics": "bento.feature-matrix", "bento.pricing-verdict": "bento.feature-matrix", "bento.era-versus-card": "bento.feature-matrix",
+  "cue.before-after-split": "cue.step-checklist", "cue.chart-vs-reality": "cue.step-checklist",
+  "hyperframe.kinetic-stat": "hyperframe.flow-diagram",
+};
+/** For every window whether its words start and end where the speaker's phrases do. The spaces of the script tell. */
+export function wholePhrases(windows: readonly { text: string; torn?: boolean }[], script?: string): boolean[] {
+  let at = 0;
+  const said = windows.map(window => window.text).join(" ");
+  const edges = new Set([0, ...spokenPhrases(script && spokenKey(script) === spokenKey(said) ? script : said).map(phrase => at += spokenKey(phrase).length)]);
+  at = 0;
+  return windows.map(window => {
+    const from = at;
+    at += spokenKey(window.text).length;
+    return !window.torn && edges.has(from) && edges.has(at);
+  });
+}
+
 /** An amount and nothing to compare. */
-const oneAmount = (text: string) => statesAmount(text) && !contrasts(spokenPhrases(text.trim()));
-/** The layout for these words: a card for two sides gives way to the number card of its family when there is one amount and nothing to compare, or when it cannot hold them. */
+const oneAmount = (text: string) => statesAmount(text) && !contrasts(phrasesOf(text.trim()));
+/**
+ * The layout for these words: a card for two sides gives way to the number card of its family when there
+ * is one amount and nothing to compare, or when it cannot hold them. What neither can say goes on the plain one.
+ */
 export function layoutFor(templateId: MotionTemplateId, text: string): MotionTemplateId {
-  const twin = NUMBER_TWIN[templateId];
-  return twin && (oneAmount(text) || !motionInsertCopy(templateId, text, { crowded: true })) ? twin : templateId;
+  const number = NUMBER_TWIN[templateId], plain = PLAIN_TWIN[templateId];
+  const twin = number && (oneAmount(text) || !motionInsertCopy(templateId, text, { crowded: true })) ? number : templateId;
+  return plain && !sureInsert(twin, text) && motionInsertCopy(plain, text) && sureInsert(plain, text) ? plain : twin;
 }
 
 /** Two sides in the speaker's own words. `at` counts the phrases before each side. */
@@ -407,9 +543,11 @@ function twoSides(phrases: readonly string[]): Pick<CardCopy, "title" | "leftTex
   const later = before < 0 ? -1 : phrases.findIndex((phrase, i) => i > before && starts(AFTER)(phrase));
   const after = later > 0 ? later : phrases.findIndex((phrase, i) => i !== before && starts(AFTER)(phrase));
   let left = 0;
-  let right = -1;
+  let right = mirrored(phrases);
   let swap = false;
-  if (before >= 0 && after >= 0) {
+  if (right > 0) {
+    left = 0;
+  } else if (before >= 0 && after >= 0) {
     left = Math.min(before, after);
     right = Math.max(before, after);
     swap = after < before;
@@ -461,7 +599,7 @@ const isOldPrice = (text: string, value: Value) => /บาท|฿/u.test(value.t
 const namesOldPrice = (phrase: string, prev: string) => MONEY.test(prev) && spokenValues(phrase).some(value => isOldPrice(phrase, value));
 
 function numberCopy(text: string, rows: number, crowded: boolean): CardCopy | null {
-  const phrases = spokenPhrases(text);
+  const phrases = phrasesOf(text);
   const sure = spokenValues(text).filter(value => !UNSURE.test(scopeOf(text, value)) && !isOldPrice(text, value));
   // "รวมสองเดือน 305,000 บาท": the time in which an amount came together is no amount of its own.
   const values = sure.some(value => MONEY.test(value.text)) ? sure.filter(value => MONEY.test(value.text) || !PERIOD.test(value.text)) : sure;
@@ -473,7 +611,7 @@ function numberCopy(text: string, rows: number, crowded: boolean): CardCopy | nu
   if (value.text.length > VALUE_CHARS) return null;
   const title = text.slice(0, value.start).trim();
   const after = text.slice(value.end).trim();
-  let items = /[\p{L}\p{N}]/u.test(after) ? spokenPhrases(after) : [];
+  let items = /[\p{L}\p{N}]/u.test(after) ? [...phrasesOf(after)] : [];
   if (items.length > rows) {
     if (!crowded) return null;
     items = gather(items, rows);
@@ -503,7 +641,7 @@ export function motionInsertCopy(
   const layout = LAYOUTS[templateId];
   const crowded = options.crowded === true;
   const limit = layout.rows ?? 1;
-  let phrases = withSilentSigns(spokenPhrases(text.trim()));
+  let phrases = withSilentSigns(phrasesOf(text.trim()));
   if (!phrases.length || layout.kind === "planned") return null;
   // A condition over a whole list is its heading: every row below it stays under it.
   const condition = layout.kind === "steps" && !options.continued && phrases.length > 2
@@ -837,7 +975,7 @@ export function phraseClock(input: {
 }): PhraseClock | null {
   const script = input.script.trim();
   if (!script || !input.captions.length || !(input.audioEndMs > 0)) return null;
-  const phrases = withSilentSigns(spokenPhrases(script));
+  const phrases = withSilentSigns(phrasesOf(script));
   const heard = [input.words, input.captions].reduce<ReturnType<typeof heardAt>>((found, tokens) =>
     found ?? (tokens?.length ? heardAt(phrases, speechOf(tokens), 0) : null), null);
   return heard && {
@@ -851,13 +989,17 @@ export type InsertWindow = {
 
 const MIN_CARD_MS = 2_000;
 const TARGET_CARD_MS = 5_000;
+/** One piece of footage without a card. */
+const MAX_FOOTAGE_MS = 6_500;
+/** A moment without a card is better than a wrong one, and worse than a crowded one. */
+const NO_CARD = 4;
 /** A card stays alive while something new arrives on it. */
 const MS_PER_TEXT = 5_000;
 
 /**
  * How many cards a picked insert needs for a whole script: one when the layout holds every
- * phrase, otherwise the fewest calm cuts between phrases. Null when the script cannot be
- * placed on the clock, or a phrase does not fit the layout at all.
+ * phrase, otherwise the fewest calm cuts between phrases. A window whose words make no sure
+ * card is left without one. Null when the script cannot be placed on the clock.
  */
 export function planInsertWindows(input: {
   templateId: MotionTemplateId;
@@ -872,41 +1014,52 @@ export function planInsertWindows(input: {
   const { phrases, at } = clock;
   const count = phrases.length;
   const edge = (i: number) => at[Math.max(0, Math.min(count, i))];
-  const planned = LAYOUTS[templateId].kind === "planned";
-  const fits = (from: number, to: number, crowded = false) => {
+  const { kind, rows = 1 } = LAYOUTS[templateId];
+  const planned = kind === "planned";
+  const amounts = phrases.map(phrase => spokenValues(phrase).length);
+  const ends = phrases.reduce((list, phrase) => [...list, list[list.length - 1] + phrase.length + 1], [0]);
+  // No card is longer or fuller than this, whatever it says. Asked before any card is written.
+  const most = {
+    ms: planned ? 2 * TARGET_CARD_MS : MS_PER_TEXT * (rows + 2) + 2_500,
+    chars: planned || kind === "sentence" ? TITLE_CHARS : TITLE_CHARS + Math.max(2 * SIDE_CHARS, rows * ROW_CHARS) + VALUE_CHARS,
+    phrases: planned ? 3 : kind === "sentence" ? count : rows + 5,
+  };
+  /** What a card for these phrases costs, or null when there is none. */
+  const cardCost = (from: number, to: number): number | null => {
     const ms = edge(to) - edge(from);
     const text = phrases.slice(from, to).join(" ");
-    if (ms < Math.min(MIN_CARD_MS, audioEndMs)) return false;
-    if (planned) return to - from <= 3 && text.length <= TITLE_CHARS && ms <= 2 * TARGET_CARD_MS;
+    if (planned) return 0;
     const layout = layoutFor(templateId, text);
-    if (layout !== templateId && !crowded && !oneAmount(text)) return false;
-    const copy = (crowded: boolean) => motionInsertCopy(layout, text, { continued: from > 0, crowded });
-    // One phrase with two amounts cannot be divided any further.
-    const props = copy(false) ?? (crowded || to - from === 1 && count > 1 ? copy(true) : null);
-    if (!props) return false;
-    return ms <= MS_PER_TEXT * motionCardTexts({ templateId: layout, props }).length + 2_500;
+    // The plain layout is for what is left over. It takes no words the picked one can say.
+    if (layout === PLAIN_TWIN[templateId] || !sureInsert(layout, text)) return null;
+    const calm = motionInsertCopy(layout, text, { continued: from > 0 });
+    const props = calm ?? motionInsertCopy(layout, text, { continued: from > 0, crowded: true });
+    if (!props || ms > MS_PER_TEXT * motionCardTexts({ templateId: layout, props }).length + 2_500) return null;
+    const moved = layout !== templateId && !oneAmount(text);
+    return (from > 0 && namesOldPrice(phrases[from], phrases[from - 1]) ? 3 : 0)
+      // One phrase with two amounts cannot be divided any further.
+      + (!moved && (calm || to - from === 1 && count > 1) ? 0 : Math.max(1, amounts.slice(from, to).reduce((sum, n) => sum + n, 0) - 1));
   };
-  const kindOf = (from: number, to: number) => LAYOUTS[layoutFor(templateId, phrases.slice(from, to).join(" "))].kind;
-  // Two panels want two sides: "เมื่อก่อน… | ตอนนี้…" stays together, however long each of them is.
-  const oneSided = (from: number, to: number) => kindOf(from, to) === "sides"
-    && (from > 0 && phrases[from].search(AFTER) === 0
-      || !changedBeat(phrases.slice(from, to)).length && !phrases.slice(from + 1, to).some(phrase => OTHER_SIDE.test(phrase)));
-  // A number card for a few words without a number is an empty page: they go along with a neighbour when that has room.
-  const bare = (from: number, to: number) => to - from === 1 && count > 1 && !spokenValues(phrases[from]).length && kindOf(from, to) === "number";
-  // A full card is better than a cut in the middle of a phrase, but only when there is no calm way to divide.
-  const amounts = phrases.map(phrase => spokenValues(phrase).length);
-  const divide = (crowded: boolean): number[] | null => {
+  const costs = (from: number, to: number): number | null => {
+    const ms = edge(to) - edge(from);
+    if (ms < Math.min(MIN_CARD_MS, audioEndMs)) return null;
+    const room = ms <= most.ms && ends[to] - ends[from] <= most.chars + 1 && to - from <= most.phrases;
+    const card = room ? cardCost(from, to) : null;
+    // Words no card can hold for sure are heard over the footage.
+    const footage = to - from === 1 || ms <= MAX_FOOTAGE_MS ? 0.3 + NO_CARD * ms / TARGET_CARD_MS : null;
+    return card === null ? footage : footage === null ? card : Math.min(card, footage);
+  };
+  const divide = (): number[] | null => {
     const cost = Array<number>(count + 1).fill(Infinity);
     const back = Array<number>(count + 1).fill(-1);
     cost[0] = 0;
-    for (let to = 1; to <= count; to++) for (let from = 0; from < to; from++) {
+    for (let to = 1; to <= count; to++) for (let from = to - 1; from >= 0; from--) {
+      if (from < to - 1 && edge(to) - edge(from) > Math.max(most.ms, MAX_FOOTAGE_MS)) break;
       if (!Number.isFinite(cost[from])) continue;
-      const calm = fits(from, to);
-      if (!calm && !(crowded && fits(from, to, true))) continue;
-      const next = cost[from] + ((edge(to) - edge(from) - TARGET_CARD_MS) / TARGET_CARD_MS) ** 2
-        + (oneSided(from, to) ? 1 : 0) + (bare(from, to) ? 2 : 0)
-        + (from > 0 && namesOldPrice(phrases[from], phrases[from - 1]) ? 3 : 0)
-        + (calm ? 0 : Math.max(1, amounts.slice(from, to).reduce((sum, n) => sum + n, 0) - 1));
+      const own = costs(from, to);
+      if (own === null) continue;
+      // A numbered list stays together while the card can hold it.
+      const next = cost[from] + own + (from && MARKED.test(phrases[from]) && MARKED.test(phrases[from - 1]) ? 0.5 : 0) + ((edge(to) - edge(from) - TARGET_CARD_MS) / TARGET_CARD_MS) ** 2;
       if (next < cost[to]) { cost[to] = next; back[to] = from; }
     }
     if (!Number.isFinite(cost[count])) return null;
@@ -914,7 +1067,8 @@ export function planInsertWindows(input: {
     while (cuts[0] > 0) cuts.unshift(back[cuts[0]]);
     return cuts;
   };
-  const cuts = fits(0, count) ? [0, count] : divide(false) ?? divide(true);
+  const whole = costs(0, count);
+  const cuts = whole !== null && whole < 1 ? [0, count] : divide();
   if (!cuts) return null;
   return cuts.slice(1).map((to, i) => {
     const startMs = edge(cuts[i]);

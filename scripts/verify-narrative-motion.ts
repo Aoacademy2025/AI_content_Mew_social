@@ -49,7 +49,10 @@ for (const [styleSlug, text, direction] of stories) {
   assert.equal(sources.filter(s => s === "ai").length, 1);
   const windows = captions.map((text, i) => ({ text, startMs: i * 4000, endMs: (i + 1) * 4000 }));
   const card = { templateId: "bento.glass-metrics", itemSlug: "clip-finance-clear", palette: null, version: "1.0.0" } as const;
-  const placed = placeStyleMotionCard({ card, windows, headlineEndMs: 0 });
+  // A story card is a scene: with nothing to draw the footage stays.
+  assert.equal(placeStyleMotionCard({ card, windows, headlineEndMs: 0 }), undefined);
+  const scene = { night: "มีคนเปิดประตูบ้าน", archive: "เขาเปิดจดหมายที่เก็บไว้ในบ้าน", editorial: "รถไฟวิ่งออกจากสถานี" }[direction];
+  const placed = placeStyleMotionCard({ card, windows: windows.map((window, i) => i === 1 ? { ...window, text: scene } : window), headlineEndMs: 0 });
   assert.equal(placed?.["1"]?.motionTemplate.brandCi?.direction, direction);
   const picked = placeStyleMotionCard({ card, windows, headlineEndMs: 0, explicitOverrides: {
     "1": { motionTemplate: { templateId: card.templateId, title: "ตั้งใจเลือกเอง" }, itemSlug: "motion-picked", version: card.version },

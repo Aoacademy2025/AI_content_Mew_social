@@ -443,7 +443,7 @@ export function paintClue(ctx: Surface, kind: ClueKind | null, index: number, ac
     ctx.font = "800 62px " + font;
     ctx.textAlign = "center";
     ctx.fillStyle = ink;
-    ctx.fillText(String(index + 1), 0, 25);
+    if (index >= 0) ctx.fillText(String(index + 1), 0, 25);
   }
   ctx.restore();
   // Film grain and lamp fall-off tie every object to the same roll of film.

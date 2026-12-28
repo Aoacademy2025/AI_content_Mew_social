@@ -32,11 +32,12 @@ import {
 } from "../src/lib/broll-windows";
 import { baseGraphemeCount } from "../src/lib/card-line-budget";
 import { clipDirection } from "../src/lib/motion-direction";
-import { motionCardTexts, phraseClock, retimeMotionWindows, spokenKey, spokenPhrases, timeMotionCard, timeMotionWindows } from "../src/lib/motion-insert-copy";
+import { layoutFor, motionCardTexts, phraseClock, planInsertWindows, retimeMotionWindows, spokenKey, spokenPhrases, sureInsert, timeMotionCard, timeMotionWindows, wholePhrases } from "../src/lib/motion-insert-copy";
 import { buildScriptedMotionWindows } from "../src/lib/motion-windows";
 import { ALL_SEEDED_STYLE_ITEMS } from "../src/lib/style-community-batch1-data";
 import {
   SCRIPT_FILLED_MOTION_CARD_TEMPLATES,
+  motionCopyWindows,
   placeStyleMotionCard,
   planPresenterCard,
   planStyleCard,
@@ -51,11 +52,13 @@ import {
   enforceMotionOverrideWindowMinHoldMs,
 } from "../src/lib/style-community-window-overrides";
 import { scriptHeadline } from "../src/lib/headline-hook";
-import { motionVisibleCopy, overlayMotionCards } from "../src/lib/motion-visible-copy";
+import { captionsSpeakForCard, motionVisibleCopy, overlayMotionCards } from "../src/lib/motion-visible-copy";
 import { previewCaptions } from "../src/lib/overlay-caption-placement";
 import { planStudyCards } from "../src/lib/study-cards";
 import { currencySign, priceTags } from "../src/lib/spoken-price";
+import { ownMark } from "../src/lib/waiting-rows";
 import { stepPicture } from "../src/remotion/expert-steps";
+import { sideMoods, timeHead } from "../src/remotion/study-doodle";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
 import { shopScreen } from "../src/remotion/study-shop-screens";
 
@@ -119,11 +122,11 @@ const squash = (text: string) => text.replace(/[\s….]+/gu, "");
 
 const windows = [
   { startMs: 0, endMs: 2_600, text: "รู้ไหมว่าอยุธยาล่มเพราะอะไร" },
-  { startMs: 2_600, endMs: 5_600, text: "กรุงศรีอยุธยาเคยเป็นเมืองท่าที่รุ่งเรืองที่สุด" },
-  { startMs: 5_600, endMs: 9_000, text: "แต่สงครามครั้งเดียวเปลี่ยนทุกอย่าง จนเหลือเพียงซากปรักหักพัง" },
-  { startMs: 9_000, endMs: 12_400, text: "ผู้คนอพยพลงใต้ แล้วตั้งเมืองใหม่ริมแม่น้ำ" },
-  { startMs: 12_400, endMs: 15_500, text: "และนั่นคือจุดเริ่มต้นของกรุงเทพ" },
-  { startMs: 15_500, endMs: 18_000, text: "กดติดตามไว้ดูตอนต่อไป" },
+  { startMs: 2_600, endMs: 6_400, text: "กรุงศรีอยุธยาสร้างกำแพงเมืองไว้รอบเกาะ" },
+  { startMs: 6_400, endMs: 10_800, text: "แต่ประตูเมืองพังลงในคืนเดียว จนเหลือเพียงซากปรักหักพัง" },
+  { startMs: 10_800, endMs: 14_400, text: "ผู้คนอพยพลงใต้ แล้วตั้งเมืองใหม่ริมแม่น้ำ" },
+  { startMs: 14_400, endMs: 17_500, text: "และนั่นคือจุดเริ่มต้นของกรุงเทพ" },
+  { startMs: 17_500, endMs: 20_000, text: "กดติดตามไว้ดูตอนต่อไป" },
 ];
 
 console.log("\n1. Which card a style brings");
@@ -1569,6 +1572,70 @@ console.log("\n10. A look that draws its own cards cuts them where the speaker s
     motionVisibleCopy(card("shop", ["เลือกรูปสินค้า", "ใส่ราคาขาย"], true), 5_000).length === 0
       && motionVisibleCopy(card("expert", ["เลือกหัวข้อ", "ยกตัวอย่าง"], true), 5_000).length === 2);
 }
+
+console.log("\nwhen it is not sure, a clip shows less\n");
+withLookText(CURRENT_LOOK, () => {
+  // A window that starts or ends inside a phrase of the author has no words of its own on the picture.
+  const script = "ร้านนี้เปิดมาสามสิบปี ใช้เตาถ่านทุกวัน ลูกค้าต่อแถวตั้งแต่เช้า";
+  const torn = motionCopyWindows([{ text: "ร้านนี้เปิดมาสามสิบปี" }, { text: "ใช้เตา" }, { text: "ถ่านทุกวัน" }, { text: "ลูกค้าต่อแถวตั้งแต่เช้า" }], script);
+  check("a window cut inside a phrase is marked", torn.map((window) => window.torn === true).join() === "false,true,true,false", JSON.stringify(torn));
+  check("and is no whole phrase later on", wholePhrases(torn).join() === "true,false,false,true");
+  const picture = normalizeMotionTemplateConfig({
+    templateId: "doodle.hook-character", themeId: "doodle-explainer", captionsSpeak: true,
+    props: { title: "ใช้เตา", copySource: "script" }, brandCi: { study: "expert", direction: "neutral" },
+  } as never)!;
+  check("the mark survives saving", picture.captionsSpeak === true);
+  const typed = { ...picture, props: { ...picture.props, copySource: undefined } } as MotionTemplateConfig;
+  const captions = [{ text: "ใช้เตาถ่านทุกวัน", startMs: 0, endMs: 3_000 }];
+  check("words somebody typed are never taken off a card", !captionsSpeakForCard(typed, captions as never, 0, 90, 30)
+    || captionsSpeakForCard({ ...typed, captionsSpeak: undefined }, captions as never, 0, 90, 30));
+
+  // Two panels want two sides the speaker really sets against each other.
+  for (const [text, sides] of [
+    ["เมื่อก่อนส่งของสามวัน ตอนนี้ส่งถึงในวันเดียว", true],
+    ["ก่อนใช้แอปเงินหายทุกเดือน หลังใช้รู้ว่าเงินไปไหน", true],
+    ["กาแฟร้านนี้หอมมาก", false],
+    ["ซักเองกับส่งร้านอันไหนคุ้มกว่า", false],
+    ["ร้านแรกถูก แต่ไกลมาก แต่ของสดกว่า", false],
+  ] as [string, boolean][]) check(`"${text}" ${sides ? "has" : "has no"} two sides`, sureInsert("doodle.before-after-split", text) === sides);
+  check("one good sentence goes on the plain card", layoutFor("doodle.before-after-split", "กาแฟร้านนี้หอมมาก") === "doodle.hook-character", layoutFor("doodle.before-after-split", "กาแฟร้านนี้หอมมาก"));
+
+  // The next price belongs to the next offer, and which time it was is no count.
+  check("a price stays with its own count", spokenPhrases("1 ถุง 120 บาท 3 ถุง 330 บาท").join("|") === "1 ถุง 120 บาท|3 ถุง 330 บาท", spokenPhrases("1 ถุง 120 บาท 3 ถุง 330 บาท").join("|"));
+  const steps = spokenPhrases("1. ล้างผักให้สะอาด 2. หั่นเป็นท่อน 3. ลวกหนึ่งนาที เท่านี้ก็พร้อมกินแล้ว");
+  check("the sentence after a list is no part of its last step", steps[steps.length - 1] === "เท่านี้ก็พร้อมกินแล้ว", steps.join("|"));
+
+  // A face is glad or sad only when the words say so.
+  const mood = (left: string, right: string) => { const { left: a, right: b } = sideMoods(left, right); return `${a}/${b}`; };
+  for (const [left, right, want] of [
+    ["เช่าคอนโด 5 ปีจ่าย 6 แสน", "ผ่อนคอนโด 5 ปีจ่าย 9 แสน", "calm/calm"],
+    ["ก่อนใช้แอปเงินหายทุกเดือน", "หลังใช้เงินเหลือเก็บ", "sad/happy"],
+    ["เมื่อก่อนจดด้วยมือ", "ตอนนี้ระบบทำให้", "sad/happy"],
+    ["เมื่อก่อนเปิดเก้าโมง", "ตอนนี้เปิดแปดโมง", "calm/calm"],
+  ]) check(`"${left}" beside "${right}" looks ${want}`, mood(left, right) === want, mood(left, right));
+  check("a time word that leans on the next word stays with it", timeHead("ก่อนใช้แอปเงินหาย") === "" && timeHead("เมื่อก่อน เงินหาย").trim() === "เมื่อก่อน");
+
+  // A row carries the number the script gave it, or none.
+  for (const [row, mark] of [["2. ล้างด้วยน้ำอุ่น", "2"], ["เบาะแสที่ 3 รอยเท้า", "3"], ["วันที่ 15 ส่งงาน", ""], ["บ้านที่ 4 คนอยู่", ""], ["ล้างด้วยน้ำอุ่น", ""], ["2.5 ลิตรต่อวัน", ""]])
+    check(`"${row}" is ${mark ? `number ${mark}` : "not numbered"}`, ownMark(row) === mark, ownMark(row));
+
+  // A clip of three minutes is planned while nobody waits.
+  const long = Array.from({ length: 90 }, (_, i) => ["ร้านนี้เปิดมานาน", "ลดเหลือ 390 บาท", "เมื่อก่อนรอสามวัน", "ตอนนี้รอวันเดียว", "คนมาทุกเช้า"][i % 5]);
+  const words = long.map((word, i) => ({ word, startMs: i * 2_000, endMs: i * 2_000 + 1_800 }));
+  let slowest = 0, planned = 0;
+  for (const templateId of MOTION_TEMPLATE_IDS) {
+    const began = Date.now();
+    const plan = planInsertWindows({ templateId, script: long.join(" "), captions: words.map(({ word, ...time }) => ({ ...time, text: word })), words, audioEndMs: 180_000 });
+    if (plan) planned += 1;
+    slowest = Math.max(slowest, Date.now() - began);
+  }
+  check("three minutes are planned in under a second in every layout", slowest < 1_000 && planned > MOTION_TEMPLATE_IDS.length / 2, `${slowest} ms, ${planned} planned`);
+});
+withLookText(undefined, () => {
+  const faces = sideMoods("เช่าคอนโด 5 ปีจ่าย 6 แสน", "ผ่อนคอนโด 5 ปีจ่าย 9 แสน");
+  check("a clip from before keeps its two faces", faces.left === "sad" && faces.right === "happy" && timeHead("ก่อนใช้แอปเงินหาย") !== "");
+  check("and none of its windows is marked", motionCopyWindows([{ text: "ใช้เตา" }, { text: "ถ่านทุกวัน" }], "ใช้เตาถ่านทุกวัน").every((window) => !window.torn));
+});
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

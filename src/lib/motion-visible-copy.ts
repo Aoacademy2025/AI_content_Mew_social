@@ -105,7 +105,7 @@ const ENTER_MS = 300;
 /** "ราคาเดิม 990 บาท ลดเหลือ 590 บาท" keeps its amounts on the card. */
 const PRICE_CHANGE = /^ราคา(?:เดิม)?\s*\d[\d,.]*\s*บาท\s*(?:ลด)?เหลือ\s*\d[\d,.]*\s*บาท$/u;
 
-type Card = Pick<MotionTemplateConfig, "templateId" | "themeId" | "props" | "brandCi" | "catalogSample" | "copySource" | "suppressTopHeader" | "titleUntilMs">;
+type Card = Pick<MotionTemplateConfig, "templateId" | "themeId" | "props" | "brandCi" | "catalogSample" | "copySource" | "suppressTopHeader" | "titleUntilMs" | "captionsSpeak">;
 
 /** `amountsInWords`: "สองเดือน" is an amount too. Clips from before looks were numbered do not know that. */
 function readCard(config: Card, amountsInWords = true) {
@@ -199,6 +199,7 @@ export function captionsSpeakForCard(
   if (!config || !captions.length) return false;
   const { props, brand, picture } = readCard(config);
   if (!picture || brand.direction === "editorial" && config.templateId === "paper.quote-stamp") return false;
+  if (config.captionsSpeak) return true;
   const sentence = props.subtitle?.trim();
   if (!sentence || [props.title, props.badgeText, props.leftText, props.rightText, ...props.items ?? []].some(text => text && !sentence.includes(text))) return false;
   return !PRICE_CHANGE.test(sentence) && captionCoversMotion(sentence, captions, start, end, fps);
