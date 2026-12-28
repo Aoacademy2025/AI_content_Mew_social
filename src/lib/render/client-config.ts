@@ -81,6 +81,7 @@ const MOST_WORDS_IN_A_CAPTION = 2_000;
 const MOST_LETTERS_IN_A_CAPTION = 5_000;
 /** Of all captions together. Half an hour of speech is about 30,000 letters. */
 const MOST_LETTERS = 100_000;
+/** Of all lists of words together; a word counts as one letter more, so empty ones have an end too. */
 const MOST_LETTERS_IN_WORDS = 400_000;
 
 const lettersOf = (value: unknown): number => typeof value === "string" ? value.length : 0;
@@ -94,7 +95,7 @@ function tooMuchText(captions: unknown[]): boolean {
     letters += own;
     if (Array.isArray(caption.words)) {
       if (caption.words.length > MOST_WORDS_IN_A_CAPTION) return true;
-      for (const word of caption.words) inWords += isRecord(word) ? lettersOf(word.word) : lettersOf(word);
+      for (const word of caption.words) inWords += 1 + (isRecord(word) ? lettersOf(word.word) : lettersOf(word));
     }
     if (letters > MOST_LETTERS || inWords > MOST_LETTERS_IN_WORDS) return true;
   }

@@ -90,6 +90,7 @@ function checkClientConfig(): void {
     "one endless caption": [{ text: "ก".repeat(5_001) }],
     "endless captions together": rows(101, { text: "ก".repeat(1_000) }),
     "endless words together": rows(401, { text: "ก", words: rows(1, { word: "ก".repeat(1_000) }) }),
+    "empty words without end": rows(400, { text: "ก", words: rows(1_001, { word: "" }) }),
     "captions without end": rows(8_001, { text: "ก" }),
   })) assert.equal(oversizedRenderList({ keywordPopups: popups }), "keywordPopups", why);
 

@@ -702,6 +702,36 @@ console.log("\n[5] End-to-End lintClipSample() Zero-Defect Proof (Web Editor, MC
     );
   }
 
+  // One long run inside a word, and thousands of captions that each move the next one.
+  for (const run of [".", "…", "*", " ", "ๆ"]) {
+    const from = performance.now();
+    sanitizeSubtitleOverlayPopups([{ text: "ก", start: 0, end: 30, size: 80, words: [{ word: `ก${run.repeat(80_000)}ข`, startFrame: 0, endFrame: 30 }] }], 30, 30, undefined, { look: 2 });
+    const ms = Math.round(performance.now() - from);
+    check(`a run of 80,000 "${run}" in a word does not hold the server`, ms < 5_000, `${ms} ms`);
+  }
+  const words = Array.from({ length: 45 }, (_, i) => ({ word: "ก", startFrame: i, endFrame: i + 1 }));
+  const crowd = Array.from({ length: 8_000 }, (_, i) => ({ text: "ก", start: i * 4, end: i * 4 + 4, size: 80, words }));
+  const start = performance.now();
+  smoothFlashPopupTimings(crowd, 200_000, 30);
+  const crowdMs = Math.round(performance.now() - start);
+  check("8,000 short captions full of words do not hold the server", crowdMs < 6_000, `${crowdMs} ms`);
+
+  // A caption that is moved more than once keeps its words inside itself, as before.
+  const timed = (...spans: [number, number][]) => spans.map(([startFrame, endFrame]) => ({ word: "ก", startFrame, endFrame }));
+  const moved = smoothFlashPopupTimings([
+    { text: "ก", size: 80, start: 0, end: 4, words: timed([0, 4]) },
+    { text: "ก", size: 80, start: 4, end: 9, words: timed([4, 6], [6, 9]) },
+    { text: "ก", size: 80, start: 9, end: 30, words: timed([9, 15], [28, 30]) },
+    { text: "ก", size: 80, start: 30, end: 33, words: timed([30, 33]) },
+    { text: "ก", size: 80, start: 33, end: 37, words: timed([33, 34], [36, 37]) },
+    { text: "ก", size: 80, start: 37, end: 60, words: timed([37, 50], [59, 60]) },
+  ], 60, 30).map((card) => [card.start, card.end, ...card.words.map((word) => `${word.startFrame}-${word.endFrame}`)].join(" "));
+  check(
+    "captions moved more than once keep the times they always got",
+    moved.join(" | ") === "0 12 0-4 | 12 24 12-13 12-13 | 24 36 24-25 28-30 | 36 44 36-37 | 44 48 44-45 44-45 | 48 60 48-50 59-60",
+    moved.join(" | "),
+  );
+
   const opened: string[] = [];
   const presets = ["stroke", "plain", "shadow", "box", "box-rounded", "glow", "outline-only", "bold-shadow", "karaoke-box", "pop-outline",
     "classic-yellow", "hormozi", "beast", "box-white", "box-yellow", "retro", "sharp-outline", "news", "karaoke", "typewriter"] as const;

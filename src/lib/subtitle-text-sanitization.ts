@@ -137,8 +137,8 @@ export function sanitizeSubtitleDisplayText(raw: string): string {
   // 5. Normalize stray/leading/trailing ellipsis artifacts (`...`, `....`, `…`).
   //    Single decimal/abbreviation periods (1.5, 08.30, น., พ.ศ., กม./ชม.) are untouched.
   s = s.replace(/(^|\n)[ \t\u00A0]*(?:\.{3,}|…+)[ \t\u00A0]*/gu, "$1");
-  //    The spaces before one are read from their first only: a long run would be read once per space.
-  s = s.replace(/(?:(?<![ \t\u00A0])[ \t\u00A0]+)?(?:\.{3,}|…+)(?=[ \t\u00A0]*(?:\n|$))/gu, "");
+  //    A run of spaces or dots is read from its first one only, else a long run would be read once per sign.
+  s = s.replace(/(?:(?<![ \t\u00A0])[ \t\u00A0]+)?(?:(?<!\.)\.{3,}|(?<!…)…+)(?=[ \t\u00A0]*(?:\n|$))/gu, "");
   s = s.replace(/(?:(?<![ \t\u00A0])[ \t\u00A0]+)?(?:\.{3,}|…+)[ \t\u00A0]*/gu, " ");
 
   // 6. Normalize horizontal whitespace (NBSP / tabs -> space) and repair Thai spacing anomalies:
@@ -461,7 +461,7 @@ type PopupTimingLike = {
   words?: TimedWordFrameLike[];
 };
 
-/** Changes the words in place: one card can move thousands of times. Give it words of its own. */
+/** Changes the words in place. Give it words of its own. */
 function clampPopupWordsToSpan({ words, start, end }: PopupTimingLike): void {
   if (!Array.isArray(words)) return;
   const maxStart = Math.max(start, end - 1);
@@ -551,10 +551,23 @@ export function smoothFlashPopupTimings<T extends PopupTimingLike>(
   // left) first so following speech onsets stay on beat, then from later cards if needed.
   // No card before `dry` has a gap or slack left.
   let dry = 0;
+  // A card can move thousands of times. Of several moves in one direction only the first and the last
+  // one decide where its words end up, and the last one of all is made up for below.
+  const moved: ("left" | "right" | undefined)[] = [];
+  const move = (card: number, to: "left" | "right", start: number, end: number) => {
+    const isNewWay = moved[card] !== to;
+    if (isNewWay && moved[card]) clampPopupWordsToSpan(out[card]);
+    out[card].start += start;
+    out[card].end += end;
+    if (isNewWay) clampPopupWordsToSpan(out[card]);
+    moved[card] = to;
+  };
   for (let i = 0; i < out.length; i += 1) {
     const p = out[i];
     let deficit = minFrames - (p.end - p.start);
     if (deficit <= 0) continue;
+    if (moved[i]) clampPopupWordsToSpan(p);
+    moved[i] = undefined;
 
     // 2a. Reclaim free gap or slack backwards across earlier cards (preserving >= minFrames on every donor).
     for (let j = i - 1; j >= dry && deficit > 0; j -= 1) {
@@ -565,15 +578,8 @@ export function smoothFlashPopupTimings<T extends PopupTimingLike>(
       if (avail <= 0) continue;
       const take = Math.min(deficit, avail);
       const fromDonor = Math.max(0, take - freeGap);
-      if (fromDonor > 0) {
-        donor.end -= fromDonor;
-        clampPopupWordsToSpan(donor);
-      }
-      for (let k = j + 1; k < i; k += 1) {
-        out[k].start -= take;
-        out[k].end -= take;
-        clampPopupWordsToSpan(out[k]);
-      }
+      if (fromDonor > 0) move(j, "left", 0, -fromDonor);
+      for (let k = j + 1; k < i; k += 1) move(k, "left", -take, -take);
       p.start -= take;
       deficit -= take;
     }
@@ -589,15 +595,8 @@ export function smoothFlashPopupTimings<T extends PopupTimingLike>(
       if (avail <= 0) continue;
       const take = Math.min(deficit, avail);
       const fromDonor = Math.max(0, take - freeGap);
-      if (fromDonor > 0) {
-        donor.start += fromDonor;
-        clampPopupWordsToSpan(donor);
-      }
-      for (let k = j - 1; k > i; k -= 1) {
-        out[k].start += take;
-        out[k].end += take;
-        clampPopupWordsToSpan(out[k]);
-      }
+      if (fromDonor > 0) move(j, "right", fromDonor, 0);
+      for (let k = j - 1; k > i; k -= 1) move(k, "right", take, take);
       p.end += take;
       deficit -= take;
     }
