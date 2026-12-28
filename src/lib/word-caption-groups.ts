@@ -235,6 +235,11 @@ const ASKS_NEXT_RE = /^(?:[ก-๎]{2,5}ไหน|ใคร|อะไร|ทำ�
 const AWAITS_REST_RE = /(?:^|\s)(?:the|an?|of|to|in|on|at|for|from|with|and|or|my|your|his|her|our|their|this|that|is|are)\s+$|อย่าง$/iu;
 const UNFINISHED_RE = /^(?:ที่\s*(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|[0-9๐-๙])|(?:มา|ไป)\s*[0-9๐-๙])/u;
 
+/** "…สนใจอยู่ HR 6 ใน 10 คน": a space before Latin letters is no pause, but after these the thought is over. */
+const ENDS_BEFORE_LATIN_RE = /[ก-๎](?:อยู่|แล้ว|เลย|ครับ|ค่ะ|คะ|ด้วย)[^\S\r\n]+$/u;
+/** "เกือบ 1,500 วัตต์": the amount starts at its first word. */
+const ABOUT_RE = /^(?:เกือบ|ประมาณ|ราวๆ|ราว|ตั้ง)[^\S\r\n]*/u;
+
 /**
  * How much a reader loses when a sentence card ends before a place in the text, from 0 for the end of
  * a phrase to 6 for the middle of one. A word left behind by its phrase costs as much.
@@ -242,7 +247,7 @@ const UNFINISHED_RE = /^(?:ที่\s*(?:หนึ่ง|สอง|สาม|�
 export function sentenceCutCost(text: string): (at: number) => number {
   const known = knownBreaks(text), costs = new Map<number, number>();
   const rests = (at: number) => at <= 0 || at >= text.length || /[\n,.!?…;:]\s*$/u.test(text.slice(Math.max(0, at - 4), at)) && !THAI_SHORT_FORM_RE.test(text.slice(Math.max(0, at - 9), at))
-    || known(at) === 0 && !/[A-Za-z]\s+$/u.test(text.slice(Math.max(0, at - 4), at))
+    || known(at) === 0 && !/[A-Za-z]\s+$/u.test(text.slice(Math.max(0, at - 4), at)) || ENDS_BEFORE_LATIN_RE.test(text.slice(Math.max(0, at - 9), at)) && /^[A-Z]/u.test(text.slice(at, at + 1))
     || /[ก-๎]\s+$/u.test(text.slice(Math.max(0, at - 4), at)) && /^[ก-ฮเ-ไ]/u.test(text.slice(at, at + 1))
     || /[0-9๐-๙%]\s+$/u.test(text.slice(Math.max(0, at - 4), at)) && ASKS_NEXT_RE.test(text.slice(at, at + 9));
   const short = (from: number, to: number) => baseGraphemeCount(text.slice(from, to).trim()) <= LEFTOVER_WIDTH;
@@ -252,7 +257,7 @@ export function sentenceCutCost(text: string): (at: number) => number {
     if (rests(at)) return 0;
     const before = text.slice(Math.max(0, at - 9), at);
     if (THAI_SHORT_FORM_RE.test(before) || AWAITS_REST_RE.test(before) || !spaced && UNFINISHED_RE.test(text.slice(at, at + 12))) return 5;
-    let cost = number ? (spaced ? 3.5 : 5) : k === 1 ? 0.7 : k === 2 ? 1.5 : k === 4 ? 3 : spaced ? 2 : 5;
+    let cost = number ? (spaced ? 3.5 : 5) : k === 1 ? 0.7 : k === 2 ? 1.5 : k === 4 ? (text.startsWith("ไม่", at) ? 1 : 3) : spaced ? 2 : 5;
     for (let from = at - 1; from > 0 && short(from, at); from--) if (rests(from)) { cost += 2.5; break; }
     if (at < text.length) for (let to = at + 1; short(at, to); to++) if (to >= text.length || rests(to)) { cost += 2.5; break; }
     return Math.min(cost, 6);
@@ -292,6 +297,7 @@ function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, lef
   if (n > 1 && left.word.endsWith("ชื่อ") && /^["“A-Za-z]/u.test(right.word)) return CUT_BOUND;
   if (n > 1 && (THAI_DIRECTIONS.has(left.word) || left.word === "ขึ้น" || left.word === "ลง") && /^(?:ไป|มา)$/u.test(right.word)) return CUT_BOUND;
   if (n > 1 && AWAITS_NUMBER.test(left.word) && /^(?:แค่|เพียง|ประมาณ|ราว|เกือบ|ไม่ถึง)/u.test(right.word)) return CUT_BOUND;
+  if (n > 1 && ABOUT_RE.test(right.word) && NUMBER_FIRST.test((right.word + afterRight).replace(ABOUT_RE, ""))) return 1;
   if (n > 1 && !spaced && ONLY_ONE_RE.test(right.word + afterRight)) return CUT_MOTION - 1;
   // "5 | ของที่ต้องมี": the number that opens a phrase counts what follows it.
   if (n > 1 && opensPhrase && /^[0-9๐-๙]+$/u.test(left.word)) return CUT_BOUND;
@@ -486,7 +492,7 @@ export function groupTimedCaptionWords(
         // "พอชน" alone promises a sentence and says none of it.
         const stub = start === 0 && !alone && n > 2 && count === 2 && /^(?:พอ|ถ้า|เมื่อ|หาก|เพราะ|แต่|และ|หรือ)$/u.test(first.word) ? 2 : 0;
         // Without a space to rest on, a line this long is drawn small and reads slowly.
-        const dense = n > 2 && !glance && size > WHOLE_WIDTH && !/[\s0-9๐-๙]/u.test(fullText.slice(first.startChar, last.endChar)) ? 6 : 0;
+        const dense = n > 2 && !glance && size > WHOLE_WIDTH && !/[\s0-9๐-๙]|ร้อย|พัน|หมื่น|แสน|ล้าน/u.test(fullText.slice(first.startChar, last.endChar)) ? 6 : 0;
         // "เลิกขายข้าวแกง" is counted as one word and is a phrase of its own.
         const held = !digits && last.last - first.first > 1 && size > 8;
         const cost = best[start] + cut + mixed + stub + dense + cardLengthCost(read, size, n, alone, called || last.word.endsWith("ๆ"), digits, held);

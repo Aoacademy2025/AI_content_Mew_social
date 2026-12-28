@@ -239,6 +239,10 @@ export function mendWordEdges(text: string, edges: readonly number[]): number[] 
       && (EVERYDAY.has(left) ? right.length > 3 && /^.[อเแโใไ]/u.test(right) : right.length > 2 && !HANGS.test(right.slice(1)))) {
       set.delete(edge);
       set.add(edge + 1);
+    } else if (left.length > 2 && left.endsWith("ห") && /^[งญนมยรลว]/u.test(right) && !names.has(edge) && isFamiliar(left.slice(0, -1)) && isOneWord("ห" + right)) {
+      // No Thai syllable ends in ห: "พาห|มา" is พา + หมา.
+      set.delete(edge);
+      set.add(edge - 1);
     } else if (left.length > 3 && !EVERYDAY.has(left) && !EVERYDAY.has(right) && EVERYDAY.has(left[left.length - 1] + right)) {
       set.delete(edge);
       set.add(edge - 1);
@@ -261,7 +265,7 @@ export function mendWordEdges(text: string, edges: readonly number[]): number[] 
   for (const edge of [...set].sort((a, b) => a - b)) {
     if (!set.has(edge) || edge <= 0 || !thaiAt(edge) || !thaiAt(edge - 1)) continue;
     const from = lastEdge(edge), to = nextEdge(edge), left = text.slice(from, edge), right = text.slice(edge, to);
-    if (names.has(edge) || !LETTER.test(right[0])) continue;
+    if (names.has(edge) || !LETTER.test(right[0]) || /^ห[งญนมยรลว]/u.test(right)) continue;
     if (/^[าะ]/u.test(text.slice(to)) && thaiAt(to) && to - 1 > edge && everydayWordAt(text, to - 1)) {
       // ด้าม|า is ด้า + มา.
       set.delete(to);
