@@ -522,7 +522,10 @@ for (const [shown, amount, same] of [
   const quiz: MotionSceneProps = { title: "รู้ไหมว่าผึ้งหนึ่งรังมีกี่ตัว", items: ["คำตอบคือ 40,000 ตัว", "จากการนับ 300 รัง"], revealAtMs: [0, 4000, 5600] };
   const seen = (seconds: number, props = quiz) => draw("bento.glass-metrics", props, seconds, 8).filter(row => quiz.items!.includes(row.text)).map(row => row.text);
   assert.deepEqual([seen(3.5), seen(4.6), seen(6.5)], [[], quiz.items!.slice(0, 1), quiz.items!]);
-  assert.equal(seen(3.5, { ...quiz, title: "ผึ้งหนึ่งรังมีหลายตัว" }).length, 2, "a statement brings its lines in at its own pace");
+  assert.deepEqual(seen(3.5, { ...quiz, title: "ผึ้งหนึ่งรังมีหลายตัว" }), [], "a number waits for the voice below a statement too");
+  const plain = ["ผึ้งงานออกหาน้ำหวาน", "ผึ้งนางพญาวางไข่"], light = (seconds: number) => draw("bento.glass-metrics", { ...quiz, title: "ผึ้งหนึ่งรังมีหลายตัว", items: plain }, seconds, 8).filter(row => plain.includes(row.text)).map(row => row.alpha);
+  assert.ok(light(3.5).length === 2 && light(3.5).every(alpha => alpha < 0.6), `plain lines below a statement stand there softly: ${light(3.5)}`);
+  assert.ok(light(4.6)[0] > 0.95 && light(4.6)[1] < 0.6 && light(6.5).every(alpha => alpha > 0.95), `each line lights up as it is said: ${light(4.6)} ${light(6.5)}`);
 
   // The tag on the shop's phone turns to the amount to pay when that is said, and never shows a discount.
   for (const [items, tags] of [
@@ -572,7 +575,7 @@ for (const [shown, amount, same] of [
   for (const [id, props, total, gone, words, left = []] of headed) {
     const at = (seconds: number) => draw(id, props, seconds, total, gone * 1000);
     const written = (seconds: number) => at(seconds).filter(row => /[\u0e00-\u0e7f0-9]/u.test(row.text)).map(row => row.text).join(" ");
-    for (let t = 0; t <= gone; t += 0.1) assert.equal(written(t).replaceAll("฿", "").replace(/^60%$/u, "").trim(), "", `${id}: no words under the headline at ${t.toFixed(1)}`);
+    for (let t = 0; t <= gone; t += 0.1) assert.equal(written(t).replaceAll("฿", "").replace(/^60%(?: 60%)*$/u, "").trim(), "", `${id}: no words under the headline at ${t.toFixed(1)}`);
     for (const word of words) assert.ok(written(total - 1).includes(word), `${id}: ${word} is on the finished card for a second (${written(total - 1)})`);
     for (const word of left) for (let t = gone; t <= total; t += 0.5) assert.ok(!written(t).includes(word), `${id}: ${word} was read under the headline already`);
     assert.deepEqual(at(total - 0.75), at(total), `${id}: the finished picture holds still after a headline`);
