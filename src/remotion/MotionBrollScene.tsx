@@ -8,6 +8,7 @@ import { paintStudyDoodle } from "./study-doodle";
 import { paintStudyNumbers } from "./study-numbers";
 import { paintStudyPaper, paintStudyQuote } from "./study-paper";
 import { isFirstLookText, withLookText } from "../lib/look";
+import type { CardBefore } from "../lib/motion-session";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { motionTextBoundaries } from "../lib/motion-text";
@@ -280,7 +281,7 @@ const STACK_PILL_PALETTE = [
  * Shared by Remotion's `<MotionBrollScene />` (1080×1920) and the interactive Studio Editor
  * preview so both surfaces render pixel-identically.
  */
-type PaintOptions = { suppressTopHeader?: boolean; titleUntilMs?: number; overFootage?: boolean; coveredByCaptions?: boolean; captionEndChar?: number; artContext?: readonly string[]; durationMs?: number };
+type PaintOptions = { suppressTopHeader?: boolean; titleUntilMs?: number; overFootage?: boolean; coveredByCaptions?: boolean; captionEndChar?: number; artContext?: readonly string[]; cardsBefore?: readonly CardBefore[]; durationMs?: number };
 
 /** `look` is the clip's: a card in a clip without one is drawn as it was before looks were numbered. */
 export function paintMotionBrollCanvas(
@@ -340,7 +341,7 @@ function paintCard(canvas: HTMLCanvasElement | null, config: MotionTemplateConfi
   }
   if (brand.direction && fromScript && !props.hyperframeCode) {
     paintClipMotionArt(ctx, config.templateId, props, brand, p, (text, y, size, color, lines) =>
-      drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22), suppressTopHeader, options?.overFootage, options?.coveredByCaptions, options?.artContext, options?.durationMs);
+      drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22), suppressTopHeader, options?.overFootage, options?.coveredByCaptions, options?.artContext, options?.durationMs, options?.cardsBefore);
     ctx.restore();
     return;
   }
@@ -3073,6 +3074,7 @@ export function MotionBrollScene({
   coveredByCaptions = false,
   captionCues,
   artContext,
+  cardsBefore,
   look,
 }: {
   backdrop?: MotionBackdrop;
@@ -3087,6 +3089,8 @@ export function MotionBrollScene({
   coveredByCaptions?: boolean;
   captionCues?: readonly { text: string; from: number }[];
   artContext?: readonly string[];
+  /** The drawn cards that lead up to this one without a break. */
+  cardsBefore?: readonly CardBefore[];
   /** The clip's `look`. */
   look?: unknown;
 }) {
@@ -3123,8 +3127,8 @@ export function MotionBrollScene({
 
   const captionEndChar = captionCues?.filter(c => c.from <= frame).reduce((sum, c) => sum + c.text.replace(/\s/gu, "").length, 0);
   useLayoutEffect(() => {
-    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, titleUntilMs, overFootage: !!backdrop, coveredByCaptions, captionEndChar, artContext, durationMs, look });
-  }, [resolvedConfig, progress, width, height, suppressTopHeader, titleUntilMs, backdrop, coveredByCaptions, captionEndChar, artContext, durationMs, look]);
+    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, titleUntilMs, overFootage: !!backdrop, coveredByCaptions, captionEndChar, artContext, cardsBefore, durationMs, look });
+  }, [resolvedConfig, progress, width, height, suppressTopHeader, titleUntilMs, backdrop, coveredByCaptions, captionEndChar, artContext, cardsBefore, durationMs, look]);
 
   return (
     <AbsoluteFill style={{ opacity }}>

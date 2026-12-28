@@ -7,6 +7,7 @@ import type { SfxMode, TransitionSfxCue } from "../lib/transition-sfx";
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import type { FaceBox } from "../lib/face-safe-placement";
 import type { StoryOverlayItem } from "../lib/story-overlays";
+import type { CardNeighbours } from "../lib/motion-session";
 import type { CaptionTrackItem, OverlayMotionCard } from "../lib/motion-visible-copy";
 
 export type SceneEffect =
@@ -261,6 +262,8 @@ export interface ShortVideoConfig {
   /** What the captions of the finished clip will say. The base video has no captions of its
    *  own; an illustration card leaves its words to them. Absent = the card keeps its text. */
   captionTrack?: CaptionTrackItem[];
+  /** The cards around the only one of this config, when a card is rendered on its own. */
+  cardNeighbours?: CardNeighbours;
   headlineHook?: HeadlineHookConfig | null;
   voiceFile: string;
   voiceVolume: number;

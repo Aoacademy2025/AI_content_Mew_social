@@ -27,6 +27,7 @@ import { bgmEnvelopeGainAt, speechSegments } from "../lib/background-music";
 import { headlineHookEndFrame } from "../lib/headline-hook";
 import { planStatCardsForCaptions, type StatCardItem } from "../lib/stat-cards";
 import { overlayCaptionTop, settleCaptions } from "../lib/overlay-caption-placement";
+import { cardArtContext, cardsBefore } from "../lib/motion-session";
 import { captionsSpeakForCard, captionTrackPopups, clipEnding, firstLookCaptionCover, overlayMotionCards } from "../lib/motion-visible-copy";
 import { effectiveSfxMode, getTransitionSfxDataUrl, planTransitionSfxCues } from "../lib/transition-sfx";
 import { HeadlineHookOverlay } from "./HeadlineHookOverlay";
@@ -839,6 +840,7 @@ export function ShortVideoComposition({
   brollTransition,
   thaiWordBreaks,
   captionTrack,
+  cardNeighbours,
   look,
 }: ShortVideoConfig) {
   if (thaiWordBreaks) {
@@ -1030,22 +1032,15 @@ export function ShortVideoComposition({
 
           if (v.motionTemplate || isMotionBrollUri(v.src)) {
             const fallbackId = parseMotionTemplateIdFromUri(v.src) ?? "doodle.hook-character";
-            const hookOverlapsMotion = Boolean(
-              headlineHook?.enabled
-                && hookEndFrame > 0
-                && seqFrom < hookEndFrame
-                && ((headlineHook as { topPercent?: number }).topPercent ?? 20) <= 45,
-            );
+            const hookOverCards = Boolean(headlineHook?.enabled)
+              && ((headlineHook as { topPercent?: number }).topPercent ?? 20) <= 45;
+            const hookOverlapsMotion = hookOverCards && hookEndFrame > 0 && seqFrom < hookEndFrame;
             return (
               <Sequence key={`${i}-${v.src}-${v.startFrame}`} from={seqFrom} durationInFrames={seqDur} layout="none">
                 <MotionBrollScene
                   motionTemplate={v.motionTemplate}
-                  artContext={bgVideos.slice(Math.max(0, i - 3), i + 4).flatMap(clip => {
-                    // Nearby source nouns can clarify an isolated clause. This
-                    // render-only hint never changes authored copy or timing.
-                    const props = clip.motionTemplate?.props;
-                    return props?.copySource === "script" && props.subtitle ? [props.subtitle] : [];
-                  })}
+                  artContext={cardNeighbours?.artContext ?? cardArtContext(bgVideos, i)}
+                  cardsBefore={cardNeighbours?.cardsBefore ?? (isCurrentLook(look) ? cardsBefore(bgVideos, i, { fps, captions: spokenCaptions, titleEndFrame: hookOverCards ? hookEndFrame : 0 }) : undefined)}
                   backdrop={bgVideos[i].motionBackdrop}
                   fallbackTemplateId={fallbackId}
                   segDurFrames={segDurFrames}

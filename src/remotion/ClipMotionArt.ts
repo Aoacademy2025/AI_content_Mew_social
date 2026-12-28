@@ -1,6 +1,7 @@
 import { motionAction, motionSubject, paintAction } from "./MotionAction";
 import { paintArchiveArt } from "./archive-art";
 import { paintPaintMix } from "./paint-mix-art";
+import type { CardBefore } from "../lib/motion-session";
 import { sceneSubject } from "./clip-art-subject";
 import { OBJECTS } from "./object-art";
 import { doodleProp, paintDoodleProp } from "./study-doodle";
@@ -44,6 +45,7 @@ export function paintClipMotionArt(
   coveredByCaptions = false,
   artContext: readonly string[] = [],
   durationMs?: number,
+  cardsBefore: readonly CardBefore[] = [],
 ) {
   const { direction, footage } = brand;
   const firstLook = isFirstLookText();
@@ -304,16 +306,33 @@ export function paintClipMotionArt(
     } else label(full, 605, 39, ink, 3);
     return;
   }
+  const seconds = durationMs ? durationMs / 1000 : 3.5, last = cardsBefore[cardsBefore.length - 1];
+  const actionOf = (copy: string) => motionAction(direction, copy) ?? motionSubject(direction, copy, artContext);
+  // When the title above is gone, a drawing glides to its new place instead of jumping there.
+  const slid = Math.min(1, p * seconds / .65), slide = slid * slid * (3 - 2 * slid);
   if (action === "palette" && full && !firstLook) {
     // Neighbouring pictures are one session at the same palette, so this one starts where the last stopped.
     const here = artContext.indexOf(full);
-    const near = (texts: readonly string[]) => texts.filter(copy => mixesPaint(copy));
-    const before = near(artContext.slice(0, Math.max(0, here))), after = here < 0 ? [] : near(artContext.slice(here + 1));
-    const top = suppressTopHeader ? 446 : coveredByCaptions ? 404 : 350;
+    const isPalette = (copy: string) => actionOf(copy) === "palette";
+    const near = (texts: readonly string[]) => texts.filter(copy => mixesPaint(copy) || isPalette(copy));
+    const run = cardsBefore.slice(cardsBefore.reduce((from, card, i) => isPalette(card.text) ? from : i + 1, 0));
+    const before = near(artContext.slice(0, Math.max(0, here - run.length))), after = here < 0 ? [] : near(artContext.slice(here + 1));
+    const texts = [...run.map(card => card.text), full];
+    const steps = texts.map((copy, i) => ({
+      text: copy, before: [...before, ...texts.slice(0, i)], after: [...near(texts.slice(i + 1)), ...after],
+      seconds: run[i]?.seconds ?? seconds,
+    }));
+    const from = run[run.length - 1], place = (under: boolean, captioned: boolean) => under ? 446 : captioned ? 404 : 350;
+    const to = place(suppressTopHeader, coveredByCaptions), start = from ? place(from.underTitle, from.captioned) : to;
+    const top = start + (to - start) * slide;
+    const roof = suppressTopHeader ? 1 : from?.underTitle ? 1 - slide : 0;
+    // Under a title the sum already stands where the next caption leaves room for it.
+    const row = (under: boolean, captioned: boolean, copy: string) => captioned ? under ? 212 : 254 : copy.length > 32 ? null : 210;
+    const sum = row(suppressTopHeader, coveredByCaptions, full), sumWas = from ? row(from.underTitle, from.captioned, from.text) : null;
     for (let x = 15; x < 540; x += 25) for (let y = 12; y < 712; y += 25) dot(x, y, 1, ink + "16");
     const long = full.length > 32;
-    const focus = paintPaintMix(ctx, full, before, after, p, durationMs ? durationMs / 1000 : 3.5, {paper, ink, primary, accent},
-      {x: 318, y: top, scale: .95, sum: coveredByCaptions ? top + 254 : long ? null : top + 210, roof: suppressTopHeader});
+    const focus = paintPaintMix(ctx, steps, p, {paper, ink, primary, accent},
+      {x: 318, y: top, scale: .95, sum: sum === null ? null : top + (sumWas === null ? sum : sumWas + (sum - sumWas) * slide), roof, sumNew: sumWas === null});
     const guide = {x: 78, y: top + 104};
     ctx.translate(guide.x, guide.y);
     ctx.scale(.84, .84);
@@ -356,10 +375,15 @@ export function paintClipMotionArt(
       (action === "map" && /ทิศเหนือ/.test(stages[1]) && /ลากเส้น/.test(stages[2]))
     );
     // Let the drawing fill the gap left by the duplicate sentence.
-    if (coveredByCaptions && !sequence && !prices) ctx.translate(0, suppressTopHeader ? 52 : 82);
-    if (suppressTopHeader) {
+    const spare = coveredByCaptions && !sequence && !prices;
+    // The guide stands in both pictures, so it may not change size between them.
+    const lastAction = direction === "illustrated" && !suppressTopHeader && last?.underTitle && actionOf(last.text);
+    const grows = lastAction && lastAction !== "palette";
+    if (spare) ctx.translate(0, suppressTopHeader ? 52 : grows ? 52 + 30 * slide : 82);
+    if (suppressTopHeader || grows) {
+      const size = suppressTopHeader ? .7 : .7 + .3 * slide;
       ctx.translate(270, 548);
-      ctx.scale(.7, .7);
+      ctx.scale(size, size);
       ctx.translate(-270, -548);
     }
     if (direction === "illustrated") {

@@ -18,6 +18,7 @@ import {
 } from "@/lib/media-probe-args";
 import { isMotionBrollUri, parseMotionTemplateIdFromUri } from "@/lib/motion-broll-catalog";
 import { isCurrentLook, lookField } from "@/lib/look";
+import { cardArtContext, cardsBefore } from "@/lib/motion-session";
 import { captionsSpeakForCard, captionTrackPopups, clipEnding } from "@/lib/motion-visible-copy";
 import { sanitizeBackgroundColors } from "@/lib/render-background";
 import {
@@ -353,6 +354,7 @@ export function computeMotionWindowCacheKey(args: {
   motionBackdrop?: ShortVideoConfig["bgVideos"][number]["motionBackdrop"];
   thaiWordBreaks?: unknown;
   captionTrack?: unknown;
+  cardNeighbours?: unknown;
   look?: unknown;
 }): string {
   return createHash("sha256")
@@ -371,6 +373,7 @@ export function computeMotionWindowCacheKey(args: {
         motionTemplate: args.motionTemplate ?? null,
         thaiWordBreaks: args.thaiWordBreaks ?? null,
         captionTrack: args.captionTrack,
+        cardNeighbours: args.cardNeighbours,
       }),
     )
     .digest("hex")
@@ -493,8 +496,13 @@ export function planFastBrollMotionHybrid(
     const fallbackTemplateId = parseMotionTemplateIdFromUri(item.seg.src) ?? "doodle.hook-character";
     const resolvedWordBreaks = opts.thaiWordBreaks ?? cfg.thaiWordBreaks;
     // The window is rendered on its own clock. Hand it the answer for its place in the clip.
+    const spoken = captionTrackPopups(cfg.captionTrack, fps);
+    const cardNeighbours = isCurrentLook(cfg.look) ? {
+      artContext: cardArtContext(cfg.bgVideos, item.bgVideoIndex),
+      cardsBefore: cardsBefore(cfg.bgVideos, item.bgVideoIndex, { fps, captions: spoken }),
+    } : undefined;
     const captionTrack = isCurrentLook(cfg.look) && captionsSpeakForCard(
-      item.seg.motionTemplate, captionTrackPopups(cfg.captionTrack, fps), item.startFrame, item.endFrame, fps,
+      item.seg.motionTemplate, spoken, item.startFrame, item.endFrame, fps,
     ) ? [{ text: item.seg.motionTemplate!.props!.subtitle!, startMs: 0, endMs: segDurFrames / fps * 1000 }] : undefined;
     const cacheKey = computeMotionWindowCacheKey({
       width,
@@ -507,6 +515,7 @@ export function planFastBrollMotionHybrid(
       motionBackdrop: item.seg.motionBackdrop,
       thaiWordBreaks: resolvedWordBreaks,
       captionTrack,
+      cardNeighbours,
       look: cfg.look,
     });
     const cachePath = path.join(cacheDir, `motion-${cacheKey}.mp4`);
@@ -529,6 +538,7 @@ export function planFastBrollMotionHybrid(
       watermark: false,
       ...(resolvedWordBreaks ? { thaiWordBreaks: resolvedWordBreaks } : {}),
       ...(captionTrack ? { captionTrack } : {}),
+      ...(cardNeighbours ? { cardNeighbours } : {}),
       ...lookField(cfg.look),
     };
     windows.push({
