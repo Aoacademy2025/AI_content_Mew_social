@@ -65,7 +65,8 @@ const BLINK_MS = 317;
 const GAPS_MS = 500;
 /** Nobody notices a gap this short, such as the change from one line to the next. */
 const UNSEEN_MS = 100;
-/** A caption that comes in late or leaves early is there for at least this long. */
+/** A caption that comes in late or leaves early is there for at least this long. Before a picture that brings
+ * its words sooner, and keeps them, it would only flash or say them twice, so it is left out. */
 const LEAST_SHOWN_MS = 600;
 /** The part of a caption that leaves to the picture is said for at least this long. */
 const LEAST_LEFT_MS = 1_000;
@@ -74,7 +75,10 @@ const LONGEST_LINE = 400;
 /** A space between two phrases. One next to a number or a Latin word is only how those are written. */
 const PHRASE_GAP = /(?<=[.,!?…:;%])\s+(?![0-9])|(?<![A-Za-z0-9฿$])\s+(?![A-Za-z0-9฿$])/gu;
 /** Caption heights that come with a preset or a clip style. Any other one was chosen by hand. */
-const DEFAULT_TOPS: readonly number[] = [72, 74, 76, 77, 78, 80, 82];
+const DEFAULT_TOPS: readonly number[] = [55, 72, 74, 76, 77, 78, 80, 82];
+
+/** A free place above this is where the opening title stands. */
+const TITLE_ENDS = 30;
 
 /** `card` counts the motion cards; the opening title has none. */
 type Surface = VisibleText & PictureText;
@@ -92,13 +96,14 @@ function captionWindow(
   const pieces = near.length ? shownPieces(text, near, around) : null;
   if (!pieces) return [startMs, endMs];
   const least = Math.min(LEAST_SHOWN_MS, endMs - startMs);
-  let missingMs = 0, longestMs = 0, runFrom = startMs, runTo = startMs, from = endMs, to = startMs;
+  let missingMs = 0, longestMs = 0, lateMs = 0, runFrom = startMs, runTo = startMs, from = endMs, to = startMs;
   const missing = (gapFrom: number, gapTo: number, showFrom: number, showTo: number) => {
     if (gapTo - gapFrom <= UNSEEN_MS) return;
     missingMs += gapTo - gapFrom;
     // Two phrases in a row without words are one gap.
     if (gapFrom - runTo > 1) runFrom = gapFrom;
     runTo = gapTo;
+    if (runFrom - startMs < 1 && runTo - startMs <= LEAST_SHOWN_MS && showTo < endMs) lateMs = runTo - startMs;
     longestMs = Math.max(longestMs, runTo - runFrom);
     from = Math.min(from, showFrom);
     to = Math.max(to, showTo);
@@ -123,7 +128,7 @@ function captionWindow(
     }
     missing(at, untilMs, at, endMs);
   });
-  if (longestMs <= BLINK_MS && missingMs <= Math.min(GAPS_MS, (endMs - startMs) / 2)) return null;
+  if (lateMs && missingMs <= lateMs || longestMs <= BLINK_MS && missingMs <= Math.min(GAPS_MS, (endMs - startMs) / 2)) return null;
   to = Math.min(endMs, Math.max(to, from + least));
   from = Math.max(startMs, Math.min(from, to - least));
   // On its own time it comes and goes with the voice, unless the words stand on a new picture from its first frame.
@@ -328,10 +333,10 @@ export function settleCaptions<T extends CaptionPopup>(
     };
   });
   const placed = zones.length ? settled.map(caption => {
-    if (caption.dur <= 0 || !DEFAULT_TOPS.includes(caption.topPercent) || caption.visibleStart < hookEndFrame) return caption;
+    if (caption.dur <= 0 || !DEFAULT_TOPS.includes(caption.topPercent)) return caption;
     const { startMs, endMs } = caption;
     const card = zones.find(zone => Math.min(zone.endMs, endMs) - Math.max(zone.startMs, startMs) > (endMs - startMs) * .6);
-    if (!card?.captionTop || card.captionTop === caption.topPercent) return caption;
+    if (!card?.captionTop || card.captionTop === caption.topPercent || card.captionTop < TITLE_ENDS && caption.visibleStart < hookEndFrame) return caption;
     return { ...caption, topPercent: card.captionTop, popup: { ...caption.popup, topPercent: card.captionTop } };
   }) : settled;
   if (!changed) return wholeLists(placed);

@@ -171,7 +171,7 @@ for (const cached of pilotCached) {
         assert.ok(popups.some(p => p.text === "ใช้สมาธิ"));
         assert.ok(popups.every(p => p.size! >= 58), JSON.stringify(popups));
       }
-      if (d.id === 45 && n === 4) assert.ok(cards.some(c => c === "อ่านหนังสือ"), `keep the following purpose clause separate: ${cards.join("|")}`);
+      if (d.id === 45 && n === 4) assert.ok(cards.some(c => c.endsWith("อ่านหนังสือ")), `keep the following purpose clause separate: ${cards.join("|")}`);
     }
   });
 }

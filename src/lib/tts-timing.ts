@@ -11,6 +11,8 @@
 // resolution configured. A relative path resolves to the identical file under tsc/Next.
 import { isFirstLookText } from "./look";
 import { loanwordSpans } from "./thai-loanwords";
+import { AWAITS_NUMBER, captionHolds } from "./caption-holds";
+import { mendWordEdges } from "./thai-word-pieces";
 import { bindsCaptionPair, captionQuantityEdges } from "./word-caption-groups";
 import { baseGraphemeCount, cardLineCount, maxCardCharsFor } from "./card-line-budget";
 
@@ -240,7 +242,8 @@ export function wordBoundaries(fullText: string): number[] {
     if (s.start > 0 && isValidThaiWordStart(fullText, s.start) && (firstLook || !insideLoanword(s.start))) set.add(s.start);
     if (s.end < fullText.length && isValidThaiWordStart(fullText, s.end) && (firstLook || !insideLoanword(s.end))) set.add(s.end);
   }
-  return [...set].sort((a, b) => a - b);
+  const edges = [...set].sort((a, b) => a - b);
+  return firstLook ? edges : mendWordEdges(fullText, edges);
 }
 
 // Best cut position in fullText within (from, hardMax]: prefer the last
@@ -1411,15 +1414,33 @@ export function mapCardTextsToRangesTolerant(
 
 // Keep compound captions intact without retokenizing the narration or changing
 // alignment. ICU can expose three separate words in เดิน|ทาง|เดินเล่น.
-function captionWordBoundaries(text: string) {
+function captionWordBoundaries(text: string): { edges: number[]; points: ReadonlySet<number> } {
   const quantityEdges = captionQuantityEdges(text);
-  return wordBoundaries(text).filter((edge, i, bounds) => {
-    if (!i || i === bounds.length - 1) return true;
-    if (quantityEdges.has(edge)) return false;
+  const bounds = wordBoundaries(text);
+  const holds = captionHolds(text, bounds);
+  const points = new Set(holds.points.map(({ start }) => start));
+  const edges = bounds.filter((edge, i) => {
+    if (!i || i === bounds.length - 1 || points.has(edge)) return true;
+    if (quantityEdges.has(edge) || holds.edges.has(edge)) return false;
+    // "ชิ้น | ละ 120 บาท"
+    if (!isFirstLookText() && /^ละ[^\S\r\n]*[0-9๐-๙]/u.test(text.slice(edge, edge + 8))) return false;
     const previous = text.slice(bounds[i - 1], edge);
     const next = text.slice(edge, bounds[i + 1]);
     return !bindsCaptionPair(text, edge, previous, next);
   });
+  return { edges, points };
+}
+
+const WHOLE_POINT_CHARS = 60;
+
+/** "เหลือ | 990", "ถึง | 20.00 น.": the word before the cut waits for the number after it. */
+function awaitsNumber(text: string, cut: number): boolean {
+  return !isFirstLookText() && /^\s*[0-9๐-๙]/u.test(text.slice(cut, cut + 8)) && AWAITS_NUMBER.test(text.slice(Math.max(0, cut - 16), cut));
+}
+
+/** "นมข้นหวาน | 2 ช้อนโต๊ะ": the amount belongs to the word before it, so another cut is better. */
+function partsAmount(text: string, cut: number): boolean {
+  return !isFirstLookText() && /[ก-๎][^\S\r\n]*$/u.test(text.slice(Math.max(0, cut - 3), cut)) && /^\s*[0-9๐-๙]+(?![0-9๐-๙]*[.)])/u.test(text.slice(cut, cut + 12));
 }
 
 // Snap card edges to real word boundaries of fullText — the guarantee that no
@@ -1434,8 +1455,9 @@ export function snapCardsToWordBoundaries(cards: ScriptCard[], fullText: string)
   // A repetition mark modifies the preceding word. ICU exposes a boundary
   // before it (and before its whitespace), but neither is a readable card edge.
   // Restrict caption edges only; the narration/word timing stays untouched.
-  const bounds = captionWordBoundaries(fullText).filter((boundary) => (
-    !/^\s*ๆ/u.test(fullText.slice(boundary))
+  const { edges: wordEdges, points } = captionWordBoundaries(fullText);
+  const bounds = wordEdges.filter((boundary) => (
+    !/^\s*ๆ/u.test(fullText.slice(boundary)) && (points.has(boundary) || !awaitsNumber(fullText, boundary))
   ));
   if (bounds.length === 0) return cards;
 
@@ -1452,11 +1474,21 @@ export function snapCardsToWordBoundaries(cards: ScriptCard[], fullText: string)
     return best;
   };
 
+  // A point that fits one card is not cut in the middle.
+  const starts = [...points];
+  const afterPoint = (p: number): number => {
+    const point = starts.findLast((start) => start < p);
+    if (point === undefined) return p;
+    const line = fullText.indexOf("\n", Math.max(point + 1, p - 1));
+    const end = Math.min(starts.find((start) => start > point) ?? endPos, line < 0 ? endPos : line + 1);
+    return p < end && end - point <= WHOLE_POINT_CHARS ? end : p;
+  };
+
   // interior shared edges (card i's end == card i+1's start after
   // contiguous normalization), snapped then clamped monotonic
   let prev = startPos;
   const edges = cards.slice(0, -1).map((c) => {
-    const v = Math.min(Math.max(snap(c.endChar), prev), endPos);
+    const v = Math.min(Math.max(afterPoint(snap(c.endChar)), prev), endPos);
     prev = v;
     return v;
   });
@@ -1465,6 +1497,12 @@ export function snapCardsToWordBoundaries(cards: ScriptCard[], fullText: string)
   let s = startPos;
   for (let i = 0; i < cards.length; i++) {
     const e = i < edges.length ? edges[i] : endPos;
+    // Every point of a list opens its own card, with its number.
+    for (const point of points) {
+      if (point <= s || point >= e || baseGraphemeCount(fullText.slice(s, point).trim()) < 4) continue;
+      out.push({ startChar: s, endChar: point, ...(cards[i].tag ? { tag: cards[i].tag } : {}) });
+      s = point;
+    }
     if (fullText.slice(s, e).trim().length > 0) {
       const card: ScriptCard = { startChar: s, endChar: e };
       if (cards[i].tag) card.tag = cards[i].tag;
@@ -1695,7 +1733,7 @@ const displayedCardText = (value: string) => value.replace(/\s+/gu, " ").trim();
 // its own characters, not on an outer document.
 export function cardCutBoundaries(fullText: string): number[] {
   const out: number[] = [];
-  const boundaries = captionWordBoundaries(fullText);
+  const { edges: boundaries, points } = captionWordBoundaries(fullText);
   // Built only when a segment ending in a bound prefix actually needs rule (b).
   let compoundSegmenter: WordSegmenter | null | undefined;
   const isOneWord = (value: string): boolean => {
@@ -1707,6 +1745,7 @@ export function cardCutBoundaries(fullText: string): number[] {
   for (let index = 0; index < boundaries.length; index++) {
     const boundary = boundaries[index];
     if (boundary <= 0 || boundary >= fullText.length) continue;
+    if (points.has(boundary)) { out.push(boundary); continue; }
     let next = boundary;
     while (next < fullText.length && /\s/u.test(fullText[next])) next++;
     if (next >= fullText.length) continue;
@@ -1833,6 +1872,10 @@ function cardLineBudgetCuts(
     const hardMax = indexAtWidth(from, target);
     const minCut = indexAtWidth(from, Math.floor(target * 0.4));
     let cut = findCut(fullText, from, hardMax, minCut, usable);
+    if (partsAmount(fullText, cut)) {
+      const others = usable.filter((edge) => edge >= minCut && edge <= hardMax && !partsAmount(fullText, edge));
+      cut = others.findLast((edge) => /\s/u.test(fullText[edge - 1] + fullText[edge])) ?? others.at(-1) ?? cut;
+    }
     if (!usable.includes(cut)) {
       const atOrBelow = firstIndexAbove(usable, hardMax) - 1;
       cut = atOrBelow >= 0 ? usable[atOrBelow] : usable[0];
@@ -1874,7 +1917,7 @@ export function enforceCardLineBudget<T extends { text: string; startMs: number;
   const oneLine = maxCardCharsFor(subtitleSize);
   if (captions.every((caption) => baseGraphemeCount(displayedCardText(caption.text)) <= oneLine)) return captions;
   const lines = cardLineCount(mode);
-  const allowed = fullText ? cardCutBoundaries(fullText) : [];
+  const allowed = fullText ? cardCutBoundaries(fullText).filter((cut) => !awaitsNumber(fullText, cut)) : [];
   const timedWords = words ?? [];
   const wordStarts = timedWords.map((word) => word.startChar);
 

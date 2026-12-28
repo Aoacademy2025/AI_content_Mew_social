@@ -167,6 +167,32 @@ for (const templateId of MOTION_TEMPLATE_IDS) for (const durationMs of [3000, 90
   assert.ok(drawn.includes(squeeze(first.text)), `${templateId} ${kind}: "${first.text}" is not drawn at ${first.fromMs} of ${durationMs} ms`);
 }
 
+// A caption the card does not say stands clear of the card's own text, with as many lines as each template takes.
+{
+  const full = [speech[1], speech[3], "1. น้ำดื่ม 2. ไฟฉาย 3. ถ่านสำรอง 4. เสื้อกันฝน", "ก่อนโอนเช็กสามอย่าง ชื่อบัญชีตรงไหม ยอดเงินถูกไหม ร้านมีรีวิวไหม", "ของมาถึงแล้ว กล่องสวยมาก สีตรงปก ใส่แล้วผอม สั่งเพิ่มอีกตัว"];
+  let looked = 0;
+  for (const templateId of MOTION_TEMPLATE_IDS) for (const spokenText of full) for (const timed of [false, true]) for (const titled of [false, true]) {
+    const plain = card(templateId, spokenText, true), durationMs = 6000;
+    const lines = [plain.props.title, ...plain.props.items ?? []].filter(Boolean).length;
+    const config = timed && lines > 1 && plain.props.copySource === "script"
+      ? { ...plain, props: { ...plain.props, revealAtMs: Array.from({ length: lines }, (_, i) => Math.round(i * 5000 / lines)) } } : plain;
+    const motionCards = overlayMotionCards({ bgVideos: [{ start: 0, end: 6, src: `motion:${templateId}`, motionTemplate: config }], durationInFrames: 180 }, titled ? { titleEndMs: 1000 } : {});
+    if (motionCards[0]?.captionTop === undefined) continue;
+    const top = previewCaptions([{ text: "คำที่การ์ดไม่มี", startMs: 1200, endMs: 6000 }], { fps: 30, motionCards, topPercent: 78, look: 2 })[0].topPercent;
+    for (const at of timed ? [.5, .97] : [.97]) {
+      const canvas = createCanvas(270, 480), context = canvas.getContext("2d");
+      context.fillText = (value, _x, y) => {
+        const { width, actualBoundingBoxAscent: up, actualBoundingBoxDescent: down } = context.measureText(value), { d, f } = context.getTransform();
+        if (context.globalAlpha < .5 || !value.trim() || !width) return;
+        assert.ok(y * d + f + down * d < top * 4.8 - 11 || y * d + f - up * d > top * 4.8 + 11, `${templateId}: a caption at ${top}% lies on "${value}" (${spokenText}${timed ? ", timed" : ""}${titled ? ", under a title" : ""})`);
+      };
+      paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, at, { look: 2, durationMs, ...(titled ? { suppressTopHeader: true, titleUntilMs: 1000 } : {}) });
+      looked++;
+    }
+  }
+  assert.ok(looked > 100, `only ${looked} cards with a place for a caption`);
+}
+
 // Spoken times of a card: a caption goes when the card shows its words, never before.
 {
   const config = card("cue.step-checklist", "เตรียมกระเป๋า พับเสื้อ ใส่สายชาร์จ", true);
@@ -197,7 +223,7 @@ for (const templateId of MOTION_TEMPLATE_IDS) for (const durationMs of [3000, 90
     [3000, 3500, 3300, null],
   ] as const) assert.deepEqual(drawn([{ text: line, startMs, endMs }], onCard(line, 2000, cardTo)), [expected], `card until ${cardTo}, caption ${startMs}-${endMs}`);
   // A card that brings the words a moment after the voice speaks for the caption; a later one lets it come first.
-  for (const [cardFrom, expected] of [[3300, null], [3450, [3000, 3600]], [3700, [3000, 3700]]] as const) assert.deepEqual(drawn([{ text: line, startMs: 3000, endMs: 4300 }], onCard(line, cardFrom, 6000)), [expected], `card from ${cardFrom}`);
+  for (const [cardFrom, expected] of [[3300, null], [3450, null], [3580, null], [3700, [3000, 3700]]] as const) assert.deepEqual(drawn([{ text: line, startMs: 3000, endMs: 4300 }], onCard(line, cardFrom, 6000)), [expected], `card from ${cardFrom}`);
   // Two short gaps are not one long gap, up to half a second together.
   assert.deepEqual(drawn([{ text: line, startMs: 3000, endMs: 5000 }], onCard(line, 3250, 4800)), [null]);
   assert.deepEqual(drawn([{ text: line, startMs: 3000, endMs: 5000 }], onCard(line, 3300, 4700)), [[3000, 5000]]);
@@ -299,7 +325,7 @@ for (const templateId of MOTION_TEMPLATE_IDS) for (const durationMs of [3000, 90
       if (frame >= 90) assert.equal(inBurn, inWeb, `fast burn and web preview differ: ${caption.text} at ${verticalPos}`);
       return inWeb ? web.topPercent : null;
     });
-    assert.deepEqual(seen, verticalPos === 78 ? [null, 78, null, 74, null, 78] : [null, 62, null, 62, null, 62],
+    assert.deepEqual(seen, verticalPos === 78 ? [null, 78, null, 82, null, 78] : [null, 62, null, 62, null, 62],
       "a caption keeps a height the customer chose, and moves off the art otherwise");
   }
   // A long sentence of which a card says the middle: the rest stands below in its own time, in all three.
@@ -377,7 +403,7 @@ for (const templateId of MOTION_TEMPLATE_IDS) for (const durationMs of [3000, 90
     videoRef: { current: null }, playing: false, onVerticalPos() {}, motionCards: opening,
   }));
   assert.match(layer("เมื่อก่อนจดมือ"), /^<div class="hidden">/u);
-  assert.equal(height(layer("คำที่การ์ดไม่มี")), 74);
+  assert.equal(height(layer("คำที่การ์ดไม่มี")), 82);
   assert.equal(height(layer("คำที่การ์ดไม่มี", 40)), 40);
   assert.deepEqual(captions.map(caption => caption.endMs), [1500, 3000, 4500, 6200, 8000, 10_000]);
 }

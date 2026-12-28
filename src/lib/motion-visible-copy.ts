@@ -55,15 +55,47 @@ const PICKED = new Set<MotionTemplateId>([
   "chat.notification-stack", "chat.dm-conversation", "paper.headline-highlighter", "paper.evidence-dossier",
   "paper.quote-stamp", "doodle.hook-character", "doodle.before-after-split", "cue.step-checklist",
 ]);
-/** Free space for a caption that stays, where the usual place lies on the picture or its text (percent from the top). */
-const CAPTION_TOP: Partial<Record<MotionTemplateId, number>> = {
-  "doodle.before-after-split": 74,
-  "cue.step-checklist": 62,
-};
 /** A guide or a scene ends above this height. A drawing of the thing or the action itself reaches lower. */
 const SCENE_DRAWN_TO = 53;
 /** The heading's place on a study card that starts under the clip's title. */
 const EMPTY_HEADING_TOP = 18;
+/**
+ * Free space for a caption that stays, where the usual place lies on the text of the card
+ * (percent from the top). A card that knows its spoken times fills the whole picture.
+ */
+function captionPlace({ templateId }: Card, { props, brand, script, times, study, picture }: ReturnType<typeof readCard>, headed: boolean): number | undefined {
+  if (study) {
+    // Rows drawn with `captionBelow` leave the usual place free themselves.
+    const rows = props.listStyle && !props.captionBelow && brand.study !== "shop" ? props.items?.length ?? 0 : 0;
+    return headed || rows && !props.title ? EMPTY_HEADING_TOP : rows > 1 ? 94 : undefined;
+  }
+  if (picture) return undefined;
+  // The third line of these stands where their captions do, and four lines fill the usual place.
+  const lines = props.items?.length ?? 0;
+  if (templateId === "hyperframe.kinetic-stat") return times && lines > 3 ? 80 : headed || lines ? 72 : undefined;
+  if (templateId === "doodle.before-after-split") return times || !script || lines > 2 ? 34 : 82;
+  if (templateId === "cue.step-checklist") return 62;
+  if (templateId === "paper.quote-stamp") return 82;
+  if (templateId === "paper.headline-highlighter" || templateId === "paper.evidence-dossier") return times || !script ? 94 : 82;
+  if (templateId === "chat.dm-conversation" || templateId === "chat.notification-stack") return times || !script ? 90 : 82;
+}
+
+/** Room of a chat for its messages, as the drawing counts it, and what one message takes of it at most. */
+const CHAT_FLOOR = 812, CHAT_SMALLEST = .76, CHAT_LINE = 14, CHAT_HEADING = 170;
+/** When each text of a chat has been pushed off the screen by the later ones. Counted early rather than late. */
+function chatScrollsAt(texts: readonly string[], times: readonly number[], notice: boolean, headed: boolean, titled: boolean): number[] {
+  const lines = (text: string) => Math.min(3, Math.ceil(text.replace(/[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e\s]/gu, "").length / CHAT_LINE)) || 1;
+  const heights = texts.map((text, i) => titled && !i ? CHAT_HEADING : notice ? Math.max(212, 58 + lines(text) * 65) : 54 + lines(text) * 73);
+  const room = (CHAT_FLOOR - (headed ? 250 : 44)) / CHAT_SMALLEST;
+  return texts.map((_, i) => {
+    let used = 0;
+    for (let j = i; j < texts.length; j++) {
+      used += heights[j] + (j > i ? notice ? 20 : 34 : 0);
+      if (used > room && j > i) return times[j];
+    }
+    return Infinity;
+  });
+}
 /** Share of the card by which an older layout has drawn its title and each next line. */
 const DRAWN_BY = [.06, .25, .38, .52, .52];
 const LAST_HOLD_MS = 1_200;
@@ -75,7 +107,8 @@ const PRICE_CHANGE = /^ราคา(?:เดิม)?\s*\d[\d,.]*\s*บาท\s*(
 
 type Card = Pick<MotionTemplateConfig, "templateId" | "themeId" | "props" | "brandCi" | "catalogSample" | "copySource" | "suppressTopHeader" | "titleUntilMs">;
 
-function readCard(config: Card) {
+/** `amountsInWords`: "สองเดือน" is an amount too. Clips from before looks were numbered do not know that. */
+function readCard(config: Card, amountsInWords = true) {
   const props = normalizeMotionSceneProps(config, config.templateId);
   const brand = normalizeMotionBrandCi(config.brandCi, config.themeId);
   const script = props.copySource === "script";
@@ -87,7 +120,8 @@ function readCard(config: Card) {
   const { archetypeId, themeId } = motionTemplateEntry(config.templateId);
   const counted = !["paper-cutout-doc", "social-chat-sim", "doodle-explainer"].includes(themeId) && times ? times.length - (props.title ? 1 : 0) : 0;
   const amounts = NUMBER_CARDS.has(config.templateId);
-  const figures = amounts ? inTurn && /[0-9๐-๙]/u.test(props.badgeText ?? "") && counted === 1 + (props.items?.length ?? 0)
+  const amount = props.badgeText ?? "";
+  const figures = amounts ? inTurn && (/[0-9๐-๙]/u.test(amount) || amountsInWords && !!amount && !!readNumberScene(config.templateId, { ...props, revealAtMs: times! })) && counted === 1 + (props.items?.length ?? 0)
     : archetypeId === "before-after-split" && !!props.leftText && !!props.rightText && counted === 2
       // Only two sides on their own can be said in the other order.
       && (inTurn || !props.title);
@@ -178,16 +212,22 @@ export function captionsSpeakForCard(
 export function motionVisibleCopy(
   config: Card,
   durationMs: number,
-  options: { silent?: boolean; overFootage?: boolean; suppressTopHeader?: boolean; titleUntilMs?: number } = {},
+  options: { silent?: boolean; overFootage?: boolean; suppressTopHeader?: boolean; titleUntilMs?: number; amountsInWords?: boolean } = {},
 ): VisibleText[] {
   if (options.silent || !(durationMs > 0)) return [];
-  const { props, brand, script, times, figures, amounts, study, picture } = readCard(config);
+  const { props, brand, script, times, figures, amounts, study, picture } = readCard(config, options.amountsInWords);
   if (props.hyperframeCode || props.codeLines?.length || props.stackLabels?.length) return [];
   const { title, subtitle, items = [], leftText, rightText, badgeText } = props;
   const until = (text: string, from: number, to = 1): VisibleText => ({ text, fromMs: Math.round(durationMs * from), toMs: Math.round(durationMs * to) });
   const picked = !!config.catalogSample || !script && !brand.direction;
 
-  if (options.overFootage && !picture) return [];
+  if (options.overFootage && !picture) {
+    // A number card is drawn over the footage as one line, or alone as its own picture. Both show it for this long.
+    if (!figures || study || !brand.direction || !subtitle || [title, badgeText, leftText, rightText, ...items].some(text => text && !subtitle.includes(text))) return [];
+    return motionVisibleCopy(config, durationMs, { ...options, overFootage: false })
+      .map(line => ({ ...line, fromMs: Math.max(line.fromMs, Math.round(durationMs * .14)), toMs: Math.min(line.toMs, Math.round(durationMs * .91)) }))
+      .filter(line => line.toMs > line.fromMs);
+  }
   if (study && props.listStyle && items.length) {
     // The shop's lines are its heading. The expert's rows stand below the place of the title.
     const lines = [title, ...items].filter((text): text is string => !!text);
@@ -218,9 +258,9 @@ export function motionVisibleCopy(
   const layout = LAYOUTS[config.templateId];
   const ownPicture = picked && PICKED.has(config.templateId) || stamp;
   if (!layout && !figures) return [];
-  // Under a title on screen the older layouts drop their own heading, and a chat turns into pages.
-  const headed = options.suppressTopHeader || config.suppressTopHeader;
-  if (headed && !figures && (!ownPicture || config.templateId.startsWith("chat.") && items.length > 2)) return [];
+  // Under a title on screen the older layouts drop their own heading, and a chat without spoken times turns into pages.
+  const headed = !!(options.suppressTopHeader || config.suppressTopHeader), chat = config.templateId.startsWith("chat.");
+  if (headed && !figures && (!ownPicture || chat && items.length > 2 && !times)) return [];
   const sides = leftText && rightText && (figures || ownPicture || layout?.sides) ? [leftText, rightText] : [];
   const badge = badgeText && (figures || layout?.badge) ? [badgeText] : [];
   const readable = (text: string) => ownPicture || figures || text.length <= (layout?.chars ?? LINE_CHARS);
@@ -258,9 +298,10 @@ export function motionVisibleCopy(
       return lines.map(({ text, ms }) => ({ text, fromMs: Math.round(Math.max(ENTER_MS, ms)), toMs: Math.round(durationMs) }))
         .sort((a, b) => a.fromMs - b.fromMs);
     }
+    const gone = chat && ownPicture ? chatScrollsAt(order, times, config.templateId === "chat.notification-stack", headed, !!title && items.length > 0) : [];
     return order.slice(0, rows + (title ? 1 : 0) + badge.length)
-      .map((text, i) => ({ text, fromMs: Math.round(Math.max(ENTER_MS, Math.min(latest, times[i]))), toMs: Math.round(durationMs) }))
-      .filter(({ text }) => readable(text)).sort((a, b) => a.fromMs - b.fromMs);
+      .map((text, i) => ({ text, fromMs: Math.round(Math.max(ENTER_MS, Math.min(latest, times[i]))), toMs: Math.round(Math.min(durationMs, gone[i] ?? durationMs)) }))
+      .filter(({ text, fromMs, toMs }) => readable(text) && toMs > fromMs).sort((a, b) => a.fromMs - b.fromMs);
   }
   if (ownPicture) {
     if (layout?.pages === "none" && items.length > 4) return [];
@@ -371,8 +412,9 @@ export function motionCardsField(
   ...args: Parameters<typeof overlayMotionCards>
 ): { motionCards?: OverlayMotionCard[]; presenterTurns?: { startMs: number; endMs: number }[] } {
   const base = args[0] as { look?: unknown; faceSafePlacement?: boolean } | null | undefined;
-  const cards = overlayMotionCards(...args);
-  const motionCards = isCurrentLook(base?.look) ? cards
+  const current = isCurrentLook(base?.look);
+  const cards = overlayMotionCards(args[0], { ...args[1], amountsInWords: current });
+  const motionCards = current ? cards
     : cards.map(({ startMs, endMs, texts }) => ({ startMs, endMs, texts: [], said: texts.map(({ text }) => text) }));
   const totalMs = baseLengthMs(base, args[1]?.fps);
   const presenterTurns = presenterSpans(base?.faceSafePlacement === false ? null : args[1]?.presenter ?? null, totalMs)
@@ -388,12 +430,13 @@ function shotCard(shot: Shot): MotionTemplateConfig | null {
 /** The motion cards a base video shows full screen, and what can be read on them. */
 export function overlayMotionCards(
   base: unknown,
-  { presenter, captions, titleEndMs = 0, fps = 30 }: {
+  { presenter, captions, titleEndMs = 0, fps = 30, amountsInWords }: {
     presenter?: Presenter | null;
     /** The captions the cards were drawn with. Default: the base video's `captionTrack`. */
     captions?: ReturnType<typeof captionTrackPopups>;
     titleEndMs?: number;
     fps?: number;
+    amountsInWords?: boolean;
   } = {},
 ): OverlayMotionCard[] {
   const config = (base ?? {}) as { bgVideos?: unknown; captionTrack?: unknown; brollTransition?: unknown; look?: unknown };
@@ -416,13 +459,13 @@ export function overlayMotionCards(
     if (!card) return [];
     const silent = captionsSpeakForCard(card, track, Math.round(startMs * fps / 1000), Math.round(endMs * fps / 1000), fps);
     const before = shots[i - 1], after = shots[i + 1];
-    const { study, picture, brand, props } = readCard(card);
-    const picked = !!card.catalogSample || !card.brandCi?.direction;
-    const captionTop = study ? (startMs < titleEndMs || card.suppressTopHeader ? EMPTY_HEADING_TOP : undefined)
-      : picked && !picture ? CAPTION_TOP[card.templateId] : undefined;
+    const read = readCard(card, amountsInWords);
+    const { picture, brand, props } = read;
+    const captionTop = read.study || card.catalogSample || !card.brandCi?.direction
+      ? captionPlace(card, read, startMs < titleEndMs || !!card.suppressTopHeader) : undefined;
     const overFootage = card.brandCi?.followFootage === true && !!before?.timelineAligned && before.src === after?.src;
     const texts = motionVisibleCopy(card, endMs - startMs, {
-      silent,
+      silent, amountsInWords,
       ...(startMs < titleEndMs ? { suppressTopHeader: true, titleUntilMs: titleEndMs - startMs } : {}),
       // Between two halves of one uploaded shot the card may be drawn over the footage.
       overFootage,

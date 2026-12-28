@@ -1,6 +1,8 @@
+import { AWAITS_NUMBER, captionHolds, countsNothing } from "./caption-holds";
 import { DEFAULT_CARD_SUBTITLE_SIZE, baseGraphemeCount, maxCardCharsFor } from "./card-line-budget";
 import { isFirstLookText } from "./look";
 import { motionQuantities } from "./thai-quantities";
+import { mendWordEdges } from "./thai-word-pieces";
 
 /** Shared by editor regrouping and pipeline captions. Offsets reference the
  * authoritative narration text; grouping never estimates a new word clock. */
@@ -36,6 +38,12 @@ const THAI_NUMERAL_RE = /^(?:[0-9๐-๙][0-9๐-๙,.]*|(?:หนึ่ง|ส�
 // Words that lean on the next one: a count or a verb is not finished without it.
 const THAI_QUANTIFIERS = new Set(["สัก", "ทุก", "หลาย", "บาง", "แต่ละ", "กี่", "ครึ่ง", "ตี", "ทั้ง", "อีก", "เกือบ", "ประมาณ", "แค่", "เพียง"]);
 const THAI_LEADS_VERB = new Set(["ค่อย", "เคย", "ยัง", "อย่า", "ก็", "จึง", "ที่", "ซึ่ง", "ผ่าน"]);
+/** The same for the current look, where more words are known to promise the next one. */
+const LEANS_NEXT = new Set(["ตอน", "ลอง", "ไร้", "ปลอด"]);
+/** Written against the word they describe (ค่าโดยสารใหม่, บ้านเก่า). */
+const DESCRIBES_PREVIOUS = new Set(["ใหม่", "เก่า", "สุดท้าย", "ล่าสุด"]);
+/** "31 มกราคม", "590 บาท": a whole amount, after which something new can start. */
+const WHOLE_AMOUNT_RE = /[0-9๐-๙][^ก-๙]*[ก-๙.]{2,}$/u;
 const ENGLISH_BINDS_NEXT_RE = /^(?:a|an|the|of|to|in|on|for|and|or|with|is|my|your)$/iu;
 // Words that finish the one before them.
 const THAI_CLOSES_PHRASE = new Set([
@@ -71,7 +79,8 @@ const CAPTION_WORDS = new Set((
   + "น้ำ|หนัก น้ำ|ร้อน น้ำ|เย็น น้ำ|แข็ง น้ำ|ท่วม น้ำ|ทิ้ง น้ำ|ดื่ม น้ำ|เปล่า น้ำ|หวาน น้ำ|พริก ไข่|เค็ม ไข่|ดาว ไข่|เจียว ไข่|ต้ม ไข่|แดง ไข่|ขาว ผล|ไม้ ผ้า|อ้อม ตู้|เย็น มือ|ถือ ผิว|หน้า กลาง|คืน กลาง|วัน เมื่อ|วาน เมื่อ|คืน เช้า|นี้ เย็น|นี้ คืน|นี้ สุด|สัปดาห์ "
   + "คำ|ตอบ คำ|สั่ง คำ|พูด คำ|แนะนำ บัตร|เครดิต เครื่อง|บิน สนาม|บิน ท่อง|เที่ยว เดิน|ทาง พัก|ผ่อน ติด|ตั้ง แลก|เปลี่ยน เปรียบ|เทียบ ตัดสิน|ใจ เร่ง|ด่วน ไฟ|ไหม้ คุ้ม|ค่า เจ้า|นาย ลูก|น้อง ยัง|ไง "
   + "ข้าง|ล่าง มือ|ใหม่ ข้าง|ใน ข้าง|นอก ข้าง|ทาง ข้าง|หน้า ข้าง|หลัง "
-  + "ขา|ตั้ง ยอม|แพ้ ปวด|หลัง ทาง|เข้า ทาง|ออก ริม|น้ำ หน้า|จอ ยอด|ขาย ยอด|วิว คุณ|แม่ คุณ|พ่อ ห้อง|น้ำ ห้อง|นอน ห้อง|ครัว ลิ้น|มังกร พลู|ด่าง นัก|ประดิษฐ์ แกะ|กล่อง"
+  + "ขา|ตั้ง ยอม|แพ้ ปวด|หลัง ทาง|เข้า ทาง|ออก ริม|น้ำ หน้า|จอ ยอด|ขาย ยอด|วิว คุณ|แม่ คุณ|พ่อ ห้อง|น้ำ ห้อง|นอน ห้อง|ครัว ลิ้น|มังกร พลู|ด่าง นัก|ประดิษฐ์ แกะ|กล่อง หมด|สต็อก หมด|สต๊อก เช็ก|สต็อก เช็ค|สต็อก กระจาย|ตัว รวม|ตัว ปรับ|ตัว ใช้|งาน มาก|ที่สุด รุ่น|หลาน รุ่น|ลูก รุ่น|พ่อ รุ่น|แม่ รุ่น|ใหม่ รุ่น|เก่า "
+  + "กล้วย|ทอด ไก่|ทอด ไก่|ย่าง หมู|ทอด หมู|ย่าง หมู|ปิ้ง หมู|กรอบ ปลา|ทอด ปลา|เผา ข้าว|ผัด ข้าว|มัน ข้าว|เหนียว ข้าว|แกง ข้าว|ต้ม ส้ม|ตำ"
 ).split(" "));
 
 /** Two neighbouring tokens that are really one dictionary word. */
@@ -86,6 +95,7 @@ export function captionQuantityEdges(text: string): Set<number> {
   const edges = new Set<number>();
   if (isFirstLookText()) return edges;
   for (const match of motionQuantities(text)) {
+    if (countsNothing(text, match)) continue;
     const start = match.index!;
     for (let i = 1; i < match[0].length; i++) edges.add(start + i);
   }
@@ -129,18 +139,26 @@ export function bindsCaptionPair(text: string, edge: number, left: string, right
   return left === "เปลี่ยน" && right === "ทาง" && text.slice(0, edge).endsWith("แม่น้ำเปลี่ยน");
 }
 
-interface CaptionUnit { first: number; last: number; word: string; startChar: number; endChar: number; count: number }
+interface CaptionUnit {
+  first: number; last: number; word: string; startChar: number; endChar: number; count: number;
+  /** Starts with the number of a list, so nothing before it shares its card. */
+  opensPoint?: boolean;
+  /** The word such a unit ends with. */
+  tail?: string;
+}
 
 const COUNTED_POINT_RE = /^(?:จุด|ข้อ|อย่าง|เรื่อง|วิธี|ขั้นตอน|สิ่ง)$/u;
 
 /** How much a reader loses when a card ends between two words of one phrase. */
-function phraseCutCost(left: CaptionUnit, right: CaptionUnit, gap: string, afterRight: string, opensPhrase: boolean, n: number): number {
+function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, afterRight: string, opensPhrase: boolean, n: number): number {
+  const left = before.tail ? { ...before, word: before.tail } : before;
   const spaced = /\s/u.test(gap);
   const thai = /[ก-๙]$/u.test(left.word) && /^[ก-๙]/u.test(right.word);
   if (!spaced && THAI_COUNT_RE.test(left.word) && right.word === "อย่าง") return CUT_INSIDE_VALUE;
   if (!spaced && (right.word === "ละ" || left.word === "ละ" && THAI_NUMERAL_RE.test(right.word))) return CUT_INSIDE_VALUE;
   if (THAI_NUMERAL_RE.test(left.word) && (THAI_NUMBER_UNITS.has(right.word) || THAI_NUMERAL_RE.test(right.word))) return CUT_INSIDE_VALUE;
   if (n > 1 && /[0-9๐-๙]$/u.test(left.word) && COUNTED_POINT_RE.test(right.word)) return CUT_INSIDE_VALUE;
+  if (/^[0-9๐-๙]/u.test(right.word) && AWAITS_NUMBER.test(left.word)) return n === 1 ? CUT_PLAIN : CUT_BOUND;
   // One word per card is what the customer asked for: only a true function word leans there.
   const leaning = n === 1 ? CUT_PLAIN : CUT_BOUND;
   if (THAI_QUANTIFIERS.has(left.word)) return THAI_BINDS_NEXT.has(left.word) ? CUT_BOUND : leaning;
@@ -148,15 +166,25 @@ function phraseCutCost(left: CaptionUnit, right: CaptionUnit, gap: string, after
   if (left.word === "ได้") return CUT_PLAIN;
   if (left.word === "แล้ว" && (opensPhrase || /^(?:ค่อย|ก็|จึง)$/u.test(right.word)) || left.word.endsWith("ผู้ที่")) return leaning;
   if (THAI_BINDS_NEXT.has(left.word)) return CUT_BOUND;
+  // "5 | ของที่ต้องมี": the number that opens a phrase counts what follows it.
+  if (n > 1 && opensPhrase && /^[0-9๐-๙]+$/u.test(left.word)) return CUT_BOUND;
+  if (n > 1 && !spaced && left.word === "มี" && !THAI_OPENS_PHRASE.has(right.word)) return /^(?:[0-9๐-๙]|มาก|เกือบ|ราว|(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ))/u.test(right.word) ? CUT_BOUND : CUT_MOTION;
+  if (n > 1 && !spaced && (LEANS_NEXT.has(left.word) || DESCRIBES_PREVIOUS.has(right.word))) return CUT_BOUND;
   if (THAI_LEADS_VERB.has(left.word) || ENGLISH_BINDS_NEXT_RE.test(left.word)) return leaning;
-  if (spaced && /[A-Za-z]$/.test(left.word) && /^[0-9]/.test(right.word)) return CUT_BOUND;
+  if (spaced && /[A-Za-z]$/.test(left.word) && /^(?:[0-9]|[A-Za-z-]*[0-9])/.test(right.word)) return CUT_BOUND;
   if (THAI_CLOSES_PHRASE.has(right.word) && !(n === 1 && !THAI_BINDS_PREVIOUS.has(right.word))) return CUT_BOUND;
   if (THAI_BINDS_PREVIOUS.has(right.word) && !(spaced && /[A-Za-z]$/.test(left.word))) return CUT_BOUND;
   if (THAI_MOTION_VERBS.has(left.word) && THAI_DIRECTIONS.has(right.word)) return CUT_MOTION;
+  // A number says how much of what stands before it (ประหยัดแบต 30%).
+  if (spaced && /[ก-๙]$/u.test(left.word) && /^[0-9๐-๙]/u.test(right.word)) return CUT_PLAIN + 1.5;
   // Thai is written with a space around Latin words and numbers, so that space says little;
   // the word after them starts something new, the word itself belongs to what came before.
+  // A labelled number (ฉลากเบอร์ 5) or a name of two words is complete.
+  if (spaced && /เบอร์.*[0-9๐-๙]$|^(?:รุ่น|ชั้น|ห้อง|ไซซ์|ไซส์|เวอร์ชัน).*[0-9๐-๙]$/u.test(left.word)) return -0.5;
+  if (spaced && /^[A-Z]\S*\s\S*[A-Za-z0-9]$/.test(left.word)) return 0;
   if (left.word.endsWith("ๆ") || spaced && /^[ก-๙]/u.test(right.word)) return 0.5;
   if (THAI_OPENS_PHRASE.has(right.word) || right.word.startsWith("สำหรับ")) return 0;
+  if (thai && WHOLE_AMOUNT_RE.test(left.word) && !/^(?:ต่อ|ละ|แรก|ครึ่ง|เต็ม|ถ้วน|หน้า|ที่แล้ว|ก่อน)/u.test(right.word)) return 0.5;
   if (THAI_CLOSES_PHRASE.has(left.word) || THAI_ENDS_THOUGHT.has(left.word)) return 0.5;
   if (right.word.startsWith("ไม่")) return 1;
   // Thai compounds are built from short syllables that the segmenter often separates
@@ -200,11 +228,20 @@ export function groupTimedCaptionWords(
   if (isFirstLookText()) return groupFirstLookWords(words, n, fullText, subtitleSize);
   // Card Line Budget: a word-count Caption stays within one rendered line at subtitleSize.
   const oneLine = maxCardCharsFor(subtitleSize);
-  const quantityEdges = captionQuantityEdges(fullText);
+  const timedEdges = [...new Set([0, ...words.flatMap(({ startChar, endChar }) => [startChar, endChar]), fullText.length])].sort((a, b) => a - b);
+  // Words timed before a name was known can still end inside it.
+  const wordEdges = new Set(mendWordEdges(fullText, timedEdges));
+  const holds = captionHolds(fullText, timedEdges);
+  const quantityEdges = new Set([...captionQuantityEdges(fullText), ...holds.edges]);
+  // "#4" and "(2)" start before their first timed word.
+  const pointFrom = (end: number, nextStart: number) => holds.points.find(({ start }) => start >= end && start <= nextStart);
+  const pointAt = (index: number) => pointFrom(index ? words[index - 1].endChar : 0, words[index].startChar);
   const out: {text: string; startMs: number; endMs: number}[] = [];
   // Closing punctuation stays on this card; an opening delimiter belongs to
   // the next word. Use exactly the same endpoint for budgeting and flushing.
   const cardEdge = (end: number, nextStart: number) => {
+    const point = pointFrom(end, nextStart);
+    if (point) return point.start;
     const gap = fullText.slice(end, nextStart);
     const opening = /["“‘«(\[{]\s*$/u.exec(gap);
     if (opening) {
@@ -222,11 +259,15 @@ export function groupTimedCaptionWords(
   const units: CaptionUnit[] = [];
   for (let i = 0; i < words.length; i++) {
     const unit: CaptionUnit = { first: i, last: i, word: words[i].word, startChar: words[i].startChar, endChar: words[i].endChar, count: 1 };
-    while (unit.last + 1 < words.length) {
+    const point = pointAt(i);
+    if (point) unit.opensPoint = true;
+    while (unit.last + 1 < words.length && !pointAt(unit.last + 1)) {
       const next = words[unit.last + 1];
       const gap = fullText.slice(unit.endChar, next.startChar);
+      const sameWord = gap === "" && !wordEdges.has(next.startChar);
+      const numbered = point !== undefined && next.startChar < point.until;
       const quantity = quantityEdges.has(unit.endChar) && quantityEdges.has(next.startChar);
-      const compound = gap === "" && bindsCaptionPair(fullText, next.startChar, unit.word, next.word);
+      const compound = gap === "" && [unit.tail ?? unit.word, words[unit.last].word].some((left) => bindsCaptionPair(fullText, next.startChar, left, next.word));
       // Times, decimals, dates and grouped numbers are one readable value.
       const numeric = /^[.,:/-]$/.test(gap) && /[0-9๐-๙]$/.test(unit.word) && /^[0-9๐-๙]/.test(next.word);
       const clock = /^[^\S\r\n]*$/.test(gap) && /^น\.?$/.test(next.word)
@@ -236,11 +277,12 @@ export function groupTimedCaptionWords(
       const abbreviation = THAI_ABBREV_TOKEN_RE.test(unit.word) && /^\.\s*$/u.test(gap)
         && (/^[0-9๐-๙]/u.test(next.word) || THAI_ERA_OR_TITLE_PREFIX_RE.test(unit.word));
       const repetition = next.word.trim() === "ๆ" && !/[\n.!?]/.test(gap);
-      if (!numeric && !clock && !abbreviation && !repetition
+      if (!numeric && !clock && !abbreviation && !repetition && !sameWord && !numbered
         && (!(quantity || compound) || width(unit.first, unit.last + 1) > oneLine)) break;
       unit.last++;
       unit.endChar = next.endChar;
       unit.word = fullText.slice(unit.startChar, unit.endChar);
+      if (point) unit.tail = numbered || gap ? next.word : (unit.tail ?? "") + next.word;
       // A relative-purpose introducer is indivisible, but still reads as three words.
       unit.count = unit.word === "สำหรับผู้ที่" ? 3 : 1;
     }
@@ -258,7 +300,7 @@ export function groupTimedCaptionWords(
       || /\s/u.test(gap) && /[ก-๎]$/u.test(units[index - 1].word) && /^[ก-๙]/u.test(unit.word)
       // A measured duration is the point of its phrase and gets its own card.
       || /\s/u.test(gap) && /ใช้เวลา$/u.test(units[index - 1].word) && /^[0-9๐-๙]/u.test(unit.word);
-    if (!index || ends) phrases.push([unit]);
+    if (!index || ends || unit.opensPoint) phrases.push([unit]);
     else phrases[phrases.length - 1].push(unit);
   });
 
@@ -270,7 +312,7 @@ export function groupTimedCaptionWords(
     const spaceOnly = (left: CaptionUnit, right: CaptionUnit) => /^[^\S\r\n]+$/.test(fullText.slice(left.endChar, right.startChar));
     if (only && previous && THAI_BINDS_PREVIOUS.has(only.word) && spaceOnly(previous[previous.length - 1], only)
       && width(previous[0].first, only.last) <= oneLine) { previous.push(only); continue; }
-    if (only && next && spaceOnly(only, next[0]) && words[only.last].endMs === words[next[0].first].startMs
+    if (only && next && !next[0].opensPoint && spaceOnly(only, next[0]) && words[only.last].endMs === words[next[0].first].startMs
       && width(only.first, next[next.length - 1].last) <= oneLine
       && (THAI_BINDS_NEXT.has(only.word) || n >= 3 && next.length === 2)) {
       joined.push([only, ...next]);
@@ -294,7 +336,13 @@ export function groupTimedCaptionWords(
         const alone = start === 0 && end === phrase.length;
         const cut = start === 0 ? 0 : 1 + phraseCutCost(phrase[start - 1], first,
           fullText.slice(phrase[start - 1].endChar, first.startChar), fullText.slice(first.endChar), start === 1, n);
-        const cost = best[start] + cut + cardLengthCost(count, size, n, alone, last.word.endsWith("ๆ"));
+        // "…แล้วนะคะ | แอดมิน": a name called after the sentence stands by itself.
+        const called = start > 0 && end === phrase.length && /^(?:ครับ|ค่ะ|คะ|นะ|จ้า|จ้ะ)$/u.test(phrase[start - 1].word);
+        // "พอชน" alone promises a sentence and says none of it.
+        const stub = start === 0 && !alone && n > 2 && count === 2 && /^(?:พอ|ถ้า|เมื่อ|หาก|เพราะ|แต่|และ|หรือ)$/u.test(first.word) ? 2 : 0;
+        // Without a space to rest on, a line this long is drawn small and reads slowly.
+        const dense = n > 2 && size > WHOLE_WIDTH && !/[\s0-9๐-๙]/u.test(fullText.slice(first.startChar, last.endChar)) ? 6 : 0;
+        const cost = best[start] + cut + stub + dense + cardLengthCost(count, size, n, alone, called || last.word.endsWith("ๆ"));
         if (cost < best[end]) { best[end] = cost; from[end] = start; }
       }
     }
