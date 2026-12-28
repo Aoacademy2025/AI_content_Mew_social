@@ -571,6 +571,42 @@ async function serverChecks() {
     check("and in the second file", second?.look === 2 && second.numberPoints === false, JSON.stringify(second));
   });
 
+  await section("E1b) a page opened before the last release: it does not know the look, so the clip keeps its own", async () => {
+    const styleOf = async (id: string) => draftLib.parsePendingEditDraft((await row(id)).pendingEditJson)?.subtitleConfig as { look?: number; numberPoints?: boolean; fontSize?: number } | undefined;
+    const save = (clip: { id: string; base: { id: string } }, revision: number | null, text: string, style: Json) =>
+      put(clip.id, { baseJobId: clip.base.id, expectedRevision: revision, ...subtitles(text, { subtitleConfig: { ...STYLE, ...style } }) });
+    const made = async (input: Json, draft?: Json) => {
+      const clip = await project({ config: { look: 2 }, draft });
+      await prisma.videoJob.update({ where: { id: clip.base.id }, data: { inputJson: JSON.stringify({ previewMode: true, look: 2, ...input }) } });
+      return clip;
+    };
+
+    const fresh = await made({});
+    await save(fresh, null, "หน้าเก่า", { fontSize: 64 });
+    check("a new clip, first save by the old page", (await styleOf(fresh.id))?.look === 2 && (await styleOf(fresh.id))?.fontSize === 64, JSON.stringify(await styleOf(fresh.id)));
+    await save(fresh, 1, "หน้าใหม่", { look: 2, numberPoints: true });
+    await save(fresh, 2, "หน้าเก่าอีกครั้ง", { fontSize: 60 });
+    check("its next save keeps the look and the numbers of the draft", (await styleOf(fresh.id))?.look === 2 && (await styleOf(fresh.id))?.numberPoints === true && (await styleOf(fresh.id))?.fontSize === 60, JSON.stringify(await styleOf(fresh.id)));
+    const same2 = await save(fresh, 3, "หน้าเก่าอีกครั้ง", { fontSize: 60 });
+    check("the same content again writes nothing", same2.body.revision === 3, JSON.stringify(same2));
+    await save(fresh, 3, "ย้อนกลับ", { look: null });
+    check("a page that says there is none (Undo of a style) is believed", !("look" in (await styleOf(fresh.id))!));
+
+    const ownStyle = await made({ subtitleDesign: { ...STYLE }, subtitleCardLen: "4" });
+    await save(ownStyle, null, "แบรนด์เดิม", {});
+    check("a new clip made with a brand's older caption style stays without", !("look" in (await styleOf(ownStyle.id))!));
+    const styled = await made({ subtitleDesign: { ...STYLE }, subtitleCardLen: "4" }, { brandSubtitleDefault: { ...STYLE, cardLen: "4", look: 2, numberPoints: false } });
+    await save(styled, null, "ใส่สไตล์แล้ว", {});
+    check("a style put on since then counts", (await styleOf(styled.id))?.look === 2 && (await styleOf(styled.id))?.numberPoints === false, JSON.stringify(await styleOf(styled.id)));
+
+    const old = await project();
+    await save(old, null, "คลิปเก่า", {});
+    await save(old, 1, "คลิปเก่าแก้อีก", { fontSize: 70 });
+    check("an old clip stays without", (await styleOf(old.id))?.fontSize === 70 && !("look" in (await styleOf(old.id))!));
+    await save(old, 2, "เลือกสไตล์", { look: 2 });
+    check("until a style is chosen", (await styleOf(old.id))?.look === 2);
+  });
+
   await section("E2) an export that does not know the creator's saved edits is refused, and only that one", async () => {
     const STALE_COPY = "คลิปนี้ถูกแก้จากที่อื่นระหว่างที่คุณกำลังแก้ กรุณาตรวจฉบับล่าสุดแล้วลองใหม่";
     let keys = 0;

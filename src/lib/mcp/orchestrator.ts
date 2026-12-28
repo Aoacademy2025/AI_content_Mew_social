@@ -2687,7 +2687,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         );
       }
       const upFullText = tx.fullText?.trim() || upRawCaps.map((caption) => caption.text).join(" ");
-      const uploadWords = resolveUploadTranscriptWords(upFullText, tx.words ?? []);
+      const uploadWords = inLook(() => resolveUploadTranscriptWords(upFullText, tx.words ?? []));
       const upWords = uploadWords.words;
       if (!uploadWords.regroupingAvailable) {
         console.warn(

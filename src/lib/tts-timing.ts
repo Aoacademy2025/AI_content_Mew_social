@@ -1469,7 +1469,24 @@ export function splitCaptionCards(fullText: string, maxCardChars = 60): ScriptCa
   const { bounds, points } = cardEdges(fullText);
   const cuts = [...new Set([0, ...bounds, fullText.length])].filter((at) => at >= 0 && at <= fullText.length).sort((a, b) => a - b);
   const cutCost = sentenceCutCost(fullText);
-  const said = (from: number, to: number) => fullText.slice(from, to).replace(/\s+/gu, " ").trim();
+  // What stands before each place, without the spaces around it: a card is measured from two of them.
+  const size = { chars: [0], width: [0] };
+  for (let at = 0, seen = false; at < fullText.length; at++) {
+    const space = /\s/u.test(fullText[at]), counts = space ? !seen : true, low = /[\uDC00-\uDFFF]/.test(fullText[at]);
+    seen = space;
+    size.chars.push(size.chars[at] + (counts ? 1 : 0));
+    size.width.push(size.width[at] + (counts && !low && (space || baseGraphemeCount(fullText[at])) ? 1 : 0));
+  }
+  const opens: number[] = [], closes: number[] = [], newLine: boolean[] = [];
+  for (const at of cuts) {
+    let from = at, to = at;
+    while (from < fullText.length && /\s/u.test(fullText[from])) from++;
+    while (to > 0 && /\s/u.test(fullText[to - 1])) to--;
+    opens.push(from);
+    closes.push(to);
+    newLine.push(fullText.slice(to, at).includes("\n"));
+  }
+  const measure = (of: number[], start: number, end: number) => Math.max(0, of[closes[end]] - of[opens[start]]);
   const rests = cuts.map((at) => cutCost(at) === 0);
   const best = [0], cutFrom = [0];
   for (let end = 1; end < cuts.length; end++) {
@@ -1477,16 +1494,16 @@ export function splitCaptionCards(fullText: string, maxCardChars = 60): ScriptCa
     let crossed = 0;
     for (let start = end - 1; start >= 0; start--) {
       if (start < end - 1 && rests[start + 1]) crossed++;
-      const text = said(cuts[start], cuts[end]), over = text.length - maxCardChars;
+      const over = measure(size.chars, start, end) - maxCardChars;
       if (over > SENTENCE_SLACK && start < end - 1) break;
-      const width = baseGraphemeCount(text);
+      const width = measure(size.width, start, end);
       const cost = best[start] + 1 + (start ? cutCost(cuts[start]) : 0) + Math.max(0, over)
         // Whole phrases can share a card; the end of one and the start of the next cannot.
         + crossed * (rests[start] && rests[end] ? 0.4 : 2.5)
         + (width < SHORT_CARD_WIDTH ? (SHORT_CARD_WIDTH - width) * 0.25 + (width < 4 ? 1.5 : 0) : 0);
       if (cost < best[end]) { best[end] = cost; cutFrom[end] = start; }
       // A new line and the next point of a list start a card of their own.
-      if (points.has(cuts[start]) || /\n\s*$/u.test(fullText.slice(0, cuts[start]))) break;
+      if (points.has(cuts[start]) || newLine[start]) break;
     }
   }
   const cards: ScriptCard[] = [];

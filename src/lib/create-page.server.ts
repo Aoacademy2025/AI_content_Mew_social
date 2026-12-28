@@ -725,7 +725,7 @@ async function buildFromLastClip(rights: Rights, last: LastClip, baseDraft: Draf
     aiImagesAllowed: canUseAiImages(rights.aiImages),
     keepAiImagesAndSpeed: true,
   });
-  const style = await openLastStyle(rights, last.row.appliedStyleSlug);
+  const style = await openLastStyle(rights, last.row);
   let project: BuiltProject;
   if (style) {
     project = await buildFromStyle(rights, style, baseDraft);
@@ -771,11 +771,13 @@ function lastHeadline(source: Draft, draft: Draft) {
 }
 
 /** The style of the last clip when this account may still use it. */
-async function openLastStyle(rights: Rights, slug: string | null): Promise<StyleToApply | null> {
+async function openLastStyle(rights: Rights, row: LastClip["row"]): Promise<StyleToApply | null> {
+  const slug = row.appliedStyleSlug;
   if (!slug) return null;
   try {
     const style = await openStyleToApply({
       userId: rights.user.id, slug, exampleClip: EXAMPLE_STYLES.has(slug), now: rights.now,
+      useBrandColorsOverride: parseDraft(row.appliedStyleSnapshotJson)?.useBrandColorsOverride === true,
     });
     const { recipe } = style.snapshot;
     // Create makes no clip with a presenter or with own footage, and a single insert is not a look.

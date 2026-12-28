@@ -1474,8 +1474,14 @@ export function planMotionSceneForWindow(input: {
       && !uncertainPattern.test(clause) && !/หรือ/u.test(clause)
       && motionQuantities(clause).length > 0;
   });
+  // "159 จาก 198 บาท": the second number alone would be the old price, or the whole of a share.
+  const firstAmount = (clause: string) => {
+    const [found] = motionQuantities(clause), amount = found?.[0].trim();
+    const of = !firstLook && found ? /(?:^|[^0-9๐-๙,.])([0-9๐-๙][0-9๐-๙,.]*\s*จาก\s*)$/u.exec(clause.slice(0, found.index))?.[1] : undefined;
+    return of ? of + amount : amount;
+  };
   const extractedBadge = scripted
-    ? (metricClause ? motionQuantities(metricClause)[0]?.[0].trim() : undefined)
+    ? (metricClause ? firstAmount(metricClause) : undefined)
     : sampleProps.badgeText;
 
   const ctaKeywordMatch = scoped ? null :

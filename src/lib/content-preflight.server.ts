@@ -1184,7 +1184,11 @@ export function splitNarrativeUnitsPreservingAbbreviations(line: string): string
 function wordSafeMiddle(line: string): number {
   const middle = line.length / 2;
   const reach = (index: number) => Math.abs(index - middle) / line.length;
-  const places = phraseBreaks(line).filter(({ index }) => reach(index) < 0.4)
+  // Of a very long line only the letters around the middle are read; its own ends may part a word.
+  const from = line.length > 4_000 ? Math.floor(middle) - 1_000 : 0;
+  const near = from ? phraseBreaks(line.slice(from, from + 2_000)).filter(({ index }) => Math.abs(index - 1_000) < 900)
+    .map(({ index, cost }) => ({ index: index + from, cost })) : phraseBreaks(line);
+  const places = near.filter(({ index }) => reach(index) < 0.4)
     .map(({ index, cost }) => ({ index, price: reach(index) + (cost <= 1 ? 0 : cost === 2 ? 0.15 : 0.3) }));
   const best = places.sort((a, b) => a.price - b.price)[0];
   return best ? Array.from(line.slice(0, best.index)).length : Math.floor(Array.from(line).length / 2);

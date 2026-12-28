@@ -550,6 +550,14 @@ export function followsVoice(hook: { typed?: unknown; timeChosen?: unknown }, du
   return hook.typed !== true && hook.timeChosen !== true && durationMs === SMART_DEFAULT_HEADLINE_DURATION_MS;
 }
 
+/** The longer time a style brings for a title it holds low over a presenter. */
+const LOW_TITLE_DURATION_MS = 3_500;
+
+/** A title in that place and time, which nobody set: it leaves with the shot it was placed for. */
+export function followsShot(hook: { typed?: unknown; timeChosen?: unknown; preset?: unknown }, durationMs: number): boolean {
+  return hook.typed !== true && hook.timeChosen !== true && hook.preset === "viral" && durationMs === LOW_TITLE_DURATION_MS;
+}
+
 /** A title taken from the script, with the words it was given there. */
 export const isScriptTitle = (hook: Partial<HeadlineHookConfig>) => hook.leadText !== undefined && !hook.typed;
 
@@ -594,7 +602,8 @@ function openingTitleFields(
     ...(isHexColor(input.accent) ? { accent: input.accent } : {}),
     ...(input.shade === true ? { shade: true as const } : {}),
     // Only the standard opening beat follows the voice. A chosen duration stays as chosen.
-    ...(typeof input.leaveAtMs === "number" && followsVoice(input, durationMs)
+    ...(typeof input.leaveAtMs === "number"
+      && (followsVoice(input, durationMs) || (followsShot(input, durationMs) && input.leaveAtMs < durationMs))
       && input.leaveAtMs >= MIN_OPENING_TITLE_MS && input.leaveAtMs <= MAX_OPENING_TITLE_MS
       ? { leaveAtMs: Math.round(input.leaveAtMs) } : {}),
     ...(input.placedTop === topPercent ? { placedTop: topPercent } : {}),

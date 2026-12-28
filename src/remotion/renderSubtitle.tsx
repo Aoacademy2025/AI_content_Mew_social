@@ -5,7 +5,7 @@ import { baseGraphemeCount } from "../lib/card-line-budget";
 import { isCurrentLook, isFirstLookText, withLookText, type Look } from "../lib/look";
 import { TURNED_WIDTH_OF_LINE } from "../lib/caption-holds";
 import { cardCutBoundaries, wordBoundaries } from "../lib/tts-timing";
-import { isCaptionWordPair } from "../lib/word-caption-groups";
+import { isCaptionWordPair, sentenceCutCost } from "../lib/word-caption-groups";
 import { getActiveLoanwords } from "../lib/thai-loanwords";
 import { getActiveCompounds } from "../lib/thai-compounds";
 import {
@@ -133,6 +133,7 @@ function ensureSegmentedCacheFresh() {
   if (cachedLoanwordsRef !== activeLoanwords || cachedCompoundsRef !== activeCompounds) {
     segmentedThaiDisplayCache.clear();
     tokenLinesCache.clear();
+    plateBreaks.clear();
     cachedLoanwordsRef = activeLoanwords;
     cachedCompoundsRef = activeCompounds;
   }
@@ -753,6 +754,48 @@ function runningBoxAt(
 
 type PlateRoom = { top: number; bottom: number };
 
+/** How wide a Thai letter is, in em, where the font is not about as wide as the others. */
+const THAI_ADVANCE: Record<string, number> = { prompt: 0.63, krub: 0.63, chonburi: 0.71, fahkwang: 0.69, charm: 0.5, itim: 0.56, pridi: 0.56 };
+const plateBreaks = new Map<string, string>();
+const PLATED = new Set<SubtitleStylePreset>(["box", "box-rounded", "karaoke-box", "box-white", "box-yellow", "news"]);
+/** What a plate can be wide on a 1080 frame. */
+const PLATE_WIDTH = 1080 * 0.92;
+const SHORTEST_LINE = 3.2;
+
+/**
+ * A plate whose line wraps by itself stays as wide as the frame. So a text that is wider than the plate can
+ * be is broken here, where a phrase ends and near the middle, and the plate follows its lines.
+ */
+function breakForPlate(text: string, size: number, preset: SubtitleStylePreset, fontFamily: string): string {
+  if (!PLATED.has(preset) || text.includes("\n") || !(size > 0)) return text;
+  const thai = THAI_ADVANCE[fontFamily.toLowerCase().split(",")[0].replace(/[^a-z0-9]/g, "")] ?? 0.605;
+  const wide = (part: string) => {
+    let em = 0;
+    for (const char of part.trim().normalize("NFC")) em += /\p{Mn}/u.test(char) ? 0 : /\s/u.test(char) ? 0.25 : /[ก-๙]/u.test(char) ? thai : 0.55;
+    return em;
+  };
+  // The plate has 0.36em on either side; the rest is what this count can be off.
+  const room = PLATE_WIDTH / size - 1.2;
+  if (wide(text) <= room) return text;
+  ensureSegmentedCacheFresh();
+  const key = `${room.toFixed(2)}${thai}\u0000${text}`, known = plateBreaks.get(key);
+  if (known !== undefined) return known;
+  const spans = computeProtectedSubtitleSpans(text), costAt = sentenceCutCost(text);
+  let result = text, least = Infinity;
+  for (const at of cardCutBoundaries(text)) {
+    const left = text.slice(0, at), right = text.slice(at);
+    // A line of "นะ" looks worse than a plate that is filled to its edge.
+    if (Math.min(wide(left), wide(right)) < SHORTEST_LINE || Math.max(wide(left), wide(right)) > room || spans.some(({ start, end }) => at > start && at < end)) continue;
+    // "ของที่ / ไม่จำเป็น" reads worse than a full plate.
+    if (/(?:ที่|ซึ่ง|จะ)$/u.test(left)) continue;
+    const cost = costAt(at) + Math.abs(wide(left) - wide(right)) * 0.4;
+    if (cost < least) { least = cost; result = `${left.trimEnd()}\n${right.trimStart()}`; }
+  }
+  if (plateBreaks.size >= TOKEN_LINES_CACHE_MAX) plateBreaks.delete(plateBreaks.keys().next().value!);
+  plateBreaks.set(key, result);
+  return result;
+}
+
 /** `room` is what the marks (and a lit word's bar) need above and below the line. */
 function subtitlePlate(
   preset: SubtitleStylePreset, fontSize: number, effect: SubtitleTextEffect, room: PlateRoom,
@@ -837,7 +880,8 @@ export function renderSubtitle(
   const lineBudgetSize = resolveSubtitleFontSize(text, decorations.lineBudgetSize ?? size);
   // The running box needs a little air between the words, so its lines hold a little less.
   const runningBox = preset === "karaoke-box" && textEffect === "karaoke";
-  const withLineBreak = applyDisplayLineBreak(text, runningBox ? Math.round(lineBudgetSize * 1.1) : lineBudgetSize);
+  const breakSize = runningBox ? Math.round(lineBudgetSize * 1.1) : lineBudgetSize;
+  const withLineBreak = breakForPlate(applyDisplayLineBreak(text, breakSize), breakSize, preset, fontFamily);
   const sourceText = withLineBreak;
   text = protectSubtitleWordBreaks(withLineBreak);
   const hasThai = THAI_SCRIPT_CHAR.test(sourceText);
@@ -873,7 +917,7 @@ export function renderSubtitle(
     const own = luminanceOf(accentColor);
     const stands = (Math.max(own, ground) + 0.05) / (Math.min(own, ground) + 0.05) >= 2;
     const cell = stands ? accentColor : ground > 0.5 ? "#111827" : "#ffffff";
-    return { background: cell, color: contrastEdge(cell), fontFamily, fontWeight: 700, fontStyle: "normal" };
+    return { backgroundColor: cell, color: contrastEdge(cell), fontFamily, fontWeight: 700, fontStyle: "normal" };
   };
   // Inside the plate's border the corner is smaller by the border's width.
   const plateCorner = `${+Math.max(0, parseFloat(String(plate?.borderRadius ?? 0)) - (plate?.border ? 0.04 : 0)).toFixed(3)}em`;
@@ -986,10 +1030,11 @@ export function renderSubtitle(
   const chosenAccent = fill.toLowerCase() === accentColor.toLowerCase()
     ? (fill.toLowerCase() === "#ffffff" ? "#FFE500" : "#FFFFFF")
     : accentColor;
-  // What a word lit by colour alone sits on: the plate, or the wash with the shadow around the glyphs.
+  // What a word lit by colour alone sits on: the plate, the wash with the shadow around the glyphs, or a
+  // dark picture nobody has seen yet.
   const ground = plate
     ? preset === "box-white" ? 1 : preset === "box-yellow" ? 0.77 : preset === "news" ? 0.008 : 0.022
-    : style.background ? (contrastEdge(fill) === ink ? 0.022 : 0.75) : null;
+    : style.background ? (contrastEdge(fill) === ink ? 0.022 : 0.75) : contrastEdge(fill) === ink ? 0.05 : null;
   const colorOnly = plate
     ? !runningBox && (lightPlate ? contrastEdge(chosenAccent) !== ink : contrastEdge(chosenAccent) === ink)
     : ground !== null && (contrastEdge(fill) === ink || contrastEdge(chosenAccent) !== ink);
@@ -1001,7 +1046,7 @@ export function renderSubtitle(
   const accentNeedsPatch = lightPlate ? accentEdge === ink : accentEdge !== ink;
   // A filled bar behind one word. The margin gives back what the padding takes, so no word moves.
   const bar: React.CSSProperties = {
-    background: accent, color: accentEdge, margin: "0 -0.035em",
+    backgroundColor: accent, color: accentEdge, margin: "0 -0.035em",
     padding: `${+(wordUp - half).toFixed(3)}em 0.035em ${+(wordDown - half).toFixed(3)}em`,
     textShadow: "none", WebkitTextStroke: "0px transparent",
     boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone",
@@ -1011,7 +1056,7 @@ export function renderSubtitle(
     ...(!plate && accentEdge !== contrastEdge(fill) ? rim(accentEdge) : {}),
     ...(plate && accentNeedsPatch
       ? lightPlate
-        ? { ...bar, background: accentEdge, color: accent, borderRadius: "0.12em" }
+        ? { ...bar, backgroundColor: accentEdge, color: accent, borderRadius: "0.12em" }
         : { ...bar, borderRadius: preset === "news" ? 0 : "0.1em" }
       : {}),
     ...(plate ? { WebkitTextStroke: "0px transparent" } : {}),
@@ -1041,7 +1086,7 @@ export function renderSubtitle(
                   <span key={partIdx} style={{ position: "relative", margin: `0 ${BOX.space}em` }}>
                     {strength ? (
                       <span aria-hidden="true" data-running-box={resting ? "rest" : lit ? "move" : "trace"} style={{
-                        position: "absolute", zIndex: -1, background: accent, ...(lit ? {} : { opacity: strength }),
+                        position: "absolute", zIndex: -1, backgroundColor: accent, ...(lit ? {} : { opacity: strength }),
                         top: `calc(50% - ${+barUp.toFixed(3)}em)`, height: `${+(barUp + barDown).toFixed(3)}em`,
                         left: `-${BOX.side}em`, right: `-${BOX.side}em`, borderRadius: `${BOX.radius}em`,
                       }} />
