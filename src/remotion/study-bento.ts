@@ -208,11 +208,8 @@ function profileScreen(c: Canvas, b: Brushes, orange: string) {
   oval(-47, -94, 17, 9, "#fffdf8");
   box(-2, -121, 64, 9, 4.5, "#382c2a");
   box(-2, -103, 44, 6, 3, "#c4b8af");
-  c.font = '700 21px "Kanit", sans-serif';
-  c.textAlign = "left";
-  c.textBaseline = "alphabetic";
-  c.fillStyle = "#382c2a";
-  c.fillText("Bio", -75, -43);
+  // The title and caption already say "bio" and "link", so the phone shows them without words.
+  box(-75, -58, 34, 8, 4, "#382c2a");
   line("#dfd5c9", 2, -32, -49, 74, -49);
   box(-79, -32, 158, 52, 26, "#fff8ec");
   c.save();
@@ -230,7 +227,7 @@ function profileScreen(c: Canvas, b: Brushes, orange: string) {
   });
 }
 
-function placeProfileLink(c: Canvas, b: Brushes, p: number, orange: string, label: string) {
+function placeProfileLink(c: Canvas, b: Brushes, p: number, orange: string) {
   const { box, glow, stroke, line, oval, star, linear } = b;
   const t = clamp((p - .05) / .39);
   const slide = 1 - t * t * (3 - 2 * t);
@@ -254,11 +251,7 @@ function placeProfileLink(c: Canvas, b: Brushes, p: number, orange: string, labe
   }
   line("#1950b2", 3.4, -6, 0, 6, 0);
   c.restore();
-  c.font = '700 23px "Kanit", "Noto Sans Thai", sans-serif';
-  c.fillStyle = "#15499f";
-  c.textAlign = "center";
-  c.textBaseline = "middle";
-  c.fillText(label, 1, 1, 63);
+  box(-27, -5, 56, 10, 5, "#15499f");
   if (placed) {
     c.translate(53, 0);
     c.scale(placed, placed);
@@ -270,7 +263,7 @@ function placeProfileLink(c: Canvas, b: Brushes, p: number, orange: string, labe
   c.restore();
 }
 
-function phone(c: Canvas, b: Brushes, screen: "link" | "shop" | "grid" | "checkout" | "profile", p: number, orange: string, ink: string, linkLabel = "Link", own?: { side: 1 | -1; paint: () => void }) {
+function phone(c: Canvas, b: Brushes, screen: "link" | "shop" | "grid" | "checkout" | "profile", p: number, orange: string, ink: string, own?: { side: 1 | -1; paint: () => void }) {
   const { box, linear, radial, oval, stroke, line, glow } = b;
   const solo = !!own || screen === "grid" || screen === "checkout" || screen === "profile";
   const side = own?.side ?? (screen === "shop" || screen === "grid" ? 1 : -1);
@@ -362,7 +355,7 @@ function phone(c: Canvas, b: Brushes, screen: "link" | "shop" | "grid" | "checko
   c.fillStyle = linear(-98, -120, 94, 34, "#ffffff40", "#ffffff04", "#ffffff19");
   c.fillRect(-94, -184, 188, 372);
   c.restore();
-  if (!own && screen === "profile") placeProfileLink(c, b, p, orange, linkLabel);
+  if (!own && screen === "profile") placeProfileLink(c, b, p, orange);
   c.restore();
 }
 
@@ -459,7 +452,7 @@ function shopScene(c: Canvas, b: Brushes, p: number, orange: string, ink: string
   if (/(?:bio|ไบโอ|โปรไฟล์)/iu.test(copy) && /ลิงก์|ลิงค์|link/iu.test(copy)) {
     glow(208, 818, 207, 28, "#67321177");
     glow(404, 848, 164, 26, "#633a2270");
-    phone(c, b, "profile", p, orange, ink, /ลิง/iu.test(copy) ? "ลิงก์" : "Link");
+    phone(c, b, "profile", p, orange, ink);
     mascot(c, b, p, orange, 404, -.80, true);
     return;
   }
@@ -613,7 +606,7 @@ function shopTurns(c: Canvas, b: Brushes, t: number, at: number[], total: number
         c.restore();
       });
     };
-    phone(c, b, "link", clamp((t - start(from)) * .46), orange, ink, undefined, {
+    phone(c, b, "link", clamp((t - start(from)) * .46), orange, ink, {
       side: pays ? -1 : 1,
       paint: () => {
         let current = from;
