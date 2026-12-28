@@ -173,7 +173,13 @@ const GOES_WITH_ASKED_RE = /^(?:ก็|ดี|บ้าง|กัน|ถึง|�
 /** "10 นาที | ไม่เสียสักบาท", but "3 วันไม่พอ". */
 const DENIES_RE = /^ไม่(?!พอ|ถึง|เกิน|แพง|มาก|ขาด|รวม|ครบ|ได้)[ก-ฮเ-ไ]/u;
 /** "แล้ว…" before a verb: and then. */
-const AND_THEN_RE = /^แล้ว(?!(?:ครับ|ค่ะ|คะ|นะ|จ้า|จ้ะ|ล่ะ|หรือ|ยัง|ว่า|แต่|เลย|กัน|แต่ง|ที่|ใน|จริง|มัน|ด้วย|ทั้ง|ๆ))[ก-ฮเ-ไ]/u;
+const AND_THEN_RE = /^แล้ว(?!(?:ครับ|ค่ะ|คะ|นะ|จ้า|จ้ะ|ล่ะ|หรือ|ยัง|ว่า|แต่|เลย|กัน|แต่ง|ที่|ใน|จริง|มัน|แค่|เพียง|ด้วย|ทั้ง|ๆ))[ก-ฮเ-ไ]/u;
+/** The same, unless something is done with it (ไปมาแล้ว, เดือนที่แล้ว) or a time follows. */
+const goesOn = (before: string, after: string) => AND_THEN_RE.test(after) && !/(?:ที่|มา|ไป|เสร็จ|หมด|ครบ|เรียบร้อย|พร้อม)$/u.test(before)
+  && !/^แล้ว(?:ตอน|วัน|เมื่อ|เช้า|เย็น|คืน|ปี|เดือน)/u.test(after);
+const goesOnAfterThen = (before: string, after: string) => before.endsWith("แล้ว") && goesOn(before.slice(0, -"แล้ว".length), "แล้ว" + after);
+/** "เหลือแต่สีส้ม", "เหลือแค่ครึ่ง". */
+const ONLY_LEFT_RE = /^(?:แต่|แค่|เพียง)/u;
 /** "…เลย | สุดท้ายแม่…": how it ended. */
 const FINALLY_RE = /^สุดท้าย(?=[ก-ฮเ-ไ])/u;
 /** "ก่อนสี่ทุ่ม", "ก่อนสิ้นเดือน": before when. */
@@ -189,11 +195,16 @@ function knownBreaks(text: string): (at: number) => BreakCost | undefined {
     if (COMPLETE_VALUE_RE.test(before) && /^[ก-ฮเ-ไ"“(]/u.test(after) && !GOES_WITH_VALUE_RE.test(after)) return 0;
     if (POLITE_END_RE.test(before) && /^[ก-ฮเ-ไ"“(]/u.test(after) && !/^(?:ครับ|ค่ะ|คะ|จ้า|จ้ะ|นะ|เลย|ๆ)/u.test(after)) return 0;
     if (TELLS_NAME_RE.test(after)) return 0;
+    if (/เหลือ$/u.test(before) && ONLY_LEFT_RE.test(after)) return undefined;
+    // "ไปซื้อบุหรี่ | แล้วไม่กลับมา", not "…แล้ว | ไม่กลับมา".
+    if (goesOnAfterThen(before, after)) return 4;
     if (/(?:เลย|แล้ว|นะ|บาท)$/u.test(before) && (FINALLY_RE.test(after) || TIME_OPENS_RE.test(after))) return 0;
     if (/^[ก-ฮเ-ไ]/u.test(after) && (WHICH_ONE_RE.test(before) && !/^(?:ที่|ของ|ใน|นี้|นั้น|เลย|คือ|เท่านั้น|กับ|จาก)/u.test(after)
-      || ASKED_RE.test(before) && !GOES_WITH_ASKED_RE.test(after) || WHOLE_AMOUNT_RE.test(before) && DENIES_RE.test(after) || AND_THEN_RE.test(after))) return 1;
+      || ASKED_RE.test(before) && !GOES_WITH_ASKED_RE.test(after) || WHOLE_AMOUNT_RE.test(before) && DENIES_RE.test(after) || goesOn(before, after))) return 1;
     if (/(?:ครั้ง|คน|ตัว|วัน|คำ|ที่|อัน|ใบ|ชิ้น)เดียว$|เด็ดขาด$/u.test(before) && /^[ก-ฮเ-ไ]/u.test(after) && !GOES_WITH_VALUE_RE.test(after)) return 1;
     if (PLACED_RE.test(after) && WHOLE_AMOUNT_RE.test(before.trimEnd())) return 0;
+    // "ไม่ต่ำกว่า 30 | บรรทัดที่สอง…".
+    if (/[0-9๐-๙]\s+$/u.test(before) && /^[ก-๎]{2,9}ที่(?:\s*[0-9๐-๙]|หนึ่ง|สอง|สาม|สี่|ห้า|หก)/u.test(after + text.slice(at + 12, at + 20))) return 0;
     return known.get(at);
   };
 }
@@ -254,7 +265,7 @@ export function sentenceCutCost(text: string): (at: number) => number {
 }
 
 /** How much a reader loses when a card ends between two words of one phrase. */
-function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, afterRight: string, opensPhrase: boolean, n: number): number {
+function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, leftText: string, afterRight: string, opensPhrase: boolean, n: number): number {
   const left = before.tail ? { ...before, word: before.tail } : before;
   const spaced = /\s/u.test(gap);
   const thai = /[ก-๙]$/u.test(left.word) && /^[ก-๙]/u.test(right.word);
@@ -266,12 +277,13 @@ function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, aft
   // One word per card is what the customer asked for: only a true function word leans there.
   const leaning = n === 1 ? CUT_PLAIN : CUT_BOUND;
   if (THAI_QUANTIFIERS.has(left.word)) return THAI_BINDS_NEXT.has(left.word) ? CUT_BOUND : leaning;
+  if (n > 1 && !spaced && left.word.endsWith("เหลือ") && ONLY_LEFT_RE.test(right.word)) return CUT_BOUND;
   if (THAI_CONNECTS_CLAUSE_RE.test(right.word + afterRight)) return 0;
-  if (n > 1 && !spaced && AND_THEN_RE.test(right.word + afterRight)) return 1;
+  if (n > 1 && !spaced && goesOn(leftText, right.word + afterRight)) return 1;
+  if (n > 1 && !spaced && goesOnAfterThen(leftText, right.word + afterRight)) return CUT_PLAIN;
   if (!spaced && /(?:เลย|แล้ว|นะ)$/u.test(left.word) && FINALLY_RE.test(right.word + afterRight)) return 0;
   if (n > 1 && !spaced && left.word === "ก่อน" && WHEN_RE.test(right.word + afterRight)) return CUT_BOUND;
-  // "เปิดมา 35 ปี".
-  if (n > 1 && !spaced && /^(?:มา|ไป)$/u.test(right.word) && /^\s*[0-9๐-๙]/u.test(afterRight)) return CUT_BOUND;
+  if (n > 1 && !spaced && UNFINISHED_RE.test(right.word + afterRight)) return CUT_BOUND;
   if (left.word === "ได้") return CUT_PLAIN;
   if (left.word === "อยู่" && PLACED_RE.test(left.word + right.word)) return leaning;
   if (left.word === "แล้ว" && (opensPhrase || /^(?:ค่อย|ก็|จึง)$/u.test(right.word)) || left.word.endsWith("ผู้ที่")) return leaning;
@@ -315,7 +327,7 @@ const TAIL_WIDTH = 6;
 const WHOLE_WIDTH = 18;
 
 /** Readability of one card holding `count` words when the customer asked for `n`. */
-function cardLengthCost(count: number, width: number, n: number, alone: boolean, repeated: boolean, counted: boolean): number {
+function cardLengthCost(count: number, width: number, n: number, alone: boolean, repeated: boolean, counted: boolean, held: boolean): number {
   const over = count - n;
   // A short phrase is read in one glance, however many small words it is made of.
   const glance = alone && n >= 3 && over <= 2 && width <= GLANCE_WIDTH;
@@ -324,7 +336,7 @@ function cardLengthCost(count: number, width: number, n: number, alone: boolean,
     : over === 1 ? (n === 2 && width <= 12 ? 0.5 : 1.5)
     : over === 2 ? (n < 4 && width <= 12 ? 0.5 : width <= (counted ? 22 : 18) ? 3.5 : 6)
     : 6 * over;
-  const orphan = !alone && n > 1 && count === 1 && !repeated ? (width <= 4 ? 5.5 : 4) : 0;
+  const orphan = !alone && n > 1 && count === 1 && !repeated && !held ? (width <= 4 ? 5.5 : 4) : 0;
   const short = !alone && n > 2 && count > 1 && count < n ? 0.5 : 0;
   return long + orphan + short + width * width * 0.005;
 }
@@ -444,7 +456,7 @@ export function groupTimedCaptionWords(
     const known = phrase.map((unit) => knownBreak(unit.startChar));
     /** A new thought starts here, so what stands on both sides of it is not one card. */
     const thought = phrase.map((unit, index) => index === 0 || known[index] === 0 ? 1
-      : known[index] === 1 && (THAI_CONNECTS_CLAUSE_RE.test(fullText.slice(unit.startChar, unit.startChar + 12))
+      : known[index] === 1 && (THAI_CONNECTS_CLAUSE_RE.test(fullText.slice(unit.startChar, unit.startChar + 12)) || goesOn(fullText.slice(Math.max(0, unit.startChar - 16), unit.startChar), fullText.slice(unit.startChar, unit.startChar + 12))
         || TIME_OPENS_RE.test(fullText.slice(unit.startChar, unit.startChar + 12)) || (phrase[index - 1].tail ?? phrase[index - 1].word).endsWith("ว่า")) ? 0.5 : 0);
     const closing = phrase.map(({ word }) => /^(?:ครับ|ค่ะ|คะ|นะ|นะคะ|นะครับ|จ้า|จ้ะ)$/u.test(word));
     const best = [0], from = [0];
@@ -460,7 +472,7 @@ export function groupTimedCaptionWords(
         if (size > oneLine && start < end - 1) break;
         const alone = start === 0 && end === phrase.length;
         const gap = start === 0 ? "" : fullText.slice(phrase[start - 1].endChar, first.startChar);
-        const plain = start === 0 ? 0 : phraseCutCost(phrase[start - 1], first, gap, fullText.slice(first.endChar), start === 1, n);
+        const plain = start === 0 ? 0 : phraseCutCost(phrase[start - 1], first, gap, fullText.slice(Math.max(0, first.startChar - 16), first.startChar), fullText.slice(first.endChar), start === 1, n);
         const cut = start === 0 ? 0 : 1 + (n === 1 ? plain : knownCutCost(plain, known[start], phrase[start - 1].tail ?? phrase[start - 1].word, first.word, /\s/u.test(gap)));
         // Whole thoughts can share a card; the end of one and the start of the next cannot.
         const whole = thought[start] > 0 && (end === phrase.length || thought[end] > 0);
@@ -475,7 +487,9 @@ export function groupTimedCaptionWords(
         const stub = start === 0 && !alone && n > 2 && count === 2 && /^(?:พอ|ถ้า|เมื่อ|หาก|เพราะ|แต่|และ|หรือ)$/u.test(first.word) ? 2 : 0;
         // Without a space to rest on, a line this long is drawn small and reads slowly.
         const dense = n > 2 && !glance && size > WHOLE_WIDTH && !/[\s0-9๐-๙]/u.test(fullText.slice(first.startChar, last.endChar)) ? 6 : 0;
-        const cost = best[start] + cut + mixed + stub + dense + cardLengthCost(read, size, n, alone, called || last.word.endsWith("ๆ"), digits);
+        // "เลิกขายข้าวแกง" is counted as one word and is a phrase of its own.
+        const held = !digits && last.last - first.first > 1 && size > 8;
+        const cost = best[start] + cut + mixed + stub + dense + cardLengthCost(read, size, n, alone, called || last.word.endsWith("ๆ"), digits, held);
         if (cost < best[end]) { best[end] = cost; from[end] = start; }
       }
     }

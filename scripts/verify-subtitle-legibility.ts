@@ -285,6 +285,28 @@ for (const templateId of MOTION_TEMPLATE_IDS) for (const durationMs of [3000, 90
   }
 }
 
+// A card that shows a whole sentence, a heading or the pages of a hook says so: its captions are not drawn as well.
+{
+  const story = (text: string): MotionTemplateConfig => {
+    const plain = card("paper.chronicle-timeline", text);
+    return { ...plain, brandCi: { ...plain.brandCi, direction: "archive", narrative: true, followFootage: true }, props: { title: text, subtitle: text, copySource: "script" } };
+  };
+  const says = (config: MotionTemplateConfig, options: Parameters<typeof motionVisibleCopy>[2] = {}) => motionVisibleCopy(config, 5000, options).map(line => line.text);
+  const three = "ยายปิดประตู ไฟดับทั้งซอย แล้วมีคนเรียกชื่อ";
+  assert.deepEqual(says(story(three)), [three], "three phrases stand on the card together");
+  assert.deepEqual(says(story("เตรียมดินให้ร่วน หยอดเมล็ดลงหลุม กลบดินบาง")), [], "three steps are drawn one at a time");
+  assert.deepEqual(says(story(three), { amountsInWords: false }), [], "a clip from before looks keeps its captions");
+
+  const base = card("bento.glass-metrics", "ปลูกผักสลัดบนระเบียง รดน้ำทุกเช้า");
+  const glass: MotionTemplateConfig = { ...base, props: { title: "ปลูกผักสลัดบนระเบียง", subtitle: "ปลูกผักสลัดบนระเบียง รดน้ำทุกเช้า", items: ["รดน้ำทุกเช้า"], copySource: "script", revealAtMs: [0, 2500] } as MotionTemplateConfig["props"] };
+  assert.equal(motionVisibleCopy(glass, 5000)[0].fromMs, 0, "the heading stands from the first frame");
+  assert.deepEqual(previewCaptions([{ text: "ปลูกผักสลัดบนระเบียง", startMs: 0, endMs: 2000 }], { fps: 30, topPercent: 78, look: 2, motionCards: [{ startMs: 0, endMs: 5000, texts: motionVisibleCopy(glass, 5000) }] }).map(({ dur }) => dur > 0), [false]);
+
+  const hook = card("doodle.hook-character", "ใครเคยลืมกุญแจไว้ในรถ", true);
+  const paged: MotionTemplateConfig = { ...hook, props: { title: "ใครเคยลืมกุญแจไว้ในรถ", copySource: "script" } };
+  assert.ok(says(paged).length && says(paged).join("").replace(/\s/gu, "") === "ใครเคยลืมกุญแจไว้ในรถ", "the pages of a hook say its words once");
+}
+
 // The web preview, the Remotion overlay and the fast burn leave out the same captions at the same height.
 {
   const picked = card("doodle.before-after-split", "เมื่อก่อนจดมือ ตอนนี้อัดเสียง", true);

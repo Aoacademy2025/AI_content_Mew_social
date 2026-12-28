@@ -130,6 +130,8 @@ const TURNS = /^(?:ยังไม่|ไม่(?!้)|อย่า(?!ง)|ห�
 const TURNS_ENGLISH = /(?<![A-Za-z'’])(?:stop|don['’]?t|doesn['’]?t|didn['’]?t|won['’]?t|can['’]?t|cannot|isn['’]?t|aren['’]?t|wasn['’]?t|shouldn['’]?t|not|never|no|without)[^\S\r\n]+(?=[A-Za-z])/giu;
 /** Here the word names a thing or closes a thought, and turns nothing: "วันหยุด", "ใช่หรือไม่". */
 const TURNS_NOTHING = /(?:วัน|หรือ|ฝา|เปิด|จุด|เรื่อย|กล้องวงจร)$/u;
+/** Who does not, or a joining word: "ไม่" does not belong to these. */
+const NO_VERB = /(?:ที่|ใคร|แบบ|มัน|เขา|เธอ|เรา|ผม|ฉัน|หนู|คุณ|คน|พี่|น้อง|แม่|พ่อ|ก็|แต่|ถ้า|จะ|คือ|เลย|แล้ว|และ|หรือ|เพราะ|ว่า|ยัง|ซึ่ง|ให้|จน|เพื่อ|วันนี้|ตอนนี้)$/u;
 /** What a turned verb does not reach across. */
 const NEW_THOUGHT = /^(?:เพราะ|แต่(?!ละ|ง)|และ|หรือ|ถ้า|เมื่อ|แล้ว|ก็|จึง|เลย|จน|ครับ|ค่ะ|คะ|นะ|จ้า|ว่า|อีก|ที่|ซึ่ง|เพื่อ|ตอน|ไหม|มั้ย)/u;
 /** As much as a turned verb and its object may hold on one caption, and where one word at a time was asked for. */
@@ -335,7 +337,9 @@ function turnedSpans(text: string, edges: readonly number[], widest: number): [n
       if (taken > 1 && baseGraphemeCount(text.slice(from, edges[last + 1])) > widest) break;
       if (taken > 0 && opensPhrase(text, at)) break;
     }
-    if (edges[last] > from + turn.length) spans.push([from, edges[last]]);
+    // "ขาย | ไม่ได้", "นอน | ไม่หลับ": it turns the verb before it.
+    const verb = turn === "ไม่" && /[ก-๎]$/u.test(text.slice(0, from)) && !NO_VERB.test(text.slice(0, from)) && !phraseBreaks(text).some(({ index: at }) => at === from) ? edges[index - 1] ?? from : from;
+    if (edges[last] > from + turn.length) spans.push([baseGraphemeCount(text.slice(verb, edges[last])) <= widest + 2 ? verb : from, edges[last]]);
   });
   for (const match of text.matchAll(TURNS_ENGLISH)) {
     const next = edges.find((edge) => edge > match.index + match[0].length);

@@ -98,6 +98,8 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
   assert.equal(overlayCaptionTop(split[1].text, 78, 2400, cards), null);
   assert.equal(overlayCaptionTop(split[1].text, 78, 4200, cards), 78);
   assert.equal(overlayCaptionTop("80 บาทต่อคน", 78, 2400, cards), 78);
+  // The card leaves out the polite ending of its own words, and no other word.
+  assert.deepEqual(["80 บาทค่ะ", "80 บาทนะคะ", "80 บาทไหมคะ"].map(text => overlayCaptionTop(text, 78, 2400, [{ ...cards[0], aboveText: cards[0].aboveText ?? cards[0].labelText }])), [null, null, 78]);
   const plan = (text: string, startMs = 1667) =>
     planStatCardsForCaptions([split[0], { ...split[1], text, startMs }], opts);
   assert.equal(plan("80 บาท", 2300).length, 0, "do not borrow across pauses");

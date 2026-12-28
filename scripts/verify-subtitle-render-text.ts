@@ -240,6 +240,12 @@ for (const [text, expected] of [
   ["เดินเข้าประตูหิน", "ประตูหิน"], ["ทั้งที่บ้านหลังนี้", "บ้าน"],
 ] as const) assert(lit(text) === expected, `lit in ${text}: ${expected || "nothing"} (got ${lit(text) || "nothing"})`);
 
+// A value is lit from its first to its last sign with its unit, amounts of one kind all or none, and a name whole.
+for (const [text, whole] of [
+  ["โทรจองโต๊ะ 089-111-2233", ["089-111-2233"]], ["แอดไลน์ @baanrim ได้เลย", ["@baanrim"]], ["ดูที่ baanrim.co.th", ["baanrim.co.th"]], ["เหลือ 1,290 บาท", ["1,290 บาท"]],
+  ["ถึง 14 มีนาคม 2570", ["14 มีนาคม 2570"]], ["เปิด 08.30-17.00 น.", ["08.30-17.00 น."]], ["จาก 450 บาท เหลือ 390 บาท", ["450 บาท", "390 บาท"]],
+] as const) assert(lit(text).replace(/\|/gu, "").replace(/\s/gu, "").includes(whole.join("").replace(/\s/gu, "")) || whole.every((value) => lit(text).split("|").join("").replace(/\s/gu, "").includes(value.replace(/\s/gu, ""))), `${whole.join(" and ")} lit as a whole in ${text} (got ${lit(text)})`);
+
 // A word that names a colour is lit in that colour or stays plain, never in another one.
 const colored = (text: string, preset: "box-rounded" | "news" | "box-white" | "stroke", accent: string) => {
   const html = renderToStaticMarkup(renderSubtitle(text, preset === "box-white" ? "#111827" : "#FFFFFF", 66, false, preset, "Kanit", 900, 9, 30, "none", accent, { look: 2, highlightKeywords: true }));
