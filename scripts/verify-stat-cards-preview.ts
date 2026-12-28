@@ -12,7 +12,8 @@ import { normalizeMotionTemplateConfig, type MotionSceneProps, type MotionTempla
 import { readNumberScene, resultStart } from "../src/lib/motion-number-scene";
 import { versusPlace } from "../src/remotion/number-scene-picture";
 import { motionCardsField, motionVisibleCopy, overlayMotionCards } from "../src/lib/motion-visible-copy";
-import { timeMotionCard } from "../src/lib/motion-insert-copy";
+import { layoutFor, motionInsertCopy, timeMotionCard } from "../src/lib/motion-insert-copy";
+import { motionQuantities } from "../src/lib/thai-quantities";
 import { positionOpeningTitle, titleOfPair, titleOver } from "../src/lib/title-placement";
 import { boardStepArt } from "../src/remotion/board-step-art";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
@@ -26,6 +27,7 @@ import {
   planStatCardsForCaptions as planCards,
   showsAmount,
   statCardTop,
+  statLabelLines,
   type StatCardItem,
 } from "../src/lib/stat-cards";
 import {
@@ -669,7 +671,10 @@ for (const [shown, amount, same] of [
     ["ลูกค้าใหม่ที่เข้ามาจากคลิปสั้นเพิ่มขึ้น 80%", ""],
     ["ยอดขายเพิ่มขึ้น 300% เมื่อเทียบกับปีก่อนหน้านี้", "ยอดขายเพิ่มขึ้น|300%"],
     // A joining word goes with the amount, the end of the amount stays with it, and one word is never cut.
-    ["ผู้ใช้งานจะเพิ่มเป็น 28%", "ผู้ใช้งานจะเพิ่ม|เป็น|28%"],
+    ["ผู้ใช้งานจะเพิ่มเป็น 28%", "ผู้ใช้งาน|จะเพิ่มเป็น|28%"],
+    ["ยอดขายโตขึ้นเป็น 35%", "ยอดขาย|โตขึ้นเป็น|35%"],
+    ["ยอดจองปรับเพิ่มขึ้นเป็น 35%", "ยอดจองปรับเพิ่มขึ้นเป็น|35%"],
+    ["แปลงเป็น 35%", "แปลง|เป็น|35%"],
     ["ปีหนึ่งก็ 23,400 บาท", "ปีหนึ่ง|23,400|บาท"],
     ["ดูแลกันมากว่า 20 ปี", "ดูแลกันมา|กว่า|20|ปี"],
     ["แพงกว่า 500 บาท", "แพงกว่า|500|บาท"],
@@ -679,7 +684,7 @@ for (const [shown, amount, same] of [
     ["โดน 10.7% แม่ค้า", "โดน|10.7%"],
   ]) {
     const [card] = planStatCardsForCaptions([{ text: said, startMs: 0, endMs: 2500 }], { enabled: true });
-    assert.equal(card ? read(card) : "", shown, said);
+    assert.equal(card ? read(card).replace(/[\u200B\u2060]/gu, "") : "", shown, said);
   }
   assert.equal(read({ valueText: "20บาท", labelText: "ต่อวัน" }), "20|บาท|ต่อวัน", "a label without a side keeps its place below");
 }
@@ -1141,6 +1146,62 @@ assert.ok(hiddenLayerHintHtml.includes('data-stat-cards-hint="subtitles-hidden"'
   assert.deepEqual(over(53), [67]);
   assert.deepEqual(over(100), []);
   assert.deepEqual(over(100, first), [undefined]);
+}
+
+// ── An amount, its unit and its own words stay together ──────────────────────────────────────
+{
+  const units = (text: string) => motionQuantities(text).map(found => found[0].trim());
+  assert.deepEqual(units("ติดโซลาร์ 5 กิโลวัตต์ คืนทุนใน 5 ปี"), ["5 กิโลวัตต์", "5 ปี"]);
+  assert.deepEqual(units("วิ่ง 12 กิโลเมตรต่อชั่วโมง ดื่มน้ำ 300 มิลลิลิตร"), ["12 กิโลเมตรต่อชั่วโมง", "300 มิลลิลิตร"]);
+  assert.deepEqual(units("ลดเหลือ 590 วันนี้เท่านั้น"), [], "a price and a day");
+  assert.deepEqual(units("สร้างมากว่า 2,000 ปี แพงกว่า 500 บาท"), ["กว่า 2,000 ปี", "500 บาท"]);
+  assert.deepEqual(units("It reads 1 million tokens at once"), ["1 million tokens"]);
+
+  const cards = (texts: string[], opts: object = {}) => planCards(texts.map((text, i) => ({ text, startMs: i * 1800, endMs: (i + 1) * 1800 })), { enabled: true, look: 2, totalDurationMs: texts.length * 1800, ...opts })
+    .map(card => { const { above, lead, tail, below } = statLabelLines(card); return [above, lead, card.valueText, tail, below].filter(Boolean).join("|"); });
+  assert.deepEqual(cards(["ลดเหลือ 590 วันนี้เท่านั้น"]), ["ลดเหลือ|590|วันนี้เท่านั้น"]);
+  assert.deepEqual(cards(["แคลเซียม 1,200 มิลลิกรัม"]), ["แคลเซียม|1,200มิลลิกรัม"]);
+  assert.deepEqual(cards(["เด็กไทย 40% นอนไม่พอ"]), ["เด็กไทย|40%|นอนไม่พอ"]);
+  assert.deepEqual(cards(["เด็กไทย 40%", "นอนไม่พอ", "เพราะอะไร"]), [], "half a statement is no card");
+  assert.deepEqual(cards(["เซ็ตคู่ 159 จาก 198 บาท"]), ["เซ็ตคู่|159|จาก 198 บาท"], "the new price is the news");
+  assert.deepEqual(cards(["แต่ดอกเบี้ย 16% ต่อปี"]), ["ดอกเบี้ย|16%|ต่อปี"]);
+  assert.deepEqual(cards(["คุณยายเจ้าเก่าแท้ๆ", "ชามละ 60 บาท"]), ["ชามละ|60บาท"], "the price is not that of the cook");
+  assert.deepEqual(cards(["ก๋วยเตี๋ยวเรือคุณยาย", "เจ้าเก่าแท้ๆชามละ 60 บาท"]), [], "nor read twice");
+  assert.deepEqual(cards(["ใช้เต็มที่จ่าย", "เดือนละ $20", "หรือประมาณ 650 บาท"]).filter(card => /650/.test(card)), [], "the same amount once more is no sum");
+  assert.deepEqual(cards(["ครีมกันแดดหลอดใหญ่", "มีของแล้ววันนี้", "จากปกติ 650 บาท", "ทักมาได้เลย"]), [], "an old price is no news");
+  assert.deepEqual(cards(["ฝากทุกเดือน", "ครบ 15 ปี", "จะมีประมาณ 1.2 ล้านบาท"]).at(-1), "ครบ 15 ปี|จะมีประมาณ|1.2ล้านบาท");
+  assert.deepEqual(planCards([{ text: "เซ็ตคู่ 159 จาก 198 บาท", startMs: 0, endMs: 1800 }], { enabled: true }).map(card => card.valueText), ["198บาท"], "an older clip keeps its card");
+
+  const many = Array.from({ length: 400 }, (_, i) => `ชิ้นที่ ${i} ราคา ${i + 100} บาท`).join(" "), from = performance.now();
+  cards([many]);
+  assert.ok(performance.now() - from < 700, "many amounts in one caption stay quick");
+}
+
+// ── Which amount of a motion card is the large one, and what is drawn under it ───────────────
+{
+  const scene = (text: string) => {
+    const copy = motionInsertCopy("hyperframe.kinetic-stat", text, { crowded: true });
+    return copy && readNumberScene("hyperframe.kinetic-stat", { copySource: "script", ...copy } as MotionSceneProps);
+  };
+  const seen = (text: string) => { const found = scene(text); return found?.kind === "value" ? [found.value, found.note, found.trend ?? found.art, !!found.share] : [found?.kind]; };
+  assert.deepEqual(seen("พอให้คนหนึ่งคน ดื่มได้ 9 เดือน"), ["9 เดือน", "", "tiles", false]);
+  assert.deepEqual(seen("เหลือ 299 จาก 900 บาท"), ["299", "จาก 900 บาท", "coins", false], "a price is no share of the old one");
+  assert.deepEqual(seen("เก็บได้ 300 จาก 1,000 บาท"), ["300 จาก 1,000 บาท", "", "coins", true]);
+  assert.deepEqual(seen("มูลค่า 3,990 บาท เหลือเพียง 1,490 บาท")[0], "1,490 บาท");
+  assert.deepEqual(seen("ลูกค้าโตขึ้น 40% แบบไม่ต้องลดราคา")[2], "up", "how it was done denies nothing");
+  assert.deepEqual(seen("ค่าน้ำลดเดือนละ 300 บาท ที่เหลือคือกำไร")[2], "coins", "nothing falls over what is gained");
+  assert.deepEqual(seen("ค่าน้ำลดเดือนละ 300 บาท")[2], "down");
+  assert.equal(motionInsertCopy("hyperframe.kinetic-stat", "ไขมันลด 2.5 กิโล ชีพจรลดจาก 80 เหลือ 70 ครั้งต่อนาที"), null, "two facts are two cards");
+  assert.equal(seen("ไขมันลด 2.5 กิโล ชีพจรลดจาก 80 เหลือ 70 ครั้งต่อนาที")[0], "2.5 กิโล");
+  const rates = scene("ร้านเล็กโดน 5% ร้านใหญ่โดน 12%");
+  assert.deepEqual(rates?.kind === "versus" && [rates.left.reason, rates.right.name, rates.right.reason], ["5%", "ร้านใหญ่โดน", "12%"], "two rates of a kind stand side by side");
+  assert.equal(resultStart(rates!, [0, 900, 2000], 5000), 2000);
+  assert.equal(seen("กำไรเพิ่ม 20% ต้นทุนลด 10%")[0], "20%");
+  const slimmer = motionInsertCopy("bento.glass-metrics", "ความดันลดจาก 150 เหลือ 120 มิลลิเมตร น้ำหนักลด 4 กิโล", { crowded: true });
+  assert.deepEqual([slimmer?.badgeText, slimmer?.items], ["120 มิลลิเมตร", ["น้ำหนักลด 4 กิโล"]], "a change ends at its own amount");
+  assert.equal(layoutFor("bento.pricing-verdict", "มูลค่า 4,500 บาท เหลือเพียง 2,200 บาท ประหยัดน้ำ 30%"), "bento.glass-metrics", "the new price is not lost beside other facts");
+  assert.equal(layoutFor("bento.pricing-verdict", "จากราคา 850 บาท ลดเหลือ 620 บาท"), "bento.pricing-verdict");
+  assert.equal(motionInsertCopy("hyperframe.kinetic-stat", "พี่ว่าควรพักก่อนนะ แต่น้องอยากไปต่อเลย งั้นคนละครึ่งทางดีไหมคะพี่ เดินต่อ 30%", { crowded: true })?.badgeText, undefined, "three other sentences are no label");
 }
 
 // ── 4. Desktop/mobile wiring and Remotion boundary hygiene ──────────────────────────────────

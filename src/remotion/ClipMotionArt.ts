@@ -473,7 +473,7 @@ export function paintClipMotionArt(
     ctx.scale(1 - .24 * under, 1 - .24 * under);
     ctx.translate(-270, -548);
   }
-  const scene = sceneSubject(direction, text);
+  const scene = sceneSubject(direction, text) ?? (!firstLook && direction === "product" && /(?:คืน|คุ้ม|ต้น)ทุน|กำไร/u.test(full ?? text) ? "price" : undefined);
   const named = firstLook ? text : pictureWords(text);
   const thing = !firstLook && direction === "illustrated" && automatic && full ? doodleProp(full) : null;
   // The words name nothing this style can show, so the card is a page with the words on it.
@@ -741,7 +741,29 @@ export function paintClipMotionArt(
     glow(270, 345, 255, primary + "45");
     ctx.save();
     ctx.translate(270, 356 + 3 * sway);
-    if (scene === "price") {
+    if (scene === "price" && !firstLook) {
+      // A tag without a price on it says nothing. Money of any kind is coins.
+      for (let i = 0; i < 4; i++) {
+        const y = 118 - i * 27 * rise(.03 * i);
+        ctx.beginPath();
+        ctx.ellipse(-64, y + 13, 82, 27, 0, 0, Math.PI * 2);
+        ctx.fillStyle = blend(accent, "#000000", .32); ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(-64, y, 82, 27, 0, 0, Math.PI * 2);
+        ctx.fillStyle = i % 2 ? blend(accent, "#FFFFFF", .3) : accent; ctx.fill();
+      }
+      ctx.translate(52, 14);
+      ctx.scale(rise(.1), rise(.1));
+      dot(5, 7, 102, blend(primary, "#000000", .32));
+      dot(0, 0, 102, primary);
+      ctx.beginPath();
+      ctx.arc(0, 0, 80, 0, Math.PI * 2);
+      ctx.strokeStyle = inkFor(primary) + "66"; ctx.lineWidth = 5; ctx.stroke();
+      ctx.fillStyle = inkFor(primary);
+      ctx.font = `800 104px '${brand.fontFamily}', 'Kanit', 'Noto Sans Thai', sans-serif`;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("฿", 0, 6);
+    } else if (scene === "price") {
       ctx.rotate(-.23 + .15 * rise(0));
       line(primary, 0, -137, -72, 65, -72, 141, 0, 65, 72, -137, 72);
       dot(82, 0, 14, paper);

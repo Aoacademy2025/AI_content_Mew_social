@@ -2,7 +2,7 @@ import { isCurrentLook, lookField, type Look } from "./look";
 import { narrativeMotionDirection } from "./motion-narrative";
 import { facesDuringOverlay, overlayFaceZones, type OverlayShot } from "./overlay-face-zones";
 import { phraseBreaks } from "./phrase-breaks";
-import { THEN_RE } from "./thai-quantities";
+import { cutsWord, LONG_UNIT, THEN_RE } from "./thai-quantities";
 import { mendWordEdges } from "./thai-word-pieces";
 
 /**
@@ -92,6 +92,42 @@ const TIER4_UNIT_RE = /(?:%|เปอร์เซ็นต์|percent|เท่�
 const TIER3_UNIT_RE = /(?:ล้าน|แสน|หมื่น|พัน|[KMkm]|ยอดวิว|วิว|คน|ฟอล|ผู้ติดตาม|ไลก์|แชร์|คลิก|ออเดอร์|dB|LUFS)/iu;
 const TIER2_UNIT_RE = /(?:วินาที|วิ|นาที|ชั่วโมง|ชม\.?|วัน|สัปดาห์|อาทิตย์|เดือน|ปี|ชิ้น|เล่ม|กล่อง|ขวด|กิโลกรัม|กิโล|กก\.?|กรัม|แคลอรี่|แคล|kcal)/iu;
 
+/** What a clip counts besides the units above. Next to a large figure the thing counted belongs to it: "7,500 ลิตร", "1,200 แก้ว". */
+const COUNTED_THING = "ลิตร|ซีซี|ครั้ง|เรื่อง|แห่ง|สาขา|ร้าน(?:ค้า|อาหาร)?|ราย|ตัว|ต้น|ใบ|แก้ว|จาน|ชาม|ถุง|แผ่น|คู่|ชุด|เครื่อง|คัน|ห้อง|หลัง|เม็ด|ซอง|ก้าว|รอบ|หน้า|แอป|ประเทศ|ไร่|ตารางเมตร|ตารางวา|เมตร|องศา|วัตต์|หน่วย|เที่ยว|ที่นั่ง|คลิป|โพสต์|ภาพ|รูป";
+/** The same amounts with their whole unit: "5 กิโลวัตต์", and "590 วันนี้" is a price and a day, not 590 days. */
+const CURRENT_CANDIDATE_RE = new RegExp(STAT_CANDIDATE_RE.source
+  .replace("กิโลกรัม|กิโล|", `${LONG_UNIT}|กิโล|`)
+  .replace("|วัน|", "|วัน(?!นี้|นั้น)|").replace("|เดือน|ปี|", "|เดือน(?!นี้|นั้น)|ปี(?!นี้|นั้น)|")
+  .replace(/\)\?\)$/u, `|${COUNTED_THING})?)`), "giu");
+const COUNTED_THING_RE = new RegExp(`[0-9๐-๙](?:${COUNTED_THING}|(?:เมกะ|กิกะ|เทระ|มิลลิ|เซนติ|ไมโคร|ไมล์).*)(?:ต่อ.*)?$`, "u");
+const ENGLISH_SCALE_RE = /^\s*(?:thousand|million|billion|trillion)\b/iu;
+/** "แพ็กคู่ 159 จาก 198 บาท": the first amount is what it costs now. */
+const NEW_FROM_OLD_RE = /(?<![\d,.])(\d[\d,]*(?:\.\d+)?)\s*(จาก(?:ราคา)?(?:ปกติ|เต็ม|เดิม)?\s*(\d[\d,]*(?:\.\d+)?)\s*บาท)/u;
+/** "2,000 ชุด|ชั้นใน": the thing counted is a longer word. */
+const thingCut = (text: string, end: number, amount: string) => COUNTED_THING_RE.test(amount) && /^[ก-๛]/u.test(text.slice(end)) && !startsWord(text, end);
+/** A price can be said without its unit: "ลดเหลือ 590 วันนี้เท่านั้น". */
+const PRICED_RE = /(?:ราคา|เหลือ|เพียง|แค่)\s*$/u;
+
+/** A share or a number of people says nothing without what they do: "คนไทย 70% ไม่มีเงินเก็บ". Next to one of these words it does. */
+const GROUP_AMOUNT_RE = /(?:%|คน|ราย|ร้าน)$/u;
+const MEASURES_RE = /ลด|โดน|บวก|เพิ่ม|โต|ขึ้น|ลง|กำไร|ขาดทุน|ดอกเบี้ย|ผลตอบแทน|ปันผล|เป็น|เหลือ|ได้|มี|แค่|เพียง|ถึง|กว่า|เกิน|จ่าย|เก็บ|ออม|ขั้นต่ำ|หัก|คืน|ภาษี|เฉลี่ย|ใช้|กิน|ค่า|อัตรา|แบต|ที่|ละ|รวม|ครบ|เสีย|ให้|คิด|ปรับ|โอกาส|ยอด|รับ|ขาย|ทั้งหมด|ชาร์จ|อยู่|มา|ไป|ติดตาม|\b(?:is|are|was|were|by|up|down|to|of|only|just|saves?|off)\b/iu;
+const needsRest = (before: string, valueText: string) => before !== "" && GROUP_AMOUNT_RE.test(valueText) && !MEASURES_RE.test(before);
+
+/** Such a word ties a sentence to the one before it. On a card of its own it says nothing. */
+const TIES_RE = /^(?:และ|แต่(?!ละ|ก่อน|เดิม|แรก)|แล้ว(?!แต่)|ก็|เพราะ|ดังนั้น)\s*/u;
+/** The caption without the word that ties it to the last one. */
+export function withoutTie(text: string): string {
+  const tie = TIES_RE.exec(text)?.[0] ?? "";
+  return tie && text.length > tie.length && startsWord(text, tie.trimEnd().length) ? text.slice(tie.length) : text;
+}
+/** "ถ้วยละ 80 บาท" is the price of a bowl, not of the cook or the shop named before it. */
+const EACH_RE = /^(.+?)\s*((?:ถ้วย|จาน|ชาม|แก้ว|ชิ้น|กล่อง|ขวด|ถุง|ไม้|ลูก|ตัว|คู่|ชุด|แพ็[กค]|ซอง|อัน|เม็ด|กิโล|โล|คืน|หัว|ที่|ใบ|ห่อ|กระปุก|หลอด|เส้น|ดอก|ต้น|แผ่น|คน)ละ)$/u;
+const NOT_SOLD_RE = /คน|เชฟ|ครัว|แม่|พ่อ|ป้า|ลุง|ยาย|เจ๊|เฮีย|เจ้าของ|ร้าน|(?:ๆ|แท้|เลย|มาก|อร่อย|ครับ|ค่ะ|คะ|นะ|จ้า)$/u;
+const soldEach = (before: string) => {
+  const [, thing = "", each = ""] = EACH_RE.exec(before) ?? [];
+  return each && NOT_SOLD_RE.test(thing) ? each : before;
+};
+
 function toAsciiDigits(raw: string): string {
   return raw.replace(/[\u0E50-\u0E59]/gu, (ch) => String(ch.charCodeAt(0) - 0x0e50));
 }
@@ -119,8 +155,8 @@ export function compactStatValue(text: string): string {
 export function isAmbiguousStatCaption(text: string): boolean {
   if (/[?？]|ไม่ได้|ไม่ใช่|ไม่ถึง|ไม่เกิน|ไม่ลด|ไม่เพิ่ม|ไม่รับประกัน|ยังไม่|\b(?:not|never)\b/iu.test(text)) return true;
   let metrics = 0;
-  for (const match of text.matchAll(STAT_CANDIDATE_RE)) {
-    if (MEANINGFUL_UNIT_RE.test(match[0]) && ++metrics > 1) return true;
+  for (const match of text.matchAll(CURRENT_CANDIDATE_RE)) {
+    if (MEANINGFUL_UNIT_RE.test(match[0]) && !COUNTED_THING_RE.test(match[0].replace(/\s/gu, "")) && ++metrics > 1) return true;
   }
   return false;
 }
@@ -132,10 +168,13 @@ const JOINING_LABEL_RE = /^(?:ก็|แค่|เพียง|คือ|ที�
 
 const MAX_LABEL_CHARS = 28;
 /** The words around an amount that fit on a card, from the start of a phrase to the end of one. Null when only a cut phrase would fit: the caption says it whole. */
-function wholePhrases(before: string, after: string): [string, string] | null {
+function wholePhrases(before: string, after: string, needed = false): [string, string] | null {
   if (before.length + after.length < MAX_LABEL_CHARS) return [before, after];
+  if (needed && before && after) return null;
   if (before && before.length <= MAX_LABEL_CHARS) return [before, ""];
-  const places = phraseBreaks(before || after).filter(({ cost }) => cost <= 1).map(({ index }) => index);
+  // Only the words next to the amount can come on the card, however long the caption is.
+  const from = Math.max(0, before.length - 3 * MAX_LABEL_CHARS), near = before ? before.slice(from) : after.slice(0, 3 * MAX_LABEL_CHARS);
+  const places = phraseBreaks(near).filter(({ cost }) => cost <= 1).map(({ index }) => index + (before ? from : 0));
   const start = places.find(index => before.length - index <= MAX_LABEL_CHARS), end = places.findLast(index => index <= MAX_LABEL_CHARS);
   if (before) return start === undefined ? null : [before.slice(start).trim(), ""];
   return end === undefined ? null : ["", after.slice(0, end).trim()];
@@ -145,13 +184,15 @@ function wholePhrases(before: string, after: string): [string, string] | null {
 const STAYS_WITH_AMOUNT_RE = /^(?:ต่อ|ละ|เท่านั้น|เอง|แรก|สุดท้าย|เต็ม|ถ้วน|พอดี|โดย|ใน|ภายใน|จาก|ของ|ทั้ง|ทุก|ขึ้นไป|กว่า)/u;
 
 /** Said right before an amount, such a word is read with it: "ภายใน 24 ชั่วโมง", "เพิ่มเป็น 28%". */
-const LEADS_AMOUNT = ["มากกว่า", "น้อยกว่า", "ไม่เกิน", "ประมาณ", "ภายใน", "อยู่ที่", "เกือบ", "เพียง", "ตั้งแต่", "ราวๆ", "ราว", "กว่า", "เกิน", "แค่", "เป็น", "ถึง", "จาก", "เหลือ", "เมื่อ", "อีก", "ให้", "มี", "ใน", "ที่"];
+const LEADS_AMOUNT = ["ลดเหลือ", "จะมี", "มากกว่า", "น้อยกว่า", "ไม่เกิน", "ประมาณ", "ภายใน", "อยู่ที่", "เกือบ", "เพียง", "ตั้งแต่", "ราวๆ", "ราว", "กว่า", "เกิน", "แค่", "เป็น", "ถึง", "จาก", "เหลือ", "เมื่อ", "อีก", "ให้", "มี", "ใน", "ที่"];
+/** "จะเพิ่มเป็น 28%": how it changes and to what is one thing said. */
+const TURNS_TO_RE = /(?:ปรับ|ขยับ|เพิ่ม|ลด|เติบโต|โต|พุ่ง|กลาย|คิด|ขึ้น|ลง)+(?:ไป)?(?:เป็น|เหลือ|ถึง)$/u;
 /** Such words say nothing next to an amount. */
-const EMPTY_BEFORE_AMOUNT = ["ก็", "คือ", "ว่า", "นะ", "และ", "แต่", "หรือ", "กับ", "ของ", "ทั้ง", "ตั้ง"];
+const EMPTY_BEFORE_AMOUNT = ["ก็", "คือ", "ว่า", "นะ", "และ", "แต่", "หรือ", "กับ", "ของ", "ทั้ง", "ตั้ง", "จะ"];
 /** "4 อย่างนี้", "3 ปีกว่า": the end of the amount itself. */
 const ENDS_AMOUNT_RE = /^(?:นี้|นั้น|กว่าๆ|กว่า|แรก|สุดท้าย|ขึ้นไป|ครึ่ง|ถ้วน|เต็ม|เท่านั้น|ๆ)(?=\s|$|[ก-ฮเ-ไ])/u;
 /** "แพงกว่า 500 บาท" is dearer by that much, not more than that much; "เข้าถึง" and "เรื่องราว" are one word. */
-const KEEPS_ITS_END_RE = /(?:(?:แพง|ถูก|เร็ว|ช้า|ดี|เยอะ|แย่|คุ้ม|ประหยัด|เก่ง)กว่า|(?:เข้า|คิด|นึก|พูด|กล่าว)ถึง|เรื่องราว)$/u;
+const KEEPS_ITS_END_RE = /(?:(?:แพง|ถูก|เร็ว|ช้า|ดี|เยอะ|แย่|คุ้ม|ประหยัด|เก่ง)กว่า|(?:เข้า|คิด|นึก|พูด|กล่าว)ถึง|เรื่องราว|(?:ติด|จัด|ก่อ|แต่ง|ที่)ตั้ง)$/u;
 let wordEdges: Intl.Segmenter | undefined;
 function startsWord(text: string, at: number): boolean {
   if (!at || /\s/u.test(text[at - 1])) return true;
@@ -164,6 +205,13 @@ function leadOf(aboveText: string): { above: string; lead: string } {
   const known = splitLabels.get(aboveText);
   if (known) return known;
   let above = aboveText.trim(), lead = "";
+  const turn = KEEPS_ITS_END_RE.test(above) ? null : TURNS_TO_RE.exec(above);
+  if (turn && startsWord(above, turn.index)) {
+    // Too long to stand beside the amount: the label stays whole above it.
+    if (turn[0].length > 10) return { above, lead };
+    lead = turn[0];
+    above = above.slice(0, turn.index).trimEnd();
+  }
   for (let more = true; more && above && !KEEPS_ITS_END_RE.test(above);) {
     more = false;
     for (const word of [...LEADS_AMOUNT, ...EMPTY_BEFORE_AMOUNT]) {
@@ -192,6 +240,8 @@ export function statLabelLines({ labelText, aboveText = "" }: Pick<StatCardItem,
   return { ...leadOf(before), below: after.slice(tail.length).trim(), tail };
 }
 
+/** The polite word a sentence closes with. */
+const CLOSING_RE = /(?:เลย)?(?:นะ)?(?:ครับ|คับ|ค่ะ|คะ|จ้า|จ้ะ|นะ)$/u;
 const LABEL_START_RE = /^[!?:;,\-–—·•]+/u;
 const LABEL_EDGE_RE = /^[!?:;,\-–—·•]+|[!?:;,\-–—·•]+$/gu;
 
@@ -207,15 +257,24 @@ export function extractStatCalloutFromText(rawText: string, look?: Look): StatCa
   const text = (rawText || "").replace(/\s+/g, " ").trim();
   if (!text) return null;
 
+  const current = isCurrentLook(look);
+  const sale = current ? NEW_FROM_OLD_RE.exec(toAsciiDigits(text)) : null;
+  if (sale && parseLeadingNumber(sale[1]) < parseLeadingNumber(sale[3])) {
+    const said = withoutTie(text.slice(0, sale.index).trim()), at = sale.index + sale[0].length - sale[2].length;
+    if (/[0-9๐-๙]/u.test(said) || said.length + sale[2].length >= MAX_LABEL_CHARS || !startsWord(text, at)) return null;
+    return { valueText: sale[1], labelText: `${said} ${text.slice(at, at + sale[2].length)}`.trim(), ...(said ? { aboveText: said } : {}) };
+  }
+
   let best: { callout: StatCallout; tier: number } | null = null;
 
-  for (const match of text.matchAll(STAT_CANDIDATE_RE)) {
+  for (const match of text.matchAll(current ? CURRENT_CANDIDATE_RE : STAT_CANDIDATE_RE)) {
     const rawMatched = match[0];
     const matchIndex = match.index;
     if (!rawMatched || matchIndex === undefined) continue;
 
     const compactRaw = rawMatched.replace(/\s+/g, "").trim();
     if (!compactRaw) continue;
+    if (current && (cutsWord(text, match) || ENGLISH_SCALE_RE.test(text.slice(matchIndex + rawMatched.length)))) continue;
 
     let before = text.slice(0, matchIndex).trim();
     let after = text.slice(matchIndex + rawMatched.length).trim();
@@ -233,6 +292,10 @@ export function extractStatCalloutFromText(rawText: string, look?: Look): StatCa
       }
     }
 
+    // "3 จาก 10 คน" is one share. Its second half alone is another number.
+    if (current && /[0-9๐-๙]\s*(?:จาก|ใน)(?:ทั้งหมด)?$/u.test(before)) continue;
+    if (current && thingCut(text, matchIndex + rawMatched.length, compactRaw)) continue;
+
     // Reject stray dates, years, clock times, and episode/chapter ordinals
     if (FOLLOWING_NON_STAT_SUFFIX_RE.test(after)) continue;
     const hasHardMetricSymbol = /(?:%|เปอร์เซ็นต์|percent|[+$฿€¥]|บาท|ดอลลาร์|เท่า|[xX])/iu.test(compactRaw);
@@ -242,7 +305,8 @@ export function extractStatCalloutFromText(rawText: string, look?: Look): StatCa
     const numericDigits = asciiCompact.replace(/[^\d]/g, "");
     if (!numericDigits) continue;
 
-    const hasUnitOrSymbol = MEANINGFUL_UNIT_RE.test(compactRaw);
+    const thing = current && COUNTED_THING_RE.test(compactRaw), bare = /[0-9๐-๙]$/u.test(compactRaw);
+    const hasUnitOrSymbol = MEANINGFUL_UNIT_RE.test(compactRaw) && !thing || current && bare && numericDigits.length > 1 && PRICED_RE.test(before) && /^วันนี้|^เท่านั้น/u.test(after);
     const numValue = parseLeadingNumber(compactRaw);
 
     if (!hasUnitOrSymbol) {
@@ -266,12 +330,17 @@ export function extractStatCalloutFromText(rawText: string, look?: Look): StatCa
 
     // Normalize spelled-out Thai/English percent into compact "%" for crisp badge layout
     const valueText = compactStatValue(compactRaw);
+    const tier = scoreStatMatchTier(valueText);
+    if (current && best && tier <= best.tier) continue;
 
+    if (current) before = soldEach(withoutTie(before));
+    const spoken = after.replace(CLOSING_RE, "").trim(), rest = current && !JOINING_LABEL_RE.test(spoken) && /[\p{L}\p{N}]/u.test(spoken);
+    const needed = rest && (needsRest(before, valueText) || bare);
     // "ได้ 18,250 บาท เอาไป | เที่ยวญี่ปุ่น": the start of the next phrase says nothing about the amount.
-    if (isCurrentLook(look) && before && !(after && text.endsWith(rawMatched.trim() + after) && ENDS_AMOUNT_RE.test(after)) && (JOINING_LABEL_RE.test(after) || !/[\p{L}\p{N}]/u.test(after)
+    if (current && before && !needed && !(after && text.endsWith(rawMatched.trim() + after) && ENDS_AMOUNT_RE.test(after)) && (JOINING_LABEL_RE.test(after) || !/[\p{L}\p{N}]/u.test(after)
       || /\s$/u.test(text.slice(0, text.length - after.length)) && /^[ก-๛]/u.test(after) && !STAYS_WITH_AMOUNT_RE.test(after))) after = "";
-    if (isCurrentLook(look)) {
-      const whole = wholePhrases(before, after);
+    if (current) {
+      const whole = wholePhrases(before, after, needed);
       if (!whole) continue;
       [before, after] = whole;
     }
@@ -287,7 +356,6 @@ export function extractStatCalloutFromText(rawText: string, look?: Look): StatCa
       ? `${combinedLabel.slice(0, MAX_LABEL_CHARS - 1).trim()}…`
       : combinedLabel;
 
-    const tier = scoreStatMatchTier(valueText);
     if (!best || tier > best.tier) {
       const above = before.replace(LABEL_EDGE_RE, "").length ? before.replace(LABEL_START_RE, "") : "";
       const aboveText = labelText.slice(0, above.length);
@@ -376,7 +444,7 @@ function joinedStatBeat(first: StatCaptionInput, second: StatCaptionInput): Stat
   const own = extractStatCalloutFromText(right, 2);
   const leans = own?.valueText === stat.valueText && own.labelText === own.aboveText?.trim() && JOINING_LABEL_RE.test(own.labelText)
     && !stat.labelText.endsWith("…");
-  return leans || matches(left, right) || matches(right, left)
+  return leans || matches(withoutTie(left), right) || matches(right, left)
     // Such a card comes in with its amount, or just early enough to be read: the phrase was a caption already.
     ? { text, startMs: leans ? Math.max(first.startMs, Math.min(second.startMs, second.endMs - 1200)) : first.startMs, endMs: second.endMs } : null;
 }
@@ -387,11 +455,24 @@ const OPENS_LABEL_RE = /^(?:ราคา|ยอด|รวม|ทั้งหม�
 const MID_PHRASE_RE = /^(?:สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ที่|ให้|ขึ้น|ลง|ไป|มา|ไว้|ของ|ได้|ด้วย|ใน|กับ|ว่า|และ|หรือ|ๆ)/u;
 /** "ผู้สูงอายุ | ไทยมีมากกว่า 13 ล้านคน": cut off from its first words a label can say something else, so they come back when there is room. */
 function wholeLabel(stat: StatCallout, before: StatCaptionInput | undefined, startMs: number, listed: boolean): StatCallout {
-  const lead = typeof before?.text === "string" ? before.text.trim() : "";
-  if (!lead || !stat.aboveText || !stat.labelText.startsWith(stat.aboveText) || stat.labelText.endsWith("…") || !listed && OPENS_LABEL_RE.test(stat.labelText) || MID_PHRASE_RE.test(lead)
+  const lead = typeof before?.text === "string" ? withoutTie(before.text.trim()) : "";
+  if (!lead || !stat.aboveText || soldEach(lead + stat.aboveText) !== lead + stat.aboveText || !stat.labelText.startsWith(stat.aboveText) || stat.labelText.endsWith("…") || !listed && OPENS_LABEL_RE.test(stat.labelText) || MID_PHRASE_RE.test(lead)
     || startMs - before!.endMs > 120 || /[0-9๐-๙.!?…]|(?:ครับ|คับ|ค่ะ|คะ|นะ|จ้า|จ้ะ|เลย|แล้ว)$/u.test(lead) || lead.length + 1 + stat.labelText.length > 28) return stat;
   const aboveText = joinSaid(lead, stat.aboveText, startMs - before!.endMs);
   return { ...stat, labelText: aboveText + stat.labelText.slice(stat.aboveText.length), aboveText };
+}
+
+/** "แท้ๆถ้วยละ 80 บาท": the caption stays for its first words, and with a card the price would be read twice. */
+function pricesOther(text: string): boolean {
+  const before = /^([^0-9๐-๙]+)[0-9๐-๙]/u.exec(withoutTie(text.trim()))?.[1].trim() ?? "";
+  return soldEach(before) !== before;
+}
+
+/** "ครบ 20 ปี | จะมีประมาณ 1.56 ล้านบาท": a time that names what the amount after it is about. */
+const SPAN_RE = /^(?:พอ|เมื่อ)?\s*(?:(?:ครบ|ผ่านไป|อีก|ภายใน|ใน)\s*[0-9๐-๙]+\s*(?:ปี|เดือน|สัปดาห์|วัน)|[0-9๐-๙]+\s*(?:ปี|เดือน|สัปดาห์|วัน)(?:ผ่านไป|ต่อมา))$/u;
+function spanBefore(before: StatCaptionInput | undefined, startMs: number): string {
+  const lead = typeof before?.text === "string" ? withoutTie(before.text.trim()) : "";
+  return lead && startMs - before!.endMs <= 400 && SPAN_RE.test(lead) ? lead : "";
 }
 
 /** "ถ้าไม่ | เกิน 3 วัน": without the caption before it the card would say the opposite, or start inside a phrase. */
@@ -473,7 +554,7 @@ function resultBeat(beats: readonly StatBeat[], captions: readonly StatCaptionIn
   // Words next to it count when they are said in one breath and are not about an amount of their own.
   const near = (from: number, to: number) => {
     const text = captions[from]?.text, gap = (captions[to]?.startMs ?? 0) - (captions[from]?.endMs ?? 0);
-    return { text: typeof text === "string" && !/[0-9๐-๙]/u.test(text) ? text : "", gap };
+    return { text: typeof text === "string" && (!/[0-9๐-๙]/u.test(text) || SPAN_RE.test(text.trim())) ? text : "", gap };
   };
   const says = ({ beat, unit }: typeof amounts[number], i: number) => {
     const last = beat.index + (beat.joined ? 1 : 0), before = near(beat.index - 1, beat.index);
@@ -547,8 +628,22 @@ export function planStatCardsForCaptions(
     // may otherwise look like a sub-millisecond overlap.
     const startMs = Math.max(0, Math.round(cap.startMs));
     const found = extractStatCalloutFromText(cap.text, opts.look);
-    const extracted = found && current && !joined ? wholeLabel(found, captions[i - 1], cap.startMs, list.length > 1) : found;
-    if (!extracted || (current && (isAmbiguousStatCaption(cap.text) || JOINING_LABEL_RE.test(extracted.labelText)))) return;
+    let extracted = found && current && !joined ? wholeLabel(found, captions[i - 1], cap.startMs, list.length > 1) : found;
+    if (!extracted || current && isAmbiguousStatCaption(cap.text)) return;
+    if (current && JOINING_LABEL_RE.test(extracted.labelText)) {
+      // The sum itself needs no other words. Any other amount says what it is about, or stays a caption.
+      const when = joined ? "" : spanBefore(captions[i - 1], cap.startMs), { labelText, aboveText = "" } = extracted;
+      if (when && aboveText) extracted = { ...extracted, labelText: `${when} ${labelText}`, aboveText: `${when} ${aboveText}` };
+      // "$20 หรือประมาณ 650 บาท" says the last amount once more.
+      else if (cap !== result?.caption || !MONEY_RE.test(extracted.valueText) || /^(?:หรือ|or\b)/iu.test(extracted.labelText)) return;
+    }
+    if (current && pricesOther(joined && typeof captions[i + 1]?.text === "string" ? captions[i + 1].text : cap.text)) return;
+    // "จากปกติ 790 บาท" on its own would put the old price up as the news.
+    if (current && !comparison && list.length < 2 && MONEY_RE.test(extracted.valueText) && /(?:ปกติ|เดิม|เต็ม)$/u.test((extracted.aboveText ?? "").trim())) return;
+    // "คนไทย 70% | ไม่มีเงินเก็บ": without the next caption the card says nothing about them.
+    const next = captions[i + (joined ? 2 : 1)];
+    if (current && extracted.labelText === extracted.aboveText && needsRest(extracted.aboveText, extracted.valueText)
+      && typeof next?.text === "string" && next.startMs - cap.endMs <= 40) return;
     if (current && losesItsStart(captions[i - 1], cap.startMs) && !extracted.labelText.startsWith(captions[i - 1].text.trim())) return;
     if (comparison && opts.minGapMs === undefined && cards[0]?.valueText === extracted.valueText) return;
 

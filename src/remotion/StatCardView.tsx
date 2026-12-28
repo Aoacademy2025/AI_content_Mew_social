@@ -1,6 +1,7 @@
 import React from "react";
 import { baseGraphemeCount } from "../lib/card-line-budget";
 import { isCurrentLook, type Look } from "../lib/look";
+import { lineCuts } from "../lib/phrase-breaks";
 import { statLabelLines, type StatCardItem } from "../lib/stat-cards";
 import { OverlayGlint } from "./OverlayGlint";
 
@@ -72,6 +73,15 @@ export function statCardPreviewElapsedMs(
 function statValueLines(valueText: string) {
   const [, number, unit] = /^(.*[0-9๐-๙])([ก-๛A-Za-z.]{2,})$/u.exec(valueText) ?? [valueText, valueText, ""];
   return { number, unit };
+}
+
+const words = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("th", { granularity: "word" }) : null;
+/** A label too long for one line turns between two phrases: "ตัวถูกกินไฟ | เดือนละ", never "กิน | ไฟ". */
+function phraseLabel(text: string): string {
+  if (!words || baseGraphemeCount(text) <= 14) return text;
+  const turns = new Set(lineCuts(text).filter(({ index, cost }) => cost <= 0.5 && index > 3 && index < text.length - 3).map(({ index }) => index));
+  if (!turns.size) return text;
+  return [...words.segment(text)].map(({ segment, index }) => (index && !/\s$/u.test(text.slice(0, index)) && !/^\s/u.test(segment) ? turns.has(index) ? "\u200B" : "\u2060" : "") + segment).join("");
 }
 
 export function StatCardBadge({
@@ -151,7 +161,8 @@ export function StatCardBadge({
       }}
     >
       {ruled && <span aria-hidden style={rule} />}
-      <span style={{ minWidth: 0, overflowWrap: "break-word", textWrap: "balance" }}>{text}</span>
+      {/* The lines beside a label give way before it turns. */}
+      <span style={{ minWidth: 0, ...(ruled ? { flexShrink: 0, maxWidth: `calc(100% - ${px(46)})` } : {}), overflowWrap: "break-word", textWrap: "balance" }}>{phraseLabel(text)}</span>
       {ruled && <span aria-hidden style={{ ...rule, transform: "rotate(180deg)" }} />}
     </div>
   );
