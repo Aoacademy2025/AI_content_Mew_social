@@ -134,7 +134,8 @@ function captionWindow(
   });
   // A card that turned its page before the last word was said has shown them all: the same words would come back below.
   const tailMs = runFrom > startMs && endMs - runTo < 1 && from === runFrom ? runTo - runFrom : 0;
-  if (tailMs && tailMs <= LEAST_SHOWN_MS && missingMs <= tailMs && runFrom - startMs >= LEAST_SHOWN_MS) return null;
+  const nextPage = surfaces.some(({ card, fromMs, toMs }) => card !== undefined && toMs > endMs && fromMs <= endMs + BLINK_MS);
+  if (tailMs && nextPage && tailMs <= LEAST_SHOWN_MS && missingMs <= tailMs && runFrom - startMs >= LEAST_SHOWN_MS) return null;
   if (lateMs && missingMs <= lateMs || longestMs <= BLINK_MS && missingMs <= Math.min(GAPS_MS, (endMs - startMs) / 2)) return null;
   to = Math.min(endMs, Math.max(to, from + least));
   from = Math.max(startMs, Math.min(from, to - least));

@@ -274,11 +274,16 @@ export function sentenceCutCost(text: string): (at: number) => number {
 }
 
 /** These say little without what they are done to: โบก|รถ, ร้อง|เพลง. */
-const TAKES_OBJECT = new Set("ขอ ร้อง โบก หยุด ล้าง เปิด ปิด ใส่ อ่าน เขียน ฟัง จอด ขับ ขุด ยก ถือ เช็ด ตัด ต้ม ปรุง จ่าย โอน ถอด สวม หยิบ จับ กด เติม เท ผสม ปลูก รด เช่า จอง ซ่อม แปรง ซัก ตาก รีด วาด ถ่าย เสียบ ปั่น เย็บ ทา".split(" "));
+const TAKES_OBJECT = new Set("ขอ ร้อง โบก หยุด ล้าง ใส่ อ่าน เขียน ฟัง จอด ขับ ขุด ยก ถือ เช็ด ตัด ต้ม ปรุง จ่าย โอน ถอด สวม หยิบ จับ กด เติม เท ผสม ปลูก รด เช่า จอง ซ่อม แปรง ซัก ตาก รีด วาด ถ่าย เสียบ ปั่น เย็บ ทา".split(" "));
 const SHORT_OBJECT = 10;
 /** "ขอ | อย. ก่อน": the space before a short form is typography. */
 const ASKS_FOR_RE = /(?:ขอ|เลข|จาก|ของ|ผ่าน|มี|ที่|ใน|กับ|ได้|ไป|จด|แจ้ง)$/u;
 const isShortForm = (word: string, after: string) => THAI_ABBREV_TOKEN_RE.test(word) && (word.endsWith(".") || after.startsWith(".")) && !THAI_WORDS_OF_CONSONANTS.has(word.replace(/\.$/u, ""));
+
+/** "ก่อนแก้อย่างอื่น" is before doing it, "จ่ายก่อนใช้ทีหลัง" is first one and then the other. */
+const BEFORE_DOING_RE = /^ก่อน(?:แก้|กิน|นอน|ออกจาก|ซื้อ|ขาย|เริ่ม|ใช้|ทำ|จ่าย|โอน|ตัดสินใจ|สมัคร|เซ็น|ส่ง|กด|เปิด|ปิด|ลงทุน|ลงมือ|ขับ|เลือก|จอง)(?!.{0,8}(?:ทีหลัง|ค่อย))/u;
+/** "กางเกงยีนส์|หนึ่งตัว". */
+const SPOKEN_COUNT_RE = /^(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)+(?:ตัว|ชุด|เครื่อง|หลัง|คน|ใบ|คู่|ชิ้น|อัน|แก้ว|จาน|ชาม|ขวด|ถุง|กล่อง|คัน|เล่ม|ลูก|ครั้ง|รอบ)$/u;
 
 /** How much a reader loses when a card ends between two words of one phrase. */
 function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, leftText: string, afterRight: string, opensPhrase: boolean, n: number): number {
@@ -304,6 +309,8 @@ function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, lef
   if (left.word === "ได้") return CUT_PLAIN;
   if (left.word === "อยู่" && PLACED_RE.test(left.word + right.word)) return leaning;
   if (left.word === "แล้ว" && (opensPhrase || /^(?:ค่อย|ก็|จึง)$/u.test(right.word)) || left.word.endsWith("ผู้ที่")) return leaning;
+  // "5 ของที่|ต้องมี".
+  if (n > 1 && !spaced && /[0-9๐-๙]\s*ของที่$/u.test(left.word === "ที่" ? leftText : right.word === "ที่" ? leftText + "ที่" : "")) return CUT_BOUND + 6;
   if (THAI_BINDS_NEXT.has(left.word)) return CUT_BOUND;
   if (n > 1 && !spaced && left.word !== "หนึ่ง" && THAI_COUNT_RE.test(left.word) && thai) return CUT_BOUND;
   if (n > 1 && left.word.endsWith("ชื่อ") && /^["“A-Za-z]/u.test(right.word)) return CUT_BOUND;
@@ -318,6 +325,10 @@ function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, lef
   if (n > 1 && ASKS_FOR_RE.test(left.word) && isShortForm(right.word, afterRight)) return CUT_BOUND;
   if (THAI_LEADS_VERB.has(left.word) || ENGLISH_BINDS_NEXT_RE.test(left.word)) return leaning;
   if (spaced && /[A-Za-z]$/.test(left.word) && /^(?:[0-9]|[A-Za-z-]*[0-9])/.test(right.word)) return CUT_BOUND;
+  if (n > 1 && spaced && PHONE_RE.test(right.word)) return 0;
+  if (n > 1 && !spaced && BEFORE_DOING_RE.test(right.word + afterRight)) return 0.5;
+  if (n > 1 && !spaced && BEFORE_DOING_RE.test(left.word + right.word + afterRight)) return CUT_BOUND;
+  if (n > 1 && thai && !spaced && SPOKEN_COUNT_RE.test(right.word)) return CUT_MOTION;
   if (THAI_CLOSES_PHRASE.has(right.word) && !(n === 1 && !THAI_BINDS_PREVIOUS.has(right.word))) return CUT_BOUND;
   if (PLACED_RE.test(right.word + afterRight) && /^(?:[0-9๐-๙].*|บาท|กล่อง|ชิ้น|อัน|ใบ|ตัว|คน)$/u.test(left.word)) return 0;
   if (THAI_BINDS_PREVIOUS.has(right.word) && !(spaced && /[A-Za-z]$/.test(left.word))) return CUT_BOUND;
