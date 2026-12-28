@@ -1600,6 +1600,10 @@ withLookText(CURRENT_LOOK, () => {
   ] as [string, boolean][]) check(`"${text}" ${sides ? "has" : "has no"} two sides`, sureInsert("doodle.before-after-split", text) === sides);
   check("one good sentence goes on the plain card", layoutFor("doodle.before-after-split", "กาแฟร้านนี้หอมมาก") === "doodle.hook-character", layoutFor("doodle.before-after-split", "กาแฟร้านนี้หอมมาก"));
 
+  // A number is about the thing named before it, not about a sentence that is already whole.
+  for (const [text, sure] of [["โครงการนี้ เสร็จไปแล้ว 60%", true], ["รายได้เดือนนี้ เพิ่มขึ้น 40%", true], ["ชอบร้านนี้ ลูกค้ากลับมา 80%", false], ["กินแบบนี้ น้ำหนักลง 5 กิโล", false]] as [string, boolean][])
+    check(`"${text}" is ${sure ? "a" : "no"} number card`, sureInsert("bento.glass-metrics", text) === sure);
+
   // The next price belongs to the next offer, and which time it was is no count.
   check("a price stays with its own count", spokenPhrases("1 ถุง 120 บาท 3 ถุง 330 บาท").join("|") === "1 ถุง 120 บาท|3 ถุง 330 บาท", spokenPhrases("1 ถุง 120 บาท 3 ถุง 330 บาท").join("|"));
   const steps = spokenPhrases("1. ล้างผักให้สะอาด 2. หั่นเป็นท่อน 3. ลวกหนึ่งนาที เท่านี้ก็พร้อมกินแล้ว");

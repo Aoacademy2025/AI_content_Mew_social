@@ -10,7 +10,7 @@ import { baseGraphemeCount } from "./card-line-budget";
 import { readNumberScene } from "./motion-number-scene";
 import { motionQuantities } from "./thai-quantities";
 import { isFirstLookText } from "./look";
-import { TIME } from "./phrase-breaks";
+import { TELLS, TIME } from "./phrase-breaks";
 
 /**
  * What a card says, written for the layout it is on.
@@ -471,6 +471,11 @@ function mirrored(phrases: readonly string[]): number {
   return same >= 6 && /[ก-๎]{3}$/u.test(a[2].slice(0, same)) ? right : -1;
 }
 
+/** "โครงการนี้", "กระทะใบนี้": a name with nothing said about it yet, so the number after it is about this thing. */
+const namesThing = (phrase: string) => /^\S{2,20}(?:นี้|นั้น)$/u.test(phrase) && !ACTION.test(phrase)
+  // "รายได้", "ค่าใช้จ่าย" and "ผู้ใช้" are things, whatever verb is in them.
+  && !TELLS.test(phrase.replace(/^(?:ราย|ค่า|ยอด|ผู้|ความ|การ)[ก-๎]{2,6}/u, ""));
+
 /**
  * Whether a card for these words says only what they say. Two panels want two sides, a large
  * number wants its own words above it, and no line joins two sentences.
@@ -492,7 +497,7 @@ export function sureInsert(templateId: MotionTemplateId, text: string): boolean 
   const before = phrases.slice(0, at).filter(phrase => TIME.exec(phrase)?.[0] !== phrase), lead = phrases[at] ?? "";
   return !before.length || !before.some(phrase => CLOSED.test(phrase) || QUESTION.test(phrase) || FORBIDS.test(phrase))
     && (CHANGED.test(text) || before.length === 1 && !/[0-9๐-๙]/u.test(before[0]) && baseGraphemeCount(before[0]) <= 30
-      && /^(?:ลด|เหลือ|ราคา|แค่|เพียง|เริ่มต้น|พิเศษ|ขาย|ประหยัด|จ่าย)/u.test(lead));
+      && (/^(?:ลด|เหลือ|ราคา|แค่|เพียง|เริ่มต้น|พิเศษ|ขาย|ประหยัด|จ่าย)/u.test(lead) || namesThing(before[0])));
 }
 
 const NUMBER_TWIN: Partial<Record<MotionTemplateId, MotionTemplateId>> = {
