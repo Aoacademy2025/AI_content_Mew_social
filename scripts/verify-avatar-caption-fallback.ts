@@ -48,7 +48,7 @@ check(
 // as avatar_script_clock so it can never masquerade as measured timing.
 check(
   "the spoken-script clock is the last rung of the timing ladder (ADR 0056)",
-  /capRes = captionsFromSpokenScript\(narrationText[\s\S]{0,200}subtitleTimingSource = "avatar_script_clock";/.test(orchestrator),
+  /capRes = inLook\(\(\) => captionsFromSpokenScript\(narrationText[\s\S]{0,200}subtitleTimingSource = "avatar_script_clock";/.test(orchestrator),
 );
 
 if (failures > 0) {
