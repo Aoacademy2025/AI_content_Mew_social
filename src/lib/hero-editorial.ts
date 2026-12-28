@@ -1,9 +1,9 @@
 import { matchCaptionTimedWords } from "@/lib/caption-timed-words";
 import type { HeadlineHookConfig } from "@/lib/headline-hook";
-import { lookField, withLookText, type Look } from "@/lib/look";
+import { lookField, type Look } from "@/lib/look";
 import { captionPointNumbers } from "@/lib/numbered-points";
 import {
-  formatSubtitleCardDisplayText,
+  subtitleCardText,
   sanitizeSubtitleDisplayText,
   smoothFlashPopupTimings,
 } from "@/lib/subtitle-text-sanitization";
@@ -75,12 +75,12 @@ export function buildHeroSubtitleOverlayConfig(input: {
     .map((caption, index) => ({
       caption,
       pointNumber: pointNumbers.get(index),
-      displayText: withLookText(design.look, () => formatSubtitleCardDisplayText(caption.text.trim(), design.fontSize)),
+      shown: subtitleCardText(caption.text.trim(), design.fontSize, design.look),
     }))
-    .filter(({ displayText }) => displayText.length > 0);
+    .filter(({ shown }) => shown.text.length > 0);
   const canReserveTailFrames = durationInFrames >= visibleCaptions.length;
   let frameCursor = 0;
-  const rawPopups = visibleCaptions.flatMap(({ caption, displayText, pointNumber }, visibleIdx) => {
+  const rawPopups = visibleCaptions.flatMap(({ caption, shown, pointNumber }, visibleIdx) => {
     if (frameCursor >= durationInFrames) return [];
     const remainingAfter = visibleCaptions.length - 1 - visibleIdx;
     const maxEnd = canReserveTailFrames ? durationInFrames - remainingAfter : durationInFrames;
@@ -92,7 +92,7 @@ export function buildHeroSubtitleOverlayConfig(input: {
     if (end <= start) return [];
     frameCursor = end;
     const matchedWords = matchCaptionTimedWords({
-      captionText: displayText,
+      captionText: shown.text,
       startMs: caption.startMs,
       endMs: caption.endMs,
       startFrame: start,
@@ -104,7 +104,7 @@ export function buildHeroSubtitleOverlayConfig(input: {
       word: sanitizeSubtitleDisplayText(w.word) || w.word,
     }));
     return [{
-      text: displayText,
+      ...shown,
       start,
       end,
       tag: caption.tag,

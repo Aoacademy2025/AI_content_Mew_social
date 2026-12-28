@@ -376,11 +376,13 @@ export function motionCardTexts(config: Pick<MotionTemplateConfig, "templateId" 
 
 export type SpokenToken = { word?: string; text?: string; startMs: number; endMs: number };
 type Speech = { key: string; start: number[]; end: number[] };
+/** A timed word is "60" where the card says "60%": signs are heard with the number. */
+const heardKey = (text: string) => spokenKey(text).replace(/[%฿]/gu, "");
 
 export function speechOf(tokens: readonly SpokenToken[]): Speech {
   const speech: Speech = { key: "", start: [], end: [] };
   for (const token of tokens) {
-    const key = spokenKey(token.word ?? token.text ?? "");
+    const key = heardKey(token.word ?? token.text ?? "");
     const length = Math.max(0, token.endMs - token.startMs);
     if (!key || !Number.isFinite(token.startMs) || !Number.isFinite(length)) continue;
     for (let i = 0; i < key.length; i++) {
@@ -394,7 +396,7 @@ export function speechOf(tokens: readonly SpokenToken[]): Speech {
 
 /** Where `texts` are said, one after another, nearest to `aroundMs`. */
 function heardAt(texts: readonly string[], speech: Speech, aroundMs: number) {
-  const keys = texts.map(spokenKey);
+  const keys = texts.map(heardKey);
   const all = keys.join("");
   if (!all || keys.some(key => !key)) return null;
   let from = -1;
@@ -578,7 +580,7 @@ export function timeMotionCard(
     const scene = readNumberScene(plain.templateId, props);
     const said = scene?.kind === "versus" && props.leftText && props.rightText
       ? [scene.left, scene.right].map(({ text, reason }, i) => {
-        const [whole, statement] = [spokenKey(text), spokenKey(reason)];
+        const [whole, statement] = [heardKey(text), heardKey(reason)];
         return statement && whole.endsWith(statement)
           ? speech.start[heard.places[i + texts.length - 2] + whole.length - statement.length] : NaN;
       }) : [];

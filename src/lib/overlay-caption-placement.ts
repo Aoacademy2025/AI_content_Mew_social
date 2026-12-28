@@ -1,9 +1,10 @@
-import { matchCaptionTimedWords, type CaptionTimedWordInput } from "./caption-timed-words";
+import { matchCaptionTimedWords, normalizeCaptionLexicalText, type CaptionTimedWordInput } from "./caption-timed-words";
 import type { CoordinatedSubtitlePopup } from "./face-safe-placement";
-import { isCurrentLook, type Look } from "./look";
+import { isCurrentLook, withLookText, type Look } from "./look";
 import type { OverlayMotionCard } from "./motion-visible-copy";
 import { headlineHookEndFrame, type HeadlineHookConfig } from "./headline-hook";
-import { shownPieces, textKey, textShows, type PictureText, type SaidAround, type VisibleText } from "./shown-text";
+import { phraseStands, shownPieces, textKey, textShows, type PictureText, type SaidAround, type VisibleText } from "./shown-text";
+import { queuePopupTimings, sanitizeSubtitleDisplayText, smoothFlashPopupTimings } from "./subtitle-text-sanitization";
 import { compactStatValue, findActiveStatCard, isAmbiguousStatCaption, statCardTop, type StatCardItem } from "./stat-cards";
 
 const compact = (text: string) => text.replace(/[\s\u200B\u2060]/gu, "");
@@ -44,6 +45,7 @@ type CaptionPopup = {
   contiguousNext?: boolean;
   words?: readonly { word: string; startFrame: number; endFrame: number }[];
   pointNumber?: number;
+  source?: string;
 };
 type Surfaces = {
   fps: number;
@@ -56,12 +58,18 @@ type Surfaces = {
 
 /** Spoken words may be missing on the picture for this long, give or take half a frame. */
 const BLINK_MS = 317;
+/** A card may bring the words this long after they were said. A caption for that moment would only say them twice. */
+const LATE_MS = 500;
 /** Nobody notices a gap this short, such as the change from one line to the next. */
 const UNSEEN_MS = 100;
 /** A caption that comes in late or leaves early is there for at least this long. */
 const LEAST_SHOWN_MS = 600;
+/** The part of a caption that leaves to the picture is said for at least this long. */
+const LEAST_LEFT_MS = 1_000;
 /** No text on a card or in a title is longer than this. */
 const LONGEST_LINE = 400;
+/** A space between two phrases. One next to a number or a Latin word is only how those are written. */
+const PHRASE_GAP = /(?<=[.,!?…:;%])\s+(?![0-9])|(?<![A-Za-z0-9฿$])\s+(?![A-Za-z0-9฿$])/gu;
 /** Caption heights that come with a preset or a clip style. Any other one was chosen by hand. */
 const DEFAULT_TOPS: readonly number[] = [72, 74, 76, 77, 78, 80, 82];
 
@@ -81,10 +89,11 @@ function captionWindow(
   const pieces = near.length ? shownPieces(text, near, around) : null;
   if (!pieces) return [startMs, endMs];
   const least = Math.min(LEAST_SHOWN_MS, endMs - startMs);
-  let missingMs = 0, from = endMs, to = startMs;
-  const missing = (gapFrom: number, gapTo: number, showFrom: number, showTo: number) => {
+  let lateMs = 0, goneMs = 0, from = endMs, to = startMs;
+  const missing = (gapFrom: number, gapTo: number, showFrom: number, showTo: number, late = false) => {
     if (gapTo - gapFrom <= UNSEEN_MS) return;
-    missingMs += gapTo - gapFrom;
+    if (late) lateMs += gapTo - gapFrom;
+    else goneMs += gapTo - gapFrom;
     from = Math.min(from, showFrom);
     to = Math.max(to, showTo);
   };
@@ -99,15 +108,15 @@ function captionWindow(
       shownMs += Math.max(0, line.toMs - Math.max(shownTo, line.fromMs));
       shownTo = Math.max(shownTo, line.toMs);
     }
-    if (shownMs < least) return missing(saidMs, untilMs, startMs, endMs);
+    if (shownMs < least - UNSEEN_MS) return missing(saidMs, untilMs, startMs, endMs);
     let at = saidMs;
     for (const line of lines) {
-      if (at < untilMs) missing(at, Math.min(untilMs, line.fromMs), at === saidMs ? startMs : at, line.fromMs);
+      if (at < untilMs) missing(at, Math.min(untilMs, line.fromMs), at === saidMs ? startMs : at, line.fromMs, at === saidMs);
       at = Math.max(at, line.toMs);
     }
     missing(at, untilMs, at, endMs);
   });
-  if (missingMs <= Math.min(BLINK_MS, (endMs - startMs) / 2)) return null;
+  if (goneMs <= Math.min(BLINK_MS, (endMs - startMs) / 2) && goneMs + lateMs <= Math.min(LATE_MS, (endMs - startMs) * .6)) return null;
   to = Math.min(endMs, Math.max(to, from + least));
   from = Math.max(startMs, Math.min(from, to - least));
   // On its own time it comes and goes with the voice, unless the words stand on a new picture from its first frame.
@@ -116,9 +125,12 @@ function captionWindow(
   return [from, to];
 }
 
+/** What a caption says, without the line break of its drawing. */
+const plainText = ({ text, source }: CaptionPopup) => source && compact(source) === compact(text) ? source : text;
+
 /** When each letter of a caption's key is said: by its words where they are known, evenly between them. */
-function spokenClock({ text, start, end, words }: CaptionPopup, fps: number): (offset: number) => number {
-  const { key } = textKey(text);
+function spokenClock(popup: CaptionPopup, fps: number): (offset: number) => number {
+  const { start, end, words } = popup, { key } = textKey(plainText(popup));
   const at: [number, number][] = [[0, start]];
   for (const { word, startFrame, endFrame } of words ?? []) {
     const letters = textKey(word).key;
@@ -136,35 +148,114 @@ function spokenClock({ text, start, end, words }: CaptionPopup, fps: number): (o
   };
 }
 
-/** The captions of the web preview, laid out like the exported file. Index and length stay the same. */
+/**
+ * A long caption of which the picture shows a part, cut there for display: the phrases on the
+ * picture are left out while they are said, the others stand below in their own time.
+ * It is cut between two phrases only, and never into something too short to read.
+ */
+function captionParts<T extends CaptionPopup>(
+  caption: CoordinatedSubtitlePopup<T>, fps: number, surfaces: readonly Surface[], around: SaidAround,
+): CoordinatedSubtitlePopup<T>[] {
+  const { popup, visibleStart, dur } = caption, text = plainText(popup);
+  const startMs = popup.start / fps * 1000, endMs = popup.end / fps * 1000;
+  const first = text.search(/\S/u), gaps = [...text.trimEnd().matchAll(PHRASE_GAP)].filter(({ index }) => index > first);
+  const phrases = [{ index: 0, 0: text.slice(0, first) }, ...gaps].map(({ index, 0: space }, i) =>
+    ({ from: index + space.length, to: gaps[i]?.index ?? text.trimEnd().length }));
+  // The numbers of a list belong to whole captions.
+  if (dur <= 0 || popup.pointNumber || phrases.length < 2 || endMs - startMs < LEAST_LEFT_MS + LEAST_SHOWN_MS
+    || !surfaces.some(line => line.toMs > startMs && line.fromMs < endMs)) return [caption];
+  const { key } = textKey(text), clock = spokenClock(popup, fps);
+  const at = [...phrases.map(({ from }) => textKey(text.slice(0, from)).key.length), key.length];
+  const ms = at.map((offset, i) => i ? i < phrases.length ? clock(offset) : endMs : startMs);
+  const said = (from: number, to: number) => text.slice(phrases[from].from, phrases[to - 1].to);
+  const onPicture = (from: number, to: number) => {
+    const before = around.before + key.slice(0, at[from]), after = key.slice(at[to]) + around.after;
+    return ms[to] - ms[from] >= LEAST_LEFT_MS && phraseStands(key.slice(0, at[from]), key.slice(at[to]))
+      && !captionWindow(said(from, to), ms[from], ms[to], offset => clock(at[from] + offset), surfaces, { before: before.replaceAll("|", ""), after: after.replaceAll("|", "") });
+  };
+  const parts: { from: number; to: number; left: boolean }[] = [];
+  const add = (from: number, to: number, left: boolean) => {
+    const last = parts[parts.length - 1];
+    if (last && !left && !last.left) last.to = to;
+    else parts.push({ from, to, left });
+  };
+  for (let from = 0; from < phrases.length;) {
+    let to = phrases.length;
+    while (to > from && !onPicture(from, to)) to--;
+    add(from, Math.max(to, from + 1), to > from);
+    from = Math.max(to, from + 1);
+  }
+  // Words too short to stand alone keep the phrase next to them.
+  for (;;) {
+    const lasts = ({ from, to }: { from: number; to: number }) => ms[to] - ms[from];
+    const i = parts.findIndex(part => !part.left && lasts(part) < LEAST_SHOWN_MS);
+    const near = [parts[i - 1], parts[i + 1]].filter(part => i >= 0 && part?.left).sort((a, b) => lasts(a) - lasts(b))[0];
+    if (!near) break;
+    near.left = false;
+    const again = parts.splice(0);
+    again.forEach(part => add(part.from, part.to, part.left));
+  }
+  if (parts.length < 2) return [caption];
+  return parts.map(({ from, to }, i) => {
+    const start = from ? Math.round(ms[from] * fps / 1000) : popup.start, end = to < phrases.length ? Math.round(ms[to] * fps / 1000) : popup.end;
+    const shows = Math.max(visibleStart, start), left = Math.max(0, Math.min(visibleStart + dur, end) - shows);
+    const words = popup.words?.filter(word => word.startFrame >= start && word.startFrame < end);
+    const fits = words?.length && normalizeCaptionLexicalText(words.map(({ word }) => word).join("")) === normalizeCaptionLexicalText(said(from, to));
+    return {
+      ...caption, ...(i ? { saidBefore: undefined } : {}), visibleStart: shows, dur: left, startMs: shows / fps * 1000, endMs: (shows + left) / fps * 1000,
+      popup: {
+        ...popup, text: said(from, to), source: undefined, start, end, ...(popup.words ? { words: fits ? words : [] } : {}),
+        ...(i ? { contiguousPrev: true } : {}), ...(i < parts.length - 1 ? { contiguousNext: true } : {}),
+      },
+    };
+  });
+}
+
+/** The captions of the web preview, laid out like the exported file. `popup.index` is the caption's place in the list. */
 export function previewCaptions(
   captions: readonly { text: string; startMs: number; endMs: number }[],
-  { suppressUntilMs = 0, topPercent, words, pointNumbers, ...surfaces }: Omit<Surfaces, "hookEndFrame"> & {
+  { suppressUntilMs = 0, topPercent, words, pointNumbers, clipMs = 0, ...surfaces }: Omit<Surfaces, "hookEndFrame"> & {
     headlineHook?: HeadlineHookConfig | null; suppressUntilMs?: number; topPercent: number;
     /** When each word is said, as the file gets it. */
     words?: readonly CaptionTimedWordInput[] | null;
     pointNumbers?: ReadonlyMap<number, number>;
+    /** How long the clip is. Left out: until its last caption ends. */
+    clipMs?: number;
   },
 ) {
-  const { fps } = surfaces;
+  const { fps, look } = surfaces, current = isCurrentLook(look);
   const frame = (ms: number) => Math.round(ms * fps / 1000);
-  const last = captions.reduce((end, caption) => Math.max(end, caption.endMs), 0);
-  return settleCaptions(captions.map((caption, i) => {
-    const start = frame(caption.startMs), end = frame(caption.endMs), visibleStart = Math.max(start, frame(suppressUntilMs));
-    const before = captions[i - 1], after = captions[i + 1];
-    const pointNumber = pointNumbers?.get(i);
+  const popup = (index: number, text: string, start: number, end: number) => {
+    const { startMs, endMs } = captions[index], pointNumber = pointNumbers?.get(index);
+    return {
+      index, text, start, end,
+      ...(words?.length ? { words: matchCaptionTimedWords({ captionText: text, startMs, endMs, startFrame: start, endFrame: end, fps, timedWords: words }) } : {}),
+      ...(pointNumber ? { pointNumber } : {}),
+    };
+  };
+  const total = Math.max(frame(Math.max(clipMs, captions[captions.length - 1]?.endMs ?? 0)), fps);
+  let popups: ReturnType<typeof popup>[];
+  if (current) {
+    // The file leaves out empty captions, moves overlapping ones apart and gives a very short one more time.
+    const filled = captions.map(({ text, startMs, endMs }, index) =>
+      ({ index, text: withLookText(look, () => sanitizeSubtitleDisplayText(text)), start: frame(startMs), end: frame(endMs) })).filter(({ text }) => text);
+    popups = smoothFlashPopupTimings(queuePopupTimings(filled, total)
+      .flatMap((time, i) => time ? [popup(filled[i].index, filled[i].text, time.start, time.end)] : []), total, fps);
+  } else popups = captions.map(({ text, startMs, endMs }, index) => popup(index, text, frame(startMs), frame(endMs)));
+  return settleCaptions(popups.map((item, i) => {
+    const { start, end } = item, caption = captions[item.index], visibleStart = Math.max(start, frame(suppressUntilMs));
+    const before = popups[i - 1], after = popups[i + 1];
+    const at = (at: number, ms: number) => at === frame(ms) ? ms : at / fps * 1000;
     return {
       popup: {
-        text: caption.text, start, end,
-        ...(words?.length ? { words: matchCaptionTimedWords({ captionText: caption.text, startMs: caption.startMs, endMs: caption.endMs, startFrame: start, endFrame: end, fps, timedWords: words }) } : {}),
-        ...(pointNumber ? { pointNumber } : {}),
-        contiguousPrev: Boolean(before && start - frame(before.endMs) <= 2),
-        contiguousNext: Boolean(after && frame(after.startMs) - end <= 2),
+        ...item,
+        contiguousPrev: Boolean(before && start - before.end <= 2),
+        contiguousNext: Boolean(after && after.start - end <= 2),
       },
       visibleStart, dur: Math.max(0, end - visibleStart),
-      startMs: Math.max(caption.startMs, suppressUntilMs), endMs: caption.endMs, topPercent,
+      startMs: Math.max(at(start, caption.startMs), suppressUntilMs), endMs: at(end, caption.endMs), topPercent,
     };
-  }), { ...surfaces, hookEndFrame: headlineHookEndFrame(surfaces.headlineHook, fps, frame(last)) });
+  }), { ...surfaces, hookEndFrame: headlineHookEndFrame(surfaces.headlineHook, fps, total) });
 }
 
 /** The numbers of a list stand on all of its captions or on none: the ones a card says cannot carry theirs. */
@@ -181,15 +272,15 @@ function wholeLists<T extends CaptionPopup>(captions: CoordinatedSubtitlePopup<T
 
 /**
  * Leaves out what the picture already says: a caption is not drawn while the opening title
- * or a motion card shows all of its words. This is a display decision for one frame of the
- * video. The caption list keeps its length and order, and a caption changes at most once.
+ * or a motion card shows all of its words, and a long one of which the picture shows a part
+ * comes back in parts. This is a display decision: no word leaves the caption list itself.
  * A caption that stays moves off the art of a card, unless its height was chosen by hand.
  */
 export function settleCaptions<T extends CaptionPopup>(
-  captions: CoordinatedSubtitlePopup<T>[],
+  list: CoordinatedSubtitlePopup<T>[],
   { fps, headlineHook, hookEndFrame = 0, motionCards, look }: Surfaces,
 ): CoordinatedSubtitlePopup<T>[] {
-  if (!isCurrentLook(look)) return captions;
+  if (!isCurrentLook(look)) return list;
   const surfaces: Surface[] = [];
   if (headlineHook?.enabled && hookEndFrame > 0) {
     for (const text of [headlineHook.headline, headlineHook.subheadline]) {
@@ -198,20 +289,26 @@ export function settleCaptions<T extends CaptionPopup>(
   }
   motionCards?.forEach((motion, card) => surfaces.push(...(motion.texts ?? []).map(line => ({ ...line, card }))));
   const zones = (motionCards ?? []).filter(card => card.captionTop);
-  if (!surfaces.length && !zones.length || !captions.length) return wholeLists(captions);
+  if (!surfaces.length && !zones.length || !list.length) return wholeLists(list);
 
-  const keys = captions.map(({ popup }) => textKey(popup.text).key.replaceAll("|", ""));
-  const said = keys.join("");
-  let saidTo = 0;
+  const spoken = (captions: typeof list) => {
+    const keyOf = (text: string) => textKey(text).key.replaceAll("|", "");
+    const keys = captions.map(({ popup, saidBefore = "" }) => [keyOf(saidBefore), keyOf(plainText(popup))]), said = keys.flat().join("");
+    let to = 0;
+    return keys.map(([unseen, key]) => {
+      const from = to + unseen.length;
+      to = from + key.length;
+      return { before: said.slice(Math.max(0, from - LONGEST_LINE), from), after: said.slice(to, to + LONGEST_LINE) };
+    });
+  };
+  const wholes = spoken(list);
+  const captions = list.flatMap((caption, i) => captionParts(caption, fps, surfaces, wholes[i]));
+  const around = captions.length === list.length ? wholes : spoken(captions);
   let changed = false;
   const settled = captions.map((caption, i) => {
-    const saidFrom = saidTo;
-    saidTo += keys[i].length;
     const { popup, visibleStart, dur } = caption;
     const startMs = popup.start / fps * 1000, endMs = popup.end / fps * 1000;
-    const window = captionWindow(popup.text, startMs, endMs, spokenClock(popup, fps), surfaces, {
-      before: said.slice(Math.max(0, saidFrom - LONGEST_LINE), saidFrom), after: said.slice(saidTo, saidTo + LONGEST_LINE),
-    });
+    const window = captionWindow(plainText(popup), startMs, endMs, spokenClock(popup, fps), surfaces, around[i]);
     if (window && window[0] === startMs && window[1] === endMs) return caption;
     changed = true;
     const from = Math.max(visibleStart, window ? Math.round(window[0] * fps / 1000) : visibleStart);
