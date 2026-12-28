@@ -245,6 +245,11 @@ function makeHook(
   assert.ok(Math.abs(long.line.wide - 864) < 1, "a long line still fills the width");
   const typed = drawn({ headline: "ลดค่าไฟ", subheadline: "ทำตามสามข้อนี้ทุกวัน", subheadlineFontSize: 88 });
   assert.equal(typed.line.px, 88, "a size the customer chose stays");
+  // The title of a real clip on 2026-12-28 stood 23 px off the middle of its badge.
+  for (const opts of [
+    { headline: "คลิปไม่มีคนดู เช็ก 3 ข้อนี้" }, { headline: "คลิปไม่มีคนดู", subheadline: "เช็กสามข้อนี้" },
+    { headline: "ยอดขายตกหนัก ทำยังไงดี" }, { headline: "MARKETING แบบมือโปร" },
+  ]) assert.ok(drawn(opts).badge <= 1080 * 0.88 + 0.01, `${opts.headline}: the badge is as wide as its words`);
   assert.equal(drawn({ headline: "เห็นแล้ว ลืมตอบไหม", leadText: "เห็นแล้ว" }).top, 0);
   assert.ok(drawn({ headline: "รอทั้งคืน คุยกับใครอยู่?", leadText: "รอทั้งคืน" }).top > 10, "room for a tone mark over a vowel");
 }

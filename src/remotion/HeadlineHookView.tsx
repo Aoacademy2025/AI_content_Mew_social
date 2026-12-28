@@ -420,11 +420,15 @@ function drawHeadline({
       + (text.match(/[MW]/gu)?.length ?? 0) * 0.5;
     const px = (n: number) => `${n * frameScale}px`;
     const short = count(lead) <= 11 && !lead.includes("\n");
-    const titlePx = pill ? pill.keyPx : hook.fontSize ? sizes.headline : short
-      ? Math.min(168, 1370 / widthUnits(lead)) : sizes.headline;
     const [padX, borderPx] = [short ? 74 : 38, 8];
+    // Counting letters is rough: a line wider than its badge would run out on the right.
+    const roomPx = (HEADLINE_CONTAINER_WIDTH_PX - 2 * (padX + borderPx)) / titleLineEm(lead, font);
+    const titlePx = pill ? pill.keyPx : hook.fontSize ? sizes.headline : short
+      ? Math.min(168, 1370 / widthUnits(lead), roomPx) : sizes.headline;
     // Room for a tone mark over a vowel, so it does not run into the rim.
     const padTop = !short ? 14 : STACKED_MARKS.test(lead) ? titlePx * 0.1 : 0;
+    // The same below, for the tail of a vowel under a letter.
+    const padBottom = !short ? 14 : /[\u0E38-\u0E3A]/u.test(lead) ? titlePx * 0.1 : 0;
     const pillPx = Math.min(HEADLINE_CONTAINER_WIDTH_PX, 2 * (padX + borderPx)
       + titlePx * Math.max(...lead.split("\n").map((line) => titleLineEm(line, font))));
     const fitPx = opening && follow ? Math.min(hook.fontSize ?? 122, 864 / followEm)
@@ -434,7 +438,7 @@ function drawHeadline({
     const followPx = follow && !ownSize ? underPillPx(follow.split("\n").sort((a, b) => titleLineEm(b, font) - titleLineEm(a, font))[0], font, pillPx, fitPx) : fitPx;
     const rows = (text: string, sizePx: number, widthPx: number) => sizePx * 1.34
       * (opening ? text.split("\n").length : wrappedLines(text, font, sizePx, widthPx));
-    const heightPx = padTop + (short ? 0 : 14) + 2 * (borderPx + 6)
+    const heightPx = padTop + padBottom + 2 * (borderPx + 6)
       + rows(lead, titlePx, HEADLINE_CONTAINER_WIDTH_PX - 2 * (padX + borderPx))
       + (follow ? 22 + rows(follow, followPx, HEADLINE_CONTAINER_WIDTH_PX) : 0);
     return (
@@ -453,7 +457,7 @@ function drawHeadline({
       >
         <div data-viral-pill="true" style={{
           position: "relative", boxSizing: "border-box", maxWidth: "100%",
-          padding: `${px(padTop)} ${px(padX)} ${px(short ? 0 : 14)}`,
+          padding: `${px(padTop)} ${px(padX)} ${px(padBottom)}`,
           borderRadius: short ? px(160) : px(74),
           background: "linear-gradient(180deg, #ff6b72, #f52b53 32%, #dc123a 65%, #ad0335)",
           border: `${px(borderPx)} solid #fffbed`,
