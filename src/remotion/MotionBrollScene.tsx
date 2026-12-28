@@ -328,7 +328,8 @@ function paintCard(canvas: HTMLCanvasElement | null, config: MotionTemplateConfi
       ? insertPainters[config.templateId]
       : undefined;
   if (painter && !firstLook && !props.hyperframeCode && !options?.overFootage) {
-    const revealAtMs = (config.props as { revealAtMs?: number[] } | undefined)?.revealAtMs;
+    const times = (config.props as { revealAtMs?: unknown } | undefined)?.revealAtMs;
+    const revealAtMs = Array.isArray(times) && times.length <= 9 && times.every(ms => Number.isFinite(ms) && ms >= 0) ? times as number[] : undefined;
     painter(ctx, { ...config, props: { ...props, ...(revealAtMs ? { revealAtMs } : {}) }, brandCi: brand }, p, suppressTopHeader, options?.durationMs);
     ctx.restore();
     return;

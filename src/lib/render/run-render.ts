@@ -16,6 +16,7 @@ import {
   planFastBrollMotionHybrid,
   renderFastBrollComposition,
 } from "@/lib/render/fast-broll-compositor";
+import { clientRenderConfig } from "@/lib/render/client-config";
 import { ensureRemotionNormalizedBgVideos } from "@/lib/render/ensure-remotion-broll";
 import { createRenderProgressForwarder } from "@/lib/render/progress-forwarder";
 import { normalizeFinalAudioLoudness } from "@/lib/render/loudness-normalize";
@@ -218,8 +219,8 @@ export async function runRender(
     isSubtitleOverlay,
     isShortVideo,
     isAvatarMode,
-    resolvedSubtitleConfig,
-    resolvedShortConfig,
+    resolvedSubtitleConfig: givenSubtitleConfig,
+    resolvedShortConfig: givenShortConfig,
     resolvedScenes,
     audioUrl,
     captionsData,
@@ -240,6 +241,9 @@ export async function runRender(
     bundleCache,
     watermark,
   } = payload;
+  // A queued job is stored in between, so it is cleaned here as well as in the route.
+  const resolvedSubtitleConfig = clientRenderConfig(givenSubtitleConfig);
+  const resolvedShortConfig = clientRenderConfig(givenShortConfig);
 
   // HERO-145: forward integer % / phase changes AND periodic same-percentage liveness
   // heartbeats so long FFmpeg stages (fast-broll Stage 3 xfade / fast-burn) keep

@@ -600,13 +600,14 @@ async function main() {
     await setLogo(null);
   });
 
-  async function planProps(atMs: number): Promise<Json | null> {
+  async function planProps(atMs: number, saved: Json = {}): Promise<Json | null> {
     const held = await editTools.resolveHeldRoot(tester.user.id, root.id);
     if (!held.ok) return null;
     const loaded = await editTools.loadState(tester.user.id, held.root);
     if (!loaded.ok) return null;
     const user = await prisma.user.findUniqueOrThrow({ where: { id: tester.user.id } });
     const burn = draftLib.toBurnConfig(loaded.state.draft, loaded.state.base);
+    Object.assign(loaded.state.base.preview.config, saved);
     const plan = await previewFrame.planStill(user, held.root, loaded.state, burn, atMs, []);
     return "error" in plan ? null : (plan.inputProps as Json);
   }
@@ -660,6 +661,8 @@ async function main() {
     const styledProps = await planProps(3_300);
     const window1 = ((styledProps?.bgVideos ?? []) as Json[]).find((video) => video.sourceIndex === 1 || video.windowIndex === 1) ?? ((styledProps?.bgVideos ?? []) as Json[])[1];
     check("plan: window #1 carries fit contain + cut", window1?.fit === "contain" && window1?.transition === "cut", JSON.stringify(window1));
+    const planted = await planProps(3_300, { burn: { logoOverlay: { enabled: true, src: "http://127.0.0.1:1/planted.png" } }, cardNeighbours: { cardsBefore: ["planted"] } });
+    check("plan (path B): a burn or neighbour list in the saved config is not drawn", !!planted && !JSON.stringify(planted).includes("planted"), JSON.stringify(planted));
 
     // Project-wide transition: carried into path B; on path A the still says it cannot show it.
     const project = await callTool(tester.token, "set_broll_style", { jobId: root.id, transition: "cut" });
