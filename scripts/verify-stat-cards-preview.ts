@@ -366,6 +366,9 @@ for (const [shown, amount, same] of [
   assert.equal(overlayMotionCards(shots())[0].goneMs, 4867, "eight frames of fade");
   assert.equal(overlayMotionCards(shots("cut"))[0].goneMs, undefined, "a hard cut leaves nothing behind");
   assert.equal(overlayMotionCards({ ...shots(), brollTransition: "cut" })[0].goneMs, undefined);
+  const pair = (look?: 2) => { const { bgVideos: [card, next], ...rest } = shots(); return { ...rest, ...(look ? { look } : {}), bgVideos: [card, { ...card, start: next.start, end: next.end }] }; };
+  assert.equal(overlayMotionCards(pair(2))[0].goneMs, undefined, "a card changes to the next card on a cut");
+  assert.equal(overlayMotionCards(pair())[0].goneMs, 4867, "a clip saved without look still fades");
 }
 
 // Nothing is shown before it is said, everything stays, and the end holds still.

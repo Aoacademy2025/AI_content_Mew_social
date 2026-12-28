@@ -1,5 +1,6 @@
 import type { NumberScene, VersusScene } from "../lib/motion-number-scene";
 import { motionSubject } from "./MotionAction";
+import { pictureWords } from "./picture-words";
 
 export type VersusSubject = NonNullable<ReturnType<typeof motionSubject>>;
 
@@ -37,7 +38,7 @@ export function headlineHoldMs(scene: NumberScene, titleUntilMs: number | undefi
 /** Where a side says it is used. It is scenery behind the product, never a claim about it. */
 export type VersusPlace = "desk" | "bag";
 export function versusPlace(text: string): VersusPlace | undefined {
-  const said = text.split(/ไม่|อย่า(?!ง)|ห้าม|แทนที่จะ|ยกเว้น|ไร้/u)[0];
+  const said = pictureWords(text).split(/ไม่|อย่า(?!ง)|ห้าม|แทนที่จะ|ยกเว้น|ไร้/u)[0];
   if (/โต๊ะ(?!จีน|แชร์|บอล|พูล|จอง)|ออฟฟิศ|สำนักงาน|ห้องทำงาน|\b(?:desk|office)\b/iu.test(said)) return "desk";
   if (/กระเป๋า(?!เงิน|สตางค์|ตัง|หนัก|รถ)|(?:สะพาย|ใส่|ใน)เป้|พก(?=พา|ง่าย|สะดวก|ติด|ไป|ใส่|ได้|\s|$)|เดินทาง|\b(?:bag|travel)\b/iu.test(said)) return "bag";
 }

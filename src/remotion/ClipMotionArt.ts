@@ -4,6 +4,7 @@ import { paintPaintMix } from "./paint-mix-art";
 import type { CardBefore } from "../lib/motion-session";
 import { sceneSubject } from "./clip-art-subject";
 import { OBJECTS } from "./object-art";
+import { pictureWords } from "./picture-words";
 import { doodleProp, paintDoodleProp } from "./study-doodle";
 import { isFirstLookText } from "../lib/look";
 import { mixesPaint } from "../lib/paint-mix";
@@ -444,6 +445,7 @@ export function paintClipMotionArt(
     return;
   }
   const scene = sceneSubject(direction, text);
+  const named = firstLook ? text : pictureWords(text);
   const thing = !firstLook && direction === "illustrated" && automatic && full ? doodleProp(full) : null;
   if (scene === "book") {
     glow(270, 357, 260, primary + "45");
@@ -478,7 +480,7 @@ export function paintClipMotionArt(
       ctx.fill();
       ctx.restore();
     }
-    if (/บ้าน|ห้อง|ประตู|ศาลา|หน้าต่าง|เรือน|house|window/i.test(text)) {
+    if (/บ้าน|ห้อง|ประตู|ศาลา|หน้าต่าง|เรือน|house|window/i.test(named)) {
       ctx.fillStyle = shadow;
       ctx.fillRect(170, 383, 190, 94);
       line(shadow, 0, 130, 401, 185, 365, 245, 309, 300, 364, 403, 404);
@@ -541,7 +543,7 @@ export function paintClipMotionArt(
         const y = 423 + i * 41 % 81;
         line(accent + "66", 1, x, y, x + 7 + i % 5 * 5, y);
       }
-    } else if (!night && (firstLook ? /เรือ|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i : /เรือ(?!น)|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i).test(text)) {
+    } else if (!night && (firstLook ? /เรือ|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i : /เรือ(?!น)|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i).test(named)) {
       // River, longboat and sail, kept separate from the nocturnal forest.
       ctx.fillStyle = paper;
       ctx.fillRect(0, 415, 540, 120);
@@ -637,7 +639,7 @@ export function paintClipMotionArt(
     ctx.scale(rise(.06), rise(.06));
     dot(0, 0, 27, accent);
     const mark = inkFor(accent);
-    if (/เวลา|นาที|วินาที|ชั่วโมง/.test(text)) {
+    if (/เวลา|นาที|วินาที|ชั่วโมง/.test(named)) {
       line(mark, 3, 0, -17, 0, 0, 15 * Math.cos(p * 6), 15 * Math.sin(p * 6));
     } else if (/วาด|วงกลม/.test(text)) {
       ctx.beginPath();

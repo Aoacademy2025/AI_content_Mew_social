@@ -7,13 +7,16 @@ import { narrativeMotionDirection } from "../src/lib/motion-narrative";
 import { mixesPaint, readPaintMix } from "../src/lib/paint-mix";
 import { placeStyleMotionCard } from "../src/lib/style-motion-card";
 import { spokenClock } from "../src/lib/thai-clock";
-import { clipArtSubject } from "../src/remotion/clip-art-subject";
+import { boardStepArt } from "../src/remotion/board-step-art";
+import { clipArtSubject, sceneSubject } from "../src/remotion/clip-art-subject";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
 import { motionQuantities, motionTextBoundaries } from "../src/lib/motion-text";
 import { breakLines } from "../src/remotion/motion-lines";
+import { paintStudyBento } from "../src/remotion/study-bento";
 import { chatNoticeKind, chatSides, chatStars } from "../src/remotion/study-chat";
 import { doodleMood, doodleProp } from "../src/remotion/study-doodle";
 import { clueKind } from "../src/remotion/study-paper-art";
+import { shopScreen } from "../src/remotion/study-shop-screens";
 import { createCanvas } from "@napi-rs/canvas";
 
 const windowInput = { windowIndex: 1, totalWindows: 3, spokenText: "อีก 30 นาทีต่อมา เขาเดินกลับไปตามทางเดิม" };
@@ -116,6 +119,79 @@ assert.equal(doodleProp("ความสุขของการให้"), nul
 assert.deepEqual(["ขายไม่ได้เลย", "ยิ้มได้ทั้งวัน", "ยิ้มไม่ออก", "ไม่ค่อยสนุก", "ไม่เหนื่อยแล้ว", "เดินผ่านหน้าร้าน"].map(doodleMood),
   ["sad", "happy", "sad", "sad", "happy", null]);
 
+// A picture is drawn only for a word that means that thing: a wrong picture is worse than the neutral one.
+const pictures: Record<string, string[]> = {
+  none: [
+    "แสงเดินทางไกลขึ้นสีฟ้าหายไปเหลือแต่สีส้มกับสีแดง", "เสียงเดินทางในน้ำเร็วกว่าในอากาศ", "เราสามารถทำได้ทุกคน", "ความปรารถนาดีของแม่",
+    "คุณสามารถเริ่มได้วันนี้", "ทำแบบนี้แน่นอนว่าได้ผล", "บทบาทของพ่อแม่ยุคใหม่", "สุดยอดเทคนิคจำแม่น", "ปีนขึ้นยอดเขาตอนเช้ามืด",
+    "ตื่นเต้นมากกับโปรเจกต์นี้", "ระบบขับถ่ายดีขึ้นใน 7 วัน", "ตรวจสอบให้แน่ใจก่อนกดยืนยัน", "ทดสอบแล้วใช้ได้จริง", "สอบถามเพิ่มเติมได้เลย",
+    "ลูกทำการบ้านไม่เสร็จ", "การตลาดยุคใหม่ต้องเล่าเรื่อง", "ส่วนแบ่งตลาดหุ้นวันนี้", "สีน้ำเงินกับสีเหลืองกลายเป็นเขียว", "กางเกงขายาวกับขาสั้น",
+    "ท้องฟ้าเปลี่ยนสีได้ยังไง", "ช้างตัวใหญ่ที่สุดในโลก", "ภาชนะแบบไหนเข้าไมโครเวฟได้", "อาหารเสริมจำเป็นไหม", "หลอดอาหารอักเสบ",
+    "กล่องเสียงของเราอยู่ตรงไหน", "แอปเปิ้ลวันละลูก", "โทรทัศน์เครื่องแรกของโลก", "โดนต้มจนหมดตัว", "ซุปเปอร์ฮีโร่ในชีวิตจริง", "เดดไลน์พรุ่งนี้แล้ว",
+    "ค่าคอมมิชชั่นเดือนนี้", "คอมเมนต์มาบอกกันหน่อย", "ร้องเรียนเรื่องเสียงดัง", "คนถนัดซ้ายคิดต่างยังไง", "เวลาเราเครียดร่างกายจะเป็นยังไง",
+    "ร่างกายซ่อมตัวเองอัตโนมัติ", "ระบบย่อยอาหารทำงานหนัก", "ระบบภูมิคุ้มกันอ่อนแอ", "ความสุขของการให้", "ขนส่งออกซิเจนไปทั่วร่างกาย",
+    "รถไฟสายแรกของไทย", "จักรวาลกว้างใหญ่แค่ไหน", "มดคุยกันด้วยกลิ่น", "จดจ่อกับสิ่งเดียวให้นานพอ", "จดจำชื่อคนได้แม่น", "จำใบหน้าคนไม่ได้",
+    "หัวใจเต้นวันละแสนครั้ง", "กินวิตามินซีตอนไหนดี", "แก้วน้ำใบนี้เก็บเย็นได้", "เขียนคิ้วให้ปังในสามสเต็ป", "ทำไมน้ำทะเลถึงเค็ม",
+    "โลกหมุนรอบตัวเองทุกวัน", "ถ่ายทอดความรู้ให้รุ่นน้อง", "แม่บ้านยุคใหม่ต้องรู้", "ชาวบ้านช่วยกันสร้างฝาย", "นั่งรถไฟฟ้าไปทำงาน",
+    "รถเมล์สาย 8 มาช้า", "กระสอบทรายกันน้ำท่วม",
+  ],
+  clock: [
+    "เลือดเดินทางรอบตัวในหนึ่งนาที", "เวลาไปไหน ทำไมยังไม่เสร็จ", "ตื่นตีห้าทุกวัน", "เสียเวลาไปกับเรื่องไม่เป็นเรื่อง",
+  ],
+  book: [
+    "ทักษะที่โรงเรียนไม่เคยสอน", "อ่านหนังสือวันละสิบหน้า",
+  ],
+  car: [
+    "เวลาฝนตกรถจะติด", "แต่ก่อนล้างรถเองครึ่งวัน", "ขับรถไปทำงานทุกวัน", "ซื้อรถคันแรกต้องรู้อะไร",
+  ],
+  cash: [
+    "ตัวถูกกินไฟเดือนละ 900 บาท", "หลังใช้รู้ทุกบาทว่าไปไหน", "ทำไมออมก่อนถึงรวยกว่า สมมติเก็บเดือนละ 1,000", "เงินเดือนหมดตั้งแต่กลางเดือน",
+    "ขายของออนไลน์วันแรก",
+  ],
+  phone: [
+    "มือถือของคุณรู้ทุกอย่าง", "ตอบแชทลูกค้าไม่ทัน", "ทักไลน์มาได้เลย",
+  ],
+  notebook: [
+    "เมื่อก่อนจดมือ", "ก่อนใช้แอปจดบัญชีด้วยสมุดเงินหายเดือนละสามพัน",
+  ],
+  mic: [
+    "ตอนนี้อัดเสียง", "พอดแคสต์ตอนแรกของเรา",
+  ],
+  house: [
+    "เช่าบ้านเดือนละ 12,000", "กับผ่อนบ้านเดือนละ 15,500", "กลับบ้านไปหาแม่",
+  ],
+  bowl: [
+    "กินข้าวเช้าทุกวัน", "เย็นนี้กินอะไรดี",
+  ],
+  cup: [
+    "กาแฟแก้วแรกของวัน",
+  ],
+  parcel: [
+    "แพ็คของส่งลูกค้าทั้งคืน",
+  ],
+  bag: [
+    "เดินตลาดนัดวันหยุด",
+  ],
+  camera: [
+    "ถ่ายคลิปด้วยมือถือเครื่องเดียว",
+  ],
+  laptop: [
+    "เขียนโค้ดไม่เป็นก็ทำเว็บได้", "ใช้ AI ช่วยคิดคอนเทนต์", "คอมพังตอนงานจะเสร็จ",
+  ],
+};
+for (const [kind, texts] of Object.entries(pictures))
+  for (const text of texts) assert.equal(doodleProp(text) ?? "none", kind, text);
+// The same traps in the other picture lists, and in the mood of the drawn figure.
+for (const text of ["ท้องฟ้าเปลี่ยนสีได้ยังไง", "ช้างตัวใหญ่ที่สุดในโลก", "กินข้าวเช้าทุกวัน", "ภาชนะแบบไหนเข้าไมโครเวฟได้", "แสงเดินทางไกลขึ้นสีฟ้าหายไป"])
+  assert.equal(doodleMood(text), null, text);
+for (const text of ["แสงเดินทางไกลขึ้น", "เราสามารถทำได้ทุกคน", "บทบาทของพ่อแม่", "ปีนขึ้นยอดเขา", "ระบบขับถ่ายดีขึ้น", "ลูกทำการบ้านไม่เสร็จ"]) {
+  assert.equal(clueKind(text), null, text);
+  assert.ok(!boardStepArt(text), text);
+  assert.ok(!shopScreen(text), text);
+  assert.equal(chatNoticeKind(text), "bell", text);
+  for (const direction of ["archive", "editorial", "wellness"] as const) assert.ok(!sceneSubject(direction, text), text);
+}
+
 for (const text of ["เมื่อก่อนต้องนั่งตอบแชตลูกค้าเองทุกคืน", "ห้องสมุดเปิดดึก", "ผสมสีน้ำเงินกับสีเหลือง", "ใช้ TikTok ขายของออนไลน์"]) {
   const lines = breakLines(text, line => [...line].length * 20, { width: 210, height: 600, max: 54 })?.lines ?? [];
   assert.equal(lines.join("").replace(/\s/gu, ""), text.replace(/\s/gu, ""), text);
@@ -166,6 +242,14 @@ function painted(templateId: string, props: Record<string, unknown>, seconds: nu
   const config = { ...base, catalogSample: {}, props: { copySource: "script", subtitle: spokenText, backgroundVariant: base.props?.backgroundVariant, ...props } } as typeof base;
   paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, seconds / total, { look: 2, durationMs: total * 1000 });
   return texts;
+}
+// The phone in a shop card never spells out what the lines above it already say.
+for (const items of [["ขายของในไบโอ", "เริ่มจากลิงก์เดียว"], ["Put one link in your bio", "start today"], ["แปะลิงก์ในโปรไฟล์ร้าน", "ลูกค้ากดดูสินค้า"]]) {
+  const canvas = createCanvas(540, 960), ctx = canvas.getContext("2d"), words: string[] = [];
+  ctx.fillText = (text) => { words.push(text); };
+  const config = { templateId: "bento.pricing-verdict", brandCi: { study: "shop" }, props: { items, listStyle: "lines", copySource: "script", revealAtMs: [0, 1900] } };
+  for (const p of [.1, .5, .9]) paintStudyBento(ctx as unknown as CanvasRenderingContext2D, config as never, p, true, 3800);
+  assert.deepEqual(words, [], items.join(" "));
 }
 const key = (text: string) => text.replace(/[^\p{L}\p{M}\p{N}]/gu, "");
 for (const [templateId, props, order] of [

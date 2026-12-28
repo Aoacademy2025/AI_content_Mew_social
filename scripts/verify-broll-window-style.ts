@@ -14,7 +14,7 @@ import {
   effectiveBrollFit,
   effectiveBrollTransition,
 } from "../src/lib/broll-window-style";
-import { clipEndsWithoutFade } from "../src/lib/motion-visible-copy";
+import { clipEndsWithoutFade, pictureCutAfter } from "../src/lib/motion-visible-copy";
 import { readPendingBrollApply, writePendingBrollApply, type PendingBrollApply } from "../src/lib/broll-apply-recovery";
 
 let passed = 0;
@@ -204,6 +204,16 @@ check("a clip that ends on a drawn card holds its last picture; footage still fa
   assert.equal(clipEndsWithoutFade([footage, { ...card, transition: "dissolve" }], undefined), false, "a fade chosen for this window stays");
   assert.equal(clipEndsWithoutFade([footage, { ...footage, transition: "cut" }], undefined), true);
   assert.equal(clipEndsWithoutFade([], "cut"), false);
+});
+check("two drawn cards in a row change on a cut, so their words never lie on each other", () => {
+  const card = { src: "motion://bento.glass-metrics" }, bare = { motionTemplate: { templateId: "cue.step-checklist" } }, footage = { src: "/api/stocks/a.mp4" };
+  assert.deepEqual(pictureCutAfter([card, bare, footage, card, card], undefined, 2), [true, false, false, true, false]);
+  assert.deepEqual(pictureCutAfter([card, card, footage], "dissolve", 2), [true, false, false]);
+  assert.deepEqual(pictureCutAfter([footage, footage, card], "cut", 2), [true, true, true]);
+  assert.deepEqual(pictureCutAfter([{ ...card, transition: "dissolve" }, card], undefined, 2), [false, false], "a fade chosen for this very picture stays");
+  assert.deepEqual(pictureCutAfter([card, { ...card, brollEnabled: false }], undefined, 2), [false, false]);
+  for (const look of [undefined, null, 1, "2"])
+    assert.deepEqual(pictureCutAfter([card, card, { ...footage, transition: "cut" }], undefined, look), [false, false, true], "an older clip keeps its fades");
 });
 
 console.log("browser apply journal");

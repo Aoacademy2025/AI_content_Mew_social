@@ -1,3 +1,4 @@
+import { pictureWords } from "./picture-words";
 import { doodleProp, type DoodleProp } from "./study-doodle";
 
 type Ctx = CanvasRenderingContext2D;
@@ -5,14 +6,15 @@ export type BoardStepArt = "light" | "sound" | "record";
 
 const INK = "#0b1a33";
 const RULES: Record<BoardStepArt, RegExp> = {
-  light: /(?<!รถ|เติม|หมด)ไฟ(?!ล์|ลท์|แนน|ไหม้|เขียว|แดง|ท์|นอล)|แสง(?!โสม)|โคม|หลอดไฟ/u,
+  light: /(?<!รถ|เติม|หมด|ตั้ง|กระทะ|เตา|ใช้|กอง|ก่อ|ลูก|ดอกไม้|พลุ|เร่ง|เบา|ลด|ด้วย)ไฟ(?!ล์|ลท์|แนน|ไหม้|เขียว|แดง|ท์|นอล|แรง|กลาง|อ่อน|ลุก|ป่า|แช็[กค]|ลวก)|ใช้ไฟ(?=อย่างน้อย|\s*\d|ดวง|วง|สตูดิโอ|ส่อง)|แสง(?!โสม|แดด|อาทิตย์|จันทร์|ดาว)|โคม(?!ลอย)|หลอดไฟ/u,
   record: /กด(?:อัด|ถ่าย|บันทึก)|อัด(?=คลิป|วิดีโอ|วีดีโอ|หน้าจอ|เลย|ใหม่|\s|$)|เริ่มถ่าย|บันทึก(?:วิดีโอ|วีดีโอ|ภาพ|คลิป|หน้าจอ)/u,
   sound: /เสียง(?!ดัง|ข้าง)|หูฟัง|เพลง|ดนตรี|ลำโพง/u,
 };
 const AWAY = /ไม่|อย่า(?!ง)|ห้าม|เลิก|หยุด|(?<!เ)ปิด|ไร้/u;
 
 /** The thing a step on the board is about, or null when it names none that can be drawn. */
-export function boardStepArt(text: string): BoardStepArt | DoodleProp | null {
+export function boardStepArt(copy: string): BoardStepArt | DoodleProp | null {
+  const text = pictureWords(copy);
   const away = text.search(AWAY);
   let found: BoardStepArt | null = null, first = Infinity;
   for (const kind of Object.keys(RULES) as BoardStepArt[]) {

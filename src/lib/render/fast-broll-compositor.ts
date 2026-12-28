@@ -19,7 +19,7 @@ import {
 import { isMotionBrollUri, parseMotionTemplateIdFromUri } from "@/lib/motion-broll-catalog";
 import { isCurrentLook, lookField } from "@/lib/look";
 import { cardArtContext, cardsBefore } from "@/lib/motion-session";
-import { captionsSpeakForCard, captionTrackPopups, clipEnding } from "@/lib/motion-visible-copy";
+import { captionsSpeakForCard, captionTrackPopups, clipEnding, pictureCutAfter } from "@/lib/motion-visible-copy";
 import { sanitizeBackgroundColors } from "@/lib/render-background";
 import {
   effectiveSfxMode,
@@ -459,9 +459,10 @@ export function planFastBrollMotionHybrid(
     indexedSegs.push({ bgVideoIndex: idx, seg: v, startFrame, endFrame, brollEnabled, isMotion });
   }
 
-  const cutAfter = brollCutAfter(
+  const cutAfter = pictureCutAfter(
     indexedSegs.map((item) => item.seg),
     cfg.brollTransition,
+    cfg.look,
   );
   const cfAt = (a: number, b: number) =>
     Math.min(CROSSFADE_FRAMES, Math.floor(Math.min(a, b) / 3));
@@ -583,8 +584,9 @@ export function applyPrerenderedMotionWindows(
   cfg: ShortVideoConfig,
   resolvedByBgVideoIndex: ReadonlyMap<number, { mp4Path: string; durationSec: number }>,
 ): ShortVideoConfig {
-  // A drawn card loses its mark below, so its unfaded ending is written down first.
-  const lastIndex = clipEnding(cfg).cut ? cfg.bgVideos.length - 1 : -1;
+  // A drawn card loses its mark below, so how it ends is written down first.
+  const cuts = pictureCutAfter(cfg.bgVideos, cfg.brollTransition, cfg.look);
+  if (cuts.length) cuts[cuts.length - 1] = clipEnding(cfg).cut;
   return {
     ...cfg,
     bgVideos: cfg.bgVideos.map((seg, idx) => {
@@ -604,7 +606,7 @@ export function applyPrerenderedMotionWindows(
         clipOffset: 0,
         clipDuration: resolved.durationSec,
         fit: "cover" as const,
-        ...(idx === lastIndex ? { transition: "cut" as const } : {}),
+        ...(cuts[idx] ? { transition: "cut" as const } : {}),
       };
     }),
   };

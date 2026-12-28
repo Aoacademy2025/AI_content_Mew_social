@@ -31,6 +31,7 @@ import { resolveMediaBaseUrl } from "@/lib/render/media-base-url";
 import { renderPreviewStill, resolvePreviewServeUrl } from "@/lib/render/preview-still";
 import { isCurrentLook } from "@/lib/look";
 import { motionCardsField } from "@/lib/motion-visible-copy";
+import { clientRenderConfig } from "@/lib/render/client-config";
 import { retimeMotionWindows } from "@/lib/motion-insert-copy";
 import { matchMotionFrames } from "@/lib/motion-frames";
 import { readMotionFrames } from "@/lib/motion-frames.server";
@@ -296,7 +297,8 @@ export async function planStill(
 
   // Pending B-roll window edits: which ones the next export would actually re-render.
   const { draft, base } = state;
-  const config = base.preview.config;
+  // A saved config may carry a burn of its own; only the one made below is drawn.
+  const config = clientRenderConfig(base.preview.config);
   const configFrames = Number(config.durationInFrames);
   // The re-render's own timeline length (the base config's), as the render route lays it out.
   const shortFrames = Number.isFinite(configFrames) && configFrames > 0 ? Math.round(configFrames) : requestedBurn.durationInFrames;

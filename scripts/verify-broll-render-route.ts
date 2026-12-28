@@ -11,6 +11,7 @@ import * as brollPlaceholders from "../src/lib/broll-placeholders";
 import * as headlineHook from "../src/lib/headline-hook";
 import * as subtitleTextSanitization from "../src/lib/subtitle-text-sanitization";
 import { resolveMediaBaseUrl } from "../src/lib/render/media-base-url";
+import * as clientConfig from "../src/lib/render/client-config";
 import * as rerenderSkipBudget from "../src/lib/rerender-skip-budget";
 
 function compileRenderRoute(source: string): string {
@@ -24,7 +25,51 @@ function compileRenderRoute(source: string): string {
   }).outputText;
 }
 
+function checkClientConfig(): void {
+  const { clientRenderConfig } = clientConfig;
+  const plain = { bgVideos: [{ src: "/api/renders/a.mp4", start: 0, end: 1 }], voiceFile: "/v.mp3", durationInFrames: 30 };
+  assert.deepEqual(clientRenderConfig(plain), plain, "a config from before the new fields stays as it was sent");
+  assert.equal(clientRenderConfig(undefined), undefined);
+  assert.equal(clientRenderConfig(null), null);
+
+  const address = "http://169.254.169.254/latest";
+  const sent = clientRenderConfig({
+    ...plain,
+    look: 2,
+    burn: { logoOverlay: { enabled: true, src: address } },
+    cardNeighbours: { cardsBefore: address },
+    captionTrack: [
+      { text: "สวัสดี", startMs: 0, endMs: 900, src: address },
+      { text: "x".repeat(5_000), startMs: 0, endMs: 900 },
+      { text: "ไม่มีเวลา", startMs: 0, endMs: Infinity },
+      { text: "ไกลเกินไป", startMs: 0, endMs: 1e300 },
+      null, address,
+    ],
+    motionCards: [
+      { startMs: 0, endMs: 2_000, texts: [{ text: "หนึ่ง", fromMs: 0, toMs: 900, src: address }, { text: 5, fromMs: 0, toMs: 1 }], said: ["คำ", 7], captionTop: 71, goneMs: 2_266, src: address },
+      { startMs: "0", endMs: 5, texts: [] },
+    ],
+    presenterTurns: [{ startMs: 0, endMs: 500, src: address }, { startMs: NaN, endMs: 5 }],
+  } as Record<string, unknown>);
+  assert.deepEqual(sent, {
+    ...plain,
+    look: 2,
+    captionTrack: [{ text: "สวัสดี", startMs: 0, endMs: 900 }],
+    motionCards: [{ startMs: 0, endMs: 2_000, texts: [{ text: "หนึ่ง", fromMs: 0, toMs: 900 }], said: ["คำ"], captionTop: 71, goneMs: 2_266 }],
+    presenterTurns: [{ startMs: 0, endMs: 500 }],
+  }, "server-only layers are dropped and the new lists carry plain texts and times only");
+  assert.deepEqual(clientRenderConfig(sent), sent, "cleaning twice changes nothing, so the queued job may be cleaned again");
+  assert.ok(!("look" in clientRenderConfig<Record<string, unknown>>({ ...plain, look: "2" })), "an unknown look is no look");
+  const many = clientRenderConfig({ captionTrack: Array.from({ length: 200_000 }, () => ({ text: "a", startMs: 0, endMs: 1 })) });
+  assert.ok(many.captionTrack.length <= 10_000, "an endless list is cut");
+
+  const worker = readFileSync("src/lib/render/run-render.ts", "utf8");
+  assert.match(worker, /const resolvedShortConfig = clientRenderConfig\(givenShortConfig\)/u);
+  assert.match(worker, /const resolvedSubtitleConfig = clientRenderConfig\(givenSubtitleConfig\)/u);
+}
+
 async function main(): Promise<void> {
+  checkClientConfig();
   const previousQueueMode = process.env.RENDER_VIA_QUEUE;
   const previousMinuteQuota = process.env.MINUTE_QUOTA;
   const previousCreditsLive = process.env.CREDITS_LIVE;
@@ -185,6 +230,7 @@ async function main(): Promise<void> {
     if (specifier === "@/lib/render/run-render") return { runRender: async () => { throw new Error("must not render"); }, SupersededError };
     if (specifier === "@/lib/render/remotion-public-dir") return { prepareRemotionBundlePublicDir: () => "/tmp/public" };
     if (specifier === "@/lib/render/media-base-url") return { resolveMediaBaseUrl };
+    if (specifier === "@/lib/render/client-config") return clientConfig;
     if (specifier === "@/lib/render/job-store") {
       return {
         enqueueRenderJob: async () => { enqueueCount += 1; return { id: "unexpected" }; },
