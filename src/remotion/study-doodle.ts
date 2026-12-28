@@ -1313,15 +1313,17 @@ export function paintStudyDoodle(
     const ask = [...parts].reverse().find(part => asks(part.text));
     const last = parts[parts.length - 1];
     const wonder = Math.min(total - 1.5, Math.max(1.05, ask ? ask.at + 0.15 : total * 0.36));
-    const settle = Math.min(total - 0.9, Math.max(wonder + 0.75, last.at + 0.5));
     const low = doodleMood(story) === "sad";
     // A question about time or unfinished work does not rest: the clock runs away, the
     // pages heap up and the mascot loses its head.
     const work = /เสร็จ|ทัน(?!สมัย|ที|ต)|ค้าง|(?<!พนัก|โรง)งาน(?!แต่ง|เลี้ยง|บุญ|วัด)|เดดไลน์|เส้นตาย|เอกสาร/u.test(story);
     const pressed = low && (work || /เวลา|สาย|รีบ|นาฬิกา/u.test(story));
-    const hurry = settle + Math.max(0, total - settle) * 0.28;
+    // Asked late in a short clip, all of it happens sooner, so the end still fits.
+    const brisk = pressed && work && total - wonder < 3;
+    const settle = Math.min(total - 0.9, Math.max(wonder + (brisk ? 0.5 : 0.75), last.at + 0.5));
+    const hurry = settle + Math.max(0, total - settle) * (brisk ? 0.2 : 0.28);
     // The closing beat: the last page lands on its head and it gives up. Then all is still.
-    const spent = pressed && work && total - hurry > 1.6 ? total - 1.15 : Infinity;
+    const spent = pressed && work && total - hurry > (brisk ? 1.35 : 1.6) ? total - (brisk ? 0.9 : 1.15) : Infinity;
     const slump = smooth(sat((now - spent) / 0.32));
     const panic = pressed ? smooth(sat((now - hurry) / 0.3)) * (1 - slump) : 0;
     const rushed = Math.min(total - 0.7, spent);
