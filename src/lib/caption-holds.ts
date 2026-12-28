@@ -328,7 +328,7 @@ function ordinalMarks(text: string, edges: readonly number[], hold: (from: numbe
 function turnedSpans(text: string, edges: readonly number[], widest: number): [number, number][] {
   const spans: [number, number][] = [];
   edges.forEach((from, index) => {
-    const turn = TURNS.exec(text.slice(from, from + 8))?.[0];
+    const turn = TURNS.exec(text.slice(from, from + 14))?.[0];
     let last = edges.findIndex((edge) => edge >= from + (turn?.length ?? 0));
     if (!turn || last <= index || last >= edges.length - 1 || TURNS_NOTHING.test(text.slice(0, from))) return;
     for (let taken = 0; last < edges.length - 1; last++, taken++) {
