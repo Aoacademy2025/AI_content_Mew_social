@@ -266,7 +266,7 @@ export function motionVisibleCopy(
     }
     if (!options.overFootage && wordsAlone(brand.direction, sentence, "look" in options ? options.look : CURRENT_LOOK)) return [until(sentence, from, to)];
     // Three short instructions can take turns on the card.
-    if (sentence.split(/\s+/u).length === 3 && (options.amountsInWords === false || TAKES_TURNS_RE.test(sentence))) return [];
+    if (sentence.split(/\s+/u).length === 3 && (options.amountsInWords === false || brand.direction === "illustrated" && TAKES_TURNS_RE.test(sentence))) return [];
     if (/\d/u.test(sentence) || !items.length) return [until(sentence, from, to)];
     return title ? [until(title, from, to)] : [];
   }

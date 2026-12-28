@@ -287,15 +287,15 @@ for (const templateId of MOTION_TEMPLATE_IDS) for (const durationMs of [3000, 90
 
 // A card that shows a whole sentence, a heading or the pages of a hook says so: its captions are not drawn as well.
 {
-  const story = (text: string): MotionTemplateConfig => {
+  const story = (text: string, direction: "archive" | "illustrated" = "archive"): MotionTemplateConfig => {
     const plain = card("paper.chronicle-timeline", text);
-    return { ...plain, brandCi: { ...plain.brandCi, direction: "archive", narrative: true, followFootage: true }, props: { title: text, subtitle: text, copySource: "script" } };
+    return { ...plain, brandCi: { ...plain.brandCi, direction, narrative: true, followFootage: true }, props: { title: text, subtitle: text, copySource: "script" } };
   };
   const says = (config: MotionTemplateConfig, options: Parameters<typeof motionVisibleCopy>[2] = {}) => motionVisibleCopy(config, 5000, options).map(line => line.text);
   const three = "ยายปิดประตู ไฟดับทั้งซอย แล้วมีคนเรียกชื่อ";
   assert.deepEqual(says(story(three)), [three], "three phrases stand on the card together");
-  assert.deepEqual(says(story("เตรียมดินให้ร่วน หยอดเมล็ดลงหลุม กลบดินบาง")), [], "three steps are drawn one at a time");
-  assert.deepEqual(says(story(three), { amountsInWords: false }), [], "a clip from before looks keeps its captions");
+  assert.deepEqual(says(story("เตรียมดินให้ร่วน หยอดเมล็ดลงหลุม กลบดินบาง", "illustrated")), [], "three steps are drawn one at a time");
+  assert.deepEqual(says(story(three), { amountsInWords: false, look: undefined }), [], "a clip from before looks keeps its captions");
 
   const base = card("bento.glass-metrics", "ปลูกผักสลัดบนระเบียง รดน้ำทุกเช้า");
   const glass: MotionTemplateConfig = { ...base, props: { title: "ปลูกผักสลัดบนระเบียง", subtitle: "ปลูกผักสลัดบนระเบียง รดน้ำทุกเช้า", items: ["รดน้ำทุกเช้า"], copySource: "script", revealAtMs: [0, 2500] } as MotionTemplateConfig["props"] };

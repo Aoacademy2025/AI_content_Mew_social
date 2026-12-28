@@ -126,7 +126,7 @@ const ORDINAL_SPOKEN = new RegExp(`(?:ที่|ปี|ชั้น|รุ่น
 const ACCOUNT = /(?:[A-Za-z]+|ไลน์|ไอจี|เพจ|เฟซ|เฟส)?[^\S\r\n]*[:：]?[^\S\r\n]*@[A-Za-z0-9._-]+/gu;
 
 /** These turn what follows into its opposite, so a caption without them says the wrong thing: "หยุด | ซื้อ 3 วัน". */
-const TURNS = /^(?:ยังไม่|ไม่(?!้)|อย่า(?!ง)|ห้าม|หยุด|เลิก|งด(?!งาม)|ปิด(?!เทอม|ท้าย|ฉาก)|แทนที่จะ|แทนที่)/u;
+const TURNS = /^(?:ยังไม่|ไม่(?!้)|อย่า(?!ง)|ห้าม|หยุด|เลิก|งด(?!งาม)|ปิด(?!เทอม|ท้าย|ฉาก|การขาย|ดีล|จ๊อบ|จ็อบ|ยอด|เกม)|แทนที่จะ|แทนที่)/u;
 const TURNS_ENGLISH = /(?<![A-Za-z'’])(?:stop|don['’]?t|doesn['’]?t|didn['’]?t|won['’]?t|can['’]?t|cannot|isn['’]?t|aren['’]?t|wasn['’]?t|shouldn['’]?t|not|never|no|without)[^\S\r\n]+(?=[A-Za-z])/giu;
 /** Here the word names a thing or closes a thought, and turns nothing: "วันหยุด", "ใช่หรือไม่". */
 const TURNS_NOTHING = /(?:วัน|หรือ|ฝา|เปิด|จุด|เรื่อย|กล้องวงจร)$/u;
