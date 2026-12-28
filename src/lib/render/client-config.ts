@@ -36,6 +36,7 @@ function motionCards(value: unknown) {
       ...(Array.isArray(card.said) ? { said: texts(card.said) } : {}),
       ...(typeof card.captionTop === "number" && card.captionTop >= 0 && card.captionTop <= 100 ? { captionTop: card.captionTop } : {}),
       ...(ms(card.goneMs) ? { goneMs: card.goneMs } : {}),
+      ...(typeof card.drawnTo === "number" && card.drawnTo >= 0 && card.drawnTo <= 100 ? { drawnTo: card.drawnTo } : {}),
     }];
   });
 }

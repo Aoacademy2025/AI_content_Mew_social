@@ -46,7 +46,7 @@ function checkClientConfig(): void {
       null, address,
     ],
     motionCards: [
-      { startMs: 0, endMs: 2_000, texts: [{ text: "หนึ่ง", fromMs: 0, toMs: 900, src: address }, { text: 5, fromMs: 0, toMs: 1 }], said: ["คำ", 7], captionTop: 71, goneMs: 2_266, src: address },
+      { startMs: 0, endMs: 2_000, texts: [{ text: "หนึ่ง", fromMs: 0, toMs: 900, src: address }, { text: 5, fromMs: 0, toMs: 1 }], said: ["คำ", 7], captionTop: 71, goneMs: 2_266, drawnTo: 53, src: address },
       { startMs: "0", endMs: 5, texts: [] },
     ],
     presenterTurns: [{ startMs: 0, endMs: 500, src: address }, { startMs: NaN, endMs: 5 }],
@@ -55,7 +55,7 @@ function checkClientConfig(): void {
     ...plain,
     look: 2,
     captionTrack: [{ text: "สวัสดี", startMs: 0, endMs: 900 }],
-    motionCards: [{ startMs: 0, endMs: 2_000, texts: [{ text: "หนึ่ง", fromMs: 0, toMs: 900 }], said: ["คำ"], captionTop: 71, goneMs: 2_266 }],
+    motionCards: [{ startMs: 0, endMs: 2_000, texts: [{ text: "หนึ่ง", fromMs: 0, toMs: 900 }], said: ["คำ"], captionTop: 71, goneMs: 2_266, drawnTo: 53 }],
     presenterTurns: [{ startMs: 0, endMs: 500 }],
   }, "server-only layers are dropped and the new lists carry plain texts and times only");
   assert.deepEqual(clientRenderConfig(sent), sent, "cleaning twice changes nothing, so the queued job may be cleaned again");
