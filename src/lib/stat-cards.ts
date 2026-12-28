@@ -39,7 +39,7 @@ export type StatCaptionInput = {
 
 export type ShownMotionCard = {
   startMs: number; endMs: number; texts?: readonly { text: string }[];
-  /** What the card says when its texts are not drawn as captions would be. */
+  /** What an older card says: only a number card leaves its amount to it. */
   said?: readonly string[];
   /** When its picture has faded out, if that is after `endMs`. */
   goneMs?: number;
