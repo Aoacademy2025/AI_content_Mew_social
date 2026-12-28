@@ -276,7 +276,8 @@ export function motionVisibleCopy(
   if (!layout && !figures) return [];
   // Under a title on screen the older layouts drop their own heading, and a chat without spoken times turns into pages.
   const headed = !!(options.suppressTopHeader || config.suppressTopHeader), chat = config.templateId.startsWith("chat.");
-  if (headed && !figures && (!ownPicture || chat && items.length > 2 && !times)) return [];
+  // The scenes made from a script only move down a little.
+  if (headed && !figures && !(script && layout === PAGED) && (!ownPicture || chat && items.length > 2 && !times)) return [];
   const sides = leftText && rightText && (figures || ownPicture || layout?.sides) ? [leftText, rightText] : [];
   const badge = badgeText && (figures || layout?.badge) ? [badgeText] : [];
   const readable = (text: string) => ownPicture || figures || text.length <= (layout?.chars ?? LINE_CHARS);

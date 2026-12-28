@@ -723,7 +723,10 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       ?? /[฿$]?\d[\d.,:]*(?:\s*%|\s?\p{Script=Thai}{1,9}(?=\s|$))?/u.exec(text);
     // "เบาะแสที่ 2" counts nothing: the number stays in the line.
     if (found && /(?<!\s|วัน)ที่ ?$/u.test(text.slice(0, skip + found.index!)) && /^\d+$/u.test(found[0].trim())) return null;
-    return found ? { text: found[0].trim(), index: skip + found.index! + found[0].length - found[0].trimStart().length } : null;
+    if (!found) return null;
+    // "118 อยู่เลย", "1441 ทันที": these count nothing.
+    const said = firstLook ? found[0] : found[0].replace(/(\d)\s?(?:อยู่|แล้ว|เลย|ทันที|นะ|ครับ|ค่ะ|คะ|เอง)+$/u, "$1");
+    return { text: said.trim(), index: skip + found.index! + found[0].length - found[0].trimStart().length };
   }
   function breakLines(text: string, w: number, max: number, h: number) {
     setFont(max, 800);
@@ -1198,7 +1201,7 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       const spans = parts.map(part => { setFont(part.size * k, 800); return width(part.text); });
       const total = spans.reduce((a, b) => a + b, 0) + gap * (parts.length - 1);
       let x = -total / 2;
-      const focus = lines.some(l => l.some(part => part.value)) ? parts.some(part => part.value) : i === point;
+      const focus = lines.some(l => l.some(part => part.value)) ? parts.some(part => part.value) : i === point || !firstLook && /^(?:ห้าม|อย่า|ไม่|หยุด|เลิก)/u.test(text);
       if (focus) mark(x - 7, y + height / 2 + 4, total + 14, height * .72, clamp((now - struck) / .32));
       parts.forEach((part, j) => {
         // The year after a date comes with it.

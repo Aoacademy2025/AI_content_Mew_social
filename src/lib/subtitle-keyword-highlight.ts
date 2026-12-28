@@ -290,8 +290,8 @@ const STRONG_ENGLISH = new Set("free stop never secret sale warning danger win b
 const TELLS_NEXT = new Set("คำตอบ คำถาม เหตุผล สาเหตุ ความลับ ความจริง เคล็ดลับ สรุป หลักฐาน เบื้องหลัง ชื่อ".split(" "));
 const ONE_SYLLABLE_RE = /^[เแโใไ]?(?:ห[งญนมยรลว]|อย|[กขคตปผพจซทศส]ร|[กขคปผพ]ล|[กขค]ว|[ก-ฮ])[ัิ-ู็-๋]*[ยวอ]?[ะาำ]?[่-๋]?(?:[ก-ฮ](?:[ิุ]?์)?)?(?:[ก-ฮ]์)?$/u;
 
-const NEGATION_RE = /^(?:ไม่|อย่า|ห้าม)(?:เคย|มี|ได้|ต้อง|ค่อย|ยอม)?$/u;
-const NEGATION_LINK_RE = /^(?:เคย|มี|ได้|ต้อง|ค่อย|ใช่|ให้|ยอม)$/u;
+const NEGATION_RE = /^(?:ไม่|อย่า|ห้าม)(?:เคย|มี|ได้|ต้อง|ค่อย|ยอม|ควร|เพิ่ง|พึ่ง)?$/u;
+const NEGATION_LINK_RE = /^(?:เคย|มี|ได้|ต้อง|ค่อย|ใช่|ให้|ยอม|ควร|เพิ่ง|พึ่ง)$/u;
 
 const COMPOUND_POWER_ROOTS = [
   "ยอดขาย",
@@ -412,7 +412,7 @@ function countsWith(parts: readonly HighlightableToken[], words: readonly WordAt
   const { clean, partIdx } = words[at]!, after = words[at + 1];
   const gap = (from: number, to: number) => parts.slice(from + 1, to).map(({ text }) => text).join("").replace(/[\u2060\u200B\uFEFF]/gu, "");
   return /^[ก-๎]{2,}$/u.test(clean) && /^[^\S\r\n]?$/u.test(gap(words[at - 1]!.partIdx, partIdx))
-    && ![THAI_STOP_WORDS, STANDALONE_FUNCTION_WORDS, SETS_APART, POWER_WORDS, RESULT_WORDS].some((set) => set.has(clean)) && !CLOSES_RE.test(clean)
+    && !/(?:นี้|หน้า|ที่แล้ว)$/u.test(clean) && ![THAI_STOP_WORDS, STANDALONE_FUNCTION_WORDS, SETS_APART, POWER_WORDS, RESULT_WORDS].some((set) => set.has(clean)) && !CLOSES_RE.test(clean)
     && (!after || CLOSES_RE.test(after.clean) || /[\r\n,.!?…]/u.test(gap(partIdx, after.partIdx)));
 }
 
@@ -443,11 +443,18 @@ function readCard(parts: readonly HighlightableToken[], words: readonly WordAt[]
   return { text, starts, values, compounds };
 }
 
+/** "กาแฟ|แก้ว|เดียว", "ก๋วยเตี๋ยวเรือ|ชาม|แรก": the word counts the thing and is no part of its name. */
+const COUNT_WORD_RE = /^(?:แก้ว|ชาม|จาน|ถ้วย|ขวด|ถุง|กล่อง|ห่อ|ใบ|ลูก|ตัว|คู่|เล่ม|คัน|หลัง|ห้อง|เครื่อง)$/u;
+/** "ปั๊มน้ำ|ทำงาน" says what it does, "โต๊ะ|ทำงาน" what it is. */
+const FOR_WORK_RE = /^(?:โต๊ะ|ห้อง|ชุด|เวลา|วัน|เพื่อน|บ้าน)$/u;
+const WHICH_ONE_RE = /^(?:แรก|เดียว|หนึ่ง|สุดท้าย|นี้|นั้น|ละ|ไหน)/u;
+
 /** The last word of a thing's name that starts at `from` and is known up to `end` (แผนที่|เก่า). */
 function nameEnd(words: readonly WordAt[], end: number, from: number): number {
   while (end - from < 3 && touches(words[end], words[end + 1])) {
     const tail = Math.max(runLength(words, end + 1, OBJECT_MODIFIERS), runLength(words, end + 1, OBJECT_WORDS));
-    if (!tail) break;
+    if (!tail || words[end + 1]!.clean === "ทำงาน" && !FOR_WORK_RE.test(words[end]!.clean)
+      || tail === 1 && COUNT_WORD_RE.test(words[end + 1]!.clean) && touches(words[end + 1], words[end + 2]) && WHICH_ONE_RE.test(words[end + 2]!.clean)) break;
     end += tail;
   }
   return end;
@@ -539,9 +546,18 @@ export function selectHighlightedTokenIndices(
     const thing = runLength(words, at, OBJECT_WORDS);
     const named = !(thing === 1 && VAGUE_WORDS.has(words[at]!.clean)) || (touches(words[at], words[at + 1])
       && Math.max(runLength(words, at + 1, OBJECT_MODIFIERS), runLength(words, at + 1, OBJECT_WORDS)) > 0);
-    if (thing && named && thing < words.length && standsAlone(words, at, nameEnd(words, at + thing - 1, at), reading, breaks)) {
+    // "ไม่เคยพร้อมหรอกลูก": after the last word of a sentence it is who one talks to.
+    const spokenTo = touches(words[at - 1], words[at]) && /^(?:หรอก|นะ|จ้า|จ้ะ|ครับ|ค่ะ|คะ)$/u.test(words[at - 1]!.clean);
+    if (thing && named && !spokenTo && thing < words.length && standsAlone(words, at, nameEnd(words, at + thing - 1, at), reading, breaks)) {
       candidates.push({ at, length: thing, rank: OBJECT, score: 0 });
       at += thing - 1;
+    }
+  }
+  // "แถมเสื้อฟรี 1 ตัว": one of something is no news, what it costs is.
+  if (candidates.some((item) => item.rank === RESULT && item.score > 0)) {
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const { rank, kind, at } = candidates[i]!;
+      if (rank === QUANTITY && kind?.startsWith("count") && /^(?:1|๑|หนึ่ง)$/u.test(words[at]!.clean)) candidates.splice(i, 1);
     }
   }
   // Strong words go before plain results. Among equals the first one wins: in Thai the thing
@@ -557,7 +573,8 @@ export function selectHighlightedTokenIndices(
   const light = ({ at, length }: { at: number; length: number }) => { for (let i = at; i < at + length; i++) chosen.add(i); };
   if (!quantities.length) {
     const [best] = candidates;
-    if (!best) return chosen;
+    // "พ่อ แม่": of two things named side by side neither stands out.
+    if (!best || best.rank === OBJECT && words.length === 2 && best.length === 1 && !touches(words[0], words[1])) return chosen;
     light(best);
     // The same word again is the same thing again (ห้ามโอน ห้ามบอก).
     if (best.length === 1 && best.rank === RESULT) candidates.filter(({ at, length }) => length === 1 && words[at]!.clean === words[best.at]!.clean).forEach(light);
@@ -589,10 +606,16 @@ export function expandUnitCompanionIndices(
   const grow = (from: number, to: number) => {
     for (let i = from; i <= to; i++) expanded.add(i);
   };
+  /** Where the lit words start when a word before them turns them around: ไม่ควร|เกิน 1 ช้อนชา. */
+  const turnedFrom = (at: number) => {
+    let from = at;
+    while (from > 0 && touches(words[from - 1], words[from]) && NEGATION_LINK_RE.test(words[from - 1]!.clean)) from--;
+    return from > 0 && touches(words[from - 1], words[from]) && NEGATION_RE.test(words[from - 1]!.clean) ? from - 1 : at;
+  };
   for (const at of highlightedWordIndices) {
     const value = values.find(({ first, last }) => at >= first && at <= last);
     if (value) {
-      grow(value.first, value.last);
+      grow(turnedFrom(value.first), value.last);
       continue;
     }
     const word = words[at], next = words[at + 1];
@@ -604,17 +627,15 @@ export function expandUnitCompanionIndices(
       else if (at > 0 && LATIN_ACRONYM_OR_TERM_RE.test(words[at - 1]!.clean)) expanded.add(at - 1);
       continue;
     }
-    if (!highlightedWordIndices.has(at - 1)) {
-      let from = at;
-      while (from > 0 && touches(words[from - 1], words[from]) && NEGATION_LINK_RE.test(words[from - 1]!.clean)) from--;
-      if (from > 0 && touches(words[from - 1], words[from]) && NEGATION_RE.test(words[from - 1]!.clean)) grow(from - 1, at - 1);
-    }
+    if (!highlightedWordIndices.has(at - 1)) grow(turnedFrom(at), at);
+    // "ห้ามหยุด".
+    if (word.clean === "ห้าม" && touches(word, next) && POWER_WORDS.has(next!.clean)) expanded.add(at + 1);
     // "เสียเงินหมื่น": the money takes its amount along.
     if (word.clean.endsWith("เงิน") && next && touches(word, next) && /^(?:ร้อย|พัน|หมื่น|แสน|ล้าน)$/u.test(next.clean)) expanded.add(at + 1);
     // "จอดรถ", "เทียนหอม": a short word is lit with the one it is said with.
     const joins = (i: number) => words[i] && touches(words[i], words[i + 1]) && !isApart(words[i]!);
     if (words.length > 2 && !highlightedWordIndices.has(at - 1) && !highlightedWordIndices.has(at + 1) && ONE_SYLLABLE_RE.test(word.clean) && joins(at - 1) && !joins(at - 2)
-      && nameEnd(words, at, at) === at && !compounds.some(([first, last]) => at >= first && at <= last)
+      && !(next && touches(word, next) && /^(?:ไหน|ใด|อะไร)$/u.test(next.clean)) && nameEnd(words, at, at) === at && !compounds.some(([first, last]) => at >= first && at <= last)
       && (OBJECT_WORDS.has(word.clean) || TASTES.has(word.clean)) && ONE_SYLLABLE_RE.test(words[at - 1]!.clean)) grow(at - 1, at);
     if (next && !highlightedWordIndices.has(at + 1) && touches(word, next)
       && scoreSubtitleTokenForHighlight(word.text) === 0) {
