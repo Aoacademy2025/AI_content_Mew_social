@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 
 import {
   applyHeadlineHookPatchWithFallback,
+  automaticTitleTime,
   autoHeadlineHookDurationMs,
   clampHeadlineHookCenterPercent,
   createDefaultHeadlineHook,
@@ -517,6 +518,9 @@ for (const [name, reason, otherName, otherReason, question] of [
   assert.equal(leaves(patch(patch(standard, { durationMs: 5_000 }), { durationMs: 3_000 })), 3_000, "back to the standard time by hand");
   assert.equal(leaves(patch(standard, { preset: "news" })), 5_400, "nobody set a time");
   assert.equal(leaves(patch(chosen, { durationMs: 3_000, timeChosen: undefined })), 5_400, "undo takes both back");
+  assert.equal(leaves(patch(patch(standard, { durationMs: 9_000, timeChosen: true }), automaticTitleTime(standard, 60_000))), 5_400, "Auto follows the voice again");
+  const own = patch(chosen, { headline: "คำของฉันเอง" });
+  assert.deepEqual(automaticTitleTime(own, 60_000), { durationMs: autoHeadlineHookDurationMs(60_000), timeChosen: undefined }, "Auto of typed words: by the length of the clip");
 
   const job = (more: object) => resolveInitialHeadlineHookFromJobInput({ headlineHook: standard.headline, look: 2, ...more }, 60_000, 78, script)!;
   assert.deepEqual([job({}).timeChosen, job({ headlineHookDurationMs: 3_000 }).timeChosen], [undefined, true], "asked for in the chat");

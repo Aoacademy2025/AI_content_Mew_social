@@ -1,12 +1,14 @@
 import React from "react";
 import { OverlayGlint } from "./OverlayGlint";
-import { fitTitleLines, OpeningTitleView, STACKED_MARKS, TitleShade } from "./OpeningTitleView";
-import { titleLineEm, underPillPx } from "../lib/title-width";
+import { backInFramePx, fitTitleLines, OpeningTitleView, STACKED_MARKS, TitleShade } from "./OpeningTitleView";
+import { HAS_NO_SPACES, textDir, titleLineEm, underPillPx, widestWordEm, wrappedLines } from "../lib/title-width";
 import { baseGraphemeCount } from "../lib/card-line-budget";
+import { keyLines } from "../lib/opening-title";
 import { CURRENT_LOOK, isFirstLookText, withLookText } from "../lib/look";
 import {
   hasCurrentTitleLook,
   HEADLINE_HOOK_CANVAS_WIDTH_PX,
+  MIN_HEADLINE_HOOK_FONT_SIZE,
   headlineHookFontCssFamily,
   resolvedTitleFont,
   titleEnterMs,
@@ -154,6 +156,10 @@ function balancedTitleBreak(text: string, atSpaces: boolean): [string, string] |
 function openingTitleParts(hook: HeadlineHookConfig): { lead: string; key: string } | null {
   if (hook.leadText === undefined || hook.subheadline || hook.headline.includes("\n")
     || baseGraphemeCount(hook.headline) > 48) return null;
+  // One or two lines of these would be too small to read, so they wrap instead: a web address, a full line of Chinese.
+  const font = resolvedTitleFont(hook);
+  const longest = Math.max(widestWordEm(hook.headline, font), titleLineEm(hook.headline, font) / 2.15);
+  if (longest * MIN_HEADLINE_HOOK_FONT_SIZE > 776) return null;
   const headline = hook.headline.trim();
   const key = headline.startsWith(hook.leadText) ? headline.slice(hook.leadText.length).trim() : "";
   return hook.leadText && key ? { lead: hook.leadText, key } : { lead: "", key: headline };
@@ -250,12 +256,22 @@ function drawHeadline({
   // at arbitrary characters. Keep word-boundary wrapping (keep-all + normal) by
   // default and allow break-word only when a single unbreakable token exceeds
   // the container's 1080-frame line budget.
+  const isCurrent = hasCurrentTitleLook(hook);
+  const titleFont = resolvedTitleFont(hook);
+  const dir = isCurrent ? textDir(hook.headline) : undefined;
+  const isTooWide = (text: string, sizePx: number) => isCurrent
+    && widestWordEm(text, titleFont) * sizePx > HEADLINE_CONTAINER_WIDTH_PX - 72;
   const headlineOverflowWrap: React.CSSProperties["overflowWrap"] =
-    hasExtremeUnbreakableToken(hook.headline, headlineBudget) ? "break-word" : "normal";
+    hasExtremeUnbreakableToken(hook.headline, headlineBudget) || isTooWide(hook.headline, sizes.headline) ? "break-word" : "normal";
   const subheadlineOverflowWrap: React.CSSProperties["overflowWrap"] =
-    hook.subheadline && hasExtremeUnbreakableToken(hook.subheadline, subheadlineBudget)
+    hook.subheadline && (hasExtremeUnbreakableToken(hook.subheadline, subheadlineBudget) || isTooWide(hook.subheadline, sizes.subheadline))
       ? "break-word"
       : "normal";
+  const wordBreak = (text: string | undefined): React.CSSProperties["wordBreak"] =>
+    isCurrent && HAS_NO_SPACES.test(text ?? "") ? "normal" : "keep-all";
+  /** Keeps a title of many lines in the picture. `sizePx`: how large its words are. */
+  const heightOf = (sizePx: number) => wrappedLines(hook.headline, titleFont, sizePx, 880) * sizePx * 1.34 + 50
+    + (hook.subheadline ? wrappedLines(hook.subheadline, titleFont, sizes.subheadline, 880) * sizes.subheadline * 1.36 + 12 : 0);
 
   const commonHeadline: React.CSSProperties = {
     margin: 0,
@@ -268,7 +284,7 @@ function drawHeadline({
     textAlign: "center",
     textWrap: "balance" as React.CSSProperties["textWrap"],
     whiteSpace: "pre-line",
-    wordBreak: "keep-all",
+    wordBreak: wordBreak(hook.headline),
     overflowWrap: headlineOverflowWrap,
     ...cleanContour(frameScale, hasThai ? 1.3 : 2.2),
   };
@@ -284,7 +300,7 @@ function drawHeadline({
     textAlign: "center",
     textWrap: "balance" as React.CSSProperties["textWrap"],
     whiteSpace: "pre-line",
-    wordBreak: "keep-all",
+    wordBreak: wordBreak(hook.subheadline),
     overflowWrap: subheadlineOverflowWrap,
     ...cleanContour(frameScale, hasThai ? 1.0 : 1.8),
   };
@@ -314,16 +330,20 @@ function drawHeadline({
     const scale = hook.fontSize ? 1 : split ? 1.34 : wholeScale;
     const mainSize = headlineSize * scale * (news && split ? 1.12 : 1);
     const shadow = "0 " + (3 * frameScale) + "px " + (12 * frameScale) + "px " + dark;
+    const heightPx = split ? 0 : heightOf(sizes.headline * scale * (newsCard ? 0.89 : 1));
+    // Slanted lines lean out of their card: the more of them, the further.
+    const leanPx = newsCard && heightPx > 190 ? heightPx * 0.05 : 0;
     return (
       <div
         data-headline-hook-text="true"
+        dir={dir}
         data-headline-hook-preset={hook.preset}
         data-title-direction={hook.artDirection}
         style={{
           width: "100%", minWidth: 0, position: "relative", isolation: "isolate",
           textAlign: left ? "left" : "center",
           opacity: motion.opacity,
-          transform: "translateY(" + motion.translateY * frameScale + "px) scale(" + motion.scale + ")",
+          transform: "translateY(" + (motion.translateY + backInFramePx(hook.topPercent, heightPx)) * frameScale + "px) scale(" + motion.scale + ")",
           transformOrigin: left ? "left center" : "center",
         }}
       >
@@ -335,7 +355,7 @@ function drawHeadline({
         }} />
         <div style={{
           display: "inline-block", boxSizing: "border-box", maxWidth: "100%",
-          padding: (10 * frameScale) + "px " + (22 * frameScale) + "px",
+          padding: (10 * frameScale) + "px " + ((22 + leanPx) * frameScale) + "px",
           borderLeft: layout === "bulletin" ? (11 * frameScale) + "px solid " + accent : undefined,
           borderRadius: layout === "soft" ? 34 * frameScale : 0,
           background: layout === "soft" ? "rgba(3,28,34,0.78)" : undefined,
@@ -383,7 +403,11 @@ function drawHeadline({
     const pill = pillText && fitTitleLines(hook, pillText, baseGraphemeCount(pillText.key) <= 11
       ? { width: 690, maxKeyPx: 168, minKeyPx: 84 } : { width: 760, maxKeyPx: 156, minKeyPx: 84 });
     const lead = pill?.key.join("\n") ?? split?.[0] ?? headlineText;
-    const follow = opening ? (opening.lead ? opening.key : undefined) : split?.[1] ?? subheadlineText;
+    const under = opening ? (opening.lead ? opening.key : undefined) : split?.[1] ?? subheadlineText;
+    // Long words of someone's own: two lines that can be read instead of a very small one.
+    const follow = opening && under && 864 / titleLineEm(under, font) < MIN_HEADLINE_HOOK_FONT_SIZE
+      ? keyLines(under, (line) => titleLineEm(line, font)).join("\n") : under;
+    const followEm = follow ? Math.max(...follow.split("\n").map((line) => titleLineEm(line, font))) : 1;
     const count = (text: string) => Math.max(1, baseGraphemeCount(text.replace(/[\u2060\u200B]/gu, "")));
     // Wide Latin capitals need more horizontal room than Thai base glyphs.
     const widthUnits = (text: string) => count(text) + (text.match(/[A-Z]/gu)?.length ?? 0) * 0.5
@@ -397,22 +421,28 @@ function drawHeadline({
     const padTop = !short ? 14 : STACKED_MARKS.test(lead) ? titlePx * 0.1 : 0;
     const pillPx = Math.min(HEADLINE_CONTAINER_WIDTH_PX, 2 * (padX + borderPx)
       + titlePx * Math.max(...lead.split("\n").map((line) => titleLineEm(line, font))));
-    const fitPx = opening && follow ? Math.min(hook.fontSize ?? 122, 864 / titleLineEm(follow, font))
+    const fitPx = opening && follow ? Math.min(hook.fontSize ?? 122, 864 / followEm)
       : hook.subheadlineFontSize || hook.fontSize || !follow
       ? sizes.subheadline : Math.min(122, Math.max(sizes.subheadline, 1460 / widthUnits(follow)));
     const ownSize = hook.fontSize || (!opening && hook.subheadlineFontSize);
-    const followPx = follow && !ownSize ? underPillPx(follow, font, pillPx, fitPx) : fitPx;
+    const followPx = follow && !ownSize ? underPillPx(follow.split("\n").sort((a, b) => titleLineEm(b, font) - titleLineEm(a, font))[0], font, pillPx, fitPx) : fitPx;
+    const rows = (text: string, sizePx: number, widthPx: number) => sizePx * 1.34
+      * (opening ? text.split("\n").length : wrappedLines(text, font, sizePx, widthPx));
+    const heightPx = padTop + (short ? 0 : 14) + 2 * (borderPx + 6)
+      + rows(lead, titlePx, HEADLINE_CONTAINER_WIDTH_PX - 2 * (padX + borderPx))
+      + (follow ? 22 + rows(follow, followPx, HEADLINE_CONTAINER_WIDTH_PX) : 0);
     return (
       <>
       {opening && <TitleShade hook={hook} frameScale={frameScale} opacity={motion.opacity} />}
       <div
         data-headline-hook-text="true"
+        dir={dir}
         data-headline-hook-preset={hook.preset}
         style={{
           position: "relative", width: "100%", minWidth: 0, textAlign: "center",
           display: "flex", flexDirection: "column", alignItems: "center",
           opacity: motion.opacity,
-          transform: `translateY(${px(motion.translateY)}) scale(${motion.scale})`,
+          transform: `translateY(${px(motion.translateY + backInFramePx(hook.topPercent, heightPx))}) scale(${motion.scale})`,
         }}
       >
         <div data-viral-pill="true" style={{
@@ -674,6 +704,7 @@ function drawHeadline({
   return (
     <div
       data-headline-hook-text="true"
+      dir={dir}
       data-headline-hook-preset={hook.preset}
       style={{
         width: "100%",
@@ -681,7 +712,7 @@ function drawHeadline({
         boxSizing: "border-box",
         textAlign: "center",
         opacity: motion.opacity,
-        transform: `translateY(${motion.translateY * frameScale}px) scale(${motion.scale})`,
+        transform: `translateY(${(motion.translateY + (isCurrent ? backInFramePx(hook.topPercent, heightOf(sizes.headline * presetMetrics.headlineScale)) : 0)) * frameScale}px) scale(${motion.scale})`,
         transformOrigin: "center center",
       }}
     >

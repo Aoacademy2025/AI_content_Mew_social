@@ -29,9 +29,16 @@ function Probe() {
   const [version, setVersion] = useState(0);
   const [pendingEdit, setPendingEdit] = useState(null);
   window.__setPending = setPendingEdit;
-  const ed = usePostPhaseEditor(job, "", { projectId, accountId, pendingEdit,
+  // With ?adopt the editor goes on with the new clip, as the page does.
+  const adopts = new URLSearchParams(location.search).has("adopt");
+  const [shownJob, setShownJob] = useState(job);
+  const ed = usePostPhaseEditor(shownJob, "", { projectId, accountId, pendingEdit, brollEditAvailable: adopts || undefined,
     narrativeSourceKind: "manual", onExportJob: async () => ({ ok: true }),
-    onAdoptJob: (value) => window.__adopted.push(value), onNewProject: () => {} });
+    onAdoptJob: (value) => {
+      window.__adopted.push(value);
+      if (adopts) setShownJob({ ...job, jobId: "apply-job", output: { videoUrl: "/done.mp4", preview: { ...preview.preview,
+        config: { ...preview.preview.config, brollTransition: window.__postBodies.at(-1).brollTransition } } } });
+    }, onNewProject: () => {} });
   useEffect(() => { window.__ed = ed; window.__version = version; });
   return <><button id="stage" onClick={() => ed.setWindowEdit(0, { src: "/new.mp4", kind: "upload" })}>stage</button>
     <button id="stage-new" onClick={() => ed.setWindowEdit(0, { src: "/newer.mp4", kind: "upload" })}>stage new</button>
@@ -130,7 +137,8 @@ async function main() {
             ? { id: "apply-job", idempotencyKey: pendingKey, projectId: "project-a", status: window.__processing ? "processing" : "queued",
                 queuePosition: 2, progress: window.__processing ? 37 : 0 }
             : { id: "apply-job", idempotencyKey: pendingKey, projectId: "project-a", status: "done", output: {
-                videoUrl: "/done.mp4", preview: { config: { bgVideos: [{ start: 0, end: 4, src: "/new.mp4" }] } }
+                videoUrl: "/done.mp4", preview: { config: { bgVideos: [{ start: 0, end: 4, src: "/new.mp4" }],
+                  brollTransition: window.__postBodies.at(-1)?.brollTransition } }
               } }), { status: 200 });
         }
         return new Response("{}", { status: 200 });
@@ -440,6 +448,33 @@ async function main() {
     await waitCount(0);
     assert.equal((await styleEd()).staged, false, "adoption clears the staged default");
     console.log("PASS: staged transition/fit + project default reach the request, lock during apply, survive refresh, clear on adopt");
+
+    // Undo of a template while its pictures are being put in: the transition cannot change now, so it goes back after that.
+    type TemplateEd = StyleEd & { applyVideoTemplate: (id: string) => void; undoCaptions: () => boolean; activeTemplateId: string | null };
+    const templateEd = () => page.evaluate(() => {
+      const ed = (window as unknown as { __ed: TemplateEd }).__ed;
+      return { def: ed.brollTransitionDefault, staged: ed.brollTransitionDefaultStaged, template: ed.activeTemplateId ?? null };
+    });
+    await page.goto(`http://127.0.0.1:${address.port}/video-editor?adopt=1`);
+    await page.waitForSelector("#stage");
+    await page.evaluate(() => localStorage.removeItem("editor-v2-broll-apply:account-a:project-a"));
+    const plain = await templateEd();
+    await page.evaluate(() => (window as unknown as { __ed: TemplateEd }).__ed.applyVideoTemplate("news-fast"));
+    await page.waitForFunction(() => (window as unknown as { __ed: TemplateEd }).__ed.brollTransitionDefaultStaged);
+    const dressed = await templateEd();
+    assert.notEqual(dressed.def, plain.def);
+    await page.click("#stage");
+    await page.click("#apply");
+    await page.waitForFunction(() => document.querySelector("#phase")?.textContent?.includes("queued"));
+    await page.evaluate(() => (window as unknown as { __ed: TemplateEd }).__ed.undoCaptions());
+    await page.waitForFunction(() => !(window as unknown as { __ed: TemplateEd }).__ed.activeTemplateId);
+    assert.equal((await templateEd()).def, dressed.def, "locked while the pictures are being put in");
+    await page.evaluate(() => { (window as unknown as { __finish: boolean }).__finish = true; });
+    await page.waitForFunction(() => document.querySelector("#phase")?.textContent === "null", { timeout: 5_000 });
+    await page.waitForFunction((def) => (window as unknown as { __ed: TemplateEd }).__ed.brollTransitionDefault === def, { timeout: 5_000 }, plain.def)
+      .catch(async () => assert.deepEqual(await templateEd(), { ...plain, staged: true }, "the transition of the template goes back once that is done"));
+    assert.deepEqual(await templateEd(), { ...plain, staged: true }, "the former transition waits for the next time");
+    console.log("PASS: a template taken back during an apply gives its transition back afterwards");
   } finally {
     await browser.close(); await new Promise<void>((done) => server.close(() => done()));
     rmSync(directory, { recursive: true, force: true });

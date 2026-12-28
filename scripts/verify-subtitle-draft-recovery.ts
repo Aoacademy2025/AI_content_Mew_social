@@ -100,6 +100,18 @@ console.log("0) The look of a caption design");
   assert.equal(swapStyle({ ...after, title: undefined }, after, before).title, undefined, "a title taken off stays off");
   pass("Undo of a chosen style brings the former look back, and keeps later words, sizes and colours");
 
+  // A clip without a saved title shows one from its script. That one comes back too.
+  const shownBefore = { ...words, headline: "ปิดปลั๊กก่อนนอน" };
+  const none = { cfg: old, title: undefined, shown: shownBefore, templateId: null };
+  const chosenTitle = { ...shownBefore, preset: "banner" as const, look: 2 as const };
+  const chosen = { cfg: { ...old, look: 2 as const }, title: chosenTitle, shown: { ...chosenTitle, topPercent: 17, anchor: "top" as const, offsetPercent: 17 }, templateId: null };
+  assert.deepEqual(swapStyle(chosen, chosen, none), { cfg: old, title: undefined, templateId: null }, "nothing was saved, so nothing is again");
+  const typedOver = { ...chosen, title: { ...chosen.shown, headline: "ร้านปิดแล้ว" } };
+  const back = swapStyle(typedOver, chosen, none);
+  assert.deepEqual(back.title, { ...shownBefore, headline: "ร้านปิดแล้ว" }, "the former style and place, with the typed words");
+  assert.deepEqual(swapStyle({ ...none, title: back.title }, none, chosen).title, { ...chosenTitle, headline: "ร้านปิดแล้ว" }, "and the chosen style again");
+  pass("without a saved title Undo brings the former title style back and keeps the typed words");
+
   const store = new MemoryStorage();
   for (const cfg of [old, today]) {
     const { captions } = makeState();

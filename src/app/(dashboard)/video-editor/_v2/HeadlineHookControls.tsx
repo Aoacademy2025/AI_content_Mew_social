@@ -18,10 +18,11 @@ import {
   MIN_HEADLINE_HOOK_DURATION_MS,
   MIN_HEADLINE_HOOK_FONT_SIZE,
   MIN_HEADLINE_HOOK_SUBHEAD_FONT_SIZE,
-  autoHeadlineHookDurationMs,
+  automaticTitleTime,
   headlineHookFontCssFamily,
   headlineHookFontSizes,
   headlineHookOffsetPercent,
+  isScriptTitle,
   type HeadlineHookAnchor,
   type HeadlineHookFontFamily,
   type HeadlineHookPreset,
@@ -163,10 +164,11 @@ export function HeadlineHookControls({
 }) {
   const hook = editor.headlineHook;
   const template = isTitleDirection(editor.activeTemplateId) ? stylePack(editor.activeTemplateId) : null;
-  const autoDuration = autoHeadlineHookDurationMs(editor.totalDurationMs);
+  const automatic = automaticTitleTime(hook, editor.totalDurationMs);
+  const shownMs = hook.leaveAtMs ?? hook.durationMs;
   const maxDuration = Math.min(MAX_HEADLINE_HOOK_DURATION_MS, editor.totalDurationMs);
   const minDuration = Math.min(MIN_HEADLINE_HOOK_DURATION_MS, maxDuration);
-  const isAutoDuration = hook.durationMs === autoDuration;
+  const isAutoDuration = !hook.timeChosen && hook.durationMs === automatic.durationMs;
   const resolvedFontSizes = headlineHookFontSizes(
     hook.headline,
     hook.fontSize,
@@ -346,14 +348,14 @@ export function HeadlineHookControls({
         <section className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between">
             <GroupLabel>ค้างบนจอ</GroupLabel>
-            <span style={{ font: `500 11px ${font.heading}`, color: "#FDBA74" }}>{(hook.durationMs / 1_000).toFixed(1)} วิ</span>
+            <span style={{ font: `500 11px ${font.heading}`, color: "#FDBA74" }}>{(shownMs / 1_000).toFixed(1)} วิ</span>
           </div>
           <input
             type="range"
             min={minDuration}
             max={maxDuration}
             step={500}
-            value={hook.durationMs}
+            value={shownMs}
             aria-label="ระยะเวลาพาดหัว"
             onChange={(event) => editor.setHeadlineHook({ durationMs: Number(event.target.value), timeChosen: true })}
             style={{ width: "100%", accentColor: "#F97316" }}
@@ -363,7 +365,7 @@ export function HeadlineHookControls({
             <button
               type="button"
               aria-pressed={isAutoDuration}
-              onClick={() => editor.setHeadlineHook({ durationMs: autoDuration, timeChosen: true })}
+              onClick={() => editor.setHeadlineHook(automatic)}
               style={{
                 flex: "none",
                 padding: "4px 8px",
@@ -375,7 +377,7 @@ export function HeadlineHookControls({
                 cursor: "pointer",
               }}
             >
-              Auto {Math.round(autoDuration / 1_000)} วิ
+              {isScriptTitle(hook) ? "Auto ตามเสียง" : `Auto ${Math.round(automatic.durationMs / 1_000)} วิ`}
             </button>
           </div>
         </section>
