@@ -8,7 +8,7 @@ import {
 import { stripNonMetricDatesAndClockTimes } from "./motion-narrative";
 import { baseGraphemeCount } from "./card-line-budget";
 import { readNumberScene } from "./motion-number-scene";
-import { motionQuantities, THEN_RE } from "./thai-quantities";
+import { ENDS_IN_NAME, isShare, motionQuantities, opensShare, THEN_RE } from "./thai-quantities";
 import { isFirstLookText } from "./look";
 import { TELLS, TIME } from "./phrase-breaks";
 
@@ -65,6 +65,7 @@ export const spokenKey = (text: string) => text.replace(/[^\p{L}\p{M}\p{N}%฿]+
 const tidy = (text: string) => text.replace(/[,;]+$/u, "").trim();
 
 // Counted things a customer says that the caption rules do not need to know about.
+const WEIGHED = /[0-9๐-๙][0-9๐-๙,.]*\s*(?:ล้าน|แสน|หมื่น|พัน)?\s*(?:ตัน|ไร่|กระสอบ|กระปุก|หยด|ซอง|กล่อง)(?![ก-ฮะ-ฺเ-ไ็-๎])/gu;
 const COUNTED = /(?:เฉลี่ย|รวม|กว่า)?\s*[0-9๐-๙][0-9๐-๙,.]*\s*(?:(?:จาก|ใน)\s*[0-9๐-๙][0-9๐-๙,.]*\s*)?(?:ล้าน|แสน|หมื่น|พัน)?\s*(?:แก้ว|จาน|ชาม|ถุง|ขวด|แผ่น|ใบ|ตัว|คู่|ชุด|สาขา|รายการ|งาน|คะแนน|กม\.?|กก\.?|มล\.?|ซม\.?|มม\.?|(?:กิโล|เมกะ)?วัตต์|ก้าว|รอบ|เครื่อง|คัน|ห้อง|ที่นั่ง|ออ(?:ร์)?เดอร์|บท|คำ|ภาพ|รูป|คลิป|โพสต์|สูตร|เมนู|อย่าง|วิธี|จุด|แต้ม|ผู้ติดตาม|ชั้น|ต้น|ดอก|ลูก|เม็ด|แพ็ก|ล้าน|แสน|หมื่น|พัน)(?![ก-ฮ]{2}|ไหน)/gu;
 const COUNTER_START = /^(?:แก้ว|จาน|ชาม|ถุง|ขวด|แผ่น|ใบ|ตัว|คู่|ชุด|สาขา|รายการ|งาน|คะแนน|กม\.?|กก\.?|มล\.?|ซม\.?|มม\.?|มก\.?|ก้าว|รอบ|เครื่อง|คัน|ห้อง|ที่นั่ง|ออ(?:ร์)?เดอร์|บท|คำ|ภาพ|รูป|คลิป|โพสต์|สูตร|เมนู|อย่าง|วิธี|จุด|แต้ม|ผู้ติดตาม|ชั้น|ต้น|ดอก|ลูก|เม็ด|แพ็ก|ฟอง|ช้อน|ซอง|เส้น|หยด|กลีบ|กระป๋อง|ถ้วย|ตารางเมตร|ตารางวา|ตร\.\s?[มว]\.?|ไร่|เมตร|เซนติเมตร|กิโลเมตร|กิโล|มิลลิลิตร|สถานี|ป้าย|องศา|วัตต์|(?:กิโล)?แคล(?:อรี่?)?|(?:มิลลิ)?กรัม|ลิตร|ซีซี|นิ้ว|ฟุต)(?![ก-ฮ]{2}|ไหน)/u;
 const MONTH_START = /^(?:(?:มกรา|มีนา|พฤษภา|กรกฎา|สิงหา|ตุลา|ธันวา)(?:คม)?|กุมภา(?:พันธ์)?|(?:เมษา|มิถุนา|กันยา|พฤศจิกา)(?:ยน)?|(?:ม\.?ค|ก\.?พ|มี\.?ค|เม\.?ย|พ\.?ค|มิ\.?ย|ก\.?ค|ส\.?ค|ก\.?ย|ต\.?ค|พ\.?ย|ธ\.?ค)\.)(?!(?!นี้|หน้า|ปี)[ก-ฮ])/u;
@@ -78,7 +79,7 @@ type Value = { start: number; end: number; text: string };
 /** Amounts that can stand large on a number card. Clock times and dates are not amounts. */
 export function spokenValues(text: string): Value[] {
   const metric = stripNonMetricDatesAndClockTimes(text);
-  const found = [...motionQuantities(text), ...text.matchAll(COUNTED), ...text.matchAll(SHARE), ...text.matchAll(SIGNED)].map(match => {
+  const found = [...motionQuantities(text), ...text.matchAll(COUNTED), ...(isFirstLookText() ? [] : text.matchAll(WEIGHED)), ...text.matchAll(SHARE), ...text.matchAll(SIGNED)].map(match => {
     const lead = match[0].length - match[0].trimStart().length;
     const value = match[0].trim();
     return { start: match.index! + lead, end: match.index! + lead + value.length, text: value };
@@ -86,6 +87,7 @@ export function spokenValues(text: string): Value[] {
     // "390 วันนี้" is a price followed by a day, not 390 days.
     .filter(value => !/^(?:นี้|นั้น|หน้า|ก่อน|ที่\s*[0-9๐-๙])/u.test(text.slice(value.end)))
     .filter(value => metric.includes(value.text.replace(/\s+/gu, " ")))
+    .filter(value => isFirstLookText() || !/^[0-9๐-๙]/u.test(value.text) || ENDS_IN_AMOUNT.test(value.text) || !ENDS_IN_NAME.test(text.slice(0, value.start)))
     // "66 ครั้งต่อนาที" is one amount. "%" and prices keep standing by themselves.
     .map(value => {
       const per = /ครั้ง$/u.test(value.text) ? text.slice(value.end).match(/^\s?ต่อ(?:วินาที|นาที|ชั่วโมง|วัน|คืน|สัปดาห์|เดือน|ปี)(?![ก-ฮ])/u)?.[0] ?? "" : "";
@@ -168,8 +170,27 @@ function withCountedNoun(rows: string[]): string[] {
   });
 }
 
+/** "แบ่ง 50% | ปิดหนี้บัตรเครดิต 30% | เก็บ": the shares of one sum, each with what it is for. */
+function byShare(groups: readonly string[]): readonly string[] {
+  if (isFirstLookText()) return groups;
+  const rest = [...groups], out: string[] = [];
+  let isShared = false;
+  while (rest.length) {
+    const group = rest.shift()!, [next] = rest;
+    const [, use, share] = isShare(group) && next?.match(/^(\S.*?)\s+([0-9๐-๙][0-9๐-๙.]*\s*(?:%|เปอร์เซ็นต์))$/u) || [];
+    if (use && opensShare(`${group} ${use}`, `${share} ${rest[1] ?? ""}`)) {
+      out.push(`${group} ${use}`);
+      rest[0] = share;
+      isShared = true;
+    } else if (isShared && isShare(group) && next && /^[ก-๎]/u.test(next) && !startsAnew(next)) {
+      out.push(`${group} ${rest.shift()}`);
+    } else out.push(group);
+  }
+  return out;
+}
+
 function joined(groups: readonly string[]): string[] {
-  const rows = groups
+  const rows = byShare(groups)
     // "เมื่อ 3 ปีก่อน" is one time, "ขายได้ 1,200 เดือนก่อน" are two things.
     .flatMap(row => row.split(/(?<=[0-9๐-๙])\s+(?=(?:วัน|เดือน|ปี)(?:นี้|นั้น))|(?<=[0-9๐-๙][0-9๐-๙,.]{2,})(?<!(?:เมื่อ|ราว|กว่า|ประมาณ)\s*[0-9๐-๙,.]+)\s+(?=(?:วัน|เดือน|ปี)ก่อน(?!คริสต))/u))
     .flatMap(row => row.split(NEXT_PERIOD))
@@ -316,6 +337,8 @@ function belongs(prev: string, row: string, next: string | undefined): boolean {
   const number = prev.match(BARE_NUMBER);
   if (number && /^[ก-๎]/u.test(row)) {
     if (COUNTED_THING.test(row)) return true;
+    // "มีโรงทาน 30 | ร้านกินฟรี"
+    if (!isFirstLookText() && /^[0-9๐-๙]{1,3}$/u.test(number[0]) && /^(?:ร้าน|บูธ|ซุ้ม|เวที|วง|ทีม|คัน|แห่ง|ที่นั่ง)(?!นี้|นั้น|เรา|ผม)/u.test(row) && /(?:^|\s)(?:มี|รวม|กว่า|ทั้งหมด)/u.test(prev.slice(0, number.index))) return true;
     if (/^(?:[1-9]|[12][0-9]|3[01])$/u.test(number[0]) && MONTH_NAME.test(row)) return true;
     if (COUNTS_NEXT.test(prev.slice(0, number.index)) && !CLAUSE_START.test(row)) return true;
   }
@@ -381,6 +404,7 @@ function continues(prev: string, row: string, next?: string): boolean {
     return baseGraphemeCount(prev) + baseGraphemeCount(row) <= ONE_ROW ? !(told && other) : !told && !other;
   }
   if (/[0-9๐-๙]$/u.test(prev) && (COUNTER_START.test(row) || !isFirstLookText() && /^สตางค์/u.test(row) || MONTH_START.test(row) || STARTS_LIST.test(row) || /^(?:จาก|ใน|ถึง|ต่อ)(?=\s*[0-9๐-๙]|$)|^(?:น\.|โมง|ทุ่ม|นาฬิกา|[ap]m\b|[KMG]B\b|kg\b|cm\b)/iu.test(row))) return true;
+  if (!isFirstLookText() && opensShare(prev, row)) return false;
   if (/^[$€£]?[0-9๐-๙]/u.test(row)) return !opensFact(prev, row, next);
   const latinEnd = /[A-Za-z]$/u.test(prev);
   // "คนใช้บัตร Rabbit | เติมเที่ยวได้ราคาเดิม": who it is about, and what they do.
@@ -1185,7 +1209,9 @@ export function planInsertWindows(input: {
     const room = ms <= most.ms && ends[to] - ends[from] <= most.chars + 1 && to - from <= most.phrases;
     const card = room ? cardCost(from, to) : null;
     // Words no card can hold for sure are heard over the footage.
-    const footage = to - from === 1 || ms <= MAX_FOOTAGE_MS ? 0.3 + NO_CARD * ms / TARGET_CARD_MS : null;
+    // Steps want two of them: one sentence left over after a large number would stand on an empty ground.
+    const steps = !isFirstLookText() && PLAIN_TWIN[templateId] === "hyperframe.flow-diagram" && sureInsert("hyperframe.flow-diagram", phrases.slice(from, to).join(" "));
+    const footage = to - from === 1 || ms <= MAX_FOOTAGE_MS ? 0.3 + (steps ? NO_CARD / 2 : NO_CARD) * ms / TARGET_CARD_MS : null;
     return card === null ? footage : footage === null ? card : Math.min(card, footage);
   };
   const divide = (): number[] | null => {

@@ -85,6 +85,13 @@ const ENDS_IN_AMOUNT = /(?<=[\u0E00-\u0E7F] ?)(?<!ที่ ?)[0-9๐-๙][0-9�
 const PRICE = /^(?:ลด)?(?:เหลือ|เพียง|แค่|ราคา|เริ่มต้น|เหลือแค่|เหลือเพียง)(?!ไหน|นี้|นั้น)[^0-9๐-๙]{0,14}[0-9๐-๙]/u;
 const PARTICLES = /^(?:ครับ|ค่ะ|คะ|นะ|จ้า|จ้ะ|เลย|ด้วย|กัน|แล้ว|ไหม|มั้ย|หรือยัง|หรือเปล่า|ล่ะ)+[!?！？]*$/u;
 
+/** "ครูคะ": who is spoken to. What is said comes after it. */
+const CALLED = /^(?:ครู|อาจารย์|พี่|แม่|พ่อ|หมอ|ป้า|ลุง|น้า|น้อง|ยาย|แอดมิน|คุณ[ก-๎]{0,8})(?:คะ|ครับ|ขา|จ๋า)$/u;
+/** "…ประกาศงดเดินเรือ | วันที่ 14 มกราคม": a long first sentence says its news without the date. */
+const ITS_DATE = /^(.*?[ก-๎])\s*(?:ใน|เมื่อ)?วัน(?:จันทร์|อังคาร|พุธ|พฤหัส(?:บดี)?|ศุกร์|เสาร์|อาทิตย์)?ที่\s*[0-9๐-๙]{1,2}\s*(?:มกรา|กุมภา|มีนา|เมษา|พฤษภา|มิถุนา|กรกฎา|สิงหา|กันยา|ตุลา|พฤศจิกา|ธันวา|[ก-ฮ]{1,2}\.[คพยม]\.)[ก-๎]*(?:\s*[0-9๐-๙]{4})?$/u;
+/** "ชาวบ้านเล่าว่า | ทุกปีในคืนน้ำลด | จะได้ยินเสียงระฆัง": who tells it, when it happens, what happens. */
+const RETOLD = /^[ก-๎]{2,24}?(?:เล่า|เชื่อ|พูด|ลือ)(?:กัน)?(?:มา|ต่อกันมา)?ว่า((?:ทุก|ใน|ตอน|เมื่อ|คืน|วัน)[ก-๎]{2,40}?)จะ(?=[ก-๎])/u;
+
 const wordSegmenter = typeof Intl.Segmenter === "function"
   ? new Intl.Segmenter("th", { granularity: "word" })
   : null;
@@ -435,8 +442,17 @@ function beginningOf([first]: Phrase[]): OpeningTitle | null {
 }
 
 export function openingTitle(source: string): OpeningTitle {
-  const phrases = phrasesOf(source);
+  const phrases = phrasesOf(source).map((phrase, i) => {
+    const news = i < 2 && phrase.units > MAX_THOUGHT ? ITS_DATE.exec(phrase.text)?.[1] : undefined;
+    return news && units(news) >= 10 && !hangs(news) ? { ...phrase, text: news, units: units(news) } : phrase;
+  });
+  if (phrases.length > 1 && CALLED.test(phrases[0].text)) phrases.shift();
   const title = titleOf([...phrases]);
+  const retold = phrases[0]?.text.startsWith(title.text) ? RETOLD.exec(phrases[0].text) : null;
+  if (retold && title.text.length < retold[0].length) {
+    const happens = alone({ ...phrases[0], text: phrases[0].text.slice(retold[0].length) });
+    if (units(happens.text) >= 10) return happens;
+  }
   if (title.text && !isCall(title.text)) return title;
   const other = beginningOf(phrases) ?? laterThought(phrases);
   if (other) return other;

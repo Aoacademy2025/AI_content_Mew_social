@@ -305,8 +305,10 @@ const THAI_LEANS_ON_NEXT = new Set((
 ).split(" "));
 // ... and with the word before them (ยกขึ้น, พักไว้, เสร็จแล้ว).
 const THAI_LEANS_ON_PREVIOUS = new Set((
-  "ครับ ค่ะ คะ นะ เลย ด้วย เอง กัน ขึ้น ลง เข้า ออก ไป มา ไว้ อยู่ แล้ว ได้ นี้ นั้น นี่ ไหม มั้ย ล่ะ สิ เถอะ หน่อย นิด มาก"
+  "ครับ ค่ะ คะ นะ เลย ด้วย เอง กัน ขึ้น ลง เข้า ออก ไป มา ไว้ อยู่ แล้ว ได้ นี้ นั้น นี่ ไหม มั้ย ล่ะ สิ เถอะ หน่อย นิด มาก จ๋า"
 ).split(" "));
+// "หนูจ๋า | มาลอยกระทง": whoever is called has been named, and what follows is said to them.
+const THAI_CALLS = /จ๋า$/u;
 // A longer run is a phrase, not a word.
 const MAX_SPOKEN_WORD_GRAPHEMES = 10;
 
@@ -343,7 +345,7 @@ function mergeUnspacedThaiParticles(parts: TokenPart[]): TokenPart[] {
     }
   };
   pass((left, right) => isThingWithModifier(left.clean, right.clean));
-  pass((left, right) => THAI_LEANS_ON_PREVIOUS.has(right.clean)
+  pass((left, right) => THAI_LEANS_ON_PREVIOUS.has(right.clean) && !THAI_CALLS.test(left.last)
     && (!left.helper || THAI_LEANS_ON_PREVIOUS.has(left.last)));
   pass((left) => left.helper);
   return units.map(({ text, isWordLike }) => ({ text, isWordLike }));

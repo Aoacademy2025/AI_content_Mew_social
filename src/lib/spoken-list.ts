@@ -65,6 +65,9 @@ function pointsOf(phrases: readonly string[], from: number, to: number, count: n
   const own = all.filter((i) => isStep(phrases[i]) || !SUPPORTS.test(phrases[i]));
   const first = own.slice(0, count);
   if (first.length < count) return null;
+  // "บัตรประชาชน เงินสด เล่มเก่า และจองคิว": "and" stands before the last point, and it is the one that completes the count.
+  const closes = first.filter((i) => /^(?:และ|แล้วก็)/u.test(phrases[i]));
+  if (count > 2 && closes.length === 1 && closes[0] === first[count - 1] && own[count] !== undefined && !LEANS.test(phrases[own[count]])) return first;
   // "งดน้ำหวาน งดของทอด งดมื้อดึก": one form, and what follows has another.
   const word = firstWord(phrases[first[0]]);
   const same = (i: number | undefined) => i !== undefined && firstWord(phrases[i]) === word;

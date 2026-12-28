@@ -225,6 +225,8 @@ assert.equal(directTemplateTitle(null, "news-fast", "banner").topPercent, 52, "o
 }
 const numeric = { startMs: 5000, endMs: 8000, text: "เพิ่มขึ้น 35%" };
 assert.equal(planStatCardsForCaptions([numeric], { enabled: true, look: 2 }).length, 1);
+const lunchMoney = [["ถ้าทำข้าวไปเอง", 0, 1_400], ["ใช้แค่ 900 บาท", 1_500, 3_000], ["เหลือเก็บ", 6_000, 6_600], ["เดือนละ 2,100 บาท", 6_600, 9_000]].map(([text, startMs, endMs]) => ({ text, startMs, endMs })) as Parameters<typeof planStatCardsForCaptions>[0];
+assert.ok(planStatCardsForCaptions(lunchMoney, { enabled: true, look: 2 }).some((card) => card.labelText === "เหลือเก็บเดือนละ"), "how often is said together with what the money is");
 for (const text of ["เรื่องผีตอนกลางคืน", "ประวัติศาสตร์อยุธยา", "ละครชีวิต"]) {
   assert.deepEqual(planStatCardsForCaptions([{ startMs: 0, endMs: 3000, text }, numeric], { enabled: true, look: 2 }), []);
 }

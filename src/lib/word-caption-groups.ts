@@ -2,7 +2,7 @@ import { AWAITS_NUMBER, NUMBER_FIRST, TURNED_WIDTH_OF_ONE, captionHolds, countsN
 import { DEFAULT_CARD_SUBTITLE_SIZE, baseGraphemeCount, maxCardCharsFor } from "./card-line-budget";
 import { isFirstLookText } from "./look";
 import { phraseBreaks, type BreakCost } from "./phrase-breaks";
-import { motionQuantities } from "./thai-quantities";
+import { motionQuantities, opensShare } from "./thai-quantities";
 import { mendWordEdges } from "./thai-word-pieces";
 
 /** Shared by editor regrouping and pipeline captions. Offsets reference the
@@ -468,7 +468,9 @@ export function groupTimedCaptionWords(
     const ends = !abbreviated && SENTENCE_BOUNDARY_RE.test(gap)
       || !shortForm && /\s/u.test(gap) && /[ก-๎]$/u.test(units[index - 1].word) && /^[ก-๙]/u.test(unit.word)
       // A measured duration is the point of its phrase and gets its own card.
-      || /\s/u.test(gap) && /ใช้เวลา$/u.test(units[index - 1].word) && /^[0-9๐-๙]/u.test(unit.word);
+      || /\s/u.test(gap) && /ใช้เวลา$/u.test(units[index - 1].word) && /^[0-9๐-๙]/u.test(unit.word)
+      // "แบ่ง 50% ปิดหนี้ | 30% เก็บ"
+      || index > 0 && /\s/u.test(gap) && opensShare(fullText.slice(Math.max(0, unit.startChar - 80), units[index - 1].endChar), fullText.slice(unit.startChar, unit.startChar + 40));
     if (!index || ends || unit.opensPoint) phrases.push([unit]);
     else phrases[phrases.length - 1].push(unit);
   });

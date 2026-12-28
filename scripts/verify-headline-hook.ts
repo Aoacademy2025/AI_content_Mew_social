@@ -676,6 +676,11 @@ assert.ok(!("typed" in normalizeHeadlineHook(automatic, 12_000)!), "a title from
   assert.notEqual(openingTitle("สปส. ประกาศจ่ายเงินชดเชยรายละ 1,000 บาทเริ่มเดือนหน้าเป็นต้นไป").text, "สปส.", "an abbreviation alone is no title");
   assert.match(openingTitle("ร้านเปิดเมื่อวันที่ 9 มีนาคม 2562 จนถึงวันนี้").text, /9 มีนาคม 2562/u, "a date is whole");
   assert.equal(openingTitle("Canva เปิดตัว Magic-3 เมื่อวันที่ 9 มีนาคม 2569 ให้ใช้ฟรีทุกคน แต่ต้องอัปเดตก่อน").text, "Canva เปิดตัว Magic-3", "and never half of one");
+  for (const [script, text] of [
+    ["ครูคะ หนูได้ทุนเรียนต่อแล้วค่ะ ขอบคุณครูมากนะคะ", "หนูได้ทุนเรียนต่อแล้วค่ะ"],
+    ["ชาวบ้านริมบึงเล่าว่าทุกปีในคืนเดือนมืดจะเห็นแสงไฟลอยขึ้นมาจากกลางน้ำ ไม่มีใครกล้าพายเรือออกไป", "เห็นแสงไฟลอยขึ้นมาจากกลางน้ำ"],
+    ["งานประจำปีวัดบ้านหนองปรือและงานออกร้านของชุมชนวันอาทิตย์ที่ 22 กุมภาพันธ์นี้ เริ่ม 7 โมงเช้า", "งานประจำปีวัดบ้านหนองปรือและงานออกร้านของชุมชน"],
+  ]) assert.equal(openingTitle(script).text, text, "a title says what happens, without the call, the teller or the date");
   // "2 หน้าต่าง" counts windows, "3 หน้า" counts pages.
   assert.deepEqual(motionQuantities("เปิด 2 หน้าต่างพร้อมกัน อ่าน 3 หน้าทุกวัน").map(([found]) => found), ["3 หน้า"]);
   const clues = "เบาะแสที่ 2 รอยเท้าหน้าบ้าน เบาะแสที่ 3 กุญแจหาย";

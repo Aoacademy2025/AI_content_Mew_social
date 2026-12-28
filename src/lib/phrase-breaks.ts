@@ -5,7 +5,7 @@
 import { baseGraphemeCount } from "./card-line-budget";
 import { getActiveCompounds } from "./thai-compounds";
 import { getActiveLoanwords, loanwordSpansForTerms } from "./thai-loanwords";
-import { motionQuantities } from "./thai-quantities";
+import { ENDS_IN_NAME, isShare, motionQuantities, opensShare } from "./thai-quantities";
 import { compoundSpans, mendWordEdges } from "./thai-word-pieces";
 
 /** 0 between two phrases, 1 before a word that opens one, 2 likely, 4 not known. */
@@ -170,7 +170,7 @@ const ORDER = new RegExp(`(?<=[\\u0E00-\\u0E7F])(?<!วัน)ที่ ?[${DIGI
 export function countedOnly(text: string, amounts: RegExpMatchArray[]): RegExpMatchArray[] {
   return amounts.filter((found) => {
     // "GPT-4 ตอนเดือนที่แล้ว", not "x2 เท่า".
-    if (/(?:[A-Za-wyz]|[A-Za-z]{2}|[A-Za-z]-)$/u.test(text.slice(0, found.index! + (found[0].startsWith("-") ? 1 : 0)))) return false;
+    if (ENDS_IN_NAME.test(text.slice(0, found.index! + (found[0].startsWith("-") ? 1 : 0)))) return false;
     // "รัชดา 19 ห้อง 1 นอน" has one bedroom, not 19 rooms.
     if (/ห้อง$/u.test(found[0]) && new RegExp(`^ ?[${DIGIT}]+ ?(?:ห้อง)?(?:นอน|น้ำ)`, "u").test(text.slice(found.index! + found[0].length))) return false;
     const number = new RegExp(`^[${DIGIT}]+(?=\\s)`, "u").exec(found[0]);
@@ -267,6 +267,11 @@ function costAt(text: string, i: number, { starts }: Words, amounts: ReadonlyMap
   if (!isSpaced && /[ก-ฮ]\.$/u.test(before) && /^[ก-ฮ]{1,3}\./u.test(after)) return null;
   if (new RegExp(`(?:^|\\s)[${DIGIT}]{1,2}[.)]$`, "u").test(before)) return null;
   if (/[!?！？…。、]$/u.test(before)) return 0;
+  if (isSpaced && opensShare(before, after)) return 0;
+  // "แบ่ง 50% ปิดหนี้ | 30% เก็บ": where the shares of one sum are named, each stays with what it is for.
+  const shared = isSpaced && /(?:%|เปอร์เซ็นต์)$/u.test(before) ? /\S+(?:\s*(?:%|เปอร์เซ็นต์))?$/u.exec(before)! : null;
+  if (shared && /^[ก-๎]/u.test(after) && (opensShare(before.slice(0, shared.index), text.slice(shared.index))
+    || isShare(/(?:\S+\s+)?\S+$/u.exec(before)![0]) && [...after.matchAll(/\s+(?=[0-9๐-๙])/gu)].some((gap) => opensShare(text.slice(0, i) + after.slice(0, gap.index), after.slice(gap.index! + gap[0].length))))) return 2;
   // The last word of the line, back to where it starts.
   let from = before.length - 1;
   while (from > 0 && !starts.has(from)) from--;
@@ -334,6 +339,8 @@ function costAt(text: string, i: number, { starts }: Words, amounts: ReadonlyMap
   // "ไม่ได้สัก|ข้อ", "หาไม่|เจอ": the word before says nothing without the next one.
   if (last === "สัก" && !isSpaced && (isCounted(after) || /^(?:ครู่|พัก|นิด|หน่อย|ที)/u.test(after))) return null;
   if (!isSpaced && /(?<!หรือ|หรือว่า|รึ)ไม่$/u.test(before)) return null;
+  // "ดังขึ้นมาจาก|ใต้แม่น้ำ": the dictionary reads มาจาก as one word.
+  if (!isSpaced && /(?:มา|ไป|ออก|ขึ้น|ลง)จาก$/u.test(before)) return null;
   if (!isSpaced && BEFORE_USING.test(before) && DONE_WITH.test(after)) return 1;
   // "กลับไป | ทำงาน": where somebody goes and what for.
   if (WENT.test(before) && DOES.test(after)) return null;

@@ -33,6 +33,19 @@ export function cutsWord(text: string, found: RegExpMatchArray): boolean {
   return segment.length > unit[0].length && !AFTER_UNIT.test(segment.slice(unit[0].length));
 }
 
+/** "Hya B5 ขวดนี้", "GPT-4 ตอน": the number is a part of the name before it and counts nothing. "x2 เท่า" does. */
+export const ENDS_IN_NAME = /(?:[A-Za-wyz]|[A-Za-z]{2}|[A-Za-z]-)$/u;
+
+const SHARE_OF_ALL = String.raw`[0-9๐-๙][0-9๐-๙.]*\s*(?:%|เปอร์เซ็นต์)`;
+const LEADS_SHARE = new RegExp(String.raw`(?:^|\s)(?:(?:ให้)?(?:แบ่ง|หัก|กัน|ออม|เอา|อีก)(?:ไว้|ออก)?\s*)${SHARE_OF_ALL}\s*[ก-๎]|^${SHARE_OF_ALL}\s*[ก-๎]`, "u");
+const NEXT_SHARE = new RegExp(String.raw`^${SHARE_OF_ALL}\s*(?!ของ(?!ที่|ใช้|กิน|จำเป็น|ฟุ่มเฟือย)|จาก|ใน|ต่อ|ทุก|ขึ้นไป|กว่า|แรก|แล้ว|เท่า|ถึง|เลย|นะ|ครับ|ค่ะ|เฉพาะ|เมื่อ|เป็นเวลา)[ก-๎]`, "u");
+const TAKES_SHARE = /(?:แบ่ง|หัก|กัน|ออม|เอา|อีก|ลด|เพิ่ม|เหลือ|(?<!อยาก)ได้|กำไร|ขาดทุน|ดอกเบี้ย|ผลตอบแทน|เป็น|แค่|เพียง|ถึง|เกิน|กว่า|ประมาณ|ราว|เกือบ|โต|ขึ้น|ลง|รวม|ครบ|ละ|ให้|มี|ที่|และ|กับ|หรือ|จาก|อัตรา|ภาษี|ไว้|ออก)$/u;
+const SHARE = new RegExp(String.raw`^(?:(?:ให้)?(?:แบ่ง|หัก|กัน|ออม|เอา|อีก)(?:ไว้|ออก)?\s*)?${SHARE_OF_ALL}$`, "u");
+/** "แบ่ง 50%", "อีก 20%", "30%": a share that has not said what it is for. */
+export const isShare = (text: string) => SHARE.test(text);
+/** "แบ่ง 50% ปิดหนี้ | 30% เก็บ": the shares of one sum lead their own phrases, so the next one belongs to what follows it. */
+export const opensShare = (before: string, after: string) => NEXT_SHARE.test(after) && LEADS_SHARE.test(before) && !TAKES_SHARE.test(before.trimEnd());
+
 /** "เหลือ 590 วันนี้เท่านั้น": a price and a day, not 590 days. */
 const isPriceToday = (text: string, found: RegExpMatchArray) => /[0-9๐-๙]{3}\s*(?:วัน|เดือน|ปี)$/u.test(found[0]) && /^(?:นี้|นั้น)/u.test(text.slice(found.index! + found[0].length));
 

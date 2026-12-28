@@ -98,6 +98,9 @@ const warmMessage = (text: string) => /ขอบคุณ|ขอบใจ|ปร
 
 const ASKING = /[?？]|(?:ไหม|มั้ย|หรือเปล่า|หรือยัง|รึยัง|เท่าไ(?:ร|หร่)|เมื่อไ(?:ร|หร่)|ที่ไหน|ยังไง|อย่างไร|กี่\S{1,8}|(?<!นะ|น่ะ|ล่ะ)คะ)\s*(?:คะ|ครับ|นะคะ|นะครับ|บ้าง|ดี)?\s*$/u;
 const REPLYING = /^(?:ได้(?:เลย|ค่ะ|ครับ|สิ|แน่นอน)|โอเค|ยินดี|ด้วยความยินดี|รับทราบ|จัดให้|(?:รอ)?สักครู่|มี(?:ค่ะ|ครับ|พร้อมส่ง)|ใช่(?:ค่ะ|ครับ|แล้ว)|ไม่เป็นไร|เดี๋ยว(?:เช็[กค]|ดู|จัด)|ขอโทษ|ขออภัย)/u;
+/** "ครูคะ" gets somebody's attention and asks nothing: the same person goes on, unless the next words answer the call. */
+const CALLS = /^(?:คุณ)?(?:ครู|อาจารย์|พี่|แม่|พ่อ|หมอ|ป้า|ลุง|น้า|น้อง|ยาย|ตา|แอดมิน|ร้าน|เจ๊|เฮีย|คุณ[ก-๎]{0,8})(?:คะ|ครับ|ขา|จ๋า)$/u;
+const HEARS = /^(?:ว่า(?:ไง|ยังไง|อย่างไร)|จ้า|จ๋า|ค่ะ|คะ|ครับ|มีอะไร|อะไร|เชิญ|สวัสดี)/u;
 const VOICES: [RegExp, RegExp] = [
   /^(?:(?:วัน|ตอน|พอ|แล้ว|เช้า|เย็น|คืน|ต่อมา|จากนั้น)[ก-๎]{0,8}?)?(?:ลูกค้า|ผู้ซื้อ|คนซื้อ|คนถาม)\s*(?:(?:ส่ง[ก-๎]{0,8}?มา)?(?:ถาม|ตอบ|บอก|ทัก|พิมพ์)(?:มา|ต่อ|กลับ|เพิ่ม|อีก)*(?:ว่า)?|ว่า|[:：])/u,
   /^(?:ร้าน(?:ค้า|เรา)?|แม่ค้า|พ่อค้า|แอดมิน|ทีมงาน|เรา)\s*(?:(?:ถาม|ตอบ|บอก|ทัก|พิมพ์)(?:มา|ต่อ|กลับ|เพิ่ม|อีก|ไป)*(?:ว่า)?|ว่า|[:：])/u,
@@ -122,7 +125,7 @@ export function chatSides(texts: readonly string[]): boolean[] {
     } else if (before !== undefined) {
       const other = 1 - side;
       if (gender !== undefined && male[side] !== undefined && male[side] !== gender) side = other;
-      else if (ASKING.test(before) && !ASKING.test(text)) side = other;
+      else if (ASKING.test(before) && (CALLS.test(before.trim()) ? HEARS.test(text) : !ASKING.test(text))) side = other;
       else if (REPLYING.test(text) && !REPLYING.test(before)) side = other;
       // Whoever asked goes on asking, and thanks for the answer.
       else if (asker !== null && asker !== side && (ASKING.test(text) || /^(?:งั้น|(?:ขอบคุณ|ขอบใจ)(?!ที่(?:สั่ง|อุดหนุน|ซื้อ|ใช้)|ลูกค้า))/u.test(text))) side = asker;

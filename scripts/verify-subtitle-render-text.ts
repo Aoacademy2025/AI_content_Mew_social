@@ -143,6 +143,8 @@ assert(
   [0, 3, 10, 19, 21, 29].map((frame) => activeWord(boxMarkup("วางถ้วยลง", frame, pour))).join(" ") === "วาง วาง ถ้วยลง ถ้วยลง ถ้วยลง ถ้วยลง",
   "karaoke box rests on each spoken word while it is said, and a short helper stays with its word",
 );
+const called = [["หนู", 0, 6], ["จ๋า", 6, 12], ["มา", 12, 18], ["ลอย", 18, 30]] as const;
+assert([2, 8, 20].map((frame) => activeWord(boxMarkup("หนูจ๋ามาลอย", frame, called))).join(" ") === "หนูจ๋า หนูจ๋า มาลอย", "whoever is called is one word, and what follows is another");
 const bar = boxMarkup("วางถ้วยลง", 15, pour);
 assert(/data-running-box="rest"[^>]*background-color:#F59E0B/u.test(bar) && /data-active-word="true" style="color:#[0-9A-F]{6}/iu.test(bar), "the word being said sits on a box in the accent colour");
 assert(!bar.includes("data-keyword-highlight"), "karaoke has one moving focus, no second lit word");

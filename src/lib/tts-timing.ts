@@ -13,6 +13,7 @@ import { isFirstLookText } from "./look";
 import { loanwordSpans } from "./thai-loanwords";
 import { AWAITS_NUMBER, captionHolds } from "./caption-holds";
 import { mendWordEdges } from "./thai-word-pieces";
+import { opensShare } from "./thai-quantities";
 import { bindsCaptionPair, captionQuantityEdges, sentenceCutCost } from "./word-caption-groups";
 import { baseGraphemeCount, cardLineCount, maxCardCharsFor } from "./card-line-budget";
 
@@ -1442,7 +1443,8 @@ function awaitsNumber(text: string, cut: number): boolean {
 
 /** "นมข้นหวาน | 2 ช้อนโต๊ะ": the amount belongs to the word before it, so another cut is better. */
 function partsAmount(text: string, cut: number): boolean {
-  return !isFirstLookText() && /[ก-๎][^\S\r\n]*$/u.test(text.slice(Math.max(0, cut - 3), cut)) && /^\s*[0-9๐-๙]+(?![0-9๐-๙]*[.)])/u.test(text.slice(cut, cut + 12));
+  return !isFirstLookText() && /[ก-๎][^\S\r\n]*$/u.test(text.slice(Math.max(0, cut - 3), cut)) && /^\s*[0-9๐-๙]+(?![0-9๐-๙]*[.)])/u.test(text.slice(cut, cut + 12))
+    && !opensShare(text.slice(Math.max(0, cut - 80), cut).trimEnd(), text.slice(cut, cut + 40).trimStart());
 }
 
 /** Where a caption may end, and where the points of a list start. */

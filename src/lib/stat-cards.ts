@@ -2,7 +2,7 @@ import { isCurrentLook, lookField, type Look } from "./look";
 import { narrativeMotionDirection } from "./motion-narrative";
 import { facesDuringOverlay, overlayFaceZones, type OverlayShot } from "./overlay-face-zones";
 import { phraseBreaks } from "./phrase-breaks";
-import { cutsWord, LONG_UNIT, THEN_RE } from "./thai-quantities";
+import { cutsWord, ENDS_IN_NAME, LONG_UNIT, THEN_RE } from "./thai-quantities";
 import { mendWordEdges } from "./thai-word-pieces";
 
 /**
@@ -295,6 +295,7 @@ export function extractStatCalloutFromText(rawText: string, look?: Look): StatCa
     // "3 จาก 10 คน" is one share. Its second half alone is another number.
     if (current && /[0-9๐-๙]\s*(?:จาก|ใน)(?:ทั้งหมด)?$/u.test(before)) continue;
     if (current && thingCut(text, matchIndex + rawMatched.length, compactRaw)) continue;
+    if (current && ENDS_IN_NAME.test(text.slice(0, matchIndex)) && !/(?:%|บาท|ดอลลาร์)$/u.test(compactRaw)) continue;
 
     // Reject stray dates, years, clock times, and episode/chapter ordinals
     if (FOLLOWING_NON_STAT_SUFFIX_RE.test(after)) continue;
@@ -451,12 +452,14 @@ function joinedStatBeat(first: StatCaptionInput, second: StatCaptionInput): Stat
 
 /** A label that starts with one of these is about the amount itself and needs nothing before it. */
 const OPENS_LABEL_RE = /^(?:ราคา|ยอด|รวม|ทั้งหมด|เหลือ|ลด|กำไร|ขาดทุน|ทุน|ต้นทุน|ประหยัด|เพียง|แค่|ตอนนี้|วันนี้|เดือน|ปี|วัน|สัปดาห์|ชั่วโมง|ครบ|ค่า|เงิน|งบ|ราย(?:ได้|จ่าย)|ดอกเบี้ย|ส่วนลด|โค้ด|แต่|และ|หรือ|แล้ว|ถ้า|ใช้|โต|เพิ่ม|ขาย|ซื้อ|จ่าย|เก็บ|ออม|อายุ|นาน|จาก|[A-Za-z])/u;
+/** "เหลือเก็บ | เดือนละ 1,500 บาท": how often says nothing about what the money is. */
+const EACH_TIME_RE = /^(?:วัน|สัปดาห์|อาทิตย์|เดือน|ปี|ชั่วโมง|ครั้ง|คน)ละ$/u;
 /** Such words stand in the middle of a phrase themselves. */
 const MID_PHRASE_RE = /^(?:สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ที่|ให้|ขึ้น|ลง|ไป|มา|ไว้|ของ|ได้|ด้วย|ใน|กับ|ว่า|และ|หรือ|ๆ)/u;
 /** "ผู้สูงอายุ | ไทยมีมากกว่า 13 ล้านคน": cut off from its first words a label can say something else, so they come back when there is room. */
 function wholeLabel(stat: StatCallout, before: StatCaptionInput | undefined, startMs: number, listed: boolean): StatCallout {
   const lead = typeof before?.text === "string" ? withoutTie(before.text.trim()) : "";
-  if (!lead || !stat.aboveText || soldEach(lead + stat.aboveText) !== lead + stat.aboveText || !stat.labelText.startsWith(stat.aboveText) || stat.labelText.endsWith("…") || !listed && OPENS_LABEL_RE.test(stat.labelText) || MID_PHRASE_RE.test(lead)
+  if (!lead || !stat.aboveText || soldEach(lead + stat.aboveText) !== lead + stat.aboveText || !stat.labelText.startsWith(stat.aboveText) || stat.labelText.endsWith("…") || !listed && OPENS_LABEL_RE.test(stat.labelText) && !EACH_TIME_RE.test(stat.labelText.trim()) || MID_PHRASE_RE.test(lead)
     || startMs - before!.endMs > 120 || /[0-9๐-๙.!?…]|(?:ครับ|คับ|ค่ะ|คะ|นะ|จ้า|จ้ะ|เลย|แล้ว)$/u.test(lead) || lead.length + 1 + stat.labelText.length > 28) return stat;
   const aboveText = joinSaid(lead, stat.aboveText, startMs - before!.endMs);
   return { ...stat, labelText: aboveText + stat.labelText.slice(stat.aboveText.length), aboveText };

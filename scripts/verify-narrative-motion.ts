@@ -120,6 +120,8 @@ assert.equal(sides("ส่ง DHL ได้ไหม", "ได้เลย 2 ว
 assert.equal(sides("ของแตกมาค่ะ", "กล่องบุบด้วย", "ขอโทษนะครับ", "เดี๋ยวส่งใหม่ให้ครับ"), "LLRR");
 assert.equal(sides("แอดมินตอบว่า ส่งพรุ่งนี้ค่ะ", "ลูกค้าถามต่อว่า กี่โมงคะ"), "RL", "the shop keeps its side when it speaks first");
 assert.equal(sides("เดี๋ยวส่งเลขพัสดุให้", "วันเสาร์ลูกค้าส่งรูปมาบอกว่า ใส่พอดี"), "RL");
+assert.equal(sides("ครูคะ", "หนูได้ทุนเรียนต่อแล้วค่ะ", "ปีก่อนหนูยังไม่ผ่านเลย"), "LLL", "calling somebody is no question the next message answers");
+assert.equal(sides("แม่คะ", "ว่าไงลูก"), "LR", "the one who was called answers");
 assert.equal(sides("ลูกค้า: ส่งวันไหน", "แอดมิน: ส่งพรุ่งนี้ค่ะ", "ลูกค้า: ขอบคุณค่ะ"), "LRL");
 assert.equal(clueKind("กุญแจ"), "key");
 assert.equal(clueKind("พยานปากสำคัญ"), null, "an unknown clue is tagged, not drawn as something else");
@@ -224,6 +226,8 @@ withLookText(undefined, () => assert.equal(chatNoticeKind("คุณต้นถ
 assert.equal(clipArtSubject("archive", "ถ่ายรูปพระในรากไม้ อย่ายืนค้ำหัวพระนะคะ พักกินข้าวริมแม่น้ำ"), null);
 assert.equal(clipArtSubject("archive", "ชาวบ้านล่องเรือออกไป แม่น้ำสายนั้นเงียบมาก ไม่มีใครกลับมา"), "river");
 assert.equal(clipArtSubject("archive", "ร้อยปีก่อน ริมแม่น้ำสายหนึ่ง"), "river");
+assert.ok(!sceneSubject("product", "รถคันนี้วิ่งมาแล้ว 80,000 กิโล"), "a distance is not weighed on a scale");
+assert.equal(sceneSubject("product", "ซื้อหมู 3 กิโล"), "scale");
 
 // An amount waits for the voice; one at the start of its phrase does not.
 assert.equal(amountSaid("8 บาทต่อซอง", 0, 2, 6), 2);

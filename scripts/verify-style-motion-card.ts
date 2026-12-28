@@ -17,7 +17,8 @@ import { hasRoomForCards } from "../src/lib/study-cards";
 import { closingMarks } from "../src/remotion/expert-steps";
 import { chatVoices } from "../src/lib/chat-voices";
 import { pickedMotionInsert } from "../src/lib/picked-motion-insert";
-import { otherCount } from "../src/lib/spoken-list";
+import { otherCount, spokenLists } from "../src/lib/spoken-list";
+import { spokenValues } from "../src/lib/motion-insert-copy";
 
 import {
   MOTION_TEMPLATE_IDS,
@@ -1677,6 +1678,22 @@ withLookText(CURRENT_LOOK, () => {
   const sized = models.map((text, i) => ({ text, startMs: i * 2_000, endMs: i * 2_000 + 1_900 }));
   const byModel = planInsertWindows({ templateId: "hyperframe.kinetic-stat", script: models.join(" "), captions: sized, audioEndMs: 10_000 });
   check("the number of one model does not open the card of the next", Boolean(byModel?.length) && !byModel!.some((window) => /^กินไฟ 25.*รุ่นใหญ่/u.test(window.text)), JSON.stringify(byModel?.map((window) => window.text)));
+
+  // Each part of a sum stands with what it is for.
+  const shares = "เงินเดือนออก แบ่ง 60% ใช้จ่ายในบ้าน 25% ผ่อนรถ อีก 15% ใส่บัญชีออม";
+  check("a share is not read as the end of the sentence before it",
+    spokenPhrases(shares).join("|") === "เงินเดือนออก|แบ่ง 60% ใช้จ่ายในบ้าน|25% ผ่อนรถ|อีก 15% ใส่บัญชีออม"
+      && withLookText(undefined, () => spokenPhrases(shares)).includes("ใช้จ่ายในบ้าน 25%"), spokenPhrases(shares).join("|"));
+  check("a number in a name is no amount, and a harvest is weighed in tons",
+    !spokenValues("เซรั่ม Hya B5 ขวดนี้เนื้อบางมาก").length && spokenValues("เซรั่ม 5 ขวดราคาส่ง")[0]?.text === "5 ขวด" && spokenValues("เก็บทุเรียนได้ 8 ตัน")[0]?.text === "8 ตัน"
+      && !withLookText(undefined, () => spokenValues("เก็บทุเรียนได้ 8 ตัน")).length);
+  check("the stalls stay with their number", spokenPhrases("งานวัดปีนี้มีซุ้มอาหารทั้งหมด 24 ร้านกินฟรีทุกคน").length === 1);
+  const licence = spokenPhrases("ไปทำใบขับขี่เตรียมแค่ 3 อย่าง บัตรประชาชน ใบรับรองแพทย์ และเงินสด 505 บาท ไปแต่เช้าหน่อย คิวจะได้ไม่ยาว");
+  check("'and' closes the list on the last announced thing", spokenLists(licence).some((list) => list.from === 1 && list.to === 4), `${licence.join("|")} ${JSON.stringify(spokenLists(licence))}`);
+  const field = ["ปีนี้ไร่ของลุงเก็บข้าวโพดได้ 20 ตัน", "มากกว่าปีก่อน 40%", "ทั้งที่น้ำน้อยกว่าทุกปี", "เคล็ดลับคือคลุมฟางตั้งแต่วันแรก", "แล้วรดน้ำตอนเช้ามืด"];
+  const grown = planInsertWindows({ templateId: "hyperframe.kinetic-stat", script: field.join(" "), audioEndMs: 10_300,
+    captions: field.map((text, i) => ({ text, startMs: [0, 2_340, 3_730, 5_630, 8_260][i], endMs: [2_330, 3_670, 5_620, 8_250, 10_300][i] })) });
+  check("one sentence left over does not end the clip on an empty ground", Boolean(grown) && spokenPhrases(grown!.at(-1)!.text).length > 1, JSON.stringify(grown?.map((window) => window.text)));
 
   check("a change told later does not hold two other facts on one number",
     !sureInsert("bento.glass-metrics", "ปั่นครบ 20 วันแล้ว ระยะรวม 310 กิโลเมตร เอวลดจาก 92 เหลือ 85 เซนติเมตร")
