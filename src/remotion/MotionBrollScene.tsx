@@ -341,7 +341,7 @@ function paintCard(canvas: HTMLCanvasElement | null, config: MotionTemplateConfi
   }
   // A card that knows its spoken times paints its own picture. Older cards keep theirs.
   if (!firstLook && fromScript && props.revealAtMs && !options?.overFootage
-      && paintStudyNumbers(ctx, { ...config, props, brandCi: brand, titleUntilMs: options?.titleUntilMs ?? config.titleUntilMs }, p, suppressTopHeader, options?.durationMs)) {
+      && paintStudyNumbers(ctx, { ...config, props, brandCi: brand, titleUntilMs: options?.titleUntilMs ?? config.titleUntilMs }, p, suppressTopHeader, options?.durationMs, options?.artContext)) {
     ctx.restore();
     return;
   }

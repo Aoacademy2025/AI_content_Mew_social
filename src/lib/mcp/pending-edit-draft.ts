@@ -537,7 +537,7 @@ export function seedPendingEditDraft(input: {
       })), subtitleConfig.look);
   // The agent reads and edits the words the picture shows.
   const { bgVideos, faceSafePlacement } = (preview.config ?? {}) as { bgVideos?: OpeningScene[]; faceSafePlacement?: boolean };
-  const headlineHook = requestedHook && faceSafePlacement !== false ? titleOfPair(requestedHook, bgVideos) : requestedHook;
+  const headlineHook = requestedHook && faceSafePlacement !== false ? titleOfPair(requestedHook, bgVideos, true) : requestedHook;
   const logoOverlay = normalizeLogoOverlayConfig(projectDraft.logoOverlay);
   const backgroundMusic = normalizeBackgroundMusicEdit(projectDraft.backgroundMusic);
   return {
@@ -565,7 +565,7 @@ export function seedPendingEditDraft(input: {
  * The edits of the export the clip stands at. A press for a file that was made before is answered
  * with that older export, and the project then names it; else it is the newest finished one.
  */
-async function latestExportSnapshot(userId: string, projectId: string): Promise<EditorExportSnapshot | null> {
+export async function latestExportSnapshot(userId: string, projectId: string): Promise<EditorExportSnapshot | null> {
   const finished = { userId, projectId, type: "export", status: "done" };
   const project = await prisma.editorProject.findFirst({ where: { id: projectId, userId }, select: { activeExportJobId: true } });
   if (project?.activeExportJobId) {

@@ -5,7 +5,7 @@ import type { OverlayMotionCard } from "./motion-visible-copy";
 import { headlineHookEndFrame, type HeadlineHookConfig } from "./headline-hook";
 import { phraseStands, shownPieces, textKey, textShows, type PictureText, type SaidAround, type VisibleText } from "./shown-text";
 import { queuePopupTimings, sanitizeSubtitleDisplayText, smoothFlashPopupTimings } from "./subtitle-text-sanitization";
-import { compactStatValue, findActiveStatCard, isAmbiguousStatCaption, statCardTop, type StatCardItem } from "./stat-cards";
+import { compactStatValue, findActiveStatCard, isAmbiguousStatCaption, statCardTop, withoutTie, type StatCardItem } from "./stat-cards";
 
 const compact = (text: string) => text.replace(/[\s\u200B\u2060]/gu, "");
 /** The polite word a sentence closes with says nothing the card leaves out. */
@@ -23,7 +23,7 @@ export function overlayCaptionTop(
   if (!card || !isCurrentLook(card.look)) return topPercent;
   if (!card.labelText.endsWith("…") && !isAmbiguousStatCaption(text)) {
     const label = compact(card.labelText);
-    const said = compact(text).replace(/(?:เปอร์เซ็นต์|percent)(?![A-Za-z])/giu, "%");
+    const said = compact(withoutTie(text.trim())).replace(/(?:เปอร์เซ็นต์|percent)(?![A-Za-z])/giu, "%");
     const source = CLOSING_RE.test(label) ? said : said.replace(CLOSING_RE, "");
     if (source === label || compactStatValue(text) === card.valueText) return null;
     // Re-extracting the card drops punctuation. Require all remaining

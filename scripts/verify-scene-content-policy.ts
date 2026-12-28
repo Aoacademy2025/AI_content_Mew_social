@@ -100,6 +100,13 @@ async function verifyWiring() {
   const edges = new Set([0]);
   for (const { index, segment } of new Intl.Segmenter("th", { granularity: "word" }).segment(unspaced)) edges.add(index + segment.length);
   assert.ok(halves.length === 2 && edges.has(halves[0].length), `cut inside a word: ${halves.join(" | ")}`);
+  // A very long line without a space is cut between words too, and soon.
+  const endless = unspaced.repeat(700), began = performance.now();
+  const parts = planNarrativeVisualWindows(endless, 2).map((window) => window.text);
+  const took = Math.round(performance.now() - began);
+  assert.equal(parts.join(""), endless);
+  assert.ok(parts.length === 2 && edges.has(parts[0].length % unspaced.length), `cut inside a word at ${parts[0].length}`);
+  assert.ok(took < 2_000, `a line of ${endless.length} letters took ${took} ms`);
   const letters = Array.from(unspaced), middle = Math.floor(letters.length / 2);
   assert.equal(
     contentPreflightSourceHash("creator-script", unspaced, { windowCount: 2 }),

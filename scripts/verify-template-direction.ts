@@ -98,10 +98,10 @@ assert.equal(directTemplateTitle(null, "news-fast", "banner").topPercent, 52, "o
     titleForPreview({ ...plain, headline, leadText, ...more }, { bgVideos }, 78, captions);
   for (const [headline, lead, captions, end, why] of [
     ["ก่อนนอนคืนนี้ ปิดปลั๊กให้ครบ", "ก่อนนอนคืนนี้", lines(["ก่อนนอนคืนนี้", 2270], ["ปิดปลั๊กให้ครบ", 4500], ["ไฟจะได้ไม่รั่ว", 6800]), 4500, "across a cut, to the end of its second line"],
-    ["ร้านเงียบไปไหม", "", lines(["ร้านเงียบไปไหม", 1930], ["ลองเปลี่ยนมุมถ่าย", 3900]), 1930, "and not into the next line"],
-    ["หยุด! อย่าเพิ่งโอนเงิน", "หยุด!", lines(["หยุด อย่าเพิ่งโอนเงิน", 1100], ["ถ้าเจอข้อความแบบนี้", 3300]), 1600, "never too short to read"],
+    ["ร้านเงียบไปไหม", "", lines(["ร้านเงียบไปไหม", 1930], ["ลองเปลี่ยนมุมถ่าย", 3900]), 2000, "two seconds at least, also when it is said sooner"],
+    ["หยุด! อย่าเพิ่งโอนเงิน", "หยุด!", lines(["หยุด อย่าเพิ่งโอนเงิน", 1100], ["ถ้าเจอข้อความแบบนี้", 3300]), 2000, "never too short to read"],
     ["iPhone 17 Pro แบตอึดขึ้นจริงไหม", "iPhone 17 Pro", lines(["iPhone", 700], ["17 Pro", 1400], ["แบตอึดขึ้นจริงไหม", 3400], ["ผมลองใช้มา 7 วัน", 5200]), 3400, "one word on each card"],
-    ["ออมวันละ 20 บาท", "ออมวันละ", lines(["ออมวันละ 20", 1900], ["บาทครบ 1 ปี", 3800]), 1900, "the caption that finishes it goes on alone"],
+    ["ออมวันละ 20 บาท", "ออมวันละ", lines(["ออมวันละ 20", 1900], ["บาทครบ 1 ปี", 3800]), 2000, "the caption that finishes it goes on alone"],
     ["วันนี้มาทำไข่เจียวให้ฟูกรอบ", "วันนี้มาทำ", lines(["วันนี้มาทำไข่เจียวให้ฟูกรอบแบบร้านอาหารตามสั่ง", 6000]), 3522, "or, all in one card, once it is said"],
     ["วันนี้พาไปดูตลาดเช้าเชียงใหม่", "วันนี้พาไป", lines(["สวัสดีครับ", 1200], ["วันนี้พาไปดูตลาดเช้าเชียงใหม่", 5200], ["ของกินเพียบ", 6900]), 5200, "after a greeting"],
     ["ทำไมร้านนี้ขายดี ทั้งที่แพงกว่า", "ทำไมร้านนี้ขายดี", lines(["ทำไมร้านนี้ขายดี", 4600], ["ทั้งที่แพงกว่า", 7600]), 4600, "a slow voice: it leaves between two lines"],
@@ -140,6 +140,20 @@ assert.equal(directTemplateTitle(null, "news-fast", "banner").topPercent, 52, "o
   assert.equal(low.topPercent, 67, "no caption under it: a pill takes its room, below the chin and the neck");
   const lowSaved = JSON.parse(JSON.stringify(low));
   assert.deepEqual(normalizeHeadlineHook(lowSaved, 15_000, 78), lowSaved, "and the export keeps it there");
+  // The longer time a style gives a low title is nobody's choice: the title leaves with the shot it was placed for.
+  const slow = { preset: "viral", durationMs: 3500 };
+  const gone = titled(...shop, [{ ...footage, end: 3.8 }, footageFrom(3.8)], slow);
+  assert.equal(gone.leaveAtMs, undefined, "all its time is over before the cut");
+  const question = lines(["ขายของในไบโอ", 1200], ["เริ่มจากลิงก์เดียว", 2600], ["เลือกรูปสินค้า", 5700]);
+  const cutAt = (at: number, more = {}) => titled(shop[0], shop[1], question, [{ ...footage, end: at }, footageFrom(at)], { ...slow, ...more });
+  assert.equal(cutAt(2.9).leaveAtMs, 2900, "not over the face in the next shot");
+  assert.equal(cutAt(2.9).topPercent, 67, "and off the hands, with no caption under it");
+  assert.equal(cutAt(2.2).leaveAtMs, undefined, "its words are not cut off");
+  assert.equal(cutAt(3.3).leaveAtMs, 2600, "the caption that comes long before the cut gets its room");
+  assert.equal(normalizeHeadlineHook(JSON.parse(JSON.stringify(cutAt(2.9))), 15_000, 78)!.leaveAtMs, 2900, "saved and opened again");
+  assert.equal(cutAt(2.9, { timeChosen: true }).leaveAtMs, undefined, "a chosen duration wins");
+  assert.equal(cutAt(2.9, { typed: true }).leaveAtMs, undefined, "and so do typed words");
+  assert.equal(cutAt(2.9, { preset: "clean" }).leaveAtMs, undefined);
   const spoken = (...words: Array<readonly [startMs: number, endMs: number]>) => words.map(([startMs, endMs]) => ({ startMs, endMs }));
   // The caption stays on through the pause after its last word. A cut in that pause takes the title with it.
   for (const [headline, lead, captions, cut, words, end, why] of [

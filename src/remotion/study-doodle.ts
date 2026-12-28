@@ -213,6 +213,7 @@ export function paintDoodleProp(ctx: CanvasRenderingContext2D, kind: DoodleProp,
 
 /** The caller owns the 540 × 960 transform. All beats use a five-second design timeline. */
 type HookPart = { text: string; at: number };
+const asks = (text: string) => /[?？]|^(?:ทำไม|ใคร(?!ๆ)|เมื่อไ(?:ร|หร่)|อะไร|ที่ไหน|อย่างไร|ยังไง)|(?:ไหม|มั้ย|หรือเปล่า|หรือยัง|ไหน|อะไร|ทำไม|ยังไง|อย่างไร|เท่าไ(?:ร|หร่)|เมื่อไ(?:ร|หร่))(?:คะ|ครับ|นะ|ดี|กัน|บ้าง)*[?？]?$/u.test(text.trim());
 /** The phrases of a hook card in the second each is brought in, and the pages they share. */
 export function hookPages(texts: readonly string[], story: string, clock: readonly number[], total: number): { parts: HookPart[]; pages: HookPart[][] } {
   // One sentence can hold several breaths. Space them by how much is said before each.
@@ -226,10 +227,13 @@ export function hookPages(texts: readonly string[], story: string, clock: readon
         return out;
       }, []);
       const speech = Math.max(0.6, total - clock[0] - 0.4);
-      let before = 0;
-      return said.map(text => {
-        const at = clock[0] + speech * before / Math.max(1, story.length);
+      let before = 0, asked = false;
+      return said.map((text, i) => {
+        const part = before / Math.max(1, story.length), at = clock[0] + speech * part;
         before += text.length + 1;
+        // The voice rests after a question, and its answer is not read before it is heard.
+        asked ||= i > 0 && asks(said[i - 1]);
+        if (asked) return { text, at: clock[0] + (total - clock[0]) * part + 0.12 };
         return { text, at: at <= clock[0] ? at : Math.max(0, at - 0.14) };
       });
     })();
@@ -1287,7 +1291,6 @@ export function paintStudyDoodle(
     const timed = motionClock(config, texts.length || 1, durationMs);
     const total = timed.total, now = sat(p) * total;
     const { parts, pages } = hookPages(texts, story, timed.at, total);
-    const asks = (text: string) => /[?？]|^(?:ทำไม|ใคร(?!ๆ)|เมื่อไ(?:ร|หร่)|อะไร|ที่ไหน|อย่างไร|ยังไง)|(?:ไหม|มั้ย|หรือเปล่า|หรือยัง|ไหน|อะไร|ทำไม|ยังไง|อย่างไร|เท่าไ(?:ร|หร่)|เมื่อไ(?:ร|หร่))(?:คะ|ครับ|นะ|ดี|กัน|บ้าง)*[?？]?$/u.test(text.trim());
     const ask = [...parts].reverse().find(part => asks(part.text));
     const last = parts[parts.length - 1];
     const wonder = Math.min(total - 1.5, Math.max(1.05, ask ? ask.at + 0.15 : total * 0.36));

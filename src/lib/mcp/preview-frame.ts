@@ -31,7 +31,7 @@ import { resolveMediaBaseUrl } from "@/lib/render/media-base-url";
 import { renderPreviewStill, resolvePreviewServeUrl } from "@/lib/render/preview-still";
 import { isCurrentLook } from "@/lib/look";
 import { motionCardsField } from "@/lib/motion-visible-copy";
-import { clientRenderConfig } from "@/lib/render/client-config";
+import { clientRenderConfig, plainColours } from "@/lib/render/client-config";
 import { retimeMotionWindows } from "@/lib/motion-insert-copy";
 import { matchMotionFrames } from "@/lib/motion-frames";
 import { readMotionFrames } from "@/lib/motion-frames.server";
@@ -321,7 +321,7 @@ export async function planStill(
     if (resolvable.size > 0) {
       merged = mergedBgVideosForReport(root, base, draft.windowEdits, imports);
       // Same array back = the merge was refused (validation): nothing new to draw.
-      if (merged === (config as { bgVideos?: unknown }).bgVideos) merged = null;
+      if (merged === (base.preview.config as { bgVideos?: unknown }).bgVideos) merged = null;
     }
     if (merged) {
       if (layered) {
@@ -369,7 +369,7 @@ export async function planStill(
       notes.push(`ช่วง B-roll #${pendingWindowIndex} แสดงตามที่แก้ไว้ (ภาพ/การจัดภาพใหม่) ที่จะเรนเดอร์ตอน export_video`);
       return {
         compositionId: "ShortVideoComposition",
-        inputProps: {
+        inputProps: plainColours({
           ...config,
           // the draft's project-wide transition (set_broll_style without windowIndex), as the
           // export's B-roll re-render applies it
@@ -386,7 +386,7 @@ export async function planStill(
           durationInFrames: shortFrames,
           // a still is the first frame of a fresh browser: hold it for the webfonts (B1)
           awaitWebfonts: true,
-        },
+        }),
         durationInFrames: shortFrames,
         pendingWindowIndex,
         logo: false,
@@ -407,7 +407,7 @@ export async function planStill(
   }
   return {
     compositionId: "SubtitleOverlayComposition",
-    inputProps: {
+    inputProps: plainColours({
       ...(layered ? burnLayer(burn, preview) : subtitleLayer),
       videoUrl,
       durationInFrames: burn.durationInFrames,
@@ -416,7 +416,7 @@ export async function planStill(
       ...(logo ? { logoOverlay: logo } : {}),
       // a still is the first frame of a fresh browser: hold it for the webfonts (B1)
       awaitWebfonts: true,
-    },
+    }),
     durationInFrames: burn.durationInFrames,
     pendingWindowIndex: null,
     logo: logo !== null,
