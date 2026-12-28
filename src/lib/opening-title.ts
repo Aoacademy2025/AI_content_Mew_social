@@ -472,7 +472,10 @@ function titleOf(phrases: Phrase[]): OpeningTitle {
   // "ครม. | เคาะแจกเงินเกษตรกรไร่ละ 1,000 บาท": a short name alone says nothing.
   if (first.units <= 10 && !TELLS.test(first.text) && !heading && !MOVES_ON.test(second.text) && !HALF.test(second.text)) {
     const key = completeThought(second.text, MAX_WHOLE_KEY, MAX_TWO_LINE_KEY);
-    if (key && isWhole(first.text + " " + key, MAX_WHOLE_THOUGHT)) return pair(key);
+    // "เมืองริมน้ำ | เรือสินค้าจากแดนไกล | จอดเทียบท่า": only who, not what happens.
+    const says = hasMainClause(key) || ENDS_IN_AMOUNT.test(key) || (key === second.text && (second.closes || !later[0]));
+    if (key && says && isWhole(first.text + " " + key, MAX_WHOLE_THOUGHT)) return pair(key);
+    if (/^[\u0E00-\u0E7F.]{1,8}\.$/u.test(first.text)) return { text: "" };
   }
   return alone(first);
 }

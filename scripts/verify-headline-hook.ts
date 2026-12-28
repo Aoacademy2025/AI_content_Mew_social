@@ -655,6 +655,11 @@ assert.ok(!("typed" in normalizeHeadlineHook(automatic, 12_000)!), "a title from
     ["กกต. เคาะวันเลือกตั้งใหม่ 28 เขต ไม่เกินสิ้นเดือนนี้", "กกต. เคาะวันเลือกตั้งใหม่ 28 เขต", "กกต. เคาะวันเลือกตั้งใหม่"],
     ["Put your phone away at dinner, your family will notice", "Put your phone away at dinner", "Put your phone away"],
   ]) assert.deepEqual(openingTitle(script), { text, lead }, script);
+  for (const [script, text] of [
+    ["ริมกำแพงเก่า พ่อค้าผ้าไหมจากต่างเมือง ปูเสื่อรอลูกค้าทุกเช้า", "ริมกำแพงเก่า"],
+    ["ท่าเรือเก่า เรือสำเภาจากเมืองจีน ต้องแวะที่นี่ก่อน", "ท่าเรือเก่า"],
+  ]) assert.equal(openingTitle(script).text, text, "who, without what happens, is not added");
+  assert.notEqual(openingTitle("สปส. ประกาศจ่ายเงินชดเชยรายละ 1,000 บาทเริ่มเดือนหน้าเป็นต้นไป").text, "สปส.", "an abbreviation alone is no title");
   assert.match(openingTitle("ร้านเปิดเมื่อวันที่ 9 มีนาคม 2562 จนถึงวันนี้").text, /9 มีนาคม 2562/u, "a date is whole");
   assert.equal(openingTitle("Canva เปิดตัว Magic-3 เมื่อวันที่ 9 มีนาคม 2569 ให้ใช้ฟรีทุกคน แต่ต้องอัปเดตก่อน").text, "Canva เปิดตัว Magic-3", "and never half of one");
   // "2 หน้าต่าง" counts windows, "3 หน้า" counts pages.
