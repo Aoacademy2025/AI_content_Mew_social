@@ -629,6 +629,8 @@ export function planStatCardsForCaptions(
       else if (cap !== result?.caption || !MONEY_RE.test(extracted.valueText) || /^(?:หรือ|or\b)/iu.test(extracted.labelText)) return;
     }
     if (current && pricesOther(joined && typeof captions[i + 1]?.text === "string" ? captions[i + 1].text : cap.text)) return;
+    // "จากปกติ 790 บาท" on its own would put the old price up as the news.
+    if (current && !comparison && list.length < 2 && MONEY_RE.test(extracted.valueText) && /(?:ปกติ|เดิม|เต็ม)$/u.test((extracted.aboveText ?? "").trim())) return;
     // "คนไทย 70% | ไม่มีเงินเก็บ": without the next caption the card says nothing about them.
     const next = captions[i + (joined ? 2 : 1)];
     if (current && extracted.labelText === extracted.aboveText && needsRest(extracted.aboveText, extracted.valueText)
