@@ -106,7 +106,7 @@ const PLAIN = new RegExp(`\\((${DIGIT}{1,2})\\)|#(${DIGIT}{1,2})(?![0-9๐-๙]|
 const BARE = new RegExp(`(?<=^|\\s)(?:(${DIGIT}{1,2})|(${spokenOnly}))(?=[^\\S\\r\\n]+[A-Za-zก-ฮเ-ไ])`, "gu");
 const ORDER = /(?<=^|[.!?\n]\s*)(first|second|third|fourth|fifth|sixth|seventh|finally|lastly)(?:,|:)?(?=\s)/giu;
 /** A bullet belongs to what follows it. A tick can also close a line (ส่งฟรี ✅), so it must open the text or a line. */
-const BULLET = /(?<=^|\s)(?:[•●○▪▫◦‣▸►➤🔸🔹🔶🔷◆◇■□👉]|(?<=(?:^|\n)[^\S\n]*)[-–—*✅☑✔✓📌⭐🔥])\uFE0F?(?=\s*[\p{L}\p{N}])/gu;
+const BULLET = /(?<=^|\s)(?:[•●○▪▫◦‣▸►➤🔸🔹🔶🔷◆◇■□👉]|(?=[-–—*✅☑✔✓📌⭐🔥])(?<=(?:^|\n)[^\S\n]*)[-–—*✅☑✔✓📌⭐🔥])\uFE0F?(?=\s*[\p{L}\p{N}])/gu;
 const TICK = /[✅☑✔✓📌⭐🔥]\uFE0F?(?=\s*[\p{L}\p{N}])/gu;
 const COUNTS = new RegExp(`^${GAP}(?:${COUNTED}|${OFTEN_COUNTED})(?![ะ-ฺ็-๎])`, "u");
 const LEANS_ON = /(?:ใน|ตาม|จาก|ของ|ดู|กับ|และ|หรือ|ที่|ถึง|ทำ|คือ|เป็น|ได้|แก้|ข้าม|ย้อน|อ่าน)\s*$/u;
@@ -234,7 +234,7 @@ export function countsNothing(text: string, match: RegExpMatchArray): boolean {
   if (/^[0-9๐-๙].*(?:ห้อง|ชั้น|หน้า|ข้อ|ตอน|บท|รุ่น)$/u.test(match[0]) && /^[^\S\r\n]*[0-9๐-๙]/u.test(text.slice(match.index! + match[0].length))) return true;
   // "ไม่ต่ำกว่า 30 บรรทัดที่สอง…": the second line starts there.
   if (/^[0-9๐-๙].*[ก-๙]$/u.test(match[0]) && NEXT_ONE.test(text.slice(match.index! + match[0].length))) return true;
-  if (/^[0-9๐-๙]/u.test(match[0]) && LABELLED.test(text.slice(0, match.index)) && LABEL_COUNTS_NO.test(match[0])) return true;
+  if (/^[0-9๐-๙]/u.test(match[0]) && LABELLED.test(text.slice(Math.max(0, match.index! - 24), match.index)) && LABEL_COUNTS_NO.test(match[0])) return true;
   const unit = match[0].search(/[ก-๙]+$/u);
   const digits = match[0].match(/^[0-9๐-๙,]+/u)?.[0].replace(/,/gu, "") ?? "";
   return unit > 0 && digits.length > 1 && valueOf(digits) > 31 && TODAY.test(text.slice(match.index! + unit));
@@ -347,8 +347,10 @@ function turnedSpans(text: string, edges: readonly number[], widest: number): [n
   const spans: [number, number][] = [], breaks = new Map(phraseBreaks(text).map(({ index, cost }) => [index, cost]));
   edges.forEach((from, index) => {
     const turn = TURNS.exec(text.slice(from, from + 14))?.[0];
-    let last = edges.findIndex((edge) => edge >= from + (turn?.length ?? 0));
-    if (!turn || last <= index || last >= edges.length - 1 || TURNS_NOTHING.test(text.slice(Math.max(0, from - 12), from))) return;
+    if (!turn) return;
+    let last = index;
+    while (last < edges.length && edges[last] < from + turn.length) last++;
+    if (last <= index || last >= edges.length - 1 || TURNS_NOTHING.test(text.slice(Math.max(0, from - 12), from))) return;
     for (let taken = 0; last < edges.length - 1; last++, taken++) {
       const at = edges[last], next = text.slice(at, edges[last + 1]);
       // "ไม่ใช่ | เพราะ…": that word says nothing yet.

@@ -786,6 +786,8 @@ function breakForPlate(text: string, size: number, preset: SubtitleStylePreset, 
     const left = text.slice(0, at), right = text.slice(at);
     // A line of "นะ" looks worse than a plate that is filled to its edge.
     if (Math.min(wide(left), wide(right)) < SHORTEST_LINE || Math.max(wide(left), wide(right)) > room || spans.some(({ start, end }) => at > start && at < end)) continue;
+    // "ของที่ / ไม่จำเป็น" reads worse than a full plate.
+    if (/(?:ที่|ซึ่ง|จะ)$/u.test(left)) continue;
     const cost = costAt(at) + Math.abs(wide(left) - wide(right)) * 0.4;
     if (cost < least) { least = cost; result = `${left.trimEnd()}\n${right.trimStart()}`; }
   }
