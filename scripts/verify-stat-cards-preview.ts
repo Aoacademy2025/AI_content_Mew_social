@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { overlayCaptionTop, previewCaptions } from "../src/lib/overlay-caption-placement";
 import { overlayFaceZones } from "../src/lib/overlay-face-zones";
 import { normalizeMotionTemplateConfig, type MotionSceneProps, type MotionTemplateId } from "../src/lib/motion-broll-catalog";
-import { countDigits, digitsValue, numberParts, readNumberScene, resultStart, savingDoneLine } from "../src/lib/motion-number-scene";
+import { countDigits, countsUp, digitsValue, numberParts, readNumberScene, resultStart, savingDoneLine } from "../src/lib/motion-number-scene";
 import { versusPlace } from "../src/remotion/number-scene-picture";
 import { motionCardsField, motionVisibleCopy, overlayMotionCards } from "../src/lib/motion-visible-copy";
 import { timeMotionCard } from "../src/lib/motion-insert-copy";
@@ -641,8 +641,8 @@ for (const [shown, amount, same] of [
     ["ใช้เวลาแค่ 15 นาที!", "ใช้เวลาแค่|15|นาที"],
     ["10x faster than before", "10x|faster than before"],
     ["Save ฿990 today", "Save|฿990|today"],
-    ["ลูกค้าใหม่ที่เข้ามาจากคลิปสั้นเพิ่มขึ้น 80%", "ลูกค้าใหม่ที่เข้ามาจากคลิปส…|80%"],
-    ["ยอดขายเพิ่มขึ้น 300% เมื่อเทียบกับปีก่อนหน้านี้", "ยอดขายเพิ่มขึ้น|300%|เมื่อเทียบก…"],
+    ["ลูกค้าใหม่ที่เข้ามาจากคลิปสั้นเพิ่มขึ้น 80%", "ลูกค้าใหม่ที่เข้ามาจากคลิป…|80%"],
+    ["ยอดขายเพิ่มขึ้น 300% เมื่อเทียบกับปีก่อนหน้านี้", "ยอดขายเพิ่มขึ้น|300%|เมื่อเทียบ…"],
   ]) {
     const [card] = planStatCardsForCaptions([{ text: said, startMs: 0, endMs: 2500 }], { enabled: true });
     assert.equal(read(card), shown, said);
@@ -1046,6 +1046,50 @@ const hiddenLayerHintHtml = renderToStaticMarkup(
 );
 assert.ok(matchBadgeHtml.includes("พบ 3 จุด") && matchBadgeHtml.includes('data-stat-cards-count="3"'));
 assert.ok(hiddenLayerHintHtml.includes('data-stat-cards-hint="subtitles-hidden"'));
+
+// ── Which number gets a card, what stands next to it, and where ─────────────────────────────
+{
+  const plan = (texts: string[], opts: object = {}) => planCards(texts.map((text, i) => ({ text, startMs: i * 1500, endMs: (i + 1) * 1500 })),
+    { enabled: true, look: 2, totalDurationMs: texts.length * 1500, ...opts });
+  const read = (texts: string[], opts: object = {}) => plan(texts, opts).map(card => [card.valueText, card.labelText]);
+  const first = { look: undefined };
+
+  // A joining word alone says nothing about the amount: it takes the phrase before it, or there is no card.
+  assert.deepEqual(read(["ใน 12 เดือน"]), []);
+  assert.deepEqual(read(["ภายใน 7 วัน"]), []);
+  assert.deepEqual(read(["ปิดให้จบ", "ใน 12 เดือน"]), [["12เดือน", "ปิดให้จบ ใน"]]);
+  assert.deepEqual(read(["ปีนี้เก็บได้ 18,250 บาท เอาไป", "เที่ยวกับแม่"]), [["18,250บาท", "ปีนี้เก็บได้"]]);
+  assert.deepEqual(read(["ปิดให้จบ", "ใน 12 เดือน"], first), [["12เดือน", "ใน"]], "an older clip keeps its card");
+  assert.deepEqual(read(["ปีนี้เก็บได้ 18,250 บาท เอาไป"], first), [["18,250บาท", "ปีนี้เก็บได้ เอาไป"]], "an older clip keeps its label");
+
+  // Both halves of the phrase on the card are hidden as captions; another phrase is not.
+  const [whole] = plan(["ปิดให้จบ", "ใน 12 เดือน"]);
+  assert.equal(overlayCaptionTop("ใน 12 เดือน", 78, whole.startMs + 10, [whole]), null);
+  assert.equal(overlayCaptionTop("ปิดให้จบ", 78, whole.startMs + 10, [whole]), null);
+  assert.notEqual(overlayCaptionTop("ไปเที่ยวกัน", 78, whole.startMs + 10, [whole]), null);
+
+  // What the sum comes to goes first.
+  const sum = ["ค่ากาแฟวันละ 65 บาท", "ค่าขนมวันละ 40 บาท", "ค่ารถวันละ 90 บาท", "รวมเดือนละ 5,850 บาท"];
+  assert.deepEqual(read(sum, { maxCards: 1 }), [["5,850บาท", "รวมเดือนละ"]]);
+  assert.deepEqual(read(sum, { maxCards: 1, ...first }), [["65บาท", "ค่ากาแฟวันละ"]]);
+
+  // Over a drawing the card stands below it, or is left out.
+  const over = (drawnTo?: number, opts: object = {}) => plan(["ปีนี้เก็บได้ 18,250 บาท"], { motionCards: [{ startMs: 0, endMs: 1500, drawnTo }], ...opts }).map(card => card.topPercent);
+  assert.deepEqual(over(), [undefined]);
+  assert.deepEqual(over(53), [67]);
+  assert.deepEqual(over(100), []);
+  assert.deepEqual(over(100, first), [undefined]);
+
+  // Only a large amount that grows may run up. Everything else is right from its first frame.
+  const runs = (title: string, badgeText: string) => {
+    const scene = readNumberScene("bento.glass-metrics", { copySource: "script", title, badgeText });
+    assert.equal(scene?.kind, "value", title);
+    return scene?.kind === "value" && countsUp(scene);
+  };
+  for (const [title, amount] of [["ยอดขายเดือนนี้", "12,500 บาท"], ["รวมสองเดือน", "305,000 บาท"], ["คนดูเพิ่ม", "1,200 คน"], ["ปีนี้อ่านได้", "12 เล่ม"]]) assert.equal(runs(title, amount), true, title);
+  for (const [title, amount] of [["ราคา", "1,590 บาท"], ["อีก", "3 เดือน"], ["อายุ", "45 ปี"], ["ลดไป", "60%"], ["รวม", "120 นาที"],
+    ["ยอดขายโต", "2.4 ล้านบาท"], ["เหลืออีก", "5 เล่ม"], ["ติดอันดับ", "3"]]) assert.equal(runs(title, amount), false, title);
+}
 
 // ── 4. Desktop/mobile wiring and Remotion boundary hygiene ──────────────────────────────────
 const root = process.cwd();

@@ -43,6 +43,8 @@ export type ShownMotionCard = {
   said?: readonly string[];
   /** When its picture has faded out, if that is after `endMs`. */
   goneMs?: number;
+  /** How far down its drawing reaches (percent from the top); 100 leaves no room for a number card. */
+  drawnTo?: number;
 };
 
 export type PlanStatCardsOptions = {
@@ -120,6 +122,19 @@ export function isAmbiguousStatCaption(text: string): boolean {
 
 export type StatCallout = Pick<StatCardItem, "valueText" | "labelText" | "aboveText">;
 
+/** Words that only join: "ใน 12 เดือน" does not say what takes twelve months. */
+const JOINING_LABEL_RE = /^(?:ก็|แค่|เพียง|คือ|ที่|ของ|ภายใน|ใน|จาก|ถึง|ต่อ|กับ|และ|หรือ|แต่|แล้ว|อีก|ทั้ง|เป็น|มี|ได้|จะ|ให้|ว่า|โดย|ด้วย|เพราะ|เมื่อ|ตอน|เอา|ไป|มา|อยู่|เกือบ|กว่า|ราว|ราวๆ|ประมาณ|ตั้ง|นี้|นั้น|นี่|นั่น|เลย|เอง|ครับ|ค่ะ|คะ|นะ|\s|\b(?:in|at|on|of|for|to|and|or|but|just|only|the|a|an|is|about)\b)+$/iu;
+
+/** The start of a text up to its last whole word within `max` letters. */
+function wholeWords(text: string, max: number): string {
+  let end = 0;
+  for (const { index, segment } of new Intl.Segmenter("th", { granularity: "word" }).segment(text)) {
+    if (index + segment.length > max) break;
+    end = index + segment.length;
+  }
+  return text.slice(0, end || max);
+}
+
 const LABEL_START_RE = /^[!?:;,\-–—·•]+/u;
 const LABEL_EDGE_RE = /^[!?:;,\-–—·•]+|[!?:;,\-–—·•]+$/gu;
 
@@ -131,7 +146,7 @@ const LABEL_EDGE_RE = /^[!?:;,\-–—·•]+|[!?:;,\-–—·•]+$/gu;
  * years, clock times, episode/chapter ordinals, and bare single digits) and picks the highest-signal
  * creator metric (percentage, multiplier, currency, rating, views, people scale, duration, or list count).
  */
-export function extractStatCalloutFromText(rawText: string): StatCallout | null {
+export function extractStatCalloutFromText(rawText: string, look?: Look): StatCallout | null {
   const text = (rawText || "").replace(/\s+/g, " ").trim();
   if (!text) return null;
 
@@ -146,7 +161,7 @@ export function extractStatCalloutFromText(rawText: string): StatCallout | null 
     if (!compactRaw) continue;
 
     const before = text.slice(0, matchIndex).trim();
-    const after = text.slice(matchIndex + rawMatched.length).trim();
+    let after = text.slice(matchIndex + rawMatched.length).trim();
 
     // Reject numbers embedded in clock times (14:30) or ISO/slash dates (2026-12-03, 15/03/2026)
     const isRatingFraction = RATING_FRACTION_RE.test(toAsciiDigits(compactRaw));
@@ -195,6 +210,8 @@ export function extractStatCalloutFromText(rawText: string): StatCallout | null 
     // Normalize spelled-out Thai/English percent into compact "%" for crisp badge layout
     const valueText = compactStatValue(compactRaw);
 
+    // "ได้ 18,250 บาท เอาไป | เที่ยวญี่ปุ่น": the start of the next phrase says nothing about the amount.
+    if (isCurrentLook(look) && before && (JOINING_LABEL_RE.test(after) || !/[\p{L}\p{N}]/u.test(after))) after = "";
     const combinedLabel = [before, after]
       .filter((part) => part.length > 0)
       .join(" ")
@@ -205,7 +222,7 @@ export function extractStatCalloutFromText(rawText: string): StatCallout | null 
 
     const maxLabelChars = 28;
     const labelText = combinedLabel.length > maxLabelChars
-      ? `${combinedLabel.slice(0, maxLabelChars - 1).trim()}…`
+      ? `${(isCurrentLook(look) ? wholeWords(combinedLabel, maxLabelChars - 1) : combinedLabel.slice(0, maxLabelChars - 1)).trim()}…`
       : combinedLabel;
 
     const tier = scoreStatMatchTier(valueText);
@@ -284,12 +301,29 @@ function joinedStatBeat(first: StatCaptionInput, second: StatCaptionInput): Stat
   const right = second.text.trim();
   if (!left || !right || /[.!?…]$/u.test(left)) return null;
   const text = left + " " + right;
-  const stat = extractStatCalloutFromText(text);
-  if (!stat || /[0-9๐-๙]/u.test(stat.labelText) || NOT_A_LABEL_RE.test(stat.labelText)) return null;
+  const stat = extractStatCalloutFromText(text, 2);
+  if (!stat || /[0-9๐-๙]/u.test(stat.labelText) || NOT_A_LABEL_RE.test(stat.labelText) || JOINING_LABEL_RE.test(stat.labelText)) return null;
   const matches = (label: string, amount: string) =>
     label.replace(/\s+/gu, " ") === stat.labelText && compactStatValue(amount) === stat.valueText;
-  return matches(left, right) || matches(right, left)
-    ? { text, startMs: first.startMs, endMs: second.endMs } : null;
+  // "ปิดให้จบ | ใน 12 เดือน": the amount has only a joining word of its own, so it takes the phrase before it.
+  const own = extractStatCalloutFromText(right, 2);
+  const leans = own?.valueText === stat.valueText && own.labelText === own.aboveText?.trim() && JOINING_LABEL_RE.test(own.labelText)
+    && !stat.labelText.endsWith("…");
+  return leans || matches(left, right) || matches(right, left)
+    // Such a card comes in with its amount, or just early enough to be read: the phrase was a caption already.
+    ? { text, startMs: leans ? Math.max(first.startMs, Math.min(second.startMs, second.endMs - 1200)) : first.startMs, endMs: second.endMs } : null;
+}
+
+/** A label that starts with one of these is about the amount itself and needs nothing before it. */
+const OPENS_LABEL_RE = /^(?:ราคา|ยอด|รวม|ทั้งหมด|เหลือ|ลด|กำไร|ขาดทุน|ทุน|ต้นทุน|ประหยัด|เพียง|แค่|ตอนนี้|วันนี้|เดือน|ปี|วัน|สัปดาห์|ชั่วโมง|ครบ|ค่า|เงิน|งบ|ราย(?:ได้|จ่าย)|ดอกเบี้ย|ส่วนลด|โค้ด|แต่|และ|หรือ|แล้ว|ถ้า|ใช้|โต|เพิ่ม|ขาย|ซื้อ|จ่าย|เก็บ|ออม|อายุ|นาน|จาก|[A-Za-z])/u;
+/** Such words stand in the middle of a phrase themselves. */
+const MID_PHRASE_RE = /^(?:สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ที่|ให้|ขึ้น|ลง|ไป|มา|ไว้|ของ|ได้|ด้วย|ใน|กับ|ว่า|และ|หรือ|ๆ)/u;
+/** "ผู้สูงอายุ | ไทยมีมากกว่า 13 ล้านคน": cut off from its first words a label can say something else, so they come back when there is room. */
+function wholeLabel(stat: StatCallout, before: StatCaptionInput | undefined, startMs: number): StatCallout {
+  const lead = typeof before?.text === "string" ? before.text.trim() : "";
+  if (!lead || !stat.aboveText || !stat.labelText.startsWith(stat.aboveText) || stat.labelText.endsWith("…") || OPENS_LABEL_RE.test(stat.labelText) || MID_PHRASE_RE.test(lead)
+    || startMs - before!.endMs > 120 || /[0-9๐-๙.!?…]|(?:ครับ|คับ|ค่ะ|คะ|นะ|จ้า|จ้ะ|เลย|แล้ว)$/u.test(lead) || lead.length + 1 + stat.labelText.length > 28) return stat;
+  return { ...stat, labelText: `${lead} ${stat.labelText}`, aboveText: `${lead} ${stat.aboveText}` };
 }
 
 type StatBeat = { index: number; joined: boolean; caption: StatCaptionInput };
@@ -306,6 +340,49 @@ function statBeats(captions: readonly StatCaptionInput[]): StatBeat[] {
     if (labelled) i++;
   }
   return beats;
+}
+
+/** What a sum comes to: a total, what is left, what a month or a year makes of it. */
+const RESULT_RE = /รวม|ทั้งหมด|ทั้งสิ้น|สรุป|ครบ(?=\s*(?:ปี|เดือน|หนึ่ง|[0-9๐-๙]))|เหลือ|เงินเก็บ|คุ้มทุน|คืนทุน|เท่ากับ|กลายเป็น|\b(?:total|adds up|left over)\b/iu;
+/** These name a result only when no amount comes after them. */
+const LAST_RESULT_RE = /ประหยัด|กำไร|เก็บได้|\b(?:save|profit)\b/iu;
+const MONEY_RE = /[$฿€¥]|บาท|ดอลลาร์/u;
+const SPAN_RESULT_RE = /(?:ปี|เดือน)(?:หนึ่ง|นึง)|ทั้งปี|ปีละ|\b(?:a|per) year\b/iu;
+const SCALES: Record<string, number> = { ล้าน: 1e6, แสน: 1e5, หมื่น: 1e4, พัน: 1e3, k: 1e3, m: 1e6 };
+
+/** "1.1 ล้านบาท" → 1,100,000 of "money". */
+function amountOf(valueText: string): { size: number; unit: string } {
+  const [, scale = "", rest = ""] = /^[^\d]*[\d.,]+(ล้าน|แสน|หมื่น|พัน|[km](?![a-z]))?(.*)$/iu.exec(toAsciiDigits(valueText)) ?? [];
+  return { size: parseLeadingNumber(valueText) * (SCALES[scale.toLowerCase()] ?? 1), unit: MONEY_RE.test(valueText) ? "money" : rest };
+}
+
+/**
+ * The beat with the number the viewer waits for: what the sum comes to. It says so itself or in the
+ * words right around it, or it is the last and largest of its kind. Undefined without one.
+ */
+function resultBeat(beats: readonly StatBeat[], captions: readonly StatCaptionInput[]): StatBeat | undefined {
+  const amounts = beats.flatMap((beat) => {
+    if (typeof beat.caption?.text !== "string" || isAmbiguousStatCaption(beat.caption.text)) return [];
+    const stat = extractStatCalloutFromText(beat.caption.text, 2);
+    return stat ? [{ beat, ...amountOf(stat.valueText) }] : [];
+  });
+  if (amounts.length < 2) return undefined;
+  // Words next to it count when they are said in one breath and are not about an amount of their own.
+  const near = (from: number, to: number) => {
+    const text = captions[from]?.text, gap = (captions[to]?.startMs ?? 0) - (captions[from]?.endMs ?? 0);
+    return { text: typeof text === "string" && !/[0-9๐-๙]/u.test(text) ? text : "", gap };
+  };
+  const says = ({ beat, unit }: typeof amounts[number], i: number) => {
+    const last = beat.index + (beat.joined ? 1 : 0), before = near(beat.index - 1, beat.index);
+    const after = captions[last + 1], next = typeof after?.text === "string" && after.startMs - captions[last].endMs <= 400 ? after.text.trim() : "";
+    const said = `${before.gap <= 400 ? before.text : ""} ${beat.caption.text}`;
+    return RESULT_RE.test(said) || i === amounts.length - 1 && LAST_RESULT_RE.test(said) || unit === "money" && SPAN_RESULT_RE.test(said)
+      || /^(?:ก็|แล้วก็|จึง)/u.test(next) && !/[0-9๐-๙]/u.test(next) && RESULT_RE.test(next);
+  };
+  return amounts.findLast((amount, i) => {
+    const same = amounts.filter((other) => other !== amount && other.unit === amount.unit);
+    return says(amount, i) || same.length > 0 && same.every((other) => amounts.indexOf(other) < i && other.size < amount.size);
+  })?.beat;
 }
 
 /**
@@ -347,9 +424,12 @@ export function planStatCardsForCaptions(
   const motionCards = current ? shownMotionCards(opts) : [];
   // In a longer clip a joined beat only fills free time: it never takes the place of an
   // amount whose caption already carries its own label.
-  const queue = short ? beats : [...beats.filter(beat => !beat.joined), ...beats.filter(beat => beat.joined)];
+  // The number a sum comes to goes before all others.
+  const result = current && !comparison ? resultBeat(beats, captions) : undefined;
+  const others = beats.filter(beat => beat !== result);
+  const queue = [...result ? [result] : [], ...short ? others : [...others.filter(beat => !beat.joined), ...others.filter(beat => beat.joined)]];
 
-  for (const { index: i, caption: cap } of queue) {
+  for (const { index: i, joined, caption: cap } of queue) {
     if (cards.length >= maxCards) break;
     if (!cap || typeof cap.text !== "string") continue;
 
@@ -358,8 +438,9 @@ export function planStatCardsForCaptions(
     // Compare on the same millisecond grid: adjacent frames at 24/30/60fps
     // may otherwise look like a sub-millisecond overlap.
     const startMs = Math.max(0, Math.round(cap.startMs));
-    const extracted = extractStatCalloutFromText(cap.text);
-    if (!extracted || (current && isAmbiguousStatCaption(cap.text))) continue;
+    const found = extractStatCalloutFromText(cap.text, opts.look);
+    const extracted = found && current && !joined ? wholeLabel(found, captions[i - 1], cap.startMs) : found;
+    if (!extracted || (current && (isAmbiguousStatCaption(cap.text) || JOINING_LABEL_RE.test(extracted.labelText)))) continue;
     if (comparison && opts.minGapMs === undefined && cards[0]?.valueText === extracted.valueText) continue;
 
     const rawDuration = cap.endMs - cap.startMs;
@@ -386,7 +467,10 @@ export function planStatCardsForCaptions(
     // Reserve 16% either side for the rim, entrance overshoot and a wrapped
     // label. If every band is occupied, leave the original caption in place.
     const presenter = current && opts.presenterTurns?.some(turn => turn.startMs < endMs && turn.endMs > startMs);
-    const topPercent = (presenter ? ABOVE_PRESENTER : STAT_CENTERS).find(center => faces.every(face =>
+    // Over a drawing it stands below it, in the place of its own caption.
+    const drawnTo = Math.max(0, ...motionCards.map(card => card.startMs < endMs && card.endMs > startMs ? card.drawnTo ?? 0 : 0));
+    if (drawnTo && extracted.labelText.endsWith("…")) continue;
+    const topPercent = (presenter ? ABOVE_PRESENTER : drawnTo ? BELOW_DRAWING.filter(center => center - 13 >= drawnTo) : STAT_CENTERS).find(center => faces.every(face =>
       center + 16 <= face.y * 100 || center - 16 >= (face.y + face.height) * 100));
     if (topPercent === undefined) continue;
     cards.push({
@@ -412,6 +496,7 @@ export const statCardTop = (card: StatCardItem) =>
   card.topPercent ?? (isCurrentLook(card.look) ? STAT_CARD_DEFAULT_TOP_PERCENT : FIRST_LOOK_TOP_PERCENT);
 /** Above the face of a presenter, where the title stands too. */
 const ABOVE_PRESENTER = [17];
+const BELOW_DRAWING = [67];
 const STAT_CENTERS = [STAT_CARD_DEFAULT_TOP_PERCENT, 45, 55, 40, 60, 35, 65, 30, 70, 25, 20];
 
 export const STAT_CARD_ZERO_MATCH_HINT =

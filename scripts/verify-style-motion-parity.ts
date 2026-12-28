@@ -10,7 +10,7 @@ import {
 } from "../src/lib/motion-broll-catalog";
 import { motionQuantities } from "../src/lib/thai-quantities";
 import {
-  motionCardTexts, motionInsertCopy, planInsertWindows, timeMotionCard, timeMotionWindows,
+  layoutFor, motionCardTexts, motionInsertCopy, planInsertWindows, spokenPhrases, timeMotionCard, timeMotionWindows,
 } from "../src/lib/motion-insert-copy";
 import { motionCopyWindows, placeStyleMotionCard, styleMotionPlan, wholeClipStarter } from "../src/lib/style-motion-card";
 import { motionWindowCopy, pickedMotionInsert } from "../src/lib/picked-motion-insert";
@@ -285,6 +285,34 @@ test("a card gets no spoken times when it does not say all that is heard, or the
   const whole = card({ copySource: "script", items: ["ล้างหน้า", "ทาครีม", "ทากันแดด", "แล้วออกจากบ้าน"] });
   assert.equal(timeMotionCard(whole, span, words).props!.revealAtMs!.length, 4);
   assert.equal(timeMotionCard(whole, span, null).props!.revealAtMs, undefined);
+});
+
+test("the largest thing on a number card is the amount the sentence is about", () => {
+  const large = (text: string) => motionInsertCopy("hyperframe.kinetic-stat", text)?.badgeText;
+  assert.equal(large("รวมสองเดือน 305,000 บาท"), "305,000 บาท");
+  assert.equal(large("ค่าไฟ 2,400 บาทต่อเดือน"), "2,400 บาท");
+  assert.equal(large("That is $1,040 a year"), "$1,040");
+  // The old price stays in the sentence and never stands large.
+  const price = motionInsertCopy("hyperframe.kinetic-stat", "กระเป๋าใบนี้ จากปกติ 2,490 บาท เหลือ 1,590 บาท");
+  assert.equal(price?.badgeText, "1,590 บาท");
+  assert.match(price?.title ?? "", /2,490 บาท/u);
+});
+
+test("a number keeps its unit and a date its month", () => {
+  assert.deepEqual(spokenPhrases("ลดราคาวันที่ 5 มกราคมนี้"), ["ลดราคาวันที่ 5 มกราคมนี้"]);
+  assert.deepEqual(spokenPhrases("วิ่งได้ 400 เมตร"), ["วิ่งได้ 400 เมตร"]);
+  assert.deepEqual(spokenPhrases("เปิดร้าน วันที่ 5 มีนาคม ลูกค้าแน่น"), ["เปิดร้าน", "วันที่ 5 มีนาคม", "ลูกค้าแน่น"]);
+});
+
+test("a card for two sides gives way to a number card when there is nothing to compare", () => {
+  assert.equal(layoutFor("bento.pricing-verdict", "ค่าส่งเดือนนี้ 4,200 บาท"), "bento.glass-metrics");
+  assert.equal(layoutFor("cue.before-after-split", "ร้านเปิดมา 15 ปี"), "cue.chart-vs-reality");
+  assert.equal(layoutFor("bento.pricing-verdict", "ปกติ 2,500 บาท เหลือ 990 บาท"), "bento.pricing-verdict");
+  assert.equal(layoutFor("cue.step-checklist", "ค่าส่งเดือนนี้ 4,200 บาท"), "cue.step-checklist");
+  // Only a starter follows the words. A card picked for its own window keeps its layout.
+  const text = "ค่าส่งเดือนนี้ 4,200 บาท", id = "bento.pricing-verdict" as const;
+  assert.equal(wholeClip(id, text, 3_000).cards[0].templateId, "bento.glass-metrics");
+  assert.equal(placeStyleMotionCard({ card: null, headlineEndMs: 0, explicitOverrides: pick(id), windows: [{ startMs: 0, endMs: 3000, text }] })?.["0"].motionTemplate.templateId, id);
 });
 
 test("a denied, guessed or conditional amount is never put up as a result", () => {
