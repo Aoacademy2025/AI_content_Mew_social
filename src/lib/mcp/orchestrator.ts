@@ -211,7 +211,7 @@ import {
   type BrollWindow,
 } from "@/lib/broll-windows";
 import { captionTrackField, motionCardsField, presenterSpans } from "@/lib/motion-visible-copy";
-import { buildScriptedMotionWindows } from "@/lib/motion-windows";
+import { buildScriptedMotionWindows, keepAmountsWhole } from "@/lib/motion-windows";
 import {
   buildCutawayBackgroundTimeline,
   cutawayPieceLimit,
@@ -4035,7 +4035,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           cadenceMultiplier: scriptCadenceMultiplier,
         })
       : null;
-    const rawBrollWindows = starterWindows ?? studyPlan?.windows ?? scriptedMotionWindows ?? (brollDisabled
+    const plannedWindows = starterWindows ?? studyPlan?.windows ?? scriptedMotionWindows ?? (brollDisabled
       ? capFillYourselfBrollWindows(brollWindowsRaw, timedCaptionInput)
       : scriptShouldCapAuto && brollWindowsRaw.length > 0
         ? capAutoBrollWindows(
@@ -4052,6 +4052,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             },
           )
         : brollWindowsRaw);
+    const rawBrollWindows = currentLook && motionThemeId && !starterWindows && !studyPlan && !cutsAreFixed
+      ? keepAmountsWhole(plannedWindows, scriptClock, timedCaptionInput) : plannedWindows;
     // A clip style's preview shows one motion card; applying the style never asked for
     // it, so the render adds it here from the snapshot frozen at apply time. An insert
     // the customer picked wins, and windows that are not ours to replace are left alone:

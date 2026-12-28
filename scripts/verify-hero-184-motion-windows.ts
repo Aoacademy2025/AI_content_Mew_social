@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import evidence from "./fixtures/hero-184-automatic-motion.json";
 import { buildBrollWindows, buildFixedCountBrollWindows, capFillYourselfBrollWindows } from "../src/lib/broll-windows";
-import { buildScriptedMotionWindows } from "../src/lib/motion-windows";
+import { buildScriptedMotionWindows, keepAmountsWhole } from "../src/lib/motion-windows";
 import { isMotionThemeId, planMotionSceneForWindow } from "../src/lib/motion-broll-catalog";
 import { motionAction, motionSubject } from "../src/remotion/MotionAction";
 
@@ -27,7 +27,7 @@ function automatic(row: typeof inputs[number], overrides: Record<string, unknown
     input: { script: row.script }, timedCaptionInput: row.captions, durMs: row.audioEndMs,
     brollWindowSec: 4, scriptCadenceMultiplier: row.cadenceMultiplier, brollDisabled: true,
     brollWindowsRaw: buildBrollWindows(row.captions, row.cadenceSec, row.audioEndMs, { cadenceMultiplier: row.cadenceMultiplier }),
-    scriptShouldCapAuto: false, starterWindows: null, studyPlan: null, buildScriptedMotionWindows, capFillYourselfBrollWindows, ...overrides,
+    scriptShouldCapAuto: false, starterWindows: null, studyPlan: null, currentLook: false, buildScriptedMotionWindows, capFillYourselfBrollWindows, ...overrides,
   }) as ReturnType<typeof buildScriptedMotionWindows>;
 }
 
@@ -165,6 +165,29 @@ test("decimal points and Thai digits do not masquerade as sentence or phrase bou
     assert.equal(windows.length, 1, script);
     assert.equal(windows[0].text, script);
   }
+});
+
+test("a cut never stands between a number and what it counts", () => {
+  const phrases = ["วันยาวกว่าโลก 40 นาที", "อากาศหนาวติดลบ 60 องศา"];
+  const captions = [["วันยาวกว่า", 0, 900], ["โลก 40", 900, 2_000], ["นาที อากาศ", 2_000, 2_900], ["หนาวติดลบ 60 องศา", 2_900, 5_000]]
+    .map(([text, startMs, endMs]) => ({ text: String(text), startMs: Number(startMs), endMs: Number(endMs) }));
+  const planned = (cut: number, end = 5_000) => [
+    { startMs: 0, endMs: cut, captionStartIdx: 0, captionEndIdx: 1, text: "วันยาวกว่า โลก 40" },
+    { startMs: cut, endMs: end, captionStartIdx: 2, captionEndIdx: 3, text: "นาที อากาศ หนาวติดลบ 60 องศา" },
+  ];
+  const clock = { phrases, at: [0, 2_400, 5_000] };
+  const whole = keepAmountsWhole(planned(2_000), clock, captions);
+  assert.deepEqual(whole.map(w => [w.startMs, w.endMs, w.text]), [
+    [0, 2_400, "วันยาวกว่า โลก 40 นาที"], [2_400, 5_000, "อากาศ หนาวติดลบ 60 องศา"],
+  ]);
+  assert.deepEqual(whole.map(w => [w.captionStartIdx, w.captionEndIdx]), [[0, 2], [2, 3]]);
+  // No clock, another text, or no room on either side: the plan stays.
+  assert.deepEqual(keepAmountsWhole(planned(2_000), null, captions), planned(2_000));
+  assert.deepEqual(keepAmountsWhole(planned(2_000), { phrases: ["อื่น"], at: [0, 5_000] }, captions), planned(2_000));
+  assert.deepEqual(keepAmountsWhole(planned(2_000, 3_000), clock, captions), planned(2_000, 3_000));
+  // A phrase that ends in its number is whole already.
+  const year = [{ ...planned(2_000)[0], text: "เปิดปี 2567" }, { ...planned(2_000)[1], text: "มีสามสาขา" }];
+  assert.deepEqual(keepAmountsWhole(year, { phrases: ["เปิดปี 2567", "มีสามสาขา"], at: [0, 2_100, 5_000] }, captions), year);
 });
 
 if (process.env.HERO_MOTION_WINDOW_EVIDENCE) {

@@ -1659,6 +1659,7 @@ withLookText(CURRENT_LOOK, () => {
   ]) check(`"${phrases}" stays whole`, spokenPhrases(text).some((phrase) => phrase.startsWith(phrases)), spokenPhrases(text).join("|"));
 
   // As many rows as were announced.
+  check("satang stay with their number", spokenPhrases("ขึ้นราคาดีเซลลิตรละ 50 สตางค์ มีผลวันจันทร์").join("|") === "ขึ้นราคาดีเซลลิตรละ 50 สตางค์|มีผลวันจันทร์", spokenPhrases("ขึ้นราคาดีเซลลิตรละ 50 สตางค์ มีผลวันจันทร์").join("|"));
   const points = spokenPhrases("สวนหลังบ้านปลูกได้ 5 อย่าง โหระพา กะเพรา พริกขี้หนู ตะไคร้ และมะนาวในกระถาง");
   check("five announced things are five rows", points.length === 6, points.join("|"));
   check("three rows of five carry no numbers that say they are all", otherCount("เตรียม 5 อย่าง", 3) && !otherCount("เตรียม 5 อย่าง", 5));

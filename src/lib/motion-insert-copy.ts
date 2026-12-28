@@ -380,7 +380,7 @@ function continues(prev: string, row: string, next?: string): boolean {
     const told = /(?<!อยาก)จะ(?!ต้อง)|ก็/u.test(prev.slice(4)), other = CALL_TO_ACTION.test(row) || OWN_TIME.test(row);
     return baseGraphemeCount(prev) + baseGraphemeCount(row) <= ONE_ROW ? !(told && other) : !told && !other;
   }
-  if (/[0-9๐-๙]$/u.test(prev) && (COUNTER_START.test(row) || MONTH_START.test(row) || STARTS_LIST.test(row) || /^(?:จาก|ใน|ถึง|ต่อ)(?=\s*[0-9๐-๙]|$)|^(?:น\.|โมง|ทุ่ม|นาฬิกา|[ap]m\b|[KMG]B\b|kg\b|cm\b)/iu.test(row))) return true;
+  if (/[0-9๐-๙]$/u.test(prev) && (COUNTER_START.test(row) || !isFirstLookText() && /^สตางค์/u.test(row) || MONTH_START.test(row) || STARTS_LIST.test(row) || /^(?:จาก|ใน|ถึง|ต่อ)(?=\s*[0-9๐-๙]|$)|^(?:น\.|โมง|ทุ่ม|นาฬิกา|[ap]m\b|[KMG]B\b|kg\b|cm\b)/iu.test(row))) return true;
   if (/^[$€£]?[0-9๐-๙]/u.test(row)) return !opensFact(prev, row, next);
   const latinEnd = /[A-Za-z]$/u.test(prev);
   // "คนใช้บัตร Rabbit | เติมเที่ยวได้ราคาเดิม": who it is about, and what they do.

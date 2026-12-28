@@ -2,6 +2,7 @@ import {
   buildBrollWindows, capFillYourselfBrollWindows, FILL_YOURSELF_MAX_WINDOW_MS,
   type BrollWindow, type BrollWindowCaption,
 } from "./broll-windows";
+import { spokenKey, type PhraseClock } from "./motion-insert-copy";
 
 /** Automatic scripted motion only; authored counts and media plans keep their own windows. */
 export function buildScriptedMotionWindows(input: {
@@ -80,4 +81,53 @@ export function buildScriptedMotionWindows(input: {
       text: script.slice(a.char, b.char) });
   }
   return windows.reverse();
+}
+
+/** A card that is up for less than this cannot be read. */
+const MIN_WINDOW_MS = 1_500;
+
+/**
+ * "...40 | นาที อากาศหนาว": a cut between a number and what it counts moves to where the
+ * phrase of the number ends, or to where it starts when the next card would get too short.
+ */
+export function keepAmountsWhole(
+  windows: BrollWindow[],
+  clock: PhraseClock | null,
+  captions: readonly BrollWindowCaption[],
+): BrollWindow[] {
+  if (!clock || windows.length < 2
+    || windows.map(w => spokenKey(w.text)).join("") !== clock.phrases.map(spokenKey).join("")) return windows;
+  const out = windows.map(w => ({ ...w }));
+  /** Where the text goes on after `letters` spoken letters. */
+  const after = (text: string, letters: number) => {
+    let at = 0;
+    for (let left = letters; at < text.length && left > 0; at++) left -= spokenKey(text[at]).length;
+    return at;
+  };
+  let said = 0;
+  for (let i = 0; i + 1 < out.length; i++) {
+    const a = out[i], b = out[i + 1];
+    said += spokenKey(a.text).length;
+    if (!/[0-9๐-๙]\s*$/u.test(a.text) || !/^\s*[ก-๎]/u.test(b.text)) continue;
+    let from = 0, p = 0;
+    while (p < clock.phrases.length && from + spokenKey(clock.phrases[p]).length <= said) from += spokenKey(clock.phrases[p++]).length;
+    if (p === clock.phrases.length || from === said) continue;
+    const rest = from + spokenKey(clock.phrases[p]).length - said, head = said - from;
+    const move = (ms: number, left: string, right: string) => {
+      const first = captions.findIndex(c => c.endMs > ms);
+      const last = captions.reduce((found, c, at) => c.startMs < ms ? at : found, a.captionStartIdx);
+      Object.assign(a, { endMs: ms, text: left.trim(), captionEndIdx: Math.max(a.captionStartIdx, last) });
+      Object.assign(b, { startMs: ms, text: right.trim(), captionStartIdx: Math.min(b.captionEndIdx, Math.max(first, 0)) });
+    };
+    if (rest < spokenKey(b.text).length && b.endMs - clock.at[p + 1] >= MIN_WINDOW_MS && clock.at[p + 1] > a.startMs) {
+      const cut = after(b.text, rest);
+      move(clock.at[p + 1], `${a.text.trimEnd()} ${b.text.slice(0, cut).trimStart()}`, b.text.slice(cut));
+      said += rest;
+    } else if (head < spokenKey(a.text).length && clock.at[p] - a.startMs >= MIN_WINDOW_MS && clock.at[p] < b.endMs) {
+      const cut = after(a.text, spokenKey(a.text).length - head);
+      move(clock.at[p], a.text.slice(0, cut), `${a.text.slice(cut).trimEnd()} ${b.text.trimStart()}`);
+      said -= head;
+    }
+  }
+  return out;
 }
