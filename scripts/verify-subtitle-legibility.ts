@@ -197,7 +197,15 @@ for (const templateId of MOTION_TEMPLATE_IDS) for (const durationMs of [3000, 90
     [3000, 3500, 3300, null],
   ] as const) assert.deepEqual(drawn([{ text: line, startMs, endMs }], onCard(line, 2000, cardTo)), [expected], `card until ${cardTo}, caption ${startMs}-${endMs}`);
   // A card that brings the words a moment after the voice speaks for the caption; a later one lets it come first.
-  for (const [cardFrom, expected] of [[3450, null], [3700, [3000, 3700]]] as const) assert.deepEqual(drawn([{ text: line, startMs: 3000, endMs: 4300 }], onCard(line, cardFrom, 6000)), [expected], `card from ${cardFrom}`);
+  for (const [cardFrom, expected] of [[3300, null], [3450, [3000, 3600]], [3700, [3000, 3700]]] as const) assert.deepEqual(drawn([{ text: line, startMs: 3000, endMs: 4300 }], onCard(line, cardFrom, 6000)), [expected], `card from ${cardFrom}`);
+  // Two short gaps are not one long gap, up to half a second together.
+  assert.deepEqual(drawn([{ text: line, startMs: 3000, endMs: 5000 }], onCard(line, 3250, 4800)), [null]);
+  assert.deepEqual(drawn([{ text: line, startMs: 3000, endMs: 5000 }], onCard(line, 3300, 4700)), [[3000, 5000]]);
+  // A joining word the card leaves out is said too.
+  for (const [cardFrom, expected] of [[3700, [3000, 3700]], [3250, null]] as const) assert.deepEqual(previewCaptions([{ text: "แล้วกลับมาซื้อซ้ำ", startMs: 3000, endMs: 5000 }], {
+    fps: 30, topPercent: 78, look: 2, ...onCard("กลับมาซื้อซ้ำ", cardFrom, 6000),
+    words: [{ word: "แล้ว", startMs: 3000, endMs: 3500 }, { word: "กลับมา", startMs: 3500, endMs: 4200 }, { word: "ซื้อซ้ำ", startMs: 4200, endMs: 5000 }],
+  }).map(({ dur, startMs, endMs }) => dur ? [Math.round(startMs), Math.round(endMs)] : null), [expected], `joining word, card from ${cardFrom}`);
   const title = (headline: string) => ({ headlineHook: { enabled: true, headline, durationMs: 3000, preset: "viral", topPercent: 30 } as unknown as NonNullable<Parameters<typeof previewCaptions>[1]["headlineHook"]> });
   assert.deepEqual(drawn([{ text: "วันนี้มารีวิว", startMs: 1500, endMs: 2900 }, { text: "ครีมกันแดดตัวนี้", startMs: 2900, endMs: 4400 }], title("ครีมกันแดดตัวนี้ดีจริงไหม")),
     [[1500, 2900], [2900, 4400]], "a title that is about to leave does not speak for a caption");

@@ -757,7 +757,7 @@ export async function applyStyleCommunityItemToProject(
       if (starter) {
         nextDraft.motionThemeId = snapshot.recipe.motionTemplate.themeId;
         nextDraft.brandSubtitleDefault = {
-          ...motionThemeDefaultSubtitlePreset(snapshot.recipe.motionTemplate.themeId), look: CURRENT_LOOK,
+          ...motionThemeDefaultSubtitlePreset(snapshot.recipe.motionTemplate.themeId, null, CURRENT_LOOK), look: CURRENT_LOOK,
         };
       }
     } else if (snapshot.recipe.insertKind === "stat_card") {
