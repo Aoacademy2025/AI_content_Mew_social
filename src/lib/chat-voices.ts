@@ -50,6 +50,15 @@ export function chatVoices(phrases: readonly string[], ends: (phrase: string) =>
     own = pronoun && !told.some((phrase) => new RegExp(pronoun, "u").test(phrase)) ? new RegExp(pronoun, "u") : null;
     voices[i] = side;
     let last = i;
+    // Quotation marks say themselves where the message ends.
+    if (/^["“]/u.test(said)) {
+      const closes = phrases.findIndex((phrase, j) => j >= i && /["”]/u.test(j === i ? said.slice(1) : phrase));
+      if (closes >= 0) {
+        voices.fill(side, i, closes + 1);
+        i = closes;
+        continue;
+      }
+    }
     for (let j = i + 1; j < phrases.length && !leads[j]; j++) {
       const mine = own?.test(phrases[j]);
       if (!mine && (READS.test(phrases[j]) || OWN_SIDE.test(phrases[j]) || ends(phrases[j]) && !/^จะ/u.test(phrases[j]))) break;

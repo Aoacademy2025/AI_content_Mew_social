@@ -15,6 +15,9 @@ import { firstCardWindow, ownStyleCards, presenterWindows } from "../src/lib/res
 import { firstClearWindow, placeUnplacedInsert } from "../src/lib/style-community-window-overrides";
 import { hasRoomForCards } from "../src/lib/study-cards";
 import { closingMarks } from "../src/remotion/expert-steps";
+import { chatVoices } from "../src/lib/chat-voices";
+import { pickedMotionInsert } from "../src/lib/picked-motion-insert";
+import { otherCount } from "../src/lib/spoken-list";
 
 import {
   MOTION_TEMPLATE_IDS,
@@ -56,7 +59,7 @@ import { captionsSpeakForCard, motionVisibleCopy, overlayMotionCards } from "../
 import { previewCaptions } from "../src/lib/overlay-caption-placement";
 import { planStudyCards } from "../src/lib/study-cards";
 import { currencySign, priceTags } from "../src/lib/spoken-price";
-import { ownMark } from "../src/lib/waiting-rows";
+import { ownMark, withoutOwnMark } from "../src/lib/waiting-rows";
 import { stepPicture } from "../src/remotion/expert-steps";
 import { sideMoods, timeHead } from "../src/remotion/study-doodle";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
@@ -1601,7 +1604,9 @@ withLookText(CURRENT_LOOK, () => {
     ["กาแฟร้านนี้หอมมาก", false],
     ["ซักเองกับส่งร้านอันไหนคุ้มกว่า", false],
     ["แบบไหนดีกว่า ซักเองประหยัดเงิน แต่เสียเวลาทุกวันอาทิตย์", false],
-    ["ซักเองประหยัดเงิน แต่เสียเวลาทุกวันอาทิตย์", true],
+    // Good and bad of one and the same thing: after "แต่" nothing else is named.
+    ["ซักเองประหยัดเงิน แต่เสียเวลาทุกวันอาทิตย์", false],
+    ["ร้านหน้าปากซอยถูกกว่า แต่ร้านในห้างเปิดถึงสี่ทุ่ม", true],
     ["ร้านแรกถูก แต่ไกลมาก แต่ของสดกว่า", false],
   ] as [string, boolean][]) check(`"${text}" ${sides ? "has" : "has no"} two sides`, sureInsert("doodle.before-after-split", text) === sides);
   check("one good sentence goes on the plain card", layoutFor("doodle.before-after-split", "กาแฟร้านนี้หอมมาก") === "doodle.hook-character", layoutFor("doodle.before-after-split", "กาแฟร้านนี้หอมมาก"));
@@ -1641,7 +1646,50 @@ withLookText(CURRENT_LOOK, () => {
   }
   check("three minutes are planned in under a second in every layout", slowest < 1_000 && planned > MOTION_TEMPLATE_IDS.length / 2, `${slowest} ms, ${planned} planned`);
 });
+
+console.log("\nCards follow what is counted, compared and quoted");
+withLookText(CURRENT_LOOK, () => {
+  // What belongs together is one phrase, so no card can end inside it.
+  for (const [text, phrases] of [
+    ["ครีมกันแดด ซื้อ 3 แถม 1 เฉพาะวันศุกร์", "ซื้อ 3 แถม 1"],
+    ["ขยายจาก 80 บ้านเป็น 3,400 บ้านในหกเดือน ลูกค้าสั่งซ้ำ", "ขยายจาก 80 บ้านเป็น 3,400 บ้านในหกเดือน"],
+    ["หูฟังตัวละ 890 กับตัวละ 4,500 ตัวไหนคุ้มกว่า ลองฟังก่อน", "หูฟังตัวละ 890 กับตัวละ 4,500 ตัวไหนคุ้มกว่า"],
+    ["เตาอบ 1,990 กับหม้อทอด 890 ต่างกันยังไง เตาอบใหญ่กว่า", "เตาอบ 1,990 กับหม้อทอด 890 ต่างกันยังไง"],
+  ]) check(`"${phrases}" stays whole`, spokenPhrases(text).some((phrase) => phrase.startsWith(phrases)), spokenPhrases(text).join("|"));
+
+  // As many rows as were announced.
+  const points = spokenPhrases("สวนหลังบ้านปลูกได้ 5 อย่าง โหระพา กะเพรา พริกขี้หนู ตะไคร้ และมะนาวในกระถาง");
+  check("five announced things are five rows", points.length === 6, points.join("|"));
+  check("three rows of five carry no numbers that say they are all", otherCount("เตรียม 5 อย่าง", 3) && !otherCount("เตรียม 5 อย่าง", 5));
+  check("a row with a number does not say its place again", withoutOwnMark("ข้อแรกเช็กค่ามัดจำ", "1") === "เช็กค่ามัดจำ"
+    && withoutOwnMark("แล้วปิดฝาให้สนิท", "4") === "ปิดฝาให้สนิท", `${withoutOwnMark("ข้อแรกเช็กค่ามัดจำ", "1")}|${withoutOwnMark("แล้วปิดฝาให้สนิท", "4")}`);
+
+  // Under a share stands only what it is counted from.
+  const said = ["คลินิกฟันเปิดใหม่", "คนไข้พอใจ 97%", "จาก 320 คน", "เปิดสาขาใหม่ 9 มกราคม", "จองคิวล่วงหน้า 3 วัน"];
+  const heard = said.map((text, i) => ({ text, startMs: i * 1_800, endMs: i * 1_800 + 1_700 }));
+  const cut = planInsertWindows({ templateId: "bento.glass-metrics", script: said.join(" "), captions: heard, audioEndMs: 9_000 });
+  check("the sentence after a share gets a card of its own", Boolean(cut?.some((window) => /320 คน$/u.test(window.text))), JSON.stringify(cut?.map((window) => window.text)));
+
+  // Only quoted words are messages.
+  const never = () => false;
+  const voices = (text: string) => { const phrases = spokenPhrases(text); return phrases.map((phrase, i) => `${chatVoices(phrases, never)?.[i]}:${phrase}`).join("|"); };
+  const quoted = voices('ลูกค้าทักมาว่า "ร้านเปิดไหมคะ" แอดมินตอบว่า "เปิดแปดโมงค่ะ จองคิวไว้ให้ได้" เช้านั้นลูกค้ามาคนแรก');
+  check("a quote is one message up to its closing mark, and the narrator is none",
+    /^left:/u.test(quoted) && /right:แอดมิน/u.test(quoted) && /right:จองคิวไว้ให้ได้"/u.test(quoted) && /note:เช้านั้น/u.test(quoted), quoted);
+  check("a story without a quote has no voices", chatVoices(spokenPhrases("เปิดร้านวันแรก ขายได้สามชิ้น อยากบอกว่าอย่าท้อ"), never) === null);
+});
+// A card made later wears the clothes of the clip that will draw it.
+{
+  const card = (look: unknown) => withLookText(look, () => pickedMotionInsert({ template: "doodle.before-after-split", captionText: "กาแฟร้านนี้หอมมาก", index: 0, count: 1, fit: true }));
+  check("a new card follows its words in a clip of today and keeps the picked layout in an old one",
+    card(CURRENT_LOOK)?.templateId === "doodle.hook-character" && card(undefined)?.templateId === "doodle.before-after-split", `${card(CURRENT_LOOK)?.templateId} ${card(undefined)?.templateId}`);
+  const read = (file: string) => readFileSync(path.join(__dirname, file), "utf8");
+  const bare = (code: string) => [...code.matchAll(/pickedMotionInsert\(\{/gu)].filter((match) => !/inClipLook\([^]{0,60}$/u.test(code.slice(0, match.index))).length;
+  check("chat and editor both plan a new card in the look of the clip",
+    bare(read("../src/lib/mcp/edit-tools.ts")) === 0 && bare(read("../src/app/(dashboard)/video-editor/_v2/BrollWindowInspector.tsx")) === 0);
+}
 withLookText(undefined, () => {
+  check("a clip from before cuts its phrases as it did", spokenPhrases("เตาอบ 1,990 กับหม้อทอด 890 ต่างกันยังไง").length === 2);
   const faces = sideMoods("เช่าคอนโด 5 ปีจ่าย 6 แสน", "ผ่อนคอนโด 5 ปีจ่าย 9 แสน");
   check("a clip from before keeps its two faces", faces.left === "sad" && faces.right === "happy" && timeHead("ก่อนใช้แอปเงินหาย") !== "");
   check("and none of its windows is marked", motionCopyWindows([{ text: "ใช้เตา" }, { text: "ถ่านทุกวัน" }], "ใช้เตาถ่านทุกวัน").every((window) => !window.torn));
