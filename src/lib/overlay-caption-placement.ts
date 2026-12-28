@@ -58,8 +58,8 @@ type Surfaces = {
 
 /** Spoken words may be missing on the picture for this long, give or take half a frame. */
 const BLINK_MS = 317;
-/** A card may bring the words this long after they were said. A caption for that moment would only say them twice. */
-const LATE_MS = 500;
+/** Short gaps in one caption may add up to this. A caption for them would only say the rest twice. */
+const GAPS_MS = 500;
 /** Nobody notices a gap this short, such as the change from one line to the next. */
 const UNSEEN_MS = 100;
 /** A caption that comes in late or leaves early is there for at least this long. */
@@ -89,16 +89,20 @@ function captionWindow(
   const pieces = near.length ? shownPieces(text, near, around) : null;
   if (!pieces) return [startMs, endMs];
   const least = Math.min(LEAST_SHOWN_MS, endMs - startMs);
-  let lateMs = 0, goneMs = 0, from = endMs, to = startMs;
-  const missing = (gapFrom: number, gapTo: number, showFrom: number, showTo: number, late = false) => {
+  let missingMs = 0, longestMs = 0, runFrom = startMs, runTo = startMs, from = endMs, to = startMs;
+  const missing = (gapFrom: number, gapTo: number, showFrom: number, showTo: number) => {
     if (gapTo - gapFrom <= UNSEEN_MS) return;
-    if (late) lateMs += gapTo - gapFrom;
-    else goneMs += gapTo - gapFrom;
+    missingMs += gapTo - gapFrom;
+    // Two phrases in a row without words are one gap.
+    if (gapFrom - runTo > 1) runFrom = gapFrom;
+    runTo = gapTo;
+    longestMs = Math.max(longestMs, runTo - runFrom);
     from = Math.min(from, showFrom);
     to = Math.max(to, showTo);
   };
   pieces.forEach((piece, i) => {
-    const saidMs = spokenAt(piece.from);
+    // A joining word that the card leaves out is said too.
+    const saidMs = spokenAt(i ? piece.from : 0);
     const untilMs = i + 1 < pieces.length ? spokenAt(pieces[i + 1].from) : endMs;
     // The next card or the title can carry the same words on.
     const lines = near.filter(line => line === near[piece.index] || textShows(text, piece.from, piece.to, line, around))
@@ -111,12 +115,12 @@ function captionWindow(
     if (shownMs < least - UNSEEN_MS) return missing(saidMs, untilMs, startMs, endMs);
     let at = saidMs;
     for (const line of lines) {
-      if (at < untilMs) missing(at, Math.min(untilMs, line.fromMs), at === saidMs ? startMs : at, line.fromMs, at === saidMs);
+      if (at < untilMs) missing(at, Math.min(untilMs, line.fromMs), at === saidMs ? startMs : at, line.fromMs);
       at = Math.max(at, line.toMs);
     }
     missing(at, untilMs, at, endMs);
   });
-  if (goneMs <= Math.min(BLINK_MS, (endMs - startMs) / 2) && goneMs + lateMs <= Math.min(LATE_MS, (endMs - startMs) * .6)) return null;
+  if (longestMs <= BLINK_MS && missingMs <= Math.min(GAPS_MS, (endMs - startMs) / 2)) return null;
   to = Math.min(endMs, Math.max(to, from + least));
   from = Math.max(startMs, Math.min(from, to - least));
   // On its own time it comes and goes with the voice, unless the words stand on a new picture from its first frame.
