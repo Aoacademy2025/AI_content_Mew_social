@@ -918,6 +918,7 @@ export function ShortVideoComposition({
           totalDurationMs,
           shots: faceSafePlacement ? bgVideos : undefined,
           motionCards: motionCards.length ? motionCards : null,
+          titleTopPercent: headlineHook?.enabled ? headlineHook.topPercent : undefined,
           accentColor,
         },
       )

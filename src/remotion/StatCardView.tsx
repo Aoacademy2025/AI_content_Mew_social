@@ -1,7 +1,7 @@
 import React from "react";
 import { baseGraphemeCount } from "../lib/card-line-budget";
 import { isCurrentLook, type Look } from "../lib/look";
-import type { StatCardItem } from "../lib/stat-cards";
+import { statLabelLines, type StatCardItem } from "../lib/stat-cards";
 import { OverlayGlint } from "./OverlayGlint";
 
 export type StatCardMotion = {
@@ -72,12 +72,6 @@ function statValueLines(valueText: string) {
   return { number, unit };
 }
 
-/** The label in the order it is said: words before the amount stand above it. */
-export function statLabelLines({ labelText, aboveText = "" }: Pick<StatCardItem, "labelText" | "aboveText">) {
-  const above = labelText.startsWith(aboveText) ? aboveText : "";
-  return { above: above.trim(), below: labelText.slice(above.length).trim() };
-}
-
 export function StatCardBadge({
   card,
   frameScale = 1,
@@ -132,10 +126,11 @@ export function StatCardBadge({
   // Grouping separators and Thai tone marks take less space than full digits.
   const { number, unit } = statValueLines(card.valueText);
   const sheen = motion.sheen ?? 0;
-  const units = baseGraphemeCount(number) - (number.match(/[.,]/gu)?.length ?? 0) * 0.6 + (unit ? baseGraphemeCount(unit) * 0.6 + 0.3 : 0);
-  const { above, below } = statLabelLines(card);
+  const { above, below, lead, tail } = statLabelLines(card);
+  const small = (text: string, size: number) => text ? baseGraphemeCount(text) * size + 0.3 : 0;
+  const units = baseGraphemeCount(number) - (number.match(/[.,]/gu)?.length ?? 0) * 0.6 + small(unit + tail, 0.6) + small(lead, 0.44);
   const labelLength = Math.max(baseGraphemeCount(above), baseGraphemeCount(below));
-  const ruled = labelLength <= 14 && !(above && below);
+  const ruled = labelLength > 0 && labelLength <= 14 && !(above && below);
   const compact = units <= 4.5 && labelLength <= 11;
   const numberSize = Math.min(234, 1210 / Math.max(1, units));
   const labelSize = Math.min(80, Math.max(56, 1180 / Math.max(1, labelLength)));
@@ -203,8 +198,9 @@ export function StatCardBadge({
           transform: `scale(${motion.punch ?? 1})`,
         }}
       >
+        {lead && <span style={{ fontSize: "0.44em", marginRight: "0.3em", color: "#fffdf8" }}>{lead}</span>}
         {number}
-        {unit && <span style={{ fontSize: "0.6em", marginLeft: "0.22em" }}>{unit}</span>}
+        {unit + tail && <span style={{ fontSize: "0.6em", marginLeft: "0.22em" }}>{unit + tail}</span>}
       </span>
       {below && label(below, "below")}
     </div>

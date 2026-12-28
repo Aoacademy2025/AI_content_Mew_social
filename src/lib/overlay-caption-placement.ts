@@ -8,6 +8,8 @@ import { queuePopupTimings, sanitizeSubtitleDisplayText, smoothFlashPopupTimings
 import { compactStatValue, findActiveStatCard, isAmbiguousStatCaption, statCardTop, type StatCardItem } from "./stat-cards";
 
 const compact = (text: string) => text.replace(/[\s\u200B\u2060]/gu, "");
+/** The polite word a sentence closes with says nothing the card leaves out. */
+const CLOSING_RE = /(?:นะ)?(?:ครับ|คับ|ค่ะ|คะ|จ้า|จ้ะ|นะ)$/u;
 
 /** Return null only while a number card already presents the entire caption.
  * Never drop a caption from the timeline or change the fast burn master indices. */
@@ -21,7 +23,8 @@ export function overlayCaptionTop(
   if (!card || !isCurrentLook(card.look)) return topPercent;
   if (!card.labelText.endsWith("…") && !isAmbiguousStatCaption(text)) {
     const label = compact(card.labelText);
-    const source = compact(text).replace(/(?:เปอร์เซ็นต์|percent)(?![A-Za-z])/giu, "%");
+    const said = compact(text).replace(/(?:เปอร์เซ็นต์|percent)(?![A-Za-z])/giu, "%");
+    const source = CLOSING_RE.test(label) ? said : said.replace(CLOSING_RE, "");
     if (source === label || compactStatValue(text) === card.valueText) return null;
     // Re-extracting the card drops punctuation. Require all remaining
     // characters, including qualifiers, to appear on the rendered label.

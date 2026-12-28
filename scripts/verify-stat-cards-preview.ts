@@ -199,7 +199,7 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
   assert.deepEqual(tops({ presenterTurns, shots: highFace }), [50], "no room, no card");
   const cards = planStatCardsForCaptions(captions, { enabled: true, totalDurationMs: 20_000, presenterTurns });
   assert.equal(overlayCaptionTop(captions[0].text, 78, 2000, cards), null, "the card takes the place of its caption");
-  const longText = "ถ้าทำตามนี้ทุกวันโดยไม่หยุดเลยคุณจะประหยัดเงินได้ถึง 500 บาท";
+  const longText = "ยอดขายเพิ่มขึ้น 300% เมื่อเทียบกับปีก่อนหน้านี้";
   assert.equal(overlayCaptionTop(longText, 78, 2000, planStatCardsForCaptions([{ text: longText, startMs: 1000, endMs: 4000 }], { enabled: true, presenterTurns })), 78,
     "a caption the card cannot carry whole stays under the face");
   assert.deepEqual(planEditorStatCards({ captions, enabled: true, totalDurationMs: 20_000, presenterTurns }).activeCards.map(statCardTop), [17, 50]);
@@ -355,8 +355,8 @@ for (const [shown, amount, same] of [
   assert.deepEqual(at([{ startMs: 0, endMs: 4500, goneMs: 4767, texts }]), [`4600,167,${closes}`], "a card that is still fading");
   assert.deepEqual(at([{ startMs: 0, endMs: 4614, goneMs: 4881, texts }]), [`4600,281,${closes}`]);
   assert.deepEqual(at([{ startMs: 0, endMs: 5300, texts }]), [], "too late to wait for: the amount stays in the caption");
-  assert.deepEqual(at([{ startMs: 5600, endMs: 9000, texts }]), ["4600,0,5600"], "the next card finds an empty screen");
-  assert.deepEqual(at([{ startMs: 4900, endMs: 9000, texts }]), [], "no time to read it before the next card");
+  assert.deepEqual(at([{ startMs: 5800, endMs: 9000, texts }]), ["4600,0,5800"], "the next card finds an empty screen");
+  assert.deepEqual(at([{ startMs: 5600, endMs: 9000, texts }]), [], "no time to read it before the next card");
   assert.deepEqual(at([{ startMs: 0, endMs: 9000, texts: [] }]), [free], "a drawing without words carries the number");
   assert.deepEqual(at([{ startMs: 0, endMs: 4614, goneMs: 4881, texts }], false), at([], false), "a design saved without look is not touched");
   const shots = (transition?: string) => ({ bgVideos: [
@@ -641,14 +641,24 @@ for (const [shown, amount, same] of [
     ["300 บาท ต่อเดือน", "300|บาท|ต่อเดือน"],
     ["ประหยัดได้ 45% ทุกเดือน", "ประหยัดได้|45%|ทุกเดือน"],
     ["- กำไรโต 5 เท่า -", "กำไรโต|5|เท่า"],
-    ["ใช้เวลาแค่ 15 นาที!", "ใช้เวลาแค่|15|นาที"],
+    ["ใช้เวลาแค่ 15 นาที!", "ใช้เวลา|แค่|15|นาที"],
     ["10x faster than before", "10x|faster than before"],
     ["Save ฿990 today", "Save|฿990|today"],
-    ["ลูกค้าใหม่ที่เข้ามาจากคลิปสั้นเพิ่มขึ้น 80%", "ลูกค้าใหม่ที่เข้ามาจากคลิป…|80%"],
-    ["ยอดขายเพิ่มขึ้น 300% เมื่อเทียบกับปีก่อนหน้านี้", "ยอดขายเพิ่มขึ้น|300%|เมื่อเทียบ…"],
+    // Too long for a card: only whole phrases, or no card.
+    ["ลูกค้าใหม่ที่เข้ามาจากคลิปสั้นเพิ่มขึ้น 80%", ""],
+    ["ยอดขายเพิ่มขึ้น 300% เมื่อเทียบกับปีก่อนหน้านี้", "ยอดขายเพิ่มขึ้น|300%"],
+    // A joining word goes with the amount, the end of the amount stays with it, and one word is never cut.
+    ["ผู้ใช้งานจะเพิ่มเป็น 28%", "ผู้ใช้งานจะเพิ่ม|เป็น|28%"],
+    ["ปีหนึ่งก็ 23,400 บาท", "ปีหนึ่ง|23,400|บาท"],
+    ["ดูแลกันมากว่า 20 ปี", "ดูแลกันมา|กว่า|20|ปี"],
+    ["แพงกว่า 500 บาท", "แพงกว่า|500|บาท"],
+    ["ของจำเป็น 5 อย่าง", "ของจำเป็น|5|อย่าง"],
+    ["คนเข้าถึง 3 ล้านคน", "คนเข้าถึง|3|ล้านคน"],
+    ["เปิดร้านมา 3 ปีกว่า", "เปิดร้านมา|3|ปีกว่า"],
+    ["โดน 10.7% แม่ค้า", "โดน|10.7%"],
   ]) {
     const [card] = planStatCardsForCaptions([{ text: said, startMs: 0, endMs: 2500 }], { enabled: true });
-    assert.equal(read(card), shown, said);
+    assert.equal(card ? read(card) : "", shown, said);
   }
   assert.equal(read({ valueText: "20บาท", labelText: "ต่อวัน" }), "20|บาท|ต่อวัน", "a label without a side keeps its place below");
 }
@@ -700,7 +710,7 @@ for (const text of ["ไม่ได้ลด 20% แต่ลด 10%", "ลด�
   assert.equal(planStatCardsForCaptions(pair, { ...opts, totalDurationMs: 15_000 }).length, 1);
   assert.equal(planStatCardsForCaptions([...pair, { ...pair[1], startMs: 4400, endMs: 5500 }], opts).length, 1);
   assert.equal(planStatCardsForCaptions([pair[0], { ...pair[1], text: pair[0].text }], opts).length, 1);
-  assert.equal(planStatCardsForCaptions([pair[0], { ...pair[1], endMs: 3100 }], opts).length, 1);
+  assert.equal(planStatCardsForCaptions([pair[0], { ...pair[1], endMs: 3100 }], opts).length, 0, "the old price alone is no news");
   assert.equal(planStatCardsForCaptions([pair[0], { ...pair[1], startMs: 2100 }], opts).length, 1);
   assert.equal(planStatCardsForCaptions(pair, { ...opts, headlineHookEndMs: 3000 }).length, 0);
   for (const fps of [24, 30, 60]) {
@@ -717,7 +727,7 @@ for (const text of ["ไม่ได้ลด 20% แต่ลด 10%", "ลด�
       assert.equal(schedule.leaderFrames[frame], frame);
     }
     const longPlan = computeBurnRenderPlan(cfg, { ...dims, durationInFrames: fps * 20 });
-    assert.equal(longPlan.actions[3 * fps].kind, "synthetic_resting");
+    assert.equal(longPlan.actions[fps].kind, "synthetic_resting");
   }
 
   const shots = [{ start: 1, end: 2.2, faceBoxes: [{ x: 0.3, y: 0.28, width: 0.4, height: 0.26 }] }];
@@ -972,7 +982,7 @@ assert.equal(overlayCaptionTop("คำพูดอื่น", 50, firstCard.star
 assert.equal(overlayCaptionTop("คำพูดอื่น", 14, firstCard.startMs, editorPlan.activeCards), 14);
 const longText = "ยอดขายเพิ่มขึ้น 300% เมื่อเทียบกับช่วงเวลาเดียวกันของปีก่อน";
 const abbreviated = planStatCardsForCaptions([{ text: longText, startMs: 0, endMs: 2500 }], { enabled: true });
-assert.ok(abbreviated[0]?.labelText.endsWith("…"));
+assert.equal(abbreviated[0]?.labelText, "ยอดขายเพิ่มขึ้น");
 assert.equal(overlayCaptionTop(longText, 78, 500, abbreviated), 78, "do not lose omitted words");
 assert.equal(findActiveStatCard(editorPlan.activeCards, firstCard.startMs - 1), null);
 assert.equal(findActiveStatCard(editorPlan.activeCards, firstCard.startMs)?.id, firstCard.id);
@@ -1060,7 +1070,7 @@ assert.ok(hiddenLayerHintHtml.includes('data-stat-cards-hint="subtitles-hidden"'
   // A joining word alone says nothing about the amount: it takes the phrase before it, or there is no card.
   assert.deepEqual(read(["ใน 12 เดือน"]), []);
   assert.deepEqual(read(["ภายใน 7 วัน"]), []);
-  assert.deepEqual(read(["ปิดให้จบ", "ใน 12 เดือน"]), [["12เดือน", "ปิดให้จบ ใน"]]);
+  assert.deepEqual(read(["ปิดให้จบ", "ใน 12 เดือน"]), [["12เดือน", "ปิดให้จบใน"]]);
   assert.deepEqual(read(["ปีนี้เก็บได้ 18,250 บาท เอาไป", "เที่ยวกับแม่"]), [["18,250บาท", "ปีนี้เก็บได้"]]);
   assert.deepEqual(read(["ปิดให้จบ", "ใน 12 เดือน"], first), [["12เดือน", "ใน"]], "an older clip keeps its card");
   assert.deepEqual(read(["ปีนี้เก็บได้ 18,250 บาท เอาไป"], first), [["18,250บาท", "ปีนี้เก็บได้ เอาไป"]], "an older clip keeps its label");
@@ -1075,6 +1085,30 @@ assert.ok(hiddenLayerHintHtml.includes('data-stat-cards-hint="subtitles-hidden"'
   const sum = ["ค่ากาแฟวันละ 65 บาท", "ค่าขนมวันละ 40 บาท", "ค่ารถวันละ 90 บาท", "รวมเดือนละ 5,850 บาท"];
   assert.deepEqual(read(sum, { maxCards: 1 }), [["5,850บาท", "รวมเดือนละ"]]);
   assert.deepEqual(read(sum, { maxCards: 1, ...first }), [["65บาท", "ค่ากาแฟวันละ"]]);
+
+  // A list or a comparison is shown whole or not at all.
+  const at = (texts: [string, number][], opts: object = {}) => { let ms = 0; return planCards(texts.map(([text, long]) => ({ text, startMs: ms, endMs: ms += long })), { enabled: true, look: 2, totalDurationMs: 30_000, ...opts }).map(card => [card.valueText, card.labelText]); };
+  const steps: [string, number][] = [["แช่น้ำ 20 นาที", 1500], ["พักไว้ 10 นาที", 1500], ["นึ่งต่อ 45 นาที", 1500], ["เสิร์ฟได้เลย", 1500]];
+  assert.deepEqual(at(steps).map(([value]) => value), ["20นาที", "10นาที", "45นาที"]);
+  assert.deepEqual(at(steps.map(([text, long], i) => [text, i === 1 ? 800 : long])), [], "one of three is too short to read");
+  assert.deepEqual(at([["เลือกแบบไหนดี", 3000], ["ตู้เล็กกินไฟ", 900], ["เดือนละ 300 บาท", 1500], ["ตู้ใหญ่กินไฟ", 900], ["เดือนละ 700 บาท", 1500]]),
+    [["300บาท", "ตู้เล็กกินไฟเดือนละ"], ["700บาท", "ตู้ใหญ่กินไฟเดือนละ"]], "each says what it is about");
+
+  // Next to the new amount the old one is no news.
+  const price: [string, number][] = [["วันนี้มะนาวลูกละ 4 บาท", 2000], ["จากเมื่อวาน 7 บาท", 2000], ["รีบซื้อนะ", 3000]];
+  assert.deepEqual(at(price), [["4บาท", "วันนี้มะนาวลูกละ"]]);
+  assert.deepEqual(at(price.slice(1)).map(([value]) => value), ["7บาท"], "alone it is all there is");
+
+  // A card that would only flash is left out, and so is one that lost its "not".
+  assert.deepEqual(at([["พนักงานรวม 80 คน", 1000], ["ทุกคนมาครบ", 6000]]), []);
+  assert.deepEqual(at([["ห้าม", 500], ["ผ่อนนาน 60 เดือน", 1500], ["เด็ดขาด", 5000]]), []);
+
+  // A low title leaves the upper frame to the person in it, and so does the card.
+  const placed = (opts: object) => plan(["ปีนี้เก็บได้ 18,250 บาท"], opts).map(card => card.topPercent);
+  assert.deepEqual([placed({ titleTopPercent: 67 }), placed({ titleTopPercent: 17 }), placed({ titleTopPercent: 48 })], [[67], [undefined], [undefined]]);
+  // The closing word of the sentence is not left behind as a caption.
+  const [polite] = plan(["ตอบกลับใน 24 ชั่วโมงค่ะ"]);
+  assert.equal(overlayCaptionTop("ตอบกลับใน 24 ชั่วโมงค่ะ", 78, polite.startMs + 10, [polite]), null);
 
   // Over a drawing the card stands below it, or is left out.
   const over = (drawnTo?: number, opts: object = {}) => plan(["ปีนี้เก็บได้ 18,250 บาท"], { motionCards: [{ startMs: 0, endMs: 1500, drawnTo }], ...opts }).map(card => card.topPercent);

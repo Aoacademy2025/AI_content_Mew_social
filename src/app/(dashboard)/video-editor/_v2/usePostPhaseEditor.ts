@@ -3528,6 +3528,7 @@ export function usePostPhaseEditor(
       shots: overlayShots,
       motionCards,
       presenterTurns,
+      titleTopPercent: resolvedHeadlineHook?.enabled ? resolvedHeadlineHook.topPercent : undefined,
       accentColor: cfg.accentColor,
       look: cfg.look,
     }),
@@ -3542,6 +3543,7 @@ export function usePostPhaseEditor(
       overlayShots,
       motionCards,
       presenterTurns,
+      resolvedHeadlineHook,
     ],
   );
   // The switch is there only while this style numbers a list in this clip, on or off.
