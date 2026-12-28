@@ -94,6 +94,23 @@ test("reapplying a motion insert restores Thai spacing only for untouched captio
   assert.equal(motionWindowCopy(spans, captions, null)[0].text, "ได้รับของแล้ว นะคะ");
 });
 
+test("reapplying a motion insert gives a window its own steps, not the number of the next one", () => {
+  const fullText = "ล้างแอร์เอง 1. ปิดเบรกเกอร์ทิ้งไว้ 10 นาที 2. ถอดแผ่นกรองไปล้าง 3. เป่าฝุ่นออกจากช่องลม";
+  const captions = ["ล้างแอร์เอง 1.", "ปิดเบรกเกอร์", "ทิ้งไว้ 10 นาที 2.", "ถอดแผ่นกรองไปล้าง 3.", "เป่าฝุ่นออกจากช่องลม"]
+    .map((text, i) => ({ text, startMs: i * 1500, endMs: (i + 1) * 1500 }));
+  // The cut stands where "2." is said, inside the third caption.
+  const spans = [{ startMs: 0, endMs: 4350 }, { startMs: 4350, endMs: 7500 }];
+  const said = motionWindowCopy(spans, captions, { captions, fullText });
+  assert.equal(said[0].text, "ล้างแอร์เอง 1. ปิดเบรกเกอร์ทิ้งไว้ 10 นาที");
+  assert.equal(said[1].text, "2. ถอดแผ่นกรองไปล้าง 3. เป่าฝุ่นออกจากช่องลม");
+  const card = pickedMotionInsert({ template: "cue.step-checklist", captionText: said[0].text, index: 0, count: 2, span: spans[0], speech: [captions] });
+  assert.ok(card?.props?.items?.length);
+  assert.ok(!/2\./u.test(JSON.stringify(card.props)), "no row carries the next number");
+  // A cut that was not made between phrases keeps the words of its captions.
+  const middle = [{ startMs: 0, endMs: 2250 }, { startMs: 2250, endMs: 7500 }];
+  assert.equal(motionWindowCopy(middle, captions, { captions, fullText })[0].text.startsWith("ล้างแอร์เอง 1. ปิดเบรกเกอร์"), true);
+});
+
 test("seven inserts keep their picked composition while replacing examples from speech", () => {
   written("doodle.hook-character", "คนดูตามตัวละคร ที่เดินเรื่อง");
   const comparison = written("doodle.before-after-split", "เมื่อก่อน ใช้เวลา 3 ชั่วโมง ตอนนี้ ใช้เวลา 5 นาที");

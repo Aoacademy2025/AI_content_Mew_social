@@ -8,12 +8,15 @@ import {
   type MotionTemplateConfig,
   type MotionTemplateId,
 } from "@/lib/motion-broll-catalog";
-import { timeMotionCard, type SpokenToken } from "@/lib/motion-insert-copy";
+import { phraseClock, timeMotionCard, type SpokenToken } from "@/lib/motion-insert-copy";
 import { motionCopyWindows, writePickedInsertsFromScript } from "@/lib/style-motion-card";
 
 type EditedCopy = Pick<MotionSceneProps, "headerText" | "title" | "subtitle" | "badgeText" | "leftText" | "rightText">;
 
 type Span = { startMs: number; endMs: number };
+
+/** How far the start of a phrase may lie from the cut that was made for it. */
+const SAME_CUT_MS = 400;
 
 /** Reapplying an insert must not turn a subtitle break into a space in a Thai
  * word. Restore narration spacing only for untouched, fully aligned captions. */
@@ -28,7 +31,20 @@ export function motionWindowCopy(
   }));
   const untouched = preview?.captions.length === captions.length
     && captions.every((c, i) => c.text === preview.captions[i].text);
-  return untouched ? motionCopyWindows(windows, preview.fullText) : windows;
+  if (!untouched) return windows;
+  // A caption may run over the cut, as in "6 เดือน 2." before step two. Where the cuts were made
+  // between phrases, a window says its own phrases and nothing of its neighbour.
+  const copy = motionCopyWindows(windows, preview.fullText);
+  const clock = phraseClock({ script: preview.fullText ?? "", captions, audioEndMs: Math.max(0, ...spans.map(span => span.endMs)) });
+  if (!clock) return copy;
+  const cutAt = (ms: number) => {
+    const near = clock.at.reduce((best, at, i) => Math.abs(at - ms) < Math.abs(clock.at[best] - ms) ? i : best, 0);
+    return Math.abs(clock.at[near] - ms) <= SAME_CUT_MS ? near : -1;
+  };
+  return copy.map((window, i) => {
+    const from = cutAt(spans[i].startMs), to = cutAt(spans[i].endMs);
+    return from >= 0 && to > from ? { ...window, text: clock.phrases.slice(from, to).join(" ") } : window;
+  });
 }
 
 /** A held preview uses the same layout, copy and renderer as a fresh insert.
