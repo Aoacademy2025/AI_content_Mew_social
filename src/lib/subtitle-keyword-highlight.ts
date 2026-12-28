@@ -436,6 +436,16 @@ function runLength(words: readonly WordAt[], at: number, list: ReadonlySet<strin
 type WordValue = { first: number; last: number; kind: string; weight: number; size: number };
 type Reading = { text: string; starts: number[]; values: WordValue[]; /** Words written as several, as word indices. */ compounds: [number, number][] };
 
+const CLOSES_RE = /^(?:นะ|ครับ|ค่ะ|คะ|นะครับ|นะคะ|จ้า|จ้ะ|แล้ว|เลย)$/u;
+/** Anything can count in Thai ("86 ครก"): a plain word after a number that ends the phrase is its unit. */
+function countsWith(parts: readonly HighlightableToken[], words: readonly WordAt[], at: number): boolean {
+  const { clean, partIdx } = words[at]!, after = words[at + 1];
+  const gap = (from: number, to: number) => parts.slice(from + 1, to).map(({ text }) => text).join("").replace(/[\u2060\u200B\uFEFF]/gu, "");
+  return /^[ก-๎]{2,}$/u.test(clean) && /^[^\S\r\n]?$/u.test(gap(words[at - 1]!.partIdx, partIdx))
+    && ![THAI_STOP_WORDS, STANDALONE_FUNCTION_WORDS, SETS_APART, POWER_WORDS, RESULT_WORDS].some((set) => set.has(clean)) && !CLOSES_RE.test(clean)
+    && (!after || CLOSES_RE.test(after.clean) || /[\r\n,.!?…]/u.test(gap(partIdx, after.partIdx)));
+}
+
 /** The card as plain text, where each word starts in it, and its values as word indices. */
 function readCard(parts: readonly HighlightableToken[], words: readonly WordAt[]): Reading {
   let text = "";
@@ -456,6 +466,9 @@ function readCard(parts: readonly HighlightableToken[], words: readonly WordAt[]
   const values = readValues(text, edges).flatMap(({ start, end, kind, weight }) => {
     const inside = within(start, end);
     return inside.length ? [{ first: inside[0]!, last: inside[inside.length - 1]!, kind, weight, size: end - start }] : [];
+  }).map((value) => {
+    const unit = value.kind === "number" ? words[value.last + 1] : undefined;
+    return unit && countsWith(parts, words, value.last + 1) ? { ...value, last: value.last + 1, kind: `count ${unit.clean}`, size: value.size + unit.clean.length } : value;
   });
   return { text, starts, values, compounds };
 }
@@ -626,6 +639,8 @@ export function expandUnitCompanionIndices(
       while (from > 0 && touches(words[from - 1], words[from]) && NEGATION_LINK_RE.test(words[from - 1]!.clean)) from--;
       if (from > 0 && touches(words[from - 1], words[from]) && NEGATION_RE.test(words[from - 1]!.clean)) grow(from - 1, at - 1);
     }
+    // "เสียเงินหมื่น": the money takes its amount along.
+    if (word.clean.endsWith("เงิน") && next && touches(word, next) && /^(?:ร้อย|พัน|หมื่น|แสน|ล้าน)$/u.test(next.clean)) expanded.add(at + 1);
     // "จอดรถ", "เทียนหอม": a short word is lit with the one it is said with.
     const joins = (i: number) => words[i] && touches(words[i], words[i + 1]) && !isApart(words[i]!);
     if (words.length > 2 && !highlightedWordIndices.has(at - 1) && !highlightedWordIndices.has(at + 1) && ONE_SYLLABLE_RE.test(word.clean) && joins(at - 1) && !joins(at - 2)

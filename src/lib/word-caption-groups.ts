@@ -54,7 +54,7 @@ const THAI_ENDS_THOUGHT = new Set(["แล้ว", "ทันที", "เสม
 const THAI_MOTION_VERBS = new Set(["กลับ", "เข้า", "ออก", "ขึ้น", "ลง", "เดิน", "วิ่ง", "พา", "นำ", "ส่ง", "หยิบ", "ยก", "เอา", "ลุก", "ทอด", "เกิน", "หาย"]);
 const THAI_DIRECTIONS = new Set(["ไป", "มา", "ออก", "เข้า", "กลับ"]);
 // A new part of the sentence starts here.
-const THAI_CONNECTS_CLAUSE_RE = /^(?:แล้ว(?:ค่อย|ก็|จึง)|เพราะ|ถ้า|เมื่อ|แต่|และ|หรือ|เพื่อ|ซึ่ง|คือ)/u;
+const THAI_CONNECTS_CLAUSE_RE = /^(?:แล้ว(?:ค่อย|ก็|จึง)|เพราะ|ถ้า|เมื่อ|แต่|และ|หรือ|เพื่อ|ซึ่ง|คือ|แปลว่า|หมายความว่า|แสดงว่า)/u;
 const THAI_OPENS_PHRASE = new Set([
   "ที่", "ใน", "บน", "ใต้", "กับ", "จาก", "ถึง", "แบบ", "ให้", "โดย", "จน", "ก็", "จึง", "ส่วน", "ต้อง", "ตอน", "ตั้งแต่", "ทุก", "หลาย", "สัก", "ทั้ง", "อีก", "เข้า", "เป็น", "ของ", "สำหรับ", "ผ่าน", "ไป", "มา",
 ]);
@@ -235,6 +235,8 @@ const ASKS_NEXT_RE = /^(?:[ก-๎]{2,5}ไหน|ใคร|อะไร|ทำ�
 const AWAITS_REST_RE = /(?:^|\s)(?:the|an?|of|to|in|on|at|for|from|with|and|or|my|your|his|her|our|their|this|that|is|are)\s+$|อย่าง$/iu;
 const UNFINISHED_RE = /^(?:ที่\s*(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|[0-9๐-๙])|(?:มา|ไป)\s*[0-9๐-๙])/u;
 
+/** "คือสิ่ง | ที่ทำงานแทนเรา", "อยู่ใกล้ | ท่อแอร์". */
+const NEEDS_REST_RE = /^ใกล้$|(?<!ทุก|สรรพ|บาง|หลาย)สิ่ง$/u;
 /** "…สนใจอยู่ HR 6 ใน 10 คน": a space before Latin letters is no pause, but after these the thought is over. */
 const ENDS_BEFORE_LATIN_RE = /[ก-๎](?:อยู่|แล้ว|เลย|ครับ|ค่ะ|คะ|ด้วย)[^\S\r\n]+$/u;
 /** "เกือบ 1,500 วัตต์": the amount starts at its first word. */
@@ -256,7 +258,7 @@ export function sentenceCutCost(text: string): (at: number) => number {
     const k = known(at), spaced = /\s/u.test(text.charAt(at - 1)), number = /^[0-9๐-๙$฿]/u.test(text.slice(at, at + 1));
     if (rests(at)) return 0;
     const before = text.slice(Math.max(0, at - 9), at);
-    if (THAI_SHORT_FORM_RE.test(before) || AWAITS_REST_RE.test(before) || !spaced && UNFINISHED_RE.test(text.slice(at, at + 12))) return 5;
+    if (THAI_SHORT_FORM_RE.test(before) || AWAITS_REST_RE.test(before) || !spaced && NEEDS_REST_RE.test(before.replace(/^.*(?=ใกล้$)/u, "")) || !spaced && UNFINISHED_RE.test(text.slice(at, at + 12))) return 5;
     let cost = number ? (spaced ? 3.5 : 5) : k === 1 ? 0.7 : k === 2 ? 1.5 : k === 4 ? (text.startsWith("ไม่", at) ? 1 : 3) : spaced ? 2 : 5;
     for (let from = at - 1; from > 0 && short(from, at); from--) if (rests(from)) { cost += 2.5; break; }
     if (at < text.length) for (let to = at + 1; short(at, to); to++) if (to >= text.length || rests(to)) { cost += 2.5; break; }
@@ -287,6 +289,7 @@ function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, lef
   if (n > 1 && !spaced && goesOn(leftText, right.word + afterRight)) return 1;
   if (n > 1 && !spaced && goesOnAfterThen(leftText, right.word + afterRight)) return CUT_PLAIN;
   if (!spaced && /(?:เลย|แล้ว|นะ)$/u.test(left.word) && FINALLY_RE.test(right.word + afterRight)) return 0;
+  if (n > 1 && !spaced && NEEDS_REST_RE.test(left.word)) return CUT_BOUND;
   if (n > 1 && !spaced && left.word === "ก่อน" && WHEN_RE.test(right.word + afterRight)) return CUT_BOUND;
   if (n > 1 && !spaced && UNFINISHED_RE.test(right.word + afterRight)) return CUT_BOUND;
   if (left.word === "ได้") return CUT_PLAIN;
