@@ -2,6 +2,7 @@ import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { motionQuantities } from "../lib/motion-text";
 import { lineCuts } from "../lib/phrase-breaks";
 import { currencySign, spokenMoney } from "../lib/spoken-price";
+import { saidLead } from "../lib/chat-voices";
 import { TURNED_WIDTH_OF_LINE } from "../lib/caption-holds";
 import { cardCutBoundaries } from "../lib/tts-timing";
 import { motionClock } from "./motion-reveal";
@@ -620,9 +621,16 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     const now = p * clock.total;
     const headAt = heading ? clock.at[0] : 0;
     const sides = notice ? [] : chatSides(rowsOf.map(row => row.text));
-    const list = rowsOf.map((row, i) => ({
-      text: row.text, at: clock.at[Math.min(clock.at.length - 1, items.length ? lead + row.index : 0)], right: Boolean(sides[i]),
-    }));
+    const saidAt = (index: number) => clock.at[Math.min(clock.at.length - 1, items.length ? lead + index : 0)];
+    const list = rowsOf.flatMap((row, i) => {
+      const at = saidAt(row.index), voice = notice ? undefined : props.rowMarks?.[row.index];
+      if (!voice) return [{ text: row.text, at, right: Boolean(sides[i]), note: false }];
+      if (voice === "note") return [{ text: row.text, at, right: false, note: true }];
+      const who = saidLead(row.text), right = voice === "right";
+      if (!who) return [{ text: row.text, at, right, note: false }];
+      const wait = Math.max(0, Math.min(1.2, .06 * who.length, (rowsOf[i + 1] ? saidAt(rowsOf[i + 1].index) : clock.total) - at - .5));
+      return [{ text: who, at, right: false, note: true }, { text: row.text.slice(who.length).replace(/^[\s:：]+/u, ""), at: at + wait, right, note: false }];
+    });
     // Without spoken times the narration may still be captioned below the card.
     const floor = clock.spoken ? 812 : 668;
     const ceiling = suppress ? 250 : 44;
@@ -640,9 +648,11 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
       let copy = value || stars ? fitText(label, room, value ? 38 : 48, 29, 1) : null;
       if (!copy?.fits) {
         [label, value, stars] = [row.text, "", 0];
-        copy = notice ? fitText(label, room, 48, 29, 3) : fitText(label, room, list.length > 3 ? 44 : 54, 31, 3);
+        copy = notice ? fitText(label, room, 48, 29, 3) : row.note ? fitText(label, 440 * wide, 36, 27, 3, 600)
+          : fitText(label, room, list.length > 3 ? 44 : 54, 31, 3);
       }
       font(copy.size);
+      if (row.note) return { ...row, value, stars, copy, width: Math.max(...copy.lines.map(measure)), height: copy.height + 12, kind: "chat" as NoticeKind };
       const width = notice ? 474 * wide : Math.min(room, Math.max(...copy.lines.map(measure))) + 62;
       const height = notice ? (value ? 194 : stars ? 212 : Math.max(136, copy.height + 58)) : Math.max(116, copy.height + 54);
       return { ...row, value, stars, copy, width, height, kind: notice ? chatNoticeKind(row.text) : "chat" as NoticeKind };
@@ -682,7 +692,7 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     const big = opener && notice ? Math.min(area * z - markRest - headH,
       z * (opener.value ? 408 : opener.stars ? 396 : 218) + (opener.value || opener.stars ? 0 : opener.copy.height * 1.2)) : 0;
     // A message keeps the size it arrived with: a chat only ever moves up.
-    const swell = !notice && cards.length === 1 && clock.spoken ? Math.max(1, Math.min(1.16, 404 * z / opener.width)) : 1;
+    const swell = !notice && cards.length === 1 && !opener.note && clock.spoken ? Math.max(1, Math.min(1.16, 404 * z / opener.width)) : 1;
     const extra = !opener ? 0 : notice ? alone * Math.max(0, big - opener.height) : opener.height * (swell - 1);
     const topic = opener && !notice && clock.spoken && wait > .9 && !DOUBTFUL.test(opener.text) ? chatNoticeKind(opener.text) : "bell";
     const hasSticker = topic === "parcel" || topic === "money" || topic === "rating" || topic === "heart";
@@ -731,7 +741,7 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
       const { scale, shown } = heights[i];
       const elapsed = now - card.at;
       const h = heights[i].height * scale;
-      if (!notice && elapsed < 0) {
+      if (!notice && !card.note && elapsed < 0) {
         const wait = card.at - (i ? cards[i - 1].at + .3 : 0);
         const typing = Math.min(1.2, wait);
         if (typing > .2 && elapsed > -typing) {
@@ -865,6 +875,15 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
 
     function message(card: Card, cy: number, enter: number, elapsed: number, last: boolean, grow: number, back: number) {
       const { width: w, height: h, right, copy } = card;
+      if (card.note) {
+        at(270, cy + 18 * (1 - enter), grow);
+        ctx.textAlign = "center";
+        font(copy.size, copy.weight);
+        ctx.fillStyle = "#e3f4f1";
+        for (const [j, line] of copy.lines.entries()) ctx.fillText(line, 0, (j - (copy.lines.length - 1) / 2) * copy.size * 1.34 + copy.size * .35);
+        ctx.restore();
+        return;
+      }
       at(270 + (right ? side : -side), cy + 30 * (1 - enter), (.82 + .18 * enter) * grow, (right ? -.04 : .04) * (1 - enter));
       const left = right ? -w : 0;
       // Messages already read turn to dark glass, so the last one is the bright one.
