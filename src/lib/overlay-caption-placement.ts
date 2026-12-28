@@ -4,7 +4,7 @@ import { isCurrentLook, withLookText, type Look } from "./look";
 import type { OverlayMotionCard } from "./motion-visible-copy";
 import { headlineHookEndFrame, type HeadlineHookConfig } from "./headline-hook";
 import { phraseStands, shownPieces, textKey, textShows, type PictureText, type SaidAround, type VisibleText } from "./shown-text";
-import { sanitizeSubtitleDisplayText } from "./subtitle-text-sanitization";
+import { queuePopupTimings, sanitizeSubtitleDisplayText, smoothFlashPopupTimings } from "./subtitle-text-sanitization";
 import { compactStatValue, findActiveStatCard, isAmbiguousStatCaption, statCardTop, type StatCardItem } from "./stat-cards";
 
 const compact = (text: string) => text.replace(/[\s\u200B\u2060]/gu, "");
@@ -202,7 +202,7 @@ function captionParts<T extends CaptionPopup>(
     const words = popup.words?.filter(word => word.startFrame >= start && word.startFrame < end);
     const fits = words?.length && normalizeCaptionLexicalText(words.map(({ word }) => word).join("")) === normalizeCaptionLexicalText(said(from, to));
     return {
-      ...caption, visibleStart: shows, dur: left, startMs: shows / fps * 1000, endMs: (shows + left) / fps * 1000,
+      ...caption, ...(i ? { saidBefore: undefined } : {}), visibleStart: shows, dur: left, startMs: shows / fps * 1000, endMs: (shows + left) / fps * 1000,
       popup: {
         ...popup, text: said(from, to), source: undefined, start, end, ...(popup.words ? { words: fits ? words : [] } : {}),
         ...(i ? { contiguousPrev: true } : {}), ...(i < parts.length - 1 ? { contiguousNext: true } : {}),
@@ -214,32 +214,48 @@ function captionParts<T extends CaptionPopup>(
 /** The captions of the web preview, laid out like the exported file. `popup.index` is the caption's place in the list. */
 export function previewCaptions(
   captions: readonly { text: string; startMs: number; endMs: number }[],
-  { suppressUntilMs = 0, topPercent, words, pointNumbers, ...surfaces }: Omit<Surfaces, "hookEndFrame"> & {
+  { suppressUntilMs = 0, topPercent, words, pointNumbers, clipMs = 0, ...surfaces }: Omit<Surfaces, "hookEndFrame"> & {
     headlineHook?: HeadlineHookConfig | null; suppressUntilMs?: number; topPercent: number;
     /** When each word is said, as the file gets it. */
     words?: readonly CaptionTimedWordInput[] | null;
     pointNumbers?: ReadonlyMap<number, number>;
+    /** How long the clip is. Left out: until its last caption ends. */
+    clipMs?: number;
   },
 ) {
-  const { fps } = surfaces;
+  const { fps, look } = surfaces, current = isCurrentLook(look);
   const frame = (ms: number) => Math.round(ms * fps / 1000);
-  const last = captions.reduce((end, caption) => Math.max(end, caption.endMs), 0);
-  return settleCaptions(captions.map((caption, i) => {
-    const start = frame(caption.startMs), end = frame(caption.endMs), visibleStart = Math.max(start, frame(suppressUntilMs));
-    const before = captions[i - 1], after = captions[i + 1];
-    const pointNumber = pointNumbers?.get(i);
+  const popup = (index: number, text: string, start: number, end: number) => {
+    const { startMs, endMs } = captions[index], pointNumber = pointNumbers?.get(index);
+    return {
+      index, text, start, end,
+      ...(words?.length ? { words: matchCaptionTimedWords({ captionText: text, startMs, endMs, startFrame: start, endFrame: end, fps, timedWords: words }) } : {}),
+      ...(pointNumber ? { pointNumber } : {}),
+    };
+  };
+  const total = Math.max(frame(Math.max(clipMs, captions[captions.length - 1]?.endMs ?? 0)), fps);
+  let popups: ReturnType<typeof popup>[];
+  if (current) {
+    // The file leaves out empty captions, moves overlapping ones apart and gives a very short one more time.
+    const filled = captions.map(({ text, startMs, endMs }, index) =>
+      ({ index, text: withLookText(look, () => sanitizeSubtitleDisplayText(text)), start: frame(startMs), end: frame(endMs) })).filter(({ text }) => text);
+    popups = smoothFlashPopupTimings(queuePopupTimings(filled, total)
+      .flatMap((time, i) => time ? [popup(filled[i].index, filled[i].text, time.start, time.end)] : []), total, fps);
+  } else popups = captions.map(({ text, startMs, endMs }, index) => popup(index, text, frame(startMs), frame(endMs)));
+  return settleCaptions(popups.map((item, i) => {
+    const { start, end } = item, caption = captions[item.index], visibleStart = Math.max(start, frame(suppressUntilMs));
+    const before = popups[i - 1], after = popups[i + 1];
+    const at = (at: number, ms: number) => at === frame(ms) ? ms : at / fps * 1000;
     return {
       popup: {
-        index: i, text: isCurrentLook(surfaces.look) ? withLookText(surfaces.look, () => sanitizeSubtitleDisplayText(caption.text)) : caption.text, start, end,
-        ...(words?.length ? { words: matchCaptionTimedWords({ captionText: caption.text, startMs: caption.startMs, endMs: caption.endMs, startFrame: start, endFrame: end, fps, timedWords: words }) } : {}),
-        ...(pointNumber ? { pointNumber } : {}),
-        contiguousPrev: Boolean(before && start - frame(before.endMs) <= 2),
-        contiguousNext: Boolean(after && frame(after.startMs) - end <= 2),
+        ...item,
+        contiguousPrev: Boolean(before && start - before.end <= 2),
+        contiguousNext: Boolean(after && after.start - end <= 2),
       },
       visibleStart, dur: Math.max(0, end - visibleStart),
-      startMs: Math.max(caption.startMs, suppressUntilMs), endMs: caption.endMs, topPercent,
+      startMs: Math.max(at(start, caption.startMs), suppressUntilMs), endMs: at(end, caption.endMs), topPercent,
     };
-  }), { ...surfaces, hookEndFrame: headlineHookEndFrame(surfaces.headlineHook, fps, frame(last)) });
+  }), { ...surfaces, hookEndFrame: headlineHookEndFrame(surfaces.headlineHook, fps, total) });
 }
 
 /** The numbers of a list stand on all of its captions or on none: the ones a card says cannot carry theirs. */
@@ -276,11 +292,12 @@ export function settleCaptions<T extends CaptionPopup>(
   if (!surfaces.length && !zones.length || !list.length) return wholeLists(list);
 
   const spoken = (captions: typeof list) => {
-    const keys = captions.map(({ popup }) => textKey(plainText(popup)).key.replaceAll("|", "")), said = keys.join("");
+    const keyOf = (text: string) => textKey(text).key.replaceAll("|", "");
+    const keys = captions.map(({ popup, saidBefore = "" }) => [keyOf(saidBefore), keyOf(plainText(popup))]), said = keys.flat().join("");
     let to = 0;
-    return keys.map(key => {
-      const from = to;
-      to += key.length;
+    return keys.map(([unseen, key]) => {
+      const from = to + unseen.length;
+      to = from + key.length;
       return { before: said.slice(Math.max(0, from - LONGEST_LINE), from), after: said.slice(to, to + LONGEST_LINE) };
     });
   };

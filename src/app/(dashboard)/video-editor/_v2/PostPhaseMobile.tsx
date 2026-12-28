@@ -557,6 +557,7 @@ export function PostPhaseMobile({
             statCards={plannedStatCards}
             headlineHook={previewTitle}
             words={ed.preview?.words}
+            clipMs={ed.totalDurationMs}
           />
           {!ed.playing && !ed.adjustingAvatar && !busy && (
             <button

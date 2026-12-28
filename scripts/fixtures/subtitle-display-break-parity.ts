@@ -37,11 +37,13 @@ const fixture = JSON.parse(readFileSync("scripts/fixtures/mcp-48-cards.json", "u
   captions: { text: string }[];
 };
 
-// One card longer than any fixture card, so the rollback mode (where the burn draws a
-// length-scaled, smaller font and so rarely needs a break) still exercises a real break.
+// Two cards longer than any fixture card: one for three lines, which gets no break of its own, and
+// one for two, so the rollback mode (where the burn draws a length-scaled, smaller font and so
+// rarely needs a break) still exercises a real break.
 // Reported with index -1; the parent counts the 48 fixture rows separately.
 const EXTRA_CARDS = [
   "เรื่องนี้มาจากคำฟ้องของบรูกส์ และความสัมพันธ์ก็ได้รับผลกระทบแล้ว เมื่อคุยนานต่อเนื่องเราอาจเห็นด้วยกับเขาทุกเรื่อง",
+  "ความสัมพันธ์ก็ได้รับผลกระทบแล้ว เมื่อคุยนานต่อเนื่องเราอาจเห็นด้วย",
 ];
 
 const rows: Array<{

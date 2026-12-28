@@ -27,7 +27,7 @@ const toPreviewFrame = (ms: number) => Math.round((ms / 1000) * PREVIEW_FPS);
  * ลากซับขึ้น/ลงบนจอได้เหมือน v1 (pointer drag → verticalPos %)
  */
 export const V2CaptionOverlay = memo(function V2CaptionOverlay({
-  captions, overrides, cfg, videoRef, playing, onVerticalPos, suppressUntilMs = 0, statCards, headlineHook, motionCards, words,
+  captions, overrides, cfg, videoRef, playing, onVerticalPos, suppressUntilMs = 0, statCards, headlineHook, motionCards, words, clipMs,
 }: {
   captions: V2Caption[];
   overrides: V2CardOverrides;
@@ -43,11 +43,13 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
   motionCards?: readonly OverlayMotionCard[];
   /** When each word is said. Karaoke and highlight follow it here as they do in the file. */
   words?: readonly CaptionTimedWordInput[] | null;
+  /** How long the clip is, as the file gets it. */
+  clipMs?: number;
 }) {
   const pointNumbers = useMemo(() => captionPointNumbers(captions, cfg), [captions, cfg]);
   const shown = useMemo(
-    () => previewCaptions(captions, { fps: PREVIEW_FPS, suppressUntilMs, headlineHook, motionCards, topPercent: cfg.verticalPos, look: cfg.look, words, pointNumbers }),
-    [captions, suppressUntilMs, headlineHook, motionCards, cfg.verticalPos, cfg.look, words, pointNumbers],
+    () => previewCaptions(captions, { fps: PREVIEW_FPS, suppressUntilMs, headlineHook, motionCards, topPercent: cfg.verticalPos, look: cfg.look, words, pointNumbers, clipMs }),
+    [captions, suppressUntilMs, headlineHook, motionCards, cfg.verticalPos, cfg.look, words, pointNumbers, clipMs],
   );
   // 60fps playback clock — leaf re-render เฉพาะคอมโพเนนต์นี้ (แบบเดียวกับ
   // usePlaybackMsDisplay ของ v1 แต่ผูกกับ videoRef ตรง ๆ ไม่ใช้ singleton ร่วม)

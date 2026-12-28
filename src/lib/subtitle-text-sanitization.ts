@@ -362,7 +362,7 @@ function ensureWrapCacheFresh(): void {
  * Balance a subtitle card to at most two Thai-widow-free lines at `subtitleSize`.
  * - Single-line text that fits `maxCardCharsFor(subtitleSize)` is returned untouched.
  * - Single-line text exceeding one line gets a balanced, widow-free `\n` at a safe
- *   word/loanword boundary.
+ *   word/loanword boundary. Text for more than two lines is left to the browser's balanced wrap.
  * - Manual multi-line text is preserved UNLESS it is a 2-line card with a Thai
  *   single-syllable widow on line 2, in which case it is rebalanced cleanly.
  */
@@ -390,7 +390,9 @@ export function balanceThaiTwoLineWrap(
     if (cut !== null) {
       const before = text.slice(0, cut).replace(/\s+$/u, "");
       const after = text.slice(cut).replace(/^\s+/u, "");
-      if (before && after) result = `${before}\n${after}`;
+      // More than two lines: one break in the middle would leave a short line there.
+      const isLonger = !isFirstLookText() && Math.max(widthOf(before), widthOf(after)) > budget;
+      if (before && after && !isLonger) result = `${before}\n${after}`;
     }
   }
 
@@ -449,6 +451,25 @@ function clampPopupWordsToSpan(
     const ws = Math.min(maxStart, Math.max(start, Math.round(w.startFrame)));
     const we = Math.min(end, Math.max(ws + 1, Math.round(w.endFrame)));
     return { ...w, startFrame: ws, endFrame: we };
+  });
+}
+
+/**
+ * Puts captions one after another inside the clip: each starts when the one before it is over and
+ * lasts at least a frame, with room kept for the ones that follow. `null` = no room left for this one.
+ */
+export function queuePopupTimings(
+  times: readonly { start: number; end: number }[],
+  durationInFrames: number,
+): ({ start: number; end: number } | null)[] {
+  const keepsRoom = durationInFrames >= times.length;
+  let cursor = 0;
+  return times.map((time, i) => {
+    if (cursor >= durationInFrames) return null;
+    const maxEnd = keepsRoom ? durationInFrames - (times.length - 1 - i) : durationInFrames;
+    const start = Math.min(Math.max(cursor, time.start), Math.max(cursor, maxEnd - 1));
+    cursor = Math.min(Math.max(time.end, start + 1), maxEnd);
+    return { start, end: cursor };
   });
 }
 

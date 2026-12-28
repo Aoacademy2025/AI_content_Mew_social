@@ -942,8 +942,10 @@ export function renderSubtitle(
     display: "block", textAlign: "center", width: "100%",
     letterSpacing: hasThai ? "0.015em" : "0.01em",
     whiteSpace: "pre-line",
-    // Protect proper names from arbitrary Thai character breaks.
-    wordBreak: "keep-all", overflowWrap: "normal",
+    // Proper names keep whole. Only what is wider than the frame breaks inside: a web address, a line of Chinese.
+    wordBreak: "keep-all", overflowWrap: "break-word",
+    // A caption for more than two lines has no line break of its own.
+    ...(sourceText.includes("\n") ? {} : { textWrap: "balance" as React.CSSProperties["textWrap"] }),
     color, ...presetStyle(),
   };
   const fill = style.color ?? color;

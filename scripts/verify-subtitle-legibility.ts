@@ -327,6 +327,41 @@ for (const templateId of MOTION_TEMPLATE_IDS) for (const durationMs of [3000, 90
       ["เริ่มจากงดของหวานก่อน ดี", ["เริ่มจากงดของหวานก่อน"], "เริ่มจากงดของหวานก่อน ดี"], // too short to stand alone
     ] as const) assert.equal(parts(text, [...card]), expected);
   }
+  // Whatever times the captions have, the web preview shows the same words as the file, one caption at a time.
+  {
+    const [a, b, c] = ["แค่ปรับแอร์เป็น", "26 องศา", "ค่าไฟก็ลดลงแล้ว"];
+    for (const [name, times, clip] of [
+      ["overlap", [[a, 0, 2000], [b, 1500, 3000], [c, 2900, 4500]]], ["one inside another", [[a, 0, 3000], [b, 800, 1500], [c, 3000, 4500]]],
+      ["same time", [[a, 0, 1500], [b, 0, 1500], [c, 1500, 4500]]], ["very short", [[a, 0, 1500], ["ก็", 1500, 1600], ["ดี", 1600, 1700], [c, 1700, 4500]]],
+      ["empty", [[a, 0, 1500], ["", 1500, 2500], ["  ", 2500, 3000], [c, 3000, 4500]]], ["wrong order", [[b, 1500, 3000], [a, 0, 1500], [c, 3000, 4500]]],
+      ["after the end", [[a, 0, 1500], [b, 4500, 6000], [c, 6000, 7000]], 4000], ["letters", [["A", 0, 1500], ["ก", 1500, 2500], ["🔥", 2500, 4500]]],
+    ] as [string, [string, number, number][], number?][]) for (const speed of [1, .8, 1.2]) {
+      const list = times.map(([text, startMs, endMs]) => ({ text, startMs: Math.round(startMs / speed), endMs: Math.round(endMs / speed), tag: "body" as const }));
+      const clipMs = Math.round((clip ?? 4500) / speed);
+      const burn = buildV2BurnConfig("base.mp4", list, clipMs, { ...DEFAULT_V2_SUB, effect: "none", look: 2 }, 30);
+      const web = previewCaptions(list, { fps: 30, topPercent: DEFAULT_V2_SUB.verticalPos, look: 2, clipMs });
+      let apart = 0;
+      for (let frame = 0; frame < burn.durationInFrames; frame++) {
+        const ms = (frame + .5) / .03, here = web.find(({ dur, startMs, endMs }) => dur && ms >= startMs && ms < endMs)?.popup.text ?? "";
+        apart = squeeze(inFile(burn, frame).replace(/<[^>]*>/gu, "")) === squeeze(here) ? 0 : apart + 1;
+        assert.ok(apart < 2, `${name} at speed ${speed}: file and web preview differ at frame ${frame}`);
+      }
+    }
+    // A card line that begins under the title: the file knows those words were said, as the web does.
+    const list = [{ text: c, startMs: 0, endMs: 1500 }, { text: a, startMs: 1500, endMs: 3000 }, { text: b, startMs: 3000, endMs: 4500 }];
+    const cards = [{ startMs: 3000, endMs: 4500, texts: [{ text: `${a} ${b}`, fromMs: 3000, toMs: 4500 }] }];
+    const hook = { ...headlineHook, headline: "เปิดแอร์ยังไงให้ประหยัด", topPercent: 42, look: 2 as const } as typeof headlineHook;
+    const burn = { ...buildV2BurnConfig("base.mp4", list, 4500, { ...DEFAULT_V2_SUB, verticalPos: 60, look: 2 }, 30, {}, undefined, undefined, hook), motionCards: cards };
+    assert.ok(!squeeze(inFile(burn, 110)).includes(squeeze(b)), "the file does not repeat what the card says");
+  }
+  // What is wider than the frame breaks inside it, and a text for three lines gets no break in its middle.
+  {
+    const long = "วันนี้จะมาเล่าให้ฟังว่า การออมเงินเดือนละพัน ทำให้มีเงินเก็บก้อนแรก ภายในหนึ่งปี และไม่ต้องอดอะไรเลย";
+    const painted = (look?: 2) => inFile(buildV2BurnConfig("base.mp4", [{ text: long, startMs: 0, endMs: 6000 }], 6000, { ...DEFAULT_V2_SUB, effect: "none", look }, 30), 60);
+    assert.match(painted(2), /overflow-wrap:break-word;text-wrap:balance/u);
+    assert.ok(!painted(2).includes("\n"));
+    assert.doesNotMatch(painted(), /text-wrap/u, "a saved clip keeps its look");
+  }
   // The editor's own layer, at the start of a clip that opens on the card.
   const opening = overlayMotionCards({ ...base, bgVideos: [{ ...base.bgVideos[0], start: 0, end: 5 }] });
   const layer = (text: string, verticalPos = 78) => renderToStaticMarkup(createElement(V2CaptionOverlay, {

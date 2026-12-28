@@ -593,6 +593,7 @@ export function PostPhase({
                 statCards={plannedStatCards}
                 headlineHook={previewTitle}
                 words={ed.preview?.words}
+                clipMs={ed.totalDurationMs}
               />
               {ed.adjustingAvatar && ed.canAdjustAvatar && ed.preview && (
                 <AvatarAdjustOverlay

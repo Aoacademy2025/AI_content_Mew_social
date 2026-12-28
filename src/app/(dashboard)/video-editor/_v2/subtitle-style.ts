@@ -2,6 +2,7 @@ import { matchCaptionTimedWords } from "@/lib/caption-timed-words";
 import {
   subtitleCardText,
   sanitizeSubtitleDisplayText,
+  queuePopupTimings,
   smoothFlashPopupTimings,
 } from "@/lib/subtitle-text-sanitization";
 import { groupTimedCaptionWords } from "@/lib/word-caption-groups";
@@ -499,7 +500,6 @@ export function buildV2BurnConfig(
   const durMs = Math.max(audioDurationMs, lastEnd, 1000);
   const durationInFrames = Math.max(Math.round((durMs / 1000) * fps), fps);
   const fontWeight = resolveV2FontWeight(cfg);
-  let frameCursor = 0;
   const layers = normalizeEditorLayerVisibility(layerVisibility);
   const timedWords = Array.isArray(words) ? words : [];
   const pointNumbers = captionPointNumbers(captions, cfg);
@@ -512,19 +512,21 @@ export function buildV2BurnConfig(
         }))
         .filter(({ shown }) => shown.text.length > 0)
     : [];
-  const canReserveTailFrames = durationInFrames >= visibleCaptions.length;
+  const times = queuePopupTimings(visibleCaptions.map(({ c }) => ({
+    start: Math.round((c.startMs / 1000) * fps),
+    end: Math.round((c.endMs / 1000) * fps),
+  })), durationInFrames);
   const rawPopups = visibleCaptions.flatMap(({ c, idx, shown }, visibleIdx) => {
-    if (frameCursor >= durationInFrames) return [];
-    const remainingAfter = visibleCaptions.length - 1 - visibleIdx;
-    const maxEnd = canReserveTailFrames ? durationInFrames - remainingAfter : durationInFrames;
-    const maxStart = Math.max(frameCursor, maxEnd - 1);
+    const time = times[visibleIdx];
+    if (!time) return [];
+    const { start, end } = time;
     const ov = overrides[idx] ?? {};
     const textColor = ov.textColor ?? cfg.textColor;
     const accentColor = ov.accentColor ?? cfg.accentColor;
     const popup = {
       ...shown,
-      start: Math.round((c.startMs / 1000) * fps),
-      end: Math.round((c.endMs / 1000) * fps),
+      start,
+      end,
       tag: c.tag ?? "body",
       isHighlight: c.tag === "hook",
       color: cfg.preset === "karaoke-box" || cfg.highlightKeywords
@@ -538,9 +540,6 @@ export function buildV2BurnConfig(
       size: cfg.fontSize,
       stylePreset: cfg.preset,
     };
-    const start = Math.min(Math.max(frameCursor, popup.start), maxStart);
-    const end = Math.min(Math.max(popup.end, start + 1), maxEnd);
-    frameCursor = end;
     const matchedWords = matchCaptionTimedWords({
       captionText: shown.text,
       startMs: c.startMs,
@@ -555,8 +554,6 @@ export function buildV2BurnConfig(
     }));
     return [{
       ...popup,
-      start,
-      end,
       ...(matchedWords.length > 0 ? { words: matchedWords } : {}),
       ...(pointNumbers.has(idx) ? { pointNumber: pointNumbers.get(idx) } : {}),
     }];
