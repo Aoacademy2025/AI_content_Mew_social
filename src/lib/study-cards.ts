@@ -104,7 +104,7 @@ function windowOf(captions: readonly Caption[], startMs: number, endMs: number, 
 function withOpenLists(clock: PhraseClock, captions: readonly Caption[]): PhraseClock {
   const phrases = openListPhrases(clock.phrases);
   if (phrases.length === clock.phrases.length) return clock;
-  const speech = speechOf(captions), at: number[] = [];
+  const speech = speechOf(captions, spokenKey), at: number[] = [];
   let i = -1, letters = 0, left = 0;
   for (const phrase of phrases) {
     const size = spokenKey(phrase).length;

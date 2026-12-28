@@ -200,12 +200,12 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     "a caption the card cannot carry whole stays under the face");
   assert.deepEqual(planEditorStatCards({ captions, enabled: true, totalDurationMs: 20_000, presenterTurns }).activeCards.map(statCardTop), [17, 50]);
 
-  const base = { durationInFrames: 600, bgVideos: [{ start: 0, end: 20 }] };
+  const base = { look: 2, durationInFrames: 600, bgVideos: [{ start: 0, end: 20 }] };
   const turns = (presenter: object | null, config: object = base) => motionCardsField(config, { presenter }).presenterTurns;
   assert.deepEqual(turns({ avatarMode: "bookend", avatarIntroSecs: 4 }), [{ startMs: 0, endMs: 4000 }]);
   assert.deepEqual(turns({ avatarMode: "bookend-both", avatarIntroSecs: 4, avatarTailSecs: 3 }), [{ startMs: 0, endMs: 4000 }, { startMs: 17_000, endMs: 20_000 }]);
   assert.deepEqual(turns({ avatarMode: "full" }), [{ startMs: 0, endMs: 20_000 }], "a number that JSON can carry");
-  assert.deepEqual(turns({ avatarMode: "full" }, { bgVideos: base.bgVideos }), [{ startMs: 0, endMs: 20_000 }]);
+  assert.deepEqual(turns({ avatarMode: "full" }, { look: 2, bgVideos: base.bgVideos }), [{ startMs: 0, endMs: 20_000 }]);
   for (const [presenter, config] of [[null, base], [{ avatarMode: "none" }, base], [{ avatarMode: "full" }, { ...base, faceSafePlacement: false }]] as const) {
     assert.deepEqual(motionCardsField(config, { presenter }), {}, "nothing is added to the export");
   }

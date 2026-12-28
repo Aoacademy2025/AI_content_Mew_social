@@ -859,6 +859,18 @@ console.log("\n9b. A clip that is already made keeps its presenter and its own c
     recoloured.brandCi?.primaryColor !== before.brandCi?.primaryColor && recoloured.props?.items?.join("|") === before.props!.items!.join("|")
       && recoloured.props?.revealAtMs?.join() === before.props!.revealAtMs!.join());
 
+  // A timed word is "20" where the card says "20%": the card still follows the voice when its window moves.
+  {
+    const words = ["ร้านใหม่", "ลด", "20", "ทุกจาน", "ถึง", "สิ้นเดือน"].map((word, i) => ({ word, startMs: i * 500, endMs: i * 500 + 450 }));
+    const row = (start: number) => ({ start, end: 5, motionTemplate: { templateId: "paper.evidence-dossier", themeId: "paper-cutout",
+      props: { copySource: "script", title: "ร้านใหม่", items: ["ลด 20% ทุกจาน", "ถึง สิ้นเดือน"] } } });
+    const timed = timeMotionWindows([row(0)], words)![0] as unknown as { motionTemplate: MotionTemplateConfig };
+    const moved = retimeMotionWindows([{ ...timed, start: -1 }] as never[], words)[0] as unknown as { motionTemplate: MotionTemplateConfig };
+    check("a card with a percent sign is timed by the voice, also after its window moved",
+      timed.motionTemplate.props?.revealAtMs?.join() === "0,500,2000" && moved.motionTemplate.props?.revealAtMs?.join() === "1000,1500,3000",
+      JSON.stringify([timed.motionTemplate.props?.revealAtMs, moved.motionTemplate.props?.revealAtMs]));
+  }
+
   // A clip from before looks were numbered: its cards were planned plain, window by window.
   for (const { slug, recipe, layouts, themeId } of styles) {
     const moved = SCRIPTS.filter((script) => {

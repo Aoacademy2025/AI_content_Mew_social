@@ -140,7 +140,7 @@ export function correctionsOf(
 ) {
   const cards = was.captions.map((caption) => caption.text).join(" ");
   const text = was.fullText && spokenKey(was.fullText) === spokenKey(cards) ? was.fullText : cards;
-  const places = placesOf(text), captioned = speechOf(was.captions), worded = speechOf(was.words ?? []);
+  const places = placesOf(text), captioned = speechOf(was.captions, spokenKey), worded = speechOf(was.words ?? [], spokenKey);
   const said = worded.key === captioned.key ? worded : captioned;
   const keys = now.map((caption) => spokenKey(caption.text));
   const slice = (from: number, to: number) => text.slice(...withSigns(text, places[from], places[to - 1] + 1));

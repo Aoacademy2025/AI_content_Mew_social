@@ -379,10 +379,10 @@ type Speech = { key: string; start: number[]; end: number[] };
 /** A timed word is "60" where the card says "60%": signs are heard with the number. */
 const heardKey = (text: string) => spokenKey(text).replace(/[%฿]/gu, "");
 
-export function speechOf(tokens: readonly SpokenToken[]): Speech {
+export function speechOf(tokens: readonly SpokenToken[], keyOf: (text: string) => string = heardKey): Speech {
   const speech: Speech = { key: "", start: [], end: [] };
   for (const token of tokens) {
-    const key = heardKey(token.word ?? token.text ?? "");
+    const key = keyOf(token.word ?? token.text ?? "");
     const length = Math.max(0, token.endMs - token.startMs);
     if (!key || !Number.isFinite(token.startMs) || !Number.isFinite(length)) continue;
     for (let i = 0; i < key.length; i++) {
@@ -613,7 +613,7 @@ export function retimeMotionWindows<T extends Record<string, unknown>>(
   const said = sources.map(tokens => speechOf(tokens ?? []).key);
   return windows.map(row => {
     const card = row.motionTemplate as MotionTemplateConfig | undefined;
-    return card?.props?.revealAtMs && motionCardTexts(card).every(text => said.some(key => key.includes(spokenKey(text))))
+    return card?.props?.revealAtMs && motionCardTexts(card).every(text => said.some(key => key.includes(heardKey(text))))
       ? timeMotionWindows([row], ...sources)![0] : row;
   });
 }
