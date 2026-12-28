@@ -30,9 +30,10 @@ export function overlayCaptionTop(
     // characters, including qualifiers, to appear on the rendered label.
     const at = source.indexOf(card.valueText);
     if (at >= 0 && source.slice(0, at) + source.slice(at + card.valueText.length) === label) return null;
-    // One half of a phrase that the card shows whole.
+    // One half of a phrase that the card shows whole. The card leaves out the polite ending.
     const above = compact(card.aboveText ?? ""), whole = above + card.valueText + label.slice(above.length);
-    if (above && source && (whole.startsWith(source) || whole.endsWith(source) && !/[0-9.,]$/u.test(whole.slice(0, -source.length)))) return null;
+    const half = source.replace(/(?:นะ)?(?:คะ|ค่ะ|ครับ)$/u, "");
+    if (above && half && (whole.startsWith(half) || whole.endsWith(half) && !/[0-9.,]$/u.test(whole.slice(0, -half.length)))) return null;
   }
   // An abbreviated label or overlapping dialogue still needs a readable caption.
   const center = statCardTop(card);

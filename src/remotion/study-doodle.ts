@@ -189,6 +189,37 @@ export function paintDoodleProp(ctx: CanvasRenderingContext2D, kind: DoodleProp,
 }
 
 /** The caller owns the 540 × 960 transform. All beats use a five-second design timeline. */
+type HookPart = { text: string; at: number };
+/** The phrases of a hook card in the second each is brought in, and the pages they share. */
+export function hookPages(texts: readonly string[], story: string, clock: readonly number[], total: number): { parts: HookPart[]; pages: HookPart[][] } {
+  // One sentence can hold several breaths. Space them by how much is said before each.
+  const parts = texts.length > 1 ? texts.map((text, i) => ({ text, at: clock[i] }))
+    : (() => {
+      const said = story.split(/\s+/u).reduce<string[]>((out, word) => {
+        const last = out[out.length - 1];
+        const joins = last && (/[A-Za-z0-9๐-๙]$/u.test(last) || /^[A-Za-z0-9๐-๙]/u.test(word) || /^(?:ไหม|มั้ย|นะ|คะ|ค่ะ|ครับ|แล้ว|ๆ|[?？!]+)$/u.test(word) || last.length < 4);
+        if (joins) out[out.length - 1] = last + " " + word;
+        else out.push(word);
+        return out;
+      }, []);
+      const speech = Math.max(0.6, total - clock[0] - 0.4);
+      let before = 0;
+      return said.map(text => {
+        const at = clock[0] + speech * before / Math.max(1, story.length);
+        before += text.length + 1;
+        return { text, at: at <= clock[0] ? at : Math.max(0, at - 0.14) };
+      });
+    })();
+  // Up to three phrases stand together; a longer script turns the page.
+  const pages: HookPart[][] = [];
+  for (const part of parts) {
+    const page = pages[pages.length - 1];
+    if (page && page.length < 3 && page.reduce((sum, item) => sum + item.text.length, 0) + part.text.length <= 46) page.push(part);
+    else pages.push([part]);
+  }
+  return { parts, pages };
+}
+
 export function paintStudyDoodle(
   ctx: CanvasRenderingContext2D,
   config: MotionTemplateConfig,
@@ -1061,31 +1092,7 @@ export function paintStudyDoodle(
     if (!story) return hook();
     const timed = motionClock(config, texts.length || 1, durationMs);
     const total = timed.total, now = sat(p) * total;
-    // One sentence can hold several breaths. Space them by how much is said before each.
-    const parts = texts.length > 1 ? texts.map((text, i) => ({ text, at: timed.at[i] }))
-      : (() => {
-        const said = story.split(/\s+/u).reduce<string[]>((out, word) => {
-          const last = out[out.length - 1];
-          const joins = last && (/[A-Za-z0-9๐-๙]$/u.test(last) || /^[A-Za-z0-9๐-๙]/u.test(word) || /^(?:ไหม|มั้ย|นะ|คะ|ค่ะ|ครับ|แล้ว|ๆ|[?？!]+)$/u.test(word) || last.length < 4);
-          if (joins) out[out.length - 1] = last + " " + word;
-          else out.push(word);
-          return out;
-        }, []);
-        const speech = Math.max(0.6, total - timed.at[0] - 0.4);
-        let before = 0;
-        return said.map(text => {
-          const at = timed.at[0] + speech * before / Math.max(1, story.length);
-          before += text.length + 1;
-          return { text, at: at <= timed.at[0] ? at : Math.max(0, at - 0.14) };
-        });
-      })();
-    // Up to three phrases stand together; a longer script turns the page.
-    const pages: { text: string; at: number }[][] = [];
-    for (const part of parts) {
-      const page = pages[pages.length - 1];
-      if (page && page.length < 3 && page.reduce((sum, item) => sum + item.text.length, 0) + part.text.length <= 46) page.push(part);
-      else pages.push([part]);
-    }
+    const { parts, pages } = hookPages(texts, story, timed.at, total);
     const asks = (text: string) => /[?？]|^(?:ทำไม|ใคร(?!ๆ)|เมื่อไ(?:ร|หร่)|อะไร|ที่ไหน|อย่างไร|ยังไง)|(?:ไหม|มั้ย|หรือเปล่า|หรือยัง|ไหน|อะไร|ทำไม|ยังไง|อย่างไร|เท่าไ(?:ร|หร่)|เมื่อไ(?:ร|หร่))(?:คะ|ครับ|นะ|ดี|กัน|บ้าง)*[?？]?$/u.test(text.trim());
     const ask = [...parts].reverse().find(part => asks(part.text));
     const last = parts[parts.length - 1];

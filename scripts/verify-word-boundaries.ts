@@ -3,6 +3,7 @@
 // Run: npx tsx scripts/verify-word-boundaries.ts
 
 import {
+  splitCaptionCards,
   splitSentenceCards,
   splitScriptForTts,
   snapCardsToWordBoundaries,
@@ -169,6 +170,30 @@ for (const max of [18, 22, 26, 28, 32, 40]) {
   // These look like list numbers and are none.
   for (const text of ["ลดราคาวันที่ 12.12 เท่านั้น", "เกรด 3.5 ก็พอแล้ว", "เปิด 10.30 น. ทุกวัน", "ถ้าทำข้อ 1 แล้วค่อยไปต่อ"])
     check(`no list number: ${text}`, captionsOf(text, "4").every((caption) => !/^(?:12\.12|3\.5|10\.30|ข้อ 1)/u.test(caption)), captionsOf(text, "4").join(" | "));
+
+  // A word that turns the meaning, a number and what it counts, and words that belong together: "~" marks where no
+  // caption may end, "|" where one has to. One word at a time was asked for in mode 1, so there only the meaning counts.
+  const short = (text: string) => enforceCardLineBudget(snapCardsToWordBoundaries(splitCaptionCards(text, 30), text)
+    .map(({ startChar, endChar }) => ({ text: text.slice(startChar, endChar).trim(), startMs: startChar * 60, endMs: endChar * 60 })),
+    tokenizeWords(text).map((word) => ({ ...word, startMs: word.startChar * 60, endMs: word.endChar * 60 })), text, "sentence", 80).map((caption) => caption.text);
+  const torn: string[] = [];
+  for (const [marked, one = false] of [
+    ["ร้านนี้งด~รับ~บัตร 2 วัน ใครจะมาเตรียมเงินสดด้วย", true], ["หมอสั่งห้าม~กิน~เค็ม~เด็ดขาด|แล้วนัดอีกทีเดือนหน้า"], ["เปิดมาแปดเดือนยังขาย~ไม่~ได้~สัก~ชิ้นเลยค่ะ", true],
+    ["ผลสำรวจพบว่า 8~ ใน~ 10~ คนนอน~ไม่~พอเพราะเล่นมือถือ", true], ["ป้าข้างบ้านเลิก~ขาย~ข้าว~แกง|แล้วหัน~มาปลูกผักส่งตลาด"], ["อย่า~โอนก่อนเห็นของจริง|ถ้าไม่~อยากโดนโกง", true],
+    ["ทาวน์โฮม 2~ นอน 45~ ตร.ม. ราคา 3.2~ ล้าน~บาท"], ["คูปอง 200~ บาท|อยู่~ใน~กล่องพัสดุรอบนี้"], ["ต้องไม่~ต่ำกว่า 30 |บรรทัด~ที่~สองดูค่า PA"],
+    ["ตู้เย็นโล่งเหลือ~แต่~ไข่สองฟองกับน้ำปลา"], ["นั่งรอจนดึก|แล้ว~เดินกลับบ้านคนเดียวทุกคืน"], ["รอบสุดท้าย 21.30~ น. |มาช้าไม่~คืน~เงิน"], ["Stop~ scrolling and don't~ buy this phone before you watch", true], ["ความเงียบคือสิ่ง~ที่เด็กในบ้านกลัวมากกว่าเสียงฟ้าร้อง"], ["วางกระถางไว้ใกล้~หน้าต่างแล้วใบจะไม่เหลืองเร็ว"], ["ถ้าไฟกะพริบบ่อยๆ |แปลว่าปลั๊ก~พ่วงเริ่มร้อนเกินไป"],
+    // No Thai syllable ends in "ห": the segmenter reads "พาหมา" as พาห + มา.
+    ["เมื่อวานพา~ห~มาไปฉีดวัคซีนรวม"], ["ผักลดราคาเหลือถุงละ~สิบ~บาทที่ตลาดเช้า"], ["ค่าเน็ตบ้านแพงขึ้นตั้ง~สอง~ร้อย~กว่า~บาทเลยค่ะ"], ["ห้ามเสียบเพราะมันกิน~ไฟเกือบ~ 1,500~ วัตต์"],
+  ] as [string, boolean?][]) {
+    const text = marked.replace(/[~|]/gu, ""), at = (sign: string) => [...marked].flatMap((letter, i, all) => letter === sign ? [all.slice(0, i).join("").replace(/[~|]/gu, "").trimEnd().length] : []);
+    for (const mode of one ? MODES : MODES.slice(1)) {
+      const captions = mode === "sentence" ? short(text) : captionsOf(text, mode);
+      let end = 0;
+      const ends = captions.map((caption) => end = text.indexOf(caption, end) + caption.length);
+      if (captions.join("").replace(/\s/gu, "") !== text.replace(/\s/gu, "") || at("~").some((place) => ends.includes(place)) || at("|").some((place) => mode !== "1" && !ends.includes(place))) torn.push(`${mode}: ${captions.join(" | ")}`);
+    }
+  }
+  check("captions keep a turned meaning, a counted number and an \"and then\" together", torn.length === 0, torn.join("\n        "));
 
   // A clip from before looks were numbered keeps the captions it was saved with.
   const saved: Record<string, string> = {

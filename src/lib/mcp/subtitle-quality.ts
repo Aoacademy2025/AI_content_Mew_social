@@ -1,5 +1,6 @@
 import {
   snapCardsToWordBoundaries,
+  splitCaptionCards,
   splitSentenceCards,
   tokenizeWords,
   type TimedWord,
@@ -992,7 +993,7 @@ export function buildCanonicalCaptionsFromAlignedWords(
   )) return null;
 
   const cards = snapCardsToWordBoundaries(
-    cardsOverride ?? splitSentenceCards(fullText, Math.max(10, maxCardChars)),
+    cardsOverride ?? splitCaptionCards(fullText, Math.max(10, maxCardChars)),
     fullText,
   );
   if (cards.length === 0) return null;
