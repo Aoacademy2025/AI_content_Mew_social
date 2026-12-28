@@ -404,20 +404,21 @@ export function resolveMcpSubtitleDesign(
   args: McpSubtitleStyleArgs,
   brandStyle: SubtitleStylePresetConfig | null,
 ): { design: V2SubConfig; cardLen: SubtitleCardLen } {
+  const quickStyle = args.subtitleStyle
+    ? V2_QUICK_STYLES.find((style) => style.key === args.subtitleStyle)
+    : undefined;
+  // A saved brand style keeps the drawing it was saved with until somebody chooses a style.
+  const look = !brandStyle || quickStyle || args.styleChosen ? CURRENT_LOOK : brandStyle.look;
   const effectiveBrandOrMotionStyle = args.motionThemeId && isMotionThemeId(args.motionThemeId)
-    ? motionThemeDefaultSubtitlePreset(args.motionThemeId, brandStyle)
+    ? motionThemeDefaultSubtitlePreset(args.motionThemeId, brandStyle, look)
     : brandStyle;
   const base: V2SubConfig = effectiveBrandOrMotionStyle
     ? brandSubtitleStyleToV2SubConfig(effectiveBrandOrMotionStyle)
     : DEFAULT_V2_SUB;
-  const quickStyle = args.subtitleStyle
-    ? V2_QUICK_STYLES.find((style) => style.key === args.subtitleStyle)
-    : undefined;
   const design: V2SubConfig = {
     ...base,
     ...(quickStyle ? { preset: quickStyle.preset, effect: quickStyle.effect } : {}),
-    // A saved brand style keeps the drawing it was saved with until somebody chooses a style.
-    ...lookField(!brandStyle || quickStyle || args.styleChosen ? CURRENT_LOOK : brandStyle.look),
+    ...lookField(look),
     ...(args.subtitleSize !== undefined ? { fontSize: args.subtitleSize } : {}),
     ...(args.subtitleColor ? { textColor: args.subtitleColor } : {}),
     ...(args.subtitleAccentColor ? { accentColor: args.subtitleAccentColor } : {}),
@@ -471,7 +472,7 @@ export function resolvedMcpSubtitleDesignFromInput(
   input: ResolvedMcpSubtitleJobInput,
 ): { design: V2SubConfig; cardLen: SubtitleCardLen } {
   if (!input.subtitleDesign && input.motionThemeId && isMotionThemeId(input.motionThemeId)) {
-    const motionPreset = motionThemeDefaultSubtitlePreset(input.motionThemeId);
+    const motionPreset = motionThemeDefaultSubtitlePreset(input.motionThemeId, null, input.look);
     const baseDesign = brandSubtitleStyleToV2SubConfig(motionPreset);
     return {
       design: {
