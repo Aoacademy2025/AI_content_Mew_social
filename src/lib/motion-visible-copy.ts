@@ -324,6 +324,16 @@ const FADE_FRAMES = 8;
 const hasCard = (shot: Shot | null | undefined) => !!shot && (!!shot.motionTemplate || !!shot.src?.startsWith("motion:"));
 
 /**
+ * Which pictures end on a hard cut. Two drawn cards in a row do: both carry words, and half of
+ * each on top of the other can not be read. A fade chosen for that very picture stays.
+ */
+export function pictureCutAfter(shots: readonly Shot[], brollTransition: unknown, look: unknown): boolean[] {
+  const cuts = brollCutAfter(shots, brollTransition);
+  return !isCurrentLook(look) ? cuts : cuts.map((cut, i) => cut
+    || shots[i].transition !== "dissolve" && hasCard(shots[i]) && hasCard(shots[i + 1]) && shots[i + 1].brollEnabled !== false);
+}
+
+/**
  * Whether the clip ends on its last full picture. Footage fades to black unless its window
  * ends on a cut; a drawn card holds its finished message, unless a fade was chosen for it.
  */
@@ -381,11 +391,12 @@ export function overlayMotionCards(
     fps?: number;
   } = {},
 ): OverlayMotionCard[] {
-  const config = (base ?? {}) as { bgVideos?: unknown; captionTrack?: unknown; brollTransition?: unknown };
+  const config = (base ?? {}) as { bgVideos?: unknown; captionTrack?: unknown; brollTransition?: unknown; look?: unknown };
   const shots = Array.isArray(config.bgVideos) ? config.bgVideos as Shot[] : [];
   if (!shots.some(hasCard)) return [];
   const track = captions ?? captionTrackPopups(config.captionTrack, fps);
   const hidden = presenterSpans(presenter ?? null, baseLengthMs(base, fps));
+  const cuts = pictureCutAfter(shots.map(shot => shot ?? {}), config.brollTransition, config.look);
   return shots.flatMap((shot, i) => {
     if (!shot || shot.brollEnabled === false) return [];
     const startMs = (shot.start ?? 0) * 1000, endMs = (shot.end ?? 0) * 1000;
@@ -415,7 +426,7 @@ export function overlayMotionCards(
     })).filter(text => text.toMs > text.fromMs);
     // The next picture fades in over this one, for at most a third of the shorter of the two.
     const frames = (part: Shot) => Math.round((part.end ?? 0) * fps) - Math.round((part.start ?? 0) * fps);
-    const fades = closeMs === endMs && after && after.brollEnabled !== false && !brollCutAfter([shot], config.brollTransition)[0];
+    const fades = closeMs === endMs && after && after.brollEnabled !== false && !cuts[i];
     const fade = fades ? Math.min(FADE_FRAMES, Math.floor(Math.min(frames(shot), frames(after)) / 3)) : 0;
     return [{
       startMs: Math.round(openMs), endMs: Math.round(closeMs), texts, ...(captionTop ? { captionTop } : {}),

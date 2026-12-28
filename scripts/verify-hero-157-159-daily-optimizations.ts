@@ -123,6 +123,22 @@ check("HERO-157: planFastBrollMotionHybrid accepts mixed stock + motion config a
   assert.deepEqual(clipEnding({ ...older, brollTransition: "cut" }), { cut: true, fadeFrames: 12 });
 });
 
+check("HERO-157: two card windows in a row are joined on a cut, a card and footage on a fade", () => {
+  const card = (start: number, transition?: "dissolve") => ({ src: "motion://doodle.hook-character", start, end: start + 3, clipOffset: 0, brollEnabled: true, provider: "motion" as const, ...(transition ? { transition } : {}),
+    motionTemplate: { templateId: "doodle.hook-character", props: { copySource: "script" as const, title: "ทดสอบ" } } });
+  const stock = { src: "/api/stocks/a.mp4", start: 6, end: 16, clipOffset: 0, clipDuration: 12, brollEnabled: true };
+  const run = (look?: 2, transition?: "dissolve") => {
+    const cfg: ShortVideoConfig = { bgVideos: [card(0, transition), card(3), stock], keywordPopups: [], voiceFile: "/api/renders/voice.wav", voiceVolume: 1, durationInFrames: 480, ...(look ? { look } : {}) };
+    const plan = planFastBrollMotionHybrid(cfg, { width: 1080, height: 1920, fps: 30, durationInFrames: 480 });
+    assert.ok(plan.eligible);
+    const joined = applyPrerenderedMotionWindows(cfg, new Map(plan.windows.map((item) => [item.bgVideoIndex, { mp4Path: item.cachePath, durationSec: item.durationSec }])));
+    return [plan.windows.map((item) => item.tailFrames), joined.bgVideos.map((item) => item.transition)];
+  };
+  assert.deepEqual(run(2), [[0, 8], ["cut", undefined, undefined]]);
+  assert.deepEqual(run(2, "dissolve"), [[8, 8], ["dissolve", undefined, undefined]]);
+  assert.deepEqual(run(), [[8, 8], [undefined, undefined, undefined]], "an older clip keeps its fades");
+});
+
 check("HERO-157: a card window is drawn and cached in the look of its clip", () => {
   const card = { src: "motion://doodle.hook-character", start: 4, end: 7, clipOffset: 0, brollEnabled: true, provider: "motion" as const,
     motionTemplate: { templateId: "doodle.hook-character", props: { copySource: "script" as const, title: "ทดสอบ" } } };

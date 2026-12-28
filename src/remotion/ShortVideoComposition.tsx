@@ -22,13 +22,13 @@ import { isCurrentLook, type Look } from "../lib/look";
 import { renderSubtitle } from "./renderSubtitle";
 import { BROLL_SEQUENCE_GUARD_FRAMES } from "../lib/broll-coverage";
 import { isStillBroll, resolveBrollPlaybackPlan } from "../lib/broll-playback";
-import { brollCutAfter, effectiveBrollFit, type BrollFit } from "../lib/broll-window-style";
+import { effectiveBrollFit, type BrollFit } from "../lib/broll-window-style";
 import { bgmEnvelopeGainAt, speechSegments } from "../lib/background-music";
 import { headlineHookEndFrame } from "../lib/headline-hook";
 import { planStatCardsForCaptions, type StatCardItem } from "../lib/stat-cards";
 import { overlayCaptionTop, settleCaptions } from "../lib/overlay-caption-placement";
 import { cardArtContext, cardsBefore } from "../lib/motion-session";
-import { captionsSpeakForCard, captionTrackPopups, clipEnding, firstLookCaptionCover, overlayMotionCards } from "../lib/motion-visible-copy";
+import { captionsSpeakForCard, captionTrackPopups, clipEnding, firstLookCaptionCover, overlayMotionCards, pictureCutAfter } from "../lib/motion-visible-copy";
 import { effectiveSfxMode, getTransitionSfxDataUrl, planTransitionSfxCues } from "../lib/transition-sfx";
 import { HeadlineHookOverlay } from "./HeadlineHookOverlay";
 import { StatCardOverlay } from "./StatCardOverlay";
@@ -260,6 +260,7 @@ type VideoClipProps = {
   segDurFrames: number;
   tailFrames: number;
   headFrames: number;
+  staysUnder?: boolean;
   clipDurFrames: number | null;
   clipIndex: number;
   kenBurns?: boolean;
@@ -275,7 +276,7 @@ type VideoClipProps = {
 
 function VideoClip(props: VideoClipProps) {
   const {
-    src, startFrom, segDurFrames, tailFrames, headFrames, clipDurFrames, clipIndex,
+    src, startFrom, segDurFrames, tailFrames, headFrames, staysUnder = false, clipDurFrames, clipIndex,
     kenBurns = false, stillImage = false, keepClipAudio = false, clipAudioVolume = 1,
     playbackRate = 1, freezeAtEndFrames = 0, fit = "cover", timelineAligned = false, skipGrade = false,
   } = props;
@@ -295,7 +296,7 @@ function VideoClip(props: VideoClipProps) {
 
   const ease = Easing.inOut(Easing.ease);
   const fadeIn = headFrames > 0 ? interpolate(frame, [0, headFrames], [0, 1], { easing: ease, extrapolateRight: "clamp" }) : 1;
-  const fadeOut = tailFrames > 0
+  const fadeOut = tailFrames > 0 && !staysUnder
     ? interpolate(frame, [segDurFrames, segDurFrames + tailFrames], [1, 0], { easing: ease, extrapolateLeft: "clamp", extrapolateRight: "clamp" })
     : 1;
   const opacity = Math.min(fadeIn, fadeOut);
@@ -994,7 +995,7 @@ export function ShortVideoComposition({
           });
         }
         // EP5 #11: a window set to "cut" ends on a hard cut — no dissolve into the next one.
-        const cutAfter = brollCutAfter(segs, brollTransition);
+        const cutAfter = pictureCutAfter(segs, brollTransition, look);
 
         // 2. Render each segment as a Sequence
         //    - Each clip's Sequence starts AT its hard-cut frame (no early start)
@@ -1014,6 +1015,9 @@ export function ShortVideoComposition({
           const tailFrames = isLast || cutAfter[i] || !v.brollEnabled || !segs[i + 1].brollEnabled
             ? 0
             : cfAt(segDurFrames, nextDur);
+          // The next picture fades in over this one. Were this one to fade as well, whatever lies
+          // behind them both (a light brand colour) would flash through.
+          const staysUnder = isCurrentLook(look) && tailFrames > 0 && segs[i + 1].startFrame <= v.endFrame;
           const headFrames = i === 0 || cutAfter[i - 1] || !v.brollEnabled || !segs[i - 1].brollEnabled
             ? 0
             : cfAt(prevDur, segDurFrames);
@@ -1046,6 +1050,7 @@ export function ShortVideoComposition({
                   segDurFrames={segDurFrames}
                   tailFrames={tailFrames}
                   headFrames={headFrames}
+                  staysUnder={staysUnder}
                   suppressTopHeader={hookOverlapsMotion}
                   titleUntilMs={hookOverlapsMotion ? (hookEndFrame - seqFrom) / fps * 1000 : undefined}
                   captionCues={spokenCaptions
@@ -1072,6 +1077,7 @@ export function ShortVideoComposition({
                 segDurFrames={segDurFrames}
                 tailFrames={tailFrames}
                 headFrames={headFrames}
+                staysUnder={staysUnder}
                 clipDurFrames={clipDurFrames}
                 clipIndex={i}
                 kenBurns={kenBurns && !v.alreadyAnimatedStill && !v.isUploadedMovingVideo}

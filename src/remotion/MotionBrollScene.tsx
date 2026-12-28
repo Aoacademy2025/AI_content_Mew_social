@@ -3070,6 +3070,7 @@ export function MotionBrollScene({
   segDurFrames,
   tailFrames,
   headFrames,
+  staysUnder = false,
   suppressTopHeader = false,
   titleUntilMs,
   coveredByCaptions = false,
@@ -3084,6 +3085,8 @@ export function MotionBrollScene({
   segDurFrames: number;
   tailFrames: number;
   headFrames: number;
+  /** The next picture fades in over this one, so this one does not fade out itself. */
+  staysUnder?: boolean;
   suppressTopHeader?: boolean;
   /** Ms from the card's start at which the headline over it is gone. */
   titleUntilMs?: number;
@@ -3118,7 +3121,7 @@ export function MotionBrollScene({
       ? interpolate(frame, [0, headFrames], [0, 1], { extrapolateRight: "clamp" })
       : 1;
   const fadeOut =
-    tailFrames > 0
+    tailFrames > 0 && !staysUnder
       ? interpolate(frame, [segDurFrames, segDurFrames + tailFrames], [1, 0], {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
