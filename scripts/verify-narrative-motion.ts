@@ -10,6 +10,7 @@ import { boardStepArt } from "../src/remotion/board-step-art";
 import { clipArtSubject, sceneSubject } from "../src/remotion/clip-art-subject";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
 import { breakLines } from "../src/remotion/motion-lines";
+import { paintStudyBento } from "../src/remotion/study-bento";
 import { chatNoticeKind, chatSides, chatStars } from "../src/remotion/study-chat";
 import { doodleMood, doodleProp } from "../src/remotion/study-doodle";
 import { clueKind } from "../src/remotion/study-paper-art";
@@ -218,6 +219,14 @@ function painted(templateId: string, props: Record<string, unknown>, seconds: nu
   const config = { ...base, catalogSample: {}, props: { copySource: "script", subtitle: spokenText, backgroundVariant: base.props?.backgroundVariant, ...props } } as typeof base;
   paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, seconds / total, { look: 2, durationMs: total * 1000 });
   return texts;
+}
+// The phone in a shop card never spells out what the lines above it already say.
+for (const items of [["ขายของในไบโอ", "เริ่มจากลิงก์เดียว"], ["Put one link in your bio", "start today"], ["แปะลิงก์ในโปรไฟล์ร้าน", "ลูกค้ากดดูสินค้า"]]) {
+  const canvas = createCanvas(540, 960), ctx = canvas.getContext("2d"), words: string[] = [];
+  ctx.fillText = (text) => { words.push(text); };
+  const config = { templateId: "bento.pricing-verdict", brandCi: { study: "shop" }, props: { items, listStyle: "lines", copySource: "script", revealAtMs: [0, 1900] } };
+  for (const p of [.1, .5, .9]) paintStudyBento(ctx as unknown as CanvasRenderingContext2D, config as never, p, true, 3800);
+  assert.deepEqual(words, [], items.join(" "));
 }
 const key = (text: string) => text.replace(/[^\p{L}\p{M}\p{N}]/gu, "");
 for (const [templateId, props, order] of [
