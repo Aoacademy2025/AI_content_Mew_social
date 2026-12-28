@@ -40,7 +40,7 @@ export type ValueScene = {
 export type PriceSide = { label: string; value: string; note: string; parts: NumberParts };
 export type PriceScene = { kind: "price"; title: string; before: PriceSide; after: PriceSide; lower: boolean; baht: boolean; /** Baht off, when both amounts are surely prices of one thing. */ saved?: string };
 export type VersusSide = { name: string; reason: string; text: string };
-export type VersusScene = { kind: "versus"; title: string; left: VersusSide; right: VersusSide };
+export type VersusScene = { kind: "versus"; title: string; left: VersusSide; right: VersusSide; /** Two rates of a number card: its texts are name, rate and the whole second side. */ rates?: true };
 export type SavingScene = {
   kind: "saving";
   lines: string[];
@@ -262,7 +262,7 @@ export function noteStart(scene: NumberScene, times: readonly number[], duration
  */
 export function resultStart(scene: NumberScene, times: readonly number[], durationMs: number, statements: readonly number[] = []): number {
   const early = (ms: number) => Math.max(0, Math.min(ms, durationMs - RESULT_LEFT_MS));
-  if (scene.kind === "price" || scene.kind === "versus") return times.length === (scene.title ? 3 : 2) ? early(Math.max(...times, ...statements)) : 0;
+  if (scene.kind === "price" || scene.kind === "versus") return times.length === (scene.title || scene.kind === "versus" && scene.rates ? 3 : 2) ? early(Math.max(...times, ...statements)) : 0;
   if (scene.kind === "saving") return times.length === scene.count ? early(savingLineTimes(scene, i => times[i]).at(-1)!) : 0;
   const { order: { value: place, count }, label } = scene;
   if (times.length !== count) return 0;
@@ -288,6 +288,24 @@ function leadsOn(label: string): boolean {
   return label !== "" && !ASKS.test(label) && !new RegExp(`[${DIGIT}]`, "u").test(before) && baseGraphemeCount(before) <= 12;
 }
 
+/** "ร้านทั่วไปโดน 7.49%", "ร้าน Mall โดน 10.7%": the rates of two of a kind stand side by side, neither above the other. */
+function twoRates(props: MotionSceneProps): VersusScene | undefined {
+  const { title, badgeText: badge, items } = props, second = items?.length === 1 ? side(items[0]) : undefined;
+  if (!title || !badge || !second?.label || second.note || DENIED.test(`${title} ${items![0]}`) || title.length > 40) return;
+  const first = numberParts(badge.trim());
+  if (!first || first.head || !/^(?:%|เปอร์เซ็นต์)$/u.test(first.unit) || second.parts.unit !== first.unit || motionQuantities(title).length) return;
+  // Of a kind: both names open with the same word.
+  const [{ segment }] = wordsOf.segment(second.label);
+  if (segment.length < 3 || segment === second.label || !title.startsWith(segment) || /^(?:ลด|เพิ่ม|โต|กำไร|ยอด)/u.test(segment)) return;
+  return { kind: "versus", title: "", rates: true, left: { name: title, reason: badge, text: `${title} ${badge}` }, right: { name: second.label, reason: second.value, text: items![0] } };
+}
+
+/** The chart of what goes down says the wrong thing over words about what is gained. */
+const GAINED = /กำไร|คืนทุน|คุ้ม|รายได้|ยอดขาย|ได้เงิน/u;
+/** "โตขึ้น 54% แบบไม่ต้องยิงแอด": how it was done does not deny the amount. */
+const WITHOUT = /(?:แบบ|โดย)(?:ที่)?ไม่/gu;
+const PUT_BY = /เก็บ|ออม|สะสม|หยอด|ผ่อน|จ่าย|ได้|ครบ|ระดม/u, NEW_PRICE = /เหลือ|ราคา|ลด|เพียง|แค่/u;
+
 function value(props: MotionSceneProps): ValueScene | undefined {
   const badge = props.badgeText?.trim();
   if (!badge || !new RegExp(`[${DIGIT}]|[ก-๙]`, "u").test(badge)) return;
@@ -298,7 +316,11 @@ function value(props: MotionSceneProps): ValueScene | undefined {
   const of = new RegExp(`([${DIGIT}][${DIGIT},.]*)\\s*([^\\s${DIGIT}]{0,10}?)\\s*(จาก(?:ทั้งหมด)?|ใน)\\s*([${DIGIT}][${DIGIT},.]*)\\s*([^\\s${DIGIT}]{0,12})`, "u").exec(sentence);
   const counted = of && of[2] !== "%" && squash(of[0]).includes(squash(badge))
     && (of[3] !== "ใน" || (!of[2] && !/วินาที|นาที|ชั่วโมง|วัน|สัปดาห์|เดือน|ปี/u.test(of[5]))) ? of : null;
-  const shown = counted ? counted[0].trim() : badge;
+  // "เหลือ 199 จาก 1,000 บาท": a new price and the old one, no share of anything.
+  const amounts = counted ? [counted[1], counted[4]].map(text => Number(latin(text).replace(/,/g, ""))) : [];
+  const before = sentence.slice(0, counted?.index ?? 0);
+  const repriced = counted && counted[3] === "จาก" && !counted[2] && /^(?:บาท|฿)/u.test(counted[5]) && amounts[0] < amounts[1] && (NEW_PRICE.test(before) || !PUT_BY.test(before));
+  const shown = repriced ? counted[1] : counted ? counted[0].trim() : badge;
   const at = counted ? placeOf(sentence, shown) : title ? title.length + 1 : 0;
   if (at < 0) return;
   const label = sentence.slice(0, at).trim();
@@ -307,14 +329,14 @@ function value(props: MotionSceneProps): ValueScene | undefined {
   // Every authored field has to be on the card. Anything else keeps the plain layout.
   const said = squash(sentence);
   if ([title, ...items, props.leftText, props.rightText].some(text => text && !said.includes(squash(text)))) return;
-  const parts = counted ? undefined : numberParts(shown);
+  const parts = counted && !repriced ? undefined : numberParts(shown);
   const scope = `${label} ${parts?.head ?? ""}`;
-  const plain = !DENIED.test(sentence) && !LOOSE.test(scope) && !LOOSE_AFTER.test(note);
+  const plain = !DENIED.test(sentence.replace(WITHOUT, " ")) && !LOOSE.test(scope) && !LOOSE_AFTER.test(note);
   const up = RISING.test(label), down = FALLING.test(label);
-  const trend = plain ? trendOf(label) : undefined;
+  const way = plain ? trendOf(label) : undefined, trend = way === "down" && GAINED.test(note) ? undefined : way;
   const done = /เสร็จ|สำเร็จ|ผ่าน|ครบ|คืบหน้า|ทำ|ส่ง|เรียน|ตอบ|เช็ก|ตรวจ|เตรียม|แพ็ก/u.test(sentence);
   const share = !plain || up || down || RATE.test(label) ? undefined
-    : counted ? shareOf(Number(latin(counted[1]).replace(/,/g, "")), Number(latin(counted[4]).replace(/,/g, "")), true)
+    : counted ? repriced ? undefined : shareOf(amounts[0], amounts[1], true)
       : parts && /^(?:%|เปอร์เซ็นต์)$/u.test(parts.unit) ? shareOf(parts.amount, 100, done) : undefined;
   const unit = parts?.unit ?? "";
   const whole = parts && Number.isInteger(parts.amount) ? parts.amount : 0;
@@ -323,7 +345,7 @@ function value(props: MotionSceneProps): ValueScene | undefined {
     : /เล่ม$/u.test(shown) && whole > 0 && whole <= 12 ? "books"
     : reading && /(?:หน้า|บท|ตอน|เล่ม)$/u.test(shown) ? "pages"
     : trend ? "trend"
-    : /บาท$/u.test(shown) ? "coins"
+    : repriced || /บาท$/u.test(shown) ? "coins"
     : /(?:วินาที|วิ|นาที|ชั่วโมง|ชม\.?)$/u.test(shown) ? "clock"
     : unit === "วัน" && whole > 0 && whole <= 31 ? "days"
     : plain && COUNTED.test(unit) && whole > 1 && whole <= 60 ? "tiles" : "wave";
@@ -343,6 +365,6 @@ export function readNumberScene(templateId: MotionTemplateId, props: MotionScene
   if (archetypeId === "before-after-split" || (chart && props.leftText && props.rightText && !props.badgeText)) return twoSided(props);
   if (chart || templateId === "hyperframe.kinetic-stat" || templateId === "bento.glass-metrics") {
     if (props.boardStyle && !["terminal-spec", "lufs-meter"].includes(props.boardStyle)) return;
-    return saving(props) ?? value(props);
+    return saving(props) ?? twoRates(props) ?? value(props);
   }
 }

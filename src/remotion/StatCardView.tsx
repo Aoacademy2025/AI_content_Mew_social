@@ -1,6 +1,7 @@
 import React from "react";
 import { baseGraphemeCount } from "../lib/card-line-budget";
 import { isCurrentLook, type Look } from "../lib/look";
+import { lineCuts } from "../lib/phrase-breaks";
 import { statLabelLines, type StatCardItem } from "../lib/stat-cards";
 import { OverlayGlint } from "./OverlayGlint";
 
@@ -74,6 +75,15 @@ function statValueLines(valueText: string) {
   return { number, unit };
 }
 
+const words = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("th", { granularity: "word" }) : null;
+/** A label too long for one line turns between two phrases: "ตัวถูกกินไฟ | เดือนละ", never "กิน | ไฟ". */
+function phraseLabel(text: string): string {
+  if (!words || baseGraphemeCount(text) <= 14) return text;
+  const turns = new Set(lineCuts(text).filter(({ index, cost }) => cost <= 0.5 && index > 3 && index < text.length - 3).map(({ index }) => index));
+  if (!turns.size) return text;
+  return [...words.segment(text)].map(({ segment, index }) => (index && !/\s$/u.test(text.slice(0, index)) && !/^\s/u.test(segment) ? turns.has(index) ? "\u200B" : "\u2060" : "") + segment).join("");
+}
+
 export function StatCardBadge({
   card,
   frameScale = 1,
@@ -137,7 +147,8 @@ export function StatCardBadge({
   const numberSize = Math.min(234, 1210 / Math.max(1, units));
   const labelSize = Math.min(80, Math.max(56, 1180 / Math.max(1, labelLength)));
   const rule: React.CSSProperties = {
-    width: px(80), height: px(4), minWidth: 0,
+    // The lines give way before the label does.
+    width: px(80), height: px(4), minWidth: 0, flexShrink: 999,
     background: "linear-gradient(90deg, transparent, #f7c842)",
   };
   const label = (text: string, place: "above" | "below") => (
@@ -151,7 +162,7 @@ export function StatCardBadge({
       }}
     >
       {ruled && <span aria-hidden style={rule} />}
-      <span style={{ minWidth: 0, overflowWrap: "break-word", textWrap: "balance" }}>{text}</span>
+      <span style={{ minWidth: 0, overflowWrap: "break-word", textWrap: "balance" }}>{phraseLabel(text)}</span>
       {ruled && <span aria-hidden style={{ ...rule, transform: "rotate(180deg)" }} />}
     </div>
   );

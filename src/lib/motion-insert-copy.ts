@@ -575,7 +575,14 @@ function twoSides(phrases: readonly string[]): Pick<CardCopy, "title" | "leftTex
 }
 
 /** One changed amount: the new figure is the news, the old one stays in the sentence. */
-const CHANGED = /(?:จาก|(?:ราคา|แบบ|ของ)เดิม|ราคา(?:เต็ม|ปกติ)).*(?:เหลือ|เป็น|ถึง|ไป)/u;
+const CHANGED = /(?:จาก|(?:ราคา|แบบ|ของ)เดิม|ราคา(?:เต็ม|ปกติ)).*(?:เหลือ|เป็น|ถึง|ไป)|มูลค่า.*เหลือ/u;
+/** "คนหนึ่งคน ดื่มได้ 7 ปี": this "one" is no amount next to a counted one. */
+const ONE_OF = /^หนึ่ง(?!.*(?:เท่า|บาท|ล้าน|แสน|หมื่น|พัน|ร้อย|เปอร์เซ็นต์))/u;
+/** "น้ำหนักลด 3.5 กิโล หัวใจลดจาก 78 เหลือ 66 ครั้ง": the first amount is a fact of its own. */
+const factBefore = (text: string, values: readonly Value[], last: Value) => {
+  const from = text.slice(0, last.start).search(CHANGED);
+  return values.some(value => value.end <= from && !PERIOD.test(value.text) && unitOf(value.text) !== unitOf(last.text));
+};
 
 /** An amount under a denial, a condition or a guess is not a result to put up large. */
 const UNSURE = /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|คาดคะเน|ไหม|มั้ย|หรือ|เป้าหมาย|(?<!งบ)ประมาณ|เกือบ|อย่างน้อย|คร่าว|(?:^|\s)ราว|ขึ้นไป|อย่างต่ำ|อย่างสูง|[?？]/u;
@@ -612,12 +619,13 @@ const namesOldPrice = (phrase: string, prev: string) => MONEY.test(prev) && spok
 function numberCopy(text: string, rows: number, crowded: boolean): CardCopy | null {
   const phrases = phrasesOf(text);
   const said = spokenValues(text);
-  const sure = said.filter((value, i) => !UNSURE.test(scopeOf(text, value)) && !isOldPrice(text, value) && !isPastAmount(text, said, i));
+  const counted = said.some(value => /[0-9๐-๙]/u.test(value.text));
+  const sure = said.filter((value, i) => !(counted && ONE_OF.test(value.text)) && !UNSURE.test(scopeOf(text, value)) && !isOldPrice(text, value) && !isPastAmount(text, said, i));
   // "รวมสองเดือน 305,000 บาท": the time in which an amount came together is no amount of its own.
   const values = sure.some(value => MONEY.test(value.text)) ? sure.filter(value => MONEY.test(value.text) || !PERIOD.test(value.text)) : sure;
   if (!values.length) return topicCopy(phrases, rows, crowded);
   const last = values[values.length - 1];
-  const changed = values.length > 1 && CHANGED.test(text.slice(0, last.start));
+  const changed = values.length > 1 && CHANGED.test(text.slice(0, last.start)) && !factBefore(text, values, last);
   if (values.length > 1 && !changed && !crowded) return null;
   const value = changed ? last : mainAmount(text, values);
   if (value.text.length > VALUE_CHARS) return null;

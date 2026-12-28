@@ -1,7 +1,7 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { mixFrameColor as mix } from "../lib/motion-frames";
-import { HELD_STEP_MS, noteStart, readNumberScene, resultStart, savingLinesFrom, savingLineTimes, SIGN, type NumberScene, type PriceScene, type SavingScene, type ValueScene, type VersusScene } from "../lib/motion-number-scene";
-import { motionTextBoundaries } from "../lib/motion-text";
+import { HELD_STEP_MS, noteStart, numberParts, readNumberScene, resultStart, savingLinesFrom, savingLineTimes, SIGN, type NumberScene, type PriceScene, type SavingScene, type ValueScene, type VersusScene } from "../lib/motion-number-scene";
+import { motionQuantities, motionTextBoundaries } from "../lib/motion-text";
 import { lineCuts } from "../lib/phrase-breaks";
 import { inkFor } from "./ClipMotionArt";
 import { paintAction } from "./MotionAction";
@@ -27,7 +27,9 @@ type Stage = {
   /** When text number `i` of `count` is spoken. */
   said: (i: number, count: number) => number;
   /** When the statement about each side of a comparison is spoken. */
-  statements?: readonly number[];
+  statements?: readonly (number | undefined)[];
+  /** Coins in the stack of an amount, 15 without a larger one near it. */
+  pile?: number;
   /** When the phrase with the result of the card starts: the result is not readable before it. */
   result: number;
   /** Whether each of `count` texts has its own time from the voice. */
@@ -235,11 +237,20 @@ function write(
   l.rows.forEach((row, i) => c.fillText(row, x, y + (i - (l.rows.length - 1) / 2) * step));
   return l.rows.length * step;
 }
+type NoteStyle = { min: number; weight: number; max?: number; ink?: string };
+/** The lines of what comes after the amount: one for every text of it when each fits on its own. */
+function noteLines(s: Stage, scene: ValueScene, width: number, size: number, style: NoteStyle) {
+  const { note, notes } = scene, max = style.max ?? 2;
+  const own = notes && notes.length <= max && s.timed(scene.order.count) ? notes.map(text => layout(s.c, s.font, text, width, size, style.min, style.weight, 1)) : [];
+  return own.length && own.every(line => line.size >= style.min)
+    ? { rows: own.map(line => line.rows[0]), size: Math.min(...own.map(line => line.size)), weight: Math.max(...own.map(line => line.weight)) }
+    : layout(s.c, s.font, note, width, size, style.min, style.weight, max);
+}
 /** Writes what comes after the amount. Every text of it has its place from the start and comes in when it is said. */
-function writeNote(s: Stage, scene: ValueScene, x: number, y: number, width: number, size: number, style: { min: number; weight: number; max?: number; ink?: string }) {
+function writeNote(s: Stage, scene: ValueScene, x: number, y: number, width: number, size: number, style: NoteStyle) {
   const { value: place, count } = scene.order, { notes } = scene;
   if (!notes || !s.timed(count)) return enter(s, s.at(place + 1, count), () => write(s, scene.note, x, y, width, size, style));
-  const { c } = s, l = layout(c, s.font, scene.note, width, size, style.min, style.weight, style.max ?? 2), step = l.size * 1.32;
+  const { c } = s, l = noteLines(s, scene, width, size, style), step = l.size * 1.32;
   let part = 0, left = notes[0].replace(/\s/gu, "").length;
   l.rows.forEach((row, i) => {
     c.font = `${l.weight} ${l.size}px ${s.font}`;
@@ -462,6 +473,15 @@ function coins(s: Stage, x: number, y: number, width: number, height: number, to
       c.restore();
     }
   });
+}
+
+/** Next to a larger amount of the same clip the stack is lower: 120,000 baht is no pile as high as 305,000. */
+function pileOf(amount: number, around: readonly string[]) {
+  const most = Math.max(amount, ...around.flatMap(text => motionQuantities(text)).flatMap(found => {
+    const parts = numberParts(found[0]);
+    return parts && /บาท$/u.test(parts.unit) ? [parts.amount] : [];
+  }));
+  return most > 0 && amount > 0 ? Math.max(6, Math.round(15 * amount / most)) : 15;
 }
 
 /** A coin seen from the front, a little from above. */
@@ -823,7 +843,7 @@ function valueScene(s: Stage, scene: ValueScene) {
   c.restore();
   let artTop = numberBottom + (low ? 26 : 40);
   if (scene.note) {
-    const noteStyle = [low ? 30 : 36, low ? 24 : 26] as const, l = layout(c, s.font, scene.note, 448, ...noteStyle, 600, 3);
+    const noteStyle = [low ? 30 : 36, low ? 24 : 26] as const, l = noteLines(s, scene, 448, noteStyle[0], { min: noteStyle[1], weight: 600, max: 3 });
     const tall = l.rows.length * l.size * 1.32;
     writeNote(s, scene, 270, artTop + tall / 2 - 8, 448, noteStyle[0], { min: noteStyle[1], weight: 600, max: 3, ink: mix(ink, primary, 0.2) });
     artTop += tall + 16;
@@ -854,7 +874,8 @@ function valueScene(s: Stage, scene: ValueScene) {
     oval(c, 270, BOTTOM + 4, 150 * k, 12, "#00000066");
     openBook(s, 270, BOTTOM - 8 * k, k, q < 1 ? (q * turns) % 1 : 0, Math.min(46, h / k - 112));
   } else if (scene.art === "coins") {
-    coins(s, 270, BOTTOM - 16, 430, h - 10, 15, q * 15);
+    const total = s.pile ?? 15;
+    coins(s, 270, BOTTOM - 16, 430, h - 10, total, q * total);
   } else if (scene.art === "clock") clock(s, 270, mid, Math.min(120, h / 2 - 14), scene, q);
   else if (scene.art === "days") calendar(s, 270, artTop + 14, Math.min(420, h * 1.8), h - 14, whole, q);
   // What is counted comes with its amount: before that it would be a row of empty boxes.
@@ -1412,15 +1433,17 @@ const draw = { value: valueScene, price: priceScene, versus: versusScene, saving
 };
 
 /** Paints a card that is about a number or a comparison. False when the card is about something else. */
-export function paintStudyNumbers(c: Ctx, config: MotionTemplateConfig, p: number, shifted = false, durationMs?: number): boolean {
+export function paintStudyNumbers(c: Ctx, config: MotionTemplateConfig, p: number, shifted = false, durationMs?: number, around: readonly string[] = []): boolean {
   const raw = config.props?.revealAtMs;
   // Only the two sides of a comparison can be said in the other order.
   const pair = raw?.length === 2 && config.props?.leftText && config.props.rightText;
-  const times = raw?.length && raw.every((n, i) => Number.isFinite(n) && n >= 0 && (pair || !i || n >= raw[i - 1])) ? raw : undefined;
+  let times = raw?.length && raw.every((n, i) => Number.isFinite(n) && n >= 0 && (pair || !i || n >= raw[i - 1])) ? raw : undefined;
   const scene = times && config.props && readNumberScene(config.templateId, config.props);
   const brand = config.brandCi;
-  if (!scene || !brand?.primaryColor || !brand.accentColor || !brand.backgroundColor) return false;
-  const total = durationMs && durationMs > 0 ? durationMs / 1000 : 5, result = resultStart(scene, times, total * 1000, config.props?.statementAtMs) / 1000;
+  const rates = scene?.kind === "versus" && scene.rates && times?.length === 3 ? times : undefined;
+  if (rates) times = [rates[0], rates[2]];
+  if (!times || !scene || !brand?.primaryColor || !brand.accentColor || !brand.backgroundColor) return false;
+  const total = durationMs && durationMs > 0 ? durationMs / 1000 : 5, result = resultStart(scene, rates ?? times, total * 1000, config.props?.statementAtMs) / 1000;
   const room = Math.max(total * 0.4, total - HOLD - 0.45), noted = noteStart(scene, times, total * 1000) / 1000, latest = Math.max(room, scene.kind === "value" ? noted : result);
   const ink = inkFor(brand.backgroundColor);
   // Under a headline whose end is known the card is all picture first. It takes the room of the
@@ -1433,7 +1456,8 @@ export function paintStudyNumbers(c: Ctx, config: MotionTemplateConfig, p: numbe
   c.save();
   draw[scene.kind]({
     c, t, now: clamp(p) * total, total, said, held, result,
-    statements: scene.kind === "versus" && times.length === 2 + (scene.title ? 1 : 0) ? config.props?.statementAtMs?.map(ms => ms / 1000) : undefined,
+    pile: scene.kind === "value" && scene.parts ? pileOf(scene.parts.amount, around) : undefined,
+    statements: rates ? [rates[1] / 1000, undefined] : scene.kind === "versus" && times.length === 2 + (scene.title ? 1 : 0) ? config.props?.statementAtMs?.map(ms => ms / 1000) : undefined,
     timed: count => times.length === count,
     at: (i, count) => held ? Math.max(said(i, count), held + i * HELD_STEP_MS / 1000) : said(i, count),
     // The jar of a savings card gets smaller, so it can make room for the sum while the headline fades.
