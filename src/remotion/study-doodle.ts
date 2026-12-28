@@ -1,5 +1,6 @@
 import { isFirstLookText } from "../lib/look";
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
+import { baseGraphemeCount } from "../lib/card-line-budget";
 import { lineCuts } from "../lib/phrase-breaks";
 import { currencySign } from "../lib/spoken-price";
 import { spokenClock, type SpokenClock } from "../lib/thai-clock";
@@ -1598,7 +1599,10 @@ export function paintStudyDoodle(
     const sc = 1 + 0.04 * (1 - ease(ramp(0, 0.45)));
     if (heading)
       group(270, suppress ? 238 : 174, sc * (suppress ? 0.82 : 1), 0, () => {
-        const [a, b = ""] = breakLines(heading, typeWidth(66), { width: 440, height: 160, max: 66, lines: 2, leading: 1.2 }).lines;
+        const broken = breakLines(heading, typeWidth(66), { width: 440, height: 160, max: 66, lines: 2, leading: 1.2 }).lines;
+        // The heading stands in two colours, one line each, when both halves are words of their own.
+        const halves = broken.length > 1 ? broken : divide(heading);
+        const [a, b = ""] = halves.every((half) => baseGraphemeCount(half) > 3) ? halves : broken;
         glow(lime + "33", 16, () => txt(a, 0, b ? -28 : 0, 71, 425, lime, 900, undefined, 0, 0, "center", 66));
         txt(b, 0, 46, 59, 464, white, 800, undefined, 0, 0, "center", 60);
       });

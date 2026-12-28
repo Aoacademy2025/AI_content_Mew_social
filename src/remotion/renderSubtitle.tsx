@@ -3,6 +3,7 @@ import type { SubtitleStylePreset, SubtitleTextEffect } from "./types";
 import { renderFirstLookSubtitle } from "./first-look-captions";
 import { baseGraphemeCount } from "../lib/card-line-budget";
 import { isCurrentLook, isFirstLookText, withLookText, type Look } from "../lib/look";
+import { TURNED_WIDTH_OF_LINE } from "../lib/caption-holds";
 import { cardCutBoundaries, wordBoundaries } from "../lib/tts-timing";
 import { isCaptionWordPair } from "../lib/word-caption-groups";
 import { getActiveLoanwords } from "../lib/thai-loanwords";
@@ -145,7 +146,7 @@ function segmentThaiDisplayLine(line: string): string {
   const protectedSpans = computeProtectedSpans(line);
   // A caption never ends between "3" and "เทคนิค", but a line may, and each side is a word to protect.
   const spaces = isFirstLookText() ? [] : [...line.matchAll(/(?<=\S)\s+(?=\S)/gu)].map((gap) => gap.index + gap[0].length);
-  const safeCuts = [...new Set([...cardCutBoundaries(line), ...spaces])].sort((a, b) => a - b).filter(
+  const safeCuts = [...new Set([...cardCutBoundaries(line, TURNED_WIDTH_OF_LINE), ...spaces])].sort((a, b) => a - b).filter(
     (cut) => !protectedSpans.some((span) => cut > span.start && cut < span.end),
   );
   const edges = [0, ...safeCuts, line.length];
@@ -257,7 +258,7 @@ export function hasExtremeUnbreakableToken(value: string, oneLineBudget: number)
     const hasThai = THAI_SCRIPT_CHAR.test(line);
     const protectedSpans = hasThai ? computeProtectedSpans(line) : [];
     const cuts = hasThai
-      ? cardCutBoundaries(line).filter(
+      ? cardCutBoundaries(line, TURNED_WIDTH_OF_LINE).filter(
           (cut) => !protectedSpans.some((span) => cut > span.start && cut < span.end),
         )
       : [];

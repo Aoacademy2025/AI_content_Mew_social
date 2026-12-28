@@ -1414,10 +1414,10 @@ export function mapCardTextsToRangesTolerant(
 
 // Keep compound captions intact without retokenizing the narration or changing
 // alignment. ICU can expose three separate words in เดิน|ทาง|เดินเล่น.
-function captionWordBoundaries(text: string): { edges: number[]; points: ReadonlySet<number> } {
+function captionWordBoundaries(text: string, turnedWidth?: number): { edges: number[]; points: ReadonlySet<number> } {
   const quantityEdges = captionQuantityEdges(text);
   const bounds = wordBoundaries(text);
-  const holds = captionHolds(text, bounds);
+  const holds = captionHolds(text, bounds, turnedWidth);
   const points = new Set(holds.points.map(({ start }) => start));
   const edges = bounds.filter((edge, i) => {
     if (!i || i === bounds.length - 1 || points.has(edge)) return true;
@@ -1785,9 +1785,9 @@ const displayedCardText = (value: string) => value.replace(/\s+/gu, " ").trim();
 // exact same cut-filter — never a second boundary definition. `fullText` here can be a
 // standalone string (e.g. one Caption's own text), since the function depends only on
 // its own characters, not on an outer document.
-export function cardCutBoundaries(fullText: string): number[] {
+export function cardCutBoundaries(fullText: string, turnedWidth?: number): number[] {
   const out: number[] = [];
-  const { edges: boundaries, points } = captionWordBoundaries(fullText);
+  const { edges: boundaries, points } = captionWordBoundaries(fullText, turnedWidth);
   // Built only when a segment ending in a bound prefix actually needs rule (b).
   let compoundSegmenter: WordSegmenter | null | undefined;
   const isOneWord = (value: string): boolean => {

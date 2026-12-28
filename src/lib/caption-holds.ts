@@ -137,6 +137,8 @@ const NEW_THOUGHT = /^(?:เพราะ|แต่(?!ละ|ง)|และ|ห�
 /** As much as a turned verb and its object may hold on one caption, and where one word at a time was asked for. */
 const TURNED_WIDTH = 16;
 export const TURNED_WIDTH_OF_ONE = 9;
+/** The next line of the same text stands right below, so a line break only keeps the word with its verb. */
+export const TURNED_WIDTH_OF_LINE = 6;
 
 /** A text that starts with a number, in digits or in words. */
 export const NUMBER_FIRST = new RegExp(`^(?:${DIGIT}|${SPOKEN_NUMBER}(?:$|กว่า|${COUNTED}))`, "u");
@@ -336,7 +338,7 @@ function turnedSpans(text: string, edges: readonly number[], widest: number): [n
       // "ไม่ใช่ | เพราะ…": that word says nothing yet.
       const hangs = !taken && text.endsWith("ไม่ใช่", at) && /^(?:เพราะ|ที่|เพื่อ|ตอน)/u.test(text.slice(at));
       if (!/^[ก-๎]/u.test(next) || NEW_THOUGHT.test(text.slice(at)) && !hangs || text.endsWith("เด็ดขาด", at)) break;
-      if (taken > 1 && baseGraphemeCount(text.slice(from, edges[last + 1])) > widest) break;
+      if (taken > (widest > TURNED_WIDTH_OF_LINE ? 1 : 0) && baseGraphemeCount(text.slice(from, edges[last + 1])) > widest) break;
       if (taken > 0 && opensPhrase(text, at)) break;
     }
     // "ขาย | ไม่ได้", "นอน | ไม่หลับ": it turns the verb before it.

@@ -1,4 +1,5 @@
 import { cardCutBoundaries } from './tts-timing';
+import { TURNED_WIDTH_OF_LINE } from './caption-holds';
 import { baseGraphemeCount } from './card-line-budget';
 import { isFirstLookText } from './look';
 import { countedOnly, LAST_RESORT, lineCuts } from './phrase-breaks';
@@ -45,7 +46,7 @@ export function motionTextBoundaries(text: string, whitespaceOnly = false): numb
     return phraseCuts(text).filter(edge => !quantities.some(q => edge > q.index! && edge < q.index! + q[0].length));
   }
   const words = [...new Intl.Segmenter('th', {granularity:'word'}).segment(text)];
-  return cardCutBoundaries(text).filter(edge => {
+  return cardCutBoundaries(text, TURNED_WIDTH_OF_LINE).filter(edge => {
     if (quantities.some(q => edge > q.index! && edge < q.index! + q[0].length)) return false;
     const left = text.slice(0, edge);
     const right = text.slice(edge);

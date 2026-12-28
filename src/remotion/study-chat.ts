@@ -2,6 +2,7 @@ import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { motionQuantities } from "../lib/motion-text";
 import { lineCuts } from "../lib/phrase-breaks";
 import { currencySign, spokenMoney } from "../lib/spoken-price";
+import { TURNED_WIDTH_OF_LINE } from "../lib/caption-holds";
 import { cardCutBoundaries } from "../lib/tts-timing";
 import { motionClock } from "./motion-reveal";
 import { pictureWords } from "./picture-words";
@@ -974,7 +975,7 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
   font(titleSize, 700);
   for (const line of titleLines) {
     const w = measure(line);
-    const cuts = cardCutBoundaries(line);
+    const cuts = cardCutBoundaries(line, TURNED_WIDTH_OF_LINE);
     const split = cuts.sort((a, b) => Math.abs(a - line.length * .54) - Math.abs(b - line.length * .54))[0];
     ctx.fillStyle = metric || amount ? white : mint;
     if (!metric && !amount && split && w > 195) {

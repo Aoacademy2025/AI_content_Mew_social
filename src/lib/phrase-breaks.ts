@@ -410,6 +410,12 @@ export function lineCuts(text: string): Array<{ index: number; cost: number }> {
   const cuts = phraseBreaks(text).map(({ index, cost }) => ({ index, cost: cost === UNKNOWN_BREAK && isShort(index) ? 0.8
     // A new sentence is as good a place as a space.
     : cost === 1 && startsClause(text.slice(0, index).trimEnd(), text.slice(index)) ? 0 : LINE_COST[cost] }));
+  // "เหมาะ | กับการพกพา" is one phrase, and still reads well on two lines.
+  for (const index of starts) {
+    if (index && /^กับ\S/u.test(text.slice(index)) && !/(?:กับ|\s)$/u.test(text.slice(0, index)) && !cuts.some((cut) => cut.index === index)
+      && !amounts.some(({ start, end }) => index > start && index < end)) cuts.push({ index, cost: 0.4 });
+  }
+  cuts.sort((a, b) => a.index - b.index);
   const edges = [0, ...cuts.map(({ index }) => index), text.length];
   for (let k = 1; k < edges.length; k++) {
     const [from, to] = [edges[k - 1], edges[k]];
