@@ -9,7 +9,7 @@ import {
   isMotionBrollUri, motionTemplateEntry, normalizeMotionBrandCi, normalizeMotionTemplateConfig,
   parseMotionTemplateIdFromUri,
 } from "./motion-broll-catalog";
-import { wordsUnderTitle } from "./motion-visible-copy";
+import { motionVisibleCopy, wordsUnderTitle } from "./motion-visible-copy";
 import { facesDuringOverlay, overlayFaceZones, type OverlayShot } from "./overlay-face-zones";
 import { readNumberScene } from "./motion-number-scene";
 import { pairQuestion } from "./opening-title";
@@ -67,7 +67,7 @@ const isOneLine = (hook: HeadlineHookConfig) => hook.leadText === ""
 const isTwoLines = (hook: HeadlineHookConfig) => {
   const font = resolvedTitleFont(hook);
   return !!hook.leadText && titleLineEm(hook.leadText, font) < 12
-    && titleLineEm(hook.headline.slice(hook.leadText.length).trim(), font) < 8.6;
+    && titleLineEm(hook.headline.slice(hook.leadText.length).trim(), font) < 9.7;
 };
 /** A title over open footage stays this long, also when its words are said sooner. */
 const SHORT_TITLE_MS = 2_000;
@@ -269,7 +269,7 @@ const LATE_WORD_MS = 1_000;
 const MIN_REPEATED = 10;
 
 /** The clip opens on a card that says the line of the title in its own large letters. */
-function cardSaysTitle({ headline, durationMs }: HeadlineHookConfig, scenes: readonly OpeningScene[]): boolean {
+function cardSaysTitle({ headline, durationMs }: HeadlineHookConfig, scenes: readonly OpeningScene[], isDrawn: boolean): boolean {
   const scene = scenes.find((item) => startOf(item) < 100);
   const card = scene && !scene.motionBackdrop ? cardOf(scene) : null;
   if (!card) return false;
@@ -277,6 +277,8 @@ function cardSaysTitle({ headline, durationMs }: HeadlineHookConfig, scenes: rea
   // It waits for its last word, so it can stay a little longer than planned.
   const words = wordsUnderTitle(card, durationMs + LATE_WORD_MS, until);
   const { key } = textKey(headline);
+  // A card that was drawn without room for a title shows its heading, whatever its layout.
+  if (key && isDrawn && card.suppressTopHeader !== true && textKey(motionVisibleCopy(card, until)[0]?.text ?? "").key.startsWith(key)) return true;
   if (!key || !words.length) return false;
   const heading = textKey(words[0]).key;
   return textKey(words.join(" ")).key.includes(key) || (baseGraphemeCount(words[0]) >= MIN_REPEATED && key.startsWith(heading));
@@ -287,13 +289,17 @@ function cardSaysTitle({ headline, durationMs }: HeadlineHookConfig, scenes: rea
  * of a comparison asks about both sides instead. One that repeats the heading of a card is not
  * shown: the card is the title. Words that someone wrote or switched on stay.
  */
-export function titleOfPair(hook: HeadlineHookConfig, scenes: readonly OpeningScene[] | undefined): HeadlineHookConfig {
+export function titleOfPair(
+  hook: HeadlineHookConfig, scenes: readonly OpeningScene[] | undefined,
+  /** The cards of a finished preview: they make no more room. */
+  isDrawn = false,
+): HeadlineHookConfig {
   if (hook.leadText === undefined || hook.typed || hook.subheadline || !Array.isArray(scenes)) return hook;
   const visible = scenes.filter((scene) => scene && scene.brollEnabled !== false);
   const pair = openingPair(visible);
   const { key } = textKey(hook.headline);
   if (pair && key && pair.said.startsWith(key)) return { ...hook, headline: pair.text, leadText: pair.lead };
-  return !hook.asked && !pair && cardSaysTitle(hook, visible) ? { ...hook, enabled: false } : hook;
+  return !hook.asked && !pair && cardSaysTitle(hook, visible, isDrawn) ? { ...hook, enabled: false } : hook;
 }
 
 /**
@@ -317,7 +323,7 @@ export function positionOpeningTitle(
 ): HeadlineHookConfig {
   if (!requested.enabled || !hasCurrentTitleLook(requested)) return requested;
   // A title that was placed before is placed again: the pictures or the style may have changed.
-  const hook = Array.isArray(scenes) ? titleOfPair(unplacedTitle(requested), scenes) : requested;
+  const hook = Array.isArray(scenes) ? titleOfPair(unplacedTitle(requested), scenes, !cardsMakeRoom) : requested;
   if (!hook.enabled) return hook;
   const generated = hook.leadText !== undefined;
   const untouched = !hook.artDirection && !hook.anchor

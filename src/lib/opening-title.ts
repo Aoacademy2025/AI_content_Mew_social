@@ -269,6 +269,9 @@ function completeThought(text: string, max: number, longest: number): string {
   return counted ?? short ?? sure.at(-1) ?? (topic || clause);
 }
 
+const AMOUNT_ONLY = /^[฿$]?[0-9๐-๙][0-9๐-๙,.:-]*(?: ?[^\s0-9๐-๙]{1,9})?$/u;
+const ANSWERS = /^(?:จะ|ทำให้|ก็|ถึง(?:จะ|ได้)|ส่งฟรี|รับ(?:ฟรี|ทันที|เลย)|แถม)/u;
+
 /** Divide one thought into a small lead and the key words, at a natural place only. */
 function leadOf(text: string): string | undefined {
   const total = units(text);
@@ -289,6 +292,8 @@ function leadOf(text: string): string | undefined {
     const number = /^[0-9๐-๙]/u.test(key);
     if (number && (DIGITS.test(lead) || (a < 6 && /[0-9๐-๙][^0-9๐-๙]*\s[0-9๐-๙]/u.test(key)))) continue;
     if (number && b > 11 && /(?:อายุ|ปี|เวลา)$/u.test(lead)) continue;
+    // "ถ้าไม่นอน 3 วัน | จะเกิดอะไรขึ้น", "สั่งครบ 300 | ส่งฟรี": the amount ends the half before it.
+    if (number && places.some((place) => place.cost <= 2 && place.index > index && ANSWERS.test(text.slice(place.index)) && AMOUNT_ONLY.test(text.slice(index, place.index).trimEnd()))) continue;
     const opens = LINE_START.test(wordsOf(key)[0]?.segment ?? "");
     const natural = (spaced ? 3 : 0) + (number ? 5 : 0) + ((opens && (spaced || cost <= 1)) || (!spaced && !number && cost <= 1) ? 5 : 0) + (cost === 2 ? 3 : 0)
       + (INTRODUCES.test(lead) ? (opens ? 5 : a > 5 ? 3 : 0) : 0);
@@ -412,6 +417,7 @@ function laterThought(phrases: Phrase[]): OpeningTitle | null {
   return best;
 }
 
+const CHANGES = /^(?:(?:ปรับ)?(?:ลด|เพิ่ม|ขึ้น)(?:ลง|ขึ้น|ราคา|อีก)|พุ่ง|ร่วง|ตก(?=เหลือ|ลง|ฮวบ))/u;
 const TWO_SIDES = /^(\S.*?) (กับ\S.*?) (?:อันไหน|แบบไหน|อย่างไหน|อะไร|ต่างกัน|เลือก)/u;
 
 /** A first sentence that is too long: what it is about, "ราคาทุเรียนหมอนทองหน้าสวน | เช้านี้ร่วงเหลือ…". A later sentence would leave that out. */
@@ -422,8 +428,8 @@ function beginningOf([first]: Phrase[]): OpeningTitle | null {
   if (one && units(one) <= MAX_LEAD && units(other) <= MAX_TWO_LINE_KEY && isWhole(one + " " + other, MAX_WHOLE_THOUGHT)) return { text: one + " " + other, lead: one };
   const about = phraseBreaks(first.text).find(({ index, cost }) => {
     const [kept, rest] = [first.text.slice(0, index).trimEnd(), first.text.slice(index)];
-    return cost <= 2 && units(kept) >= 14 && units(kept) <= MAX_THOUGHT && !hangs(kept) && !ABOUT_SOMEBODY.test(kept)
-      && (SETS_TIME.test(rest) || startsClause(kept, rest) || TELLS_MORE.test(rest));
+    return cost <= 2 && units(kept) >= 11 && units(kept) <= MAX_THOUGHT && !hangs(kept) && !ABOUT_SOMEBODY.test(kept)
+      && (SETS_TIME.test(rest) || startsClause(kept, rest) || TELLS_MORE.test(rest) || CHANGES.test(rest));
   });
   return about ? alone({ ...first, text: first.text.slice(0, about.index).trimEnd() }) : null;
 }
@@ -435,7 +441,7 @@ export function openingTitle(source: string): OpeningTitle {
   const other = beginningOf(phrases) ?? laterThought(phrases);
   if (other) return other;
   // "เมื่อปี พ.ศ. 2510 ชาวบ้านคนหนึ่ง…", and all of it is too long: the year stands over the picture by itself.
-  const year = /^(?:เมื่อ|ใน)?(ปี ?(?:[พค]\.ศ\. ?)?[0-9๐-๙]{4})(?=\s|$)/u.exec(phrases[0]?.text ?? "")?.[1];
+  const year = /^(?:เมื่อ|ใน)?ปี ?(?:[พค]\.ศ\. ?)?[0-9๐-๙]{4}(?=\s|$)/u.exec(phrases[0]?.text ?? "")?.[0];
   return year ? { text: year, lead: "" } : { text: "" };
 }
 

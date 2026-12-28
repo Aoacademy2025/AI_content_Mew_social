@@ -45,6 +45,11 @@ const HANGS = list(`และ หรือ แต่ เพราะ เพร�
   ทำ ใช้ มี ได้ รับ ใส่ กิน ซื้อ ขาย เสีย เปิด ปิด หา ดู ตั้ง ลด เพิ่ม เก็บ จ่าย เจอ พบ ส่ง สร้าง เลือก เรียน สอน บอก ถาม พูด คิด รู้ ชอบ รัก กลัว ช่วย ใกล้ พร้อม เหมาะ จด กด แอด ไร้ เมล็ด`);
 /** Of those, the ones that can stand last when a new clause or a place follows: "กลับร้าน | ตอนตีสอง". */
 const CAN_REST = list(`ร้าน คน ตัว หัว ลูก แม่ พ่อ น้ำ ข้าว หน้า วัน เดือน ปี คืน ชั้น สี ยา สาย ค่า หลัง ก่อน ขาย กิน ซื้อ ใช้ ทำ เปิด ปิด เรียน สอน รู้ เสีย ได้ พร้อม เลย ด้วย ชอบ จ่าย ถาม พูด คิด`);
+/** "พัดลมไร้ใบ | ห้องครัว…": before a space and after the word it belongs to, such a word is the end. */
+const ENDS_THING = /[\u0E00-\u0E7F](?:ใบ|เส้น|ต้น|เครื่อง|ห้อง|ข้อ|ครั้ง|เรื่อง|รุ่น|ราย)$/u;
+/** "ก่อนใช้แอป | จดบัญชีด้วยสมุด": with what it was done before, so this is not what the app is for. */
+const BEFORE_USING = /(?:^|\s)(?:ก่อน|หลัง)(?:ใช้|มี)\S{2,10}$/u;
+const DONE_WITH = /^(?:จด|จ่าย|บันทึก|เขียน|คิด|คำนวณ|นับ|ล้าง|ซัก|เช็ด|ขัด|ถู|กวาด|ตัด|ทำ|เก็บ|ส่ง)\S{0,10}ด้วย(?!กัน|ตัว|ความ|นะ|ครับ|ค่ะ)[ก-ฮเ-ไ]/u;
 /** "ปวด|หลัง" is the back, "ออมก่อน" is first of all. */
 const BODY_BACK = /(?:ปวด|เจ็บ|เมื่อย|นวด|แผ่น|ด้าน|ข้าง|ภาย|เบื้อง|ย้อน|ละคร|บ้าน|ตึก|อาคาร|ห้อง|หนึ่ง|สอง|สาม|[0-9๐-๙]) ?$/u;
 
@@ -156,7 +161,7 @@ const OPENING_TIME = /^(?:คืน|วัน|เช้า|เย็น|ปี|�
 const NAMED_BY_NUMBER = /(?<!ตลอด|ทั้ง|ทุก|หลาย)(?:ห้อง|ข้อ|ตอน|ชั้น|อายุ|วัย|เบอร์|ขั้น|บท|ภาค|เวอร์ชัน|รุ่น|อันดับ|วันที่|ที่|ปี|พ\.ศ\.|ค\.ศ\.|เวลา|สาย|ประตู|แถว|เลข|ซอย|หมู่|อาคาร|ตึก|โต๊ะ|ช่อง|เขต|พระราม|รหัส|กิโลเมตร|มาตรา|เดือน|ทาง|แผ่น|หน้า|โซน|กลุ่ม|ลำดับ|ครั้ง|โมง|เที่ยว|ขบวน|[A-Za-z]) ?$/u;
 const LIST_NUMBER = new RegExp(`^(?:[${DIGIT}]{1,2}[.)](?![${DIGIT}])|[①-⑳]|[${DIGIT}]\\uFE0F?\\u20E3)`, "u");
 /** "ชั้น 13 คืนนั้น", "ปี 2475 คนสมัยนั้น": the number belongs to the word before it and counts nothing. */
-const NUMBERED = new RegExp(`(?:(?:(?<![${DIGIT}] ?)ชั้น|เบอร์|รุ่น|เลขที่|(?:ตัว|คน|วัน|ข้อ|อันดับ|ชั้น|รอบ|ครั้ง|ตอน|บท|ขั้น)ที่) ?[${DIGIT}]+|ห้อง ?[${DIGIT}]{3,}|(?:ปี|พ\\.?ศ\\.?|ค\\.?ศ\\.?) ?(?:19|20|24|25|๑๙|๒๐|๒๔|๒๕)[${DIGIT}]{2})$`, "u");
+const NUMBERED = new RegExp(`(?:(?:(?<!(?:[${DIGIT}]|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|หลาย) ?)ชั้น|เบอร์|รุ่น|เลขที่|(?:ตัว|คน|วัน|ข้อ|อันดับ|ชั้น|รอบ|ครั้ง|ตอน|บท|ขั้น)ที่) ?[${DIGIT}]+|ห้อง ?[${DIGIT}]{3,}|(?:ปี|พ\\.?ศ\\.?|ค\\.?ศ\\.?) ?(?:19|20|24|25|๑๙|๒๐|๒๔|๒๕)[${DIGIT}]{2})$`, "u");
 
 /** "เบาะแสที่ 1 | หน้าต่างเปิดอยู่": which one it is, then what it is. */
 const ORDER = new RegExp(`(?<=[\\u0E00-\\u0E7F])(?<!วัน)ที่ ?[${DIGIT}]{1,2}$`, "u");
@@ -295,7 +300,7 @@ function costAt(text: string, i: number, { starts }: Words, amounts: ReadonlyMap
     if (ENDS_MONTH.test(before) && YEAR.test(after) && !COUNTED.test(after.slice(4).trimStart())) return null;
     // "ไม่ได้อะไรเลย | ผ่อน 10 ปี": the short word that opens a phrase stays with its number.
     if (/[^\s0-9๐-๙]\s+[\u0E00-\u0E7F]{2,8}\s$/u.test(text.slice(0, i)) && baseGraphemeCount(before.split(/\s/u).at(-1)!) <= 5) return null;
-    if (endsLatin || endsNumber || NAMED_BY_NUMBER.test(before) || (DATE.test(after) && !isSpaced) || /(?:เริ่ม|ตั้งแต่|ภายใน|ถึง)$/u.test(before)) return null;
+    if (endsLatin || endsNumber || NAMED_BY_NUMBER.test(before) || (DATE.test(after) && !isSpaced) || /(?:เริ่ม|ตั้งแต่|ภายใน|ถึง|เฉพาะ)$/u.test(before)) return null;
     const closing = new RegExp(`^[฿$]?[${DIGIT}][${DIGIT},.:-]*(?: ?[^\\s${DIGIT}]{1,12})?[?!]?$`, "u").test(after);
     if (HANGS.has(last) && !introduces) return CAN_REST.has(last) || /^(?:ลด|เพิ่ม|เก็บ|รับ|มี|ใช้)$/u.test(last) ? 2 : null;
     // "พัดลมธรรมดา 690 | ต่างกันยังไง": a price without its unit ends a line.
@@ -308,6 +313,10 @@ function costAt(text: string, i: number, { starts }: Words, amounts: ReadonlyMap
     const counted = COUNTED.exec(after)?.[0].length ?? 0;
     const isRoom = isSpaced && new RegExp(`^ห้อง ?[${DIGIT}]+ ?(?:ห้อง)?(?:นอน|น้ำ)`, "u").test(after);
     if (isRoom) return 0;
+    // "บ้านสองชั้น 3 | ห้องนอน", "ห้อง 2 | เตียง": what the number counts.
+    if (/^(?:ห้อง(?:นอน|น้ำ)|เตียง)/u.test(after)) return null;
+    // "แถม 1 | เฉพาะ 50 คนแรก"
+    if (isSpaced && /^เฉพาะ/u.test(after)) return 1;
     // "GPT-5 เมื่อวันที่ 7": the number is the end of a name.
     if (isSpaced && new RegExp(`[A-Za-z]-?${digits}$`, "u").test(before) && !CLOSES.test(after)) return 1;
     if (isSpaced && ORDER.test(before) && !MONTH.test(after) && !CLOSES.test(after) && (!counted || isInsideWord(text, i + counted) || NUMBERED.test(before))) return 2;
@@ -325,6 +334,7 @@ function costAt(text: string, i: number, { starts }: Words, amounts: ReadonlyMap
   // "ไม่ได้สัก|ข้อ", "หาไม่|เจอ": the word before says nothing without the next one.
   if (last === "สัก" && !isSpaced && (isCounted(after) || /^(?:ครู่|พัก|นิด|หน่อย|ที)/u.test(after))) return null;
   if (!isSpaced && /(?<!หรือ|หรือว่า|รึ)ไม่$/u.test(before)) return null;
+  if (!isSpaced && BEFORE_USING.test(before) && DONE_WITH.test(after)) return 1;
   // "กลับไป | ทำงาน": where somebody goes and what for.
   if (WENT.test(before) && DOES.test(after)) return null;
   // Air has no colour: what follows is what the colour does.
@@ -357,7 +367,7 @@ function costAt(text: string, i: number, { starts }: Words, amounts: ReadonlyMap
   if (LIKE_WHOM.test(after) && LIKE.test(before + "อย่าง")) return 2;
   if (PRONOUN.test(last) && LIKE.test(before.slice(0, from)) && !isSpaced) return /^(?:นี่|เอง|ด้วย)/u.test(after) ? null : 2;
   const hangs = HANGS.has(last);
-  if (hangsAt(last)) return null;
+  if (hangsAt(last) && !(isSpaced && ENDS_THING.test(before))) return null;
   if (isSpaced) return hangs && !/ๆ$/u.test(before) ? 1 : 0;
   if (TIED.some(([first, second]) => first.test(before) && second.test(after))) return null;
   if (OWNED.test(before) && OWNER.test(after)) return null;
