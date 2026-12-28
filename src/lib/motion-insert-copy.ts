@@ -376,8 +376,8 @@ export function motionCardTexts(config: Pick<MotionTemplateConfig, "templateId" 
 
 export type SpokenToken = { word?: string; text?: string; startMs: number; endMs: number };
 type Speech = { key: string; start: number[]; end: number[] };
-/** A timed word is "60" where the card says "60%": signs are heard with the number. */
-const heardKey = (text: string) => spokenKey(text).replace(/[%฿]/gu, "");
+/** A timed word is "60" where the card says "60%": signs are heard with the number, and an emoji is not heard. */
+const heardKey = (text: string) => spokenKey(text).replace(/[%฿\uFE0E\uFE0F\u20E3]/gu, "");
 
 export function speechOf(tokens: readonly SpokenToken[], keyOf: (text: string) => string = heardKey): Speech {
   const speech: Speech = { key: "", start: [], end: [] };
@@ -394,11 +394,14 @@ export function speechOf(tokens: readonly SpokenToken[], keyOf: (text: string) =
   return speech;
 }
 
-/** Where `texts` are said, one after another, nearest to `aroundMs`. */
+/**
+ * Where `texts` are said, one after another, nearest to `aroundMs`. A text nobody can hear
+ * ("&", "฿", an emoji) comes with the one after it, and at the end with the last thing said.
+ */
 function heardAt(texts: readonly string[], speech: Speech, aroundMs: number) {
   const keys = texts.map(heardKey);
   const all = keys.join("");
-  if (!all || keys.some(key => !key)) return null;
+  if (!all) return null;
   let from = -1;
   for (let at = speech.key.indexOf(all); at >= 0; at = speech.key.indexOf(all, at + 1)) {
     if (from < 0 || Math.abs(speech.start[at] - aroundMs) < Math.abs(speech.start[from] - aroundMs)) from = at;
@@ -406,7 +409,7 @@ function heardAt(texts: readonly string[], speech: Speech, aroundMs: number) {
   if (from < 0) return null;
   let cursor = from;
   const places = keys.map(key => (cursor += key.length) - key.length);
-  return { from, to: cursor, places, times: places.map(place => speech.start[place]) };
+  return { from, to: cursor, places, times: places.map(place => speech.start[Math.min(place, cursor - 1)]) };
 }
 
 /** Counting what comes next is not a result: "3 วิธี" opens a list. */
@@ -622,6 +625,20 @@ export function retimeMotionWindows<T extends Record<string, unknown>>(
  * one is the end of the audio. Null when the words heard are not the words written. */
 export type PhraseClock = { phrases: string[]; at: number[] };
 
+/** A sign nobody says is no phrase of its own: "-" stands before the next one, "&" between two, and "🔥" after the last one. */
+function withSilentSigns(phrases: readonly string[]): string[] {
+  const out: string[] = [];
+  let joins = false;
+  for (const phrase of phrases) {
+    const silent = !heardKey(phrase);
+    const leads = silent && (/^[-–—•·*→👉]+$/u.test(phrase) || phrase === phrases[0]);
+    if (out.length && (joins || silent && !leads)) out[out.length - 1] += ` ${phrase}`;
+    else out.push(phrase);
+    joins = silent && (leads || /^[&+=/|×]$/u.test(phrase) || !heardKey(out[out.length - 1]));
+  }
+  return out;
+}
+
 export function phraseClock(input: {
   script: string;
   captions: readonly SpokenToken[];
@@ -630,7 +647,7 @@ export function phraseClock(input: {
 }): PhraseClock | null {
   const script = input.script.trim();
   if (!script || !input.captions.length || !(input.audioEndMs > 0)) return null;
-  const phrases = spokenPhrases(script);
+  const phrases = withSilentSigns(spokenPhrases(script));
   const heard = [input.words, input.captions].reduce<ReturnType<typeof heardAt>>((found, tokens) =>
     found ?? (tokens?.length ? heardAt(phrases, speechOf(tokens), 0) : null), null);
   return heard && {
