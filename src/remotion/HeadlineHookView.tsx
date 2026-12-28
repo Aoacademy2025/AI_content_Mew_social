@@ -157,7 +157,7 @@ function balancedTitleBreak(text: string, atSpaces: boolean): [string, string] |
 /** The two parts of a title taken from the script, or null for a title that keeps its own layout. */
 function openingTitleParts(hook: HeadlineHookConfig): { lead: string; key: string } | null {
   if (hook.leadText === undefined || hook.subheadline || hook.headline.includes("\n")
-    || baseGraphemeCount(hook.headline) > 48) return null;
+    || baseGraphemeCount(hook.headline) > (hook.leadText && hasCurrentTitleLook(hook) ? 58 : 48)) return null;
   // One or two lines of these would be too small to read, so they wrap instead: a web address, a full line of Chinese.
   const font = resolvedTitleFont(hook);
   const longest = Math.max(widestWordEm(hook.headline, font), titleLineEm(hook.headline, font) / 2.15);

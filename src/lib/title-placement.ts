@@ -1,5 +1,5 @@
 import {
-  DEFAULT_HEADLINE_HOOK_TOP_PERCENT, followsVoice, hasCurrentTitleLook, headlineHookEndMs, isDirectionTop, isSplitScreenTitle, isTitleDirection,
+  DEFAULT_HEADLINE_HOOK_TOP_PERCENT, followsShot, followsVoice, hasCurrentTitleLook, headlineHookEndMs, isDirectionTop, isSplitScreenTitle, isTitleDirection,
   MAX_HEADLINE_HOOK_TOP_PERCENT, MAX_OPENING_TITLE_MS, MIN_OPENING_TITLE_MS, SMART_DEFAULT_HEADLINE_DURATION_MS,
   resolvedTitleFont, titleAccent, unplacedTitle, type HeadlineHookConfig,
 } from "./headline-hook";
@@ -63,6 +63,14 @@ const LONE_TITLE_GAP = 11;
 const ONE_LINE_LIFT = 3;
 const isOneLine = (hook: HeadlineHookConfig) => hook.leadText === ""
   && titleLineEm(hook.headline, resolvedTitleFont(hook)) < 8.6;
+/** A plate of two lines has the room to hang there too, and then ends above the fringe. */
+const isTwoLines = (hook: HeadlineHookConfig) => {
+  const font = resolvedTitleFont(hook);
+  return !!hook.leadText && titleLineEm(hook.leadText, font) < 12
+    && titleLineEm(hook.headline.slice(hook.leadText.length).trim(), font) < 8.6;
+};
+/** A title over open footage stays this long, also when its words are said sooner. */
+const SHORT_TITLE_MS = 2_000;
 const READ_MS_PER_LETTER = 70;
 const readMs = (headline: string) => Math.max(1_800, baseGraphemeCount(headline) * READ_MS_PER_LETTER);
 /** The question over a comparison is gone this long before the first answer, so the card can grow. */
@@ -189,7 +197,7 @@ function spokenEnds(headline: string, captions: readonly SpokenLine[]): number[]
  */
 function openingTitleEnd(
   headline: string, scenes: readonly OpeningScene[], captions: readonly SpokenLine[] | undefined, fixedMs: number,
-  words: readonly SpokenWord[] | undefined,
+  words: readonly SpokenWord[] | undefined, minMs: number,
 ): number | undefined {
   const first = scenes.find((scene) => startOf(scene) < 100);
   const card = first && isCard(first) ? first : undefined;
@@ -204,7 +212,7 @@ function openingTitleEnd(
     return cut && startOf(cut) <= 5_000 ? startOf(cut) : undefined;
   }
   const between = (from: number, to: number) => ends.filter((end) => end >= from && end <= to).at(-1);
-  let end = Math.max(MIN_OPENING_TITLE_MS, said <= MAX_OPENING_TITLE_MS ? said
+  let end = Math.max(minMs, said <= MAX_OPENING_TITLE_MS ? said
     : between(MIN_OPENING_TITLE_MS, LONG_TITLE_MS) ?? LONG_TITLE_MS);
   // A card has its own message, and the ink for a paper card cannot be read off it.
   const limit = cuts.find((scene) => startOf(scene) >= MIN_OPENING_TITLE_MS && (card || isCard(scene)));
@@ -215,11 +223,25 @@ function openingTitleEnd(
   }
   // In the pause after its last word it goes with its picture: at the cut, not a moment later
   // over the next shot, and not a moment before it.
-  const saidBy = words?.filter((word) => word.startMs < end).at(-1)?.endMs ?? end;
+  const saidBy = words?.filter((word) => word.startMs < Math.min(said, end)).at(-1)?.endMs ?? end;
   const next = captions?.find((caption) => caption.startMs >= end)?.startMs ?? Infinity;
   return cuts.map(startOf).find((at) => at >= MIN_OPENING_TITLE_MS && at <= MAX_OPENING_TITLE_MS && (at < end
     ? end - at <= NEAR_CUT_MS || (at >= saidBy - LAST_SOUND_MS && end - at <= TITLE_TAIL_MS)
     : at <= next && at - end <= NEAR_CUT_MS)) ?? end;
+}
+
+/**
+ * A low title is placed for the person in the first shot. Nobody knows where the face is in the
+ * next one, so it leaves at that cut, once its words are said, and sooner when a caption needs its room.
+ */
+function shotTitleEnd(
+  headline: string, scenes: readonly OpeningScene[], captions: readonly SpokenLine[] | undefined, fixedMs: number,
+): number | undefined {
+  const said = (captions?.length ? spokenEnds(headline, captions).at(-1) : undefined) ?? readMs(headline);
+  const cut = scenes.map(startOf).sort((a, b) => a - b)
+    .find((at) => at >= Math.max(SHORT_TITLE_MS, said - LAST_SOUND_MS) && at < fixedMs);
+  const next = captions?.find((caption) => caption.startMs >= said)?.startMs;
+  return cut !== undefined && next !== undefined && cut - next > NEAR_CUT_MS ? Math.max(MIN_OPENING_TITLE_MS, next) : cut;
 }
 
 /** The two sides of a comparison written from the script, when the clip opens on that card. */
@@ -317,9 +339,12 @@ export function positionOpeningTitle(
     const card = first && isCard(first) ? first : undefined;
     // A chosen duration and words someone wrote stay as long as they were given.
     const pair = openingPair(visible);
-    const end = !followsVoice(hook, hook.durationMs) ? undefined
+    // A low title gives its room to the caption that comes after its words.
+    const high = !card && !autoPill && hook.topPercent < 40;
+    const end = followsShot(hook, hook.durationMs) ? shotTitleEnd(hook.headline, visible, captions, hook.durationMs)
+      : !followsVoice(hook, hook.durationMs) ? undefined
       : pair?.text === hook.headline ? Math.max(readMs(hook.headline), Math.min(pair.untilMs, MAX_OPENING_TITLE_MS))
-      : openingTitleEnd(hook.headline, visible, captions, hook.durationMs, words);
+      : openingTitleEnd(hook.headline, visible, captions, hook.durationMs, words, high ? SHORT_TITLE_MS : MIN_OPENING_TITLE_MS);
     // The ink is for that card only, so not for a title that outlives it.
     const gone = end ?? hook.durationMs;
     const paperInk = card && !(hook.typed && visible.some((scene) => scene !== card && startOf(scene) < gone))
@@ -341,7 +366,7 @@ export function positionOpeningTitle(
       const alone = captions?.length && spokenEnds(hook.headline, captions).some((said) => said >= gone - NEAR_CUT_MS);
       const low = alone ? Math.min(LONE_TITLE_TOP, (subtitleTop ?? 100) - LONE_TITLE_GAP)
         : Math.min(PILL_TITLE_TOP, (subtitleTop ?? 100) - HEADLINE_SUBTITLE_COLLISION_PERCENT);
-      if (untouched) rest = hook.preset === "viral" ? low : PLATE_TITLE_TOP;
+      if (untouched) rest = hook.preset === "viral" ? low : PLATE_TITLE_TOP - (isTwoLines(hook) ? ONE_LINE_LIFT : 0);
       // A drawn panel has its subject in the middle.
       else if (autoDirection && alone && hook.artDirection === "comic-story" && rest > 40) rest = low;
     }
