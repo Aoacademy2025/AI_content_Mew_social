@@ -1,6 +1,8 @@
 import type { MotionBrandCi } from "../lib/motion-broll-catalog";
 import { motionAction, motionSubject } from "./MotionAction";
 import { archiveEvent } from "./archive-art";
+import { isFirstLookText } from "../lib/look";
+import { pictureWords } from "./picture-words";
 import { doodleProp } from "./study-doodle";
 
 type Direction = MotionBrandCi["direction"];
@@ -21,7 +23,8 @@ const SCENES: readonly (readonly [string, readonly NonNullable<Direction>[], Reg
   ["city", ["editorial"], /เมือง|ตึก|อาคาร|กรุงเทพ|city|town/i],
 ];
 export function sceneSubject(direction: Direction, text: string): string | undefined {
-  return SCENES.find(([, directions, words]) => !!direction && directions.includes(direction) && words.test(text))?.[0];
+  const copy = isFirstLookText() ? text : pictureWords(text);
+  return SCENES.find(([, directions, words]) => !!direction && directions.includes(direction) && words.test(copy))?.[0];
 }
 
 /**

@@ -1,4 +1,5 @@
 import type { SpokenClock } from "../lib/thai-clock";
+import { pictureWords } from "./picture-words";
 
 type Surface = CanvasRenderingContext2D;
 type Paint = string | CanvasGradient;
@@ -11,18 +12,18 @@ const CLUES = {
   padlock: /แม่กุญแจ/u,
   key: /กุญแจ(?!สำคัญ|มือ|ซอล|เสียง)/u,
   cctv: /กล้องวงจรปิด|กล้องหน้าบ้าน|CCTV/iu,
-  camera: /กล้อง(?!จุลทรรศน์|ส่อง|โทรทรรศน์)/u,
+  camera: /(?<!ข้าว|ส่อง)กล้อง(?!จุลทรรศน์|·|ส่อง|ดูดาว|ผ่าตัด)/u,
   photo: /รูปถ่าย|ภาพถ่าย|รูปเก่า|ภาพเก่า|รูปภาพ|รูปหนึ่งใบ/u,
   phone: /โทรศัพท์|มือถือ|สมาร์[ตท]โฟน/u,
   map: /แผนที่/u,
   receipt: /ใบเสร็จ|สลิป|บิล(?!เลียด|ลี่|บอร์ด|ด์)/u,
   ticket: /ตั๋ว/u,
   email: /อีเมล|e-?mail/iu,
-  letter: /จดหมาย|โน้ต(?!บุ๊)|กระดาษ|ซองเอกสาร|ลายมือ/u,
-  book: /สมุด|ไดอารี|บันทึก|หนังสือ(?!เดินทาง|พิมพ์)/u,
+  letter: /จดหมาย|โน้ต(?!บุ๊)|(?<!ถุง|แก้ว|หลอด|กล่อง|จาน|ลัง)กระดาษ(?!ทิชชู|ชำระ|ทราย|ฟอยล์|ห่อ|เช็ด|ลัง)|ซองเอกสาร|ลายมือ/u,
+  book: /(?<!ห้อง)สมุด|ไดอารี|บันทึก(?!เสียง|ภาพ|วิดีโอ|หน้าจอ|สถิติ|การประชุม)|หนังสือ(?!เดินทาง|พิมพ์)/u,
   watch: /นาฬิกา/u,
   wallet: /กระเป๋า(?:เงิน|สตางค์|ตัง)|เงินสด|ธนบัตร/u,
-  bag: /กระเป๋า/u,
+  bag: /กระเป๋า(?!หนัก|ฉีก|แบน|แห้ง|รถ|กางเกง|เสื้อ|ปัสสาวะ)/u,
   glasses: /แว่น(?:ตา|กันแดด|ดำ)?(?!ขยาย)/u,
   magnifier: /แว่นขยาย/u,
   ring: /แหวน/u,
@@ -30,7 +31,7 @@ const CLUES = {
   shoe: /รองเท้า/u,
   hat: /หมวก/u,
   umbrella: /ร่ม(?!รื่น|เงา|เย็น|ไม้|โพธิ์|ชูชีพ)/u,
-  box: /กล่อง/u,
+  box: /(?<!ข้าว|นม)กล่อง(?!ข้าว|อาหาร|นม)/u,
   door: /ประตู(?!น้ำ|ชัย)/u,
   car: /รถยนต์|รถเก๋ง|รถ(?:สี|คัน|ตู้|กระบะ)|ป้ายทะเบียน|รอยล้อ/u,
   candle: /เทียน(?!ไข้)/u,
@@ -40,7 +41,8 @@ const CLUES = {
 export type ClueKind = keyof typeof CLUES;
 
 /** The object a clue names, or null when it names none we can draw truthfully. */
-export function clueKind(text: string): ClueKind | null {
+export function clueKind(copy: string): ClueKind | null {
+  const text = pictureWords(copy);
   const absent = text.search(/ไม่(?:พบ|มี|เจอ|เห็น|ใช่|ทิ้ง|เหลือ)|ไร้|ปราศจาก/u);
   const found = (Object.keys(CLUES) as ClueKind[])
     .map(kind => ({ kind, at: text.search(CLUES[kind]) }))

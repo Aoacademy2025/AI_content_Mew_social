@@ -3,6 +3,7 @@ import { motionQuantities, motionTextBoundaries } from "../lib/motion-text";
 import { currencySign, spokenMoney } from "../lib/spoken-price";
 import { cardCutBoundaries } from "../lib/tts-timing";
 import { motionClock } from "./motion-reveal";
+import { pictureWords } from "./picture-words";
 
 type Paint = string | CanvasGradient;
 type Context = CanvasRenderingContext2D;
@@ -40,11 +41,11 @@ function chatRows(items: readonly string[] | undefined, script: boolean) {
 
 type NoticeKind = "money" | "parcel" | "rating" | "order" | "person" | "heart" | "calendar" | "chat" | "bell";
 const NOTICE_KINDS: [NoticeKind, RegExp][] = [
-  ["rating", /ดาว(?!น์|เทียม|เคราะห์|โหลด)|รีวิว|คะแนน/u],
+  ["rating", /(?:[0-9๐-๙]|หนึ่ง|สอง|สาม|สี่|ห้า|ให้|กี่|ติด|ได้)\s*ดาว(?!น์|เทียม|เคราะห์|โหลด)|ดาวเต็ม|รีวิว|คะแนน/u],
   ["parcel", /พัสดุ|จัดส่ง|ขนส่ง|ส่ง(?:ของ|สินค้า|กล่อง|แล้ว|ถึง|ฟรี)|(?:ของ|สินค้า|กล่อง)(?:มา)?(?:ถึง|ส่ง)|แพ็[กค]/u],
   ["money", /บาท|฿|ยอด(?:เงิน|เข้า|ขาย|โอน|รับ|รวม)|เงิน(?:เข้า|โอน)|โอน(?:เงิน|แล้ว|เข้า)|รายได้|กำไร|ชำระ|จ่าย(?:เงิน|แล้ว)/u],
   ["order", /ออ(?:ร์)?เดอร์|คำสั่งซื้อ|สั่ง(?:ซื้อ|เพิ่ม|แล้ว)|ตะกร้า|\border\b/iu],
-  ["calendar", /นัด|จอง(?!เวร)|คิว|ตาราง/u],
+  ["calendar", /(?<!ตลาด)นัด(?!เดียว)|จอง(?!เวร|หอง)|คิว(?!อาร์|บิก|ท์|ต์|\s*r)|ตาราง(?!เมตร|วา|นิ้ว|กิโล|ฟุต)/iu],
   ["heart", /ไล[กค]์|ถูกใจ|กดใจ|หัวใจ/u],
   ["person", /ผู้ติดตาม|คนติดตาม|สมาชิก|ลูกค้าใหม่|คนใหม่/u],
   ["chat", /ข้อความ|แช[ตท]|คอมเมน|ความเห็น|ทัก|ตอบ|ถาม|\b(?:dm|line|chat|inbox)\b/iu],
@@ -52,7 +53,8 @@ const NOTICE_KINDS: [NoticeKind, RegExp][] = [
 
 /** The picture of a notice follows what the notice says, never its position. */
 export function chatNoticeKind(text: string): NoticeKind {
-  return NOTICE_KINDS.find(([kind, words]) => words.test(text) || kind === "money" && spokenMoney(text).length > 0)?.[0] ?? "bell";
+  const named = pictureWords(text);
+  return NOTICE_KINDS.find(([kind, words]) => words.test(named) || kind === "money" && spokenMoney(text).length > 0)?.[0] ?? "bell";
 }
 
 const STAR_WORDS: Record<string, number> = { หนึ่ง: 1, สอง: 2, สาม: 3, สี่: 4, ห้า: 5 };

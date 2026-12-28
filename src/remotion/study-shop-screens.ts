@@ -1,5 +1,6 @@
 import { spokenMoney, type PriceTag } from "../lib/spoken-price";
 import { remindedText } from "./object-art";
+import { pictureWords } from "./picture-words";
 import type { Brushes } from "./study-bento";
 
 /** What the phone shows while a phrase is said. */
@@ -14,7 +15,7 @@ const SCREENS: readonly (readonly [ShopScreen, RegExp])[] = [
   ["grid", /รวมสินค้า|(?:เพิ่ม|ลง|ใส่|จัด|วาง)สินค้า|หน้าร้าน|หน้าเดียว|catalog|storefront/iu],
 ];
 export function shopScreen(phrase: string): ShopScreen | undefined {
-  const words = remindedText(phrase);
+  const words = pictureWords(remindedText(phrase));
   return SCREENS.find(([screen, named]) => named.test(words) || screen === "price" && spokenMoney(words).length > 0)?.[0];
 }
 
