@@ -1,4 +1,5 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
+import { isFirstLookText } from "../lib/look";
 import { mixFrameColor as mix } from "../lib/motion-frames";
 import { HELD_STEP_MS, noteStart, numberParts, readNumberScene, resultStart, savingLinesFrom, savingLineTimes, SIGN, type NumberScene, type PriceScene, type SavingScene, type ValueScene, type VersusScene } from "../lib/motion-number-scene";
 import { motionQuantities, motionTextBoundaries } from "../lib/motion-text";
@@ -647,7 +648,8 @@ function calendar(s: Stage, x: number, y: number, w: number, h: number, days: nu
   }
 }
 
-function tiles(s: Stage, x: number, y: number, w: number, h: number, total: number, q: number, unit: string) {
+const LEFT_OVER = /เหลือ|ขาด|ยังไม่|รออีก/u;
+function tiles(s: Stage, x: number, y: number, w: number, h: number, total: number, q: number, unit: string, open = false) {
   const { c, primary, accent, ink } = s, person = /(?:คน|ราย|ท่าน)$/u.test(unit), leaf = /(?:สัปดาห์|เดือน|ปี)$/u.test(unit), star = /ดาว$/u.test(unit);
   let cols = 1;
   while (Math.ceil(total / cols) * (w / cols) > h && cols < 14) cols++;
@@ -673,8 +675,9 @@ function tiles(s: Stage, x: number, y: number, w: number, h: number, total: numb
       for (let k = 0; k < 12; k++) oval(c, (k % 4 - 1.5) * size * 0.2, -size * 0.08 + Math.floor(k / 4) * size * 0.19, size * 0.05, size * 0.05, mix("#F8FAFC", primary, 0.55));
     } else if (star) sparkle(c, 0, 0, size * 0.56, i % 5 === 4 ? primary : accent);
     else {
+      // "เหลืออีก 54 ตัว": what is still to be done has no tick.
       box(c, -size / 2, -size / 2, size, size, size * 0.24, fill);
-      tick(c, 0, 0, size * 0.5, inkFor(i % 5 === 4 ? accent : primary), Math.max(2, size * 0.09), 1);
+      if (!open) tick(c, 0, 0, size * 0.5, inkFor(i % 5 === 4 ? accent : primary), Math.max(2, size * 0.09), 1);
     }
     c.restore();
   }
@@ -879,7 +882,7 @@ function valueScene(s: Stage, scene: ValueScene) {
   } else if (scene.art === "clock") clock(s, 270, mid, Math.min(120, h / 2 - 14), scene, q);
   else if (scene.art === "days") calendar(s, 270, artTop + 14, Math.min(420, h * 1.8), h - 14, whole, q);
   // What is counted comes with its amount: before that it would be a row of empty boxes.
-  else if (scene.art === "tiles") tiles(s, 270, artTop, 440, h, whole, clamp((s.t - comes.start) / Math.max(0.12, Math.min(0.6, s.settle - comes.start))), scene.parts?.unit ?? "");
+  else if (scene.art === "tiles") tiles(s, 270, artTop, 440, h, whole, clamp((s.t - comes.start) / Math.max(0.12, Math.min(0.6, s.settle - comes.start))), scene.parts?.unit ?? "", !isFirstLookText() && LEFT_OVER.test(scene.label));
   else if (scene.art === "trend") trendBars(s, 270, artTop + 6, 400, h - 6, scene.trend === "up", q);
   else if (scene.art === "battery") {
     const bh = Math.min(150, h - 20), bw = 330, x = 262 - bw / 2, y0 = mid - bh / 2;

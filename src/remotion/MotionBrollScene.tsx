@@ -13,6 +13,8 @@ import type { CardDip } from "../lib/motion-visible-copy";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { asksFirst } from "../lib/motion-number-scene";
+import { readableEarly } from "../lib/waiting-rows";
+import { AMOUNT_SOFT } from "./amount-said";
 import { motionTextBoundaries } from "../lib/motion-text";
 import { lineCuts } from "../lib/phrase-breaks";
 import {
@@ -1077,17 +1079,18 @@ function paintCard(canvas: HTMLCanvasElement | null, config: MotionTemplateConfi
         ctx.stroke();
       }
     }
-    // Below a question the lines wait until they are said, so the card does not give the answer away.
-    const total = options?.durationMs ?? 0, spoken = !firstLook && pages === 1 && total > 0 && asksFirst(lead) ? props.revealAtMs?.slice(-rows.length) ?? [] : [];
+    // The lines stand there softly until they are said. A price, a result and what is below a question wait, so the card gives nothing away.
+    const total = options?.durationMs ?? 0, spoken = !firstLook && pages === 1 && total > 0 ? props.revealAtMs?.slice(-rows.length) ?? [] : [];
+    const early = spoken.length !== rows.length || asksFirst(lead) ? 0 : readableEarly(rows, () => false, spoken[0] / 1000);
     slots.forEach((line, i) => {
-      const enter = spoken.length === rows.length
-        ? easeOutCubic(clamp01((p * total - Math.min(spoken[i] - 140, total - 1000)) / 400))
-        : reveal(page / pages + .09 + i * .09);
+      const arrives = reveal(page / pages + .09 + i * .09), timed = spoken.length === rows.length;
+      const said = timed ? easeOutCubic(clamp01((p * total - Math.min(spoken[i] - 140, total - 1000)) / 400)) : 1;
+      const soft = timed && i < early, enter = soft ? Math.max(arrives, said) : timed ? said : arrives;
       if (!enter) return;
       const y = start + step * (i + .5);
       const metric = line === badge && glass;
       ctx.save();
-      ctx.globalAlpha = enter;
+      ctx.globalAlpha = soft ? enter * (AMOUNT_SOFT + (1 - AMOUNT_SOFT) * said) : enter;
       ctx.translate(0, (1 - enter) * 14);
       if (paper) {
         drawCard(left, y - step / 2 + 6, width, step - 12, i === 0 ? "#FFDF75" : "#FFFFFF", 14, ink, 3);

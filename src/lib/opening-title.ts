@@ -378,11 +378,12 @@ const STARTS_VERB = new RegExp(`^(?:เตือน|ทรง|${TELLS.source})`,
 /** What is only said of a person or a company. */
 const LIFE = /^(?:เกิด(?:เมื่อ|ปี|ที่|ใน|วันที่)|เสียชีวิต|ถูก|เคย|ก่อตั้ง|ค้นพบ|ประดิษฐ์|คว้า|เป็น(?:คน|ผู้|นัก|ลูก))/u;
 /** One of several steps, or somebody and something named before. */
-const NEEDS_MORE = /^(?:หนึ่ง|สอง|สาม|สี่|ห้า|ข้อ|อันดับ|ขั้น|เบาะแส|อย่างแรก|อย่างที่|มัน|เขา|เธอ|นี่|นั่น|แบบนี้|แบบนั้น|คำตอบ|ปัญหา|สาเหตุ|เคล็ดลับ|วิธีนี้|เริ่มจาก|ลองดู|เช่น|อย่างเช่น|สิ(?=พา|ไป|กิน|มา)|(?:it|he|she|they|this|that|these|those|then|so|and|but|or)\b)|(?:คน|ตัว|อัน|ที่|แบบ)นั้น|จะได้(?=ไม่|มี)|^(?:คัน|ตัว|คน|อัน|ใบ)(?:หลัง|แรก|นี้)/iu;
+const NEEDS_MORE = /^(?:(?:ข้าง|ด้าน)(?:ใน|นอก|บน|ล่าง|หลัง)(?=มี|เป็น|พบ|เจอ)|ใน(?:นั้น|ตู้มี|กล่องมี)|หนึ่ง|สอง|สาม|สี่|ห้า|ข้อ|อันดับ|ขั้น|เบาะแส|อย่างแรก|อย่างที่|มัน|เขา|เธอ|นี่|นั่น|แบบนี้|แบบนั้น|คำตอบ|ปัญหา|สาเหตุ|เคล็ดลับ|วิธีนี้|เริ่มจาก|ลองดู|เช่น|อย่างเช่น|สิ(?=พา|ไป|กิน|มา)|(?:it|he|she|they|this|that|these|those|then|so|and|but|or)\b)|(?:คน|ตัว|อัน|ที่|แบบ)นั้น|จะได้(?=ไม่|มี)|^(?:คัน|ตัว|คน|อัน|ใบ)(?:หลัง|แรก|นี้)/iu;
 /** What to press or whom to call is the end of a clip, not its opening. */
 const CALLS_TO_ACT = /โทร|ทักมา|ทักแชท|ลิงก์|ลิงค์|ลิ้ง|แอดไลน์|คอมเมนต์|คอมเม้น|กดติดตาม|กดไลก์|กดแชร์|สนใจ|พร้อมส่ง|ขอบคุณ|จองคิว|@|\b(?:comment|follow|subscribe|click|dm)\b/iu;
 /** "มาดูกันว่าทำยังไง" says that something comes, not what. */
 const FILLER = /^(?:งั้น|เดี๋ยว|วันนี้)?(?:เรา|จะ|พา)*(?:มา|ไป)(?:ดู|ฟัง|หา|เริ่ม|ลอง|รู้จัก|ทำความรู้จัก|เรียนรู้)|^(?:ดู|ฟัง|อ่าน)(?:ให้|จน)จบ|^(?:ตามมา|เล่าให้ฟัง)/u;
+const ONLY_WHEN = /^(?:(?:เริ่ม|ตั้งแต่|ถึง|จน|เวลา|เปิด|ปิด|(?:คืน|วัน|เช้า|เย็น|บ่าย|ค่ำ|พรุ่ง|เดือน|สัปดาห์)(?:นี้|หน้า)|วันที่|โมง|ทุ่ม|น\.|นาฬิกา|เป็นต้นไป)|[0-9๐-๙\s.:,-])+$/u;
 /** About two sentences are an opening. A list may be announced a little later. */
 const OPENING_UNITS = 90;
 const LIST_UNITS = 130;
@@ -407,7 +408,8 @@ function laterThought(phrases: Phrase[]): OpeningTitle | null {
     } else if (!i) continue;
     // "มารี คูรี | เกิดปี 1867": without the name nobody knows who.
     if (before && !before.closes && before.units <= 12 && !TELLS.test(before.text) && STARTS_VERB.test(text)) continue;
-    if (FILLER.test(text) || HALF.test(text) || GOES_ON.test(text) || MOVES_ON.test(text) || NEEDS_MORE.test(text) || CALLS_TO_ACT.test(text) || hangs(text)) continue;
+    // "เริ่มคืนนี้เวลา 22.00 น.": when, but not what.
+    if (ONLY_WHEN.test(text) || FILLER.test(text) || HALF.test(text) || GOES_ON.test(text) || MOVES_ON.test(text) || NEEDS_MORE.test(text) || CALLS_TO_ACT.test(text) || hangs(text)) continue;
     const asks = QUESTION.test(text), announces = ANNOUNCES.test(text);
     if (before && !before.closes && !announces && CONDITION.test(before.text) && !hasMainClause(before.text)) continue;
     const title = alone({ ...phrase, text });
@@ -424,7 +426,7 @@ function laterThought(phrases: Phrase[]): OpeningTitle | null {
   return best;
 }
 
-const CHANGES = /^(?:(?:ปรับ)?(?:ลด|เพิ่ม|ขึ้น)(?:ลง|ขึ้น|ราคา|อีก)|พุ่ง|ร่วง|ตก(?=เหลือ|ลง|ฮวบ))/u;
+const CHANGES = /^(?:(?:ปรับ)?(?:ลด|เพิ่ม|ขึ้น)(?:ลง|ขึ้น|ราคา|อีก|เป็น)|พุ่ง|ร่วง|ตก(?=เหลือ|ลง|ฮวบ))/u;
 const TWO_SIDES = /^(\S.*?) (กับ\S.*?) (?:อันไหน|แบบไหน|อย่างไหน|อะไร|ต่างกัน|เลือก)/u;
 
 /** A first sentence that is too long: what it is about, "ราคาทุเรียนหมอนทองหน้าสวน | เช้านี้ร่วงเหลือ…". A later sentence would leave that out. */
@@ -435,7 +437,8 @@ function beginningOf([first]: Phrase[]): OpeningTitle | null {
   if (one && units(one) <= MAX_LEAD && units(other) <= MAX_TWO_LINE_KEY && isWhole(one + " " + other, MAX_WHOLE_THOUGHT)) return { text: one + " " + other, lead: one };
   const about = phraseBreaks(first.text).find(({ index, cost }) => {
     const [kept, rest] = [first.text.slice(0, index).trimEnd(), first.text.slice(index)];
-    return cost <= 2 && units(kept) >= 11 && units(kept) <= MAX_THOUGHT && !hangs(kept) && !ABOUT_SOMEBODY.test(kept)
+    // "ปล่อยน้ำเขื่อนเจ้าพระยา | เพิ่มเป็น 1,850": a new amount surely starts what is told of it.
+    return (cost <= 2 || /^(?:เพิ่ม|ลด|ขึ้น|ลง)เป็น ?[0-9๐-๙]/u.test(rest)) && units(kept) >= 11 && units(kept) <= MAX_THOUGHT && !hangs(kept) && !ABOUT_SOMEBODY.test(kept)
       && (SETS_TIME.test(rest) || startsClause(kept, rest) || TELLS_MORE.test(rest) || CHANGES.test(rest));
   });
   return about ? alone({ ...first, text: first.text.slice(0, about.index).trimEnd() }) : null;
@@ -457,7 +460,8 @@ export function openingTitle(source: string): OpeningTitle {
   const other = beginningOf(phrases) ?? laterThought(phrases);
   if (other) return other;
   // "เมื่อปี พ.ศ. 2510 ชาวบ้านคนหนึ่ง…", and all of it is too long: the year stands over the picture by itself.
-  const year = /^(?:เมื่อ|ใน)?ปี ?(?:[พค]\.ศ\. ?)?[0-9๐-๙]{4}(?=\s|$)/u.exec(phrases[0]?.text ?? "")?.[0];
+  // So does "14 กุมภาพันธ์ 2541".
+  const year = /^(?:(?:เมื่อ|ใน)?ปี ?(?:[พค]\.ศ\. ?)?|(?:(?:เมื่อ)?วันที่ ?)?[0-9๐-๙]{1,2} [ก-ฮเ-ไ][\u0E00-\u0E7F]{3,10}(?:คม|ยน|พันธ์) ?(?:พ\.ศ\. ?)?)[0-9๐-๙]{4}(?=\s|$)/u.exec(phrases[0]?.text ?? "")?.[0];
   return year ? { text: year, lead: "" } : { text: "" };
 }
 

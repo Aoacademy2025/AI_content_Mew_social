@@ -141,6 +141,7 @@ const LATER = /^(?:แต่|ส่วน|พอ)?\s*(?:ตอนนี้|เ�
 const BY_HAND = /(?:จด|เขียน|พิมพ์|กรอก|นับ|คิดเลข|คัดลอก)(?:ด้วย|เอง)?\s*มือ|(?:write|count|type|copy)\S* by hand/iu;
 /** All was for nothing, and the thing is one's own in the end: said of one side alone, both tell who lost. */
 const LOST = /ไม่(?:ได้|เหลือ)อะไร(?=เลย|สักอย่าง|กลับ|$|\s)|สูญเปล่า|เสียเปล่า/u;
+const MESSY = /พันกัน|หา(?:ของ|อะไร)?(?:ก็)?ไม่เจอ|เละเทะ|เลอะเทอะ|รกรุงรัง/u;
 const OWNED = /(?<!ไม่(?:ได้|เคย|มีวัน|มีทาง)?)เป็นของ(?:เรา|ตัวเอง|คุณ|ผม|ฉัน)/u;
 type Mood = "sad" | "happy" | "calm";
 /**
@@ -154,7 +155,7 @@ export function sideMoods(left: string, right: string): { left: Mood; right: Moo
   }
   // Good and bad in one breath is no clear word.
   const sure = (copy: string) => {
-    if (LOST.test(copy)) return "sad";
+    if (LOST.test(copy) || MESSY.test(copy)) return "sad";
     if (OWNED.test(copy)) return "happy";
     const mood = doodleMood(copy);
     return mood === "happy" && BAD.test(pictureWords(copy).replace(RELIEF, " ").replace(GOOD, " ")) ? null : mood;

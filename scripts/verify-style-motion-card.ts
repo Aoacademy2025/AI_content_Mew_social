@@ -1629,6 +1629,7 @@ withLookText(CURRENT_LOOK, () => {
     ["เมื่อก่อนจดด้วยมือ", "ตอนนี้ระบบทำให้", "sad/happy"],
     ["เมื่อก่อนเปิดเก้าโมง", "ตอนนี้เปิดแปดโมง", "calm/calm"],
     ["เช่าแผง ไม่เป็นของเรา", "ซื้อแผง จ่ายแพง", "calm/calm"],
+    ["ก่อนจัดสายไฟพันกันหาของไม่เจอ", "หลังจัดเหลือแค่จอโคมไฟ", "sad/happy"],
   ]) check(`"${left}" beside "${right}" looks ${want}`, mood(left, right) === want, mood(left, right));
   check("a time word that leans on the next word stays with it", timeHead("ก่อนใช้แอปเงินหาย") === "" && timeHead("เมื่อก่อน เงินหาย").trim() === "เมื่อก่อน");
 
