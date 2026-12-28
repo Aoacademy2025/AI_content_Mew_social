@@ -1,6 +1,8 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { motionTextBoundaries } from "../lib/motion-text";
 import { currencySign, spokenMoney } from "../lib/spoken-price";
+import { readableEarly, withoutOwnMark } from "../lib/waiting-rows";
+import { breakLines } from "./motion-lines";
 import { motionClock } from "./motion-reveal";
 import { remindedText } from "./object-art";
 import type { Brushes } from "./study-bento";
@@ -287,6 +289,9 @@ function wrapped(c: Canvas, text: string, width: number, font: (size: number) =>
 }
 
 const CAPTION_LINE = 682;
+/** Smaller letters than this cannot be read on a phone. */
+const READABLE = 27;
+const LEADING = 1.24;
 
 /** The finished picture stands still this long before the card ends, in seconds. */
 const STILL = .8;
@@ -346,11 +351,37 @@ export function paintExpertSteps(
     rowH = Math.min(rowH, (room - (headed ? 140 : 200)) / count);
     panelH = Math.min(panelH, room - count * rowH);
   }
-  const high = panelH + 18 + count * rowH + (count - 1) * gap;
+  const rowR = Math.min(25, rowH * .31), textX = 42 + 24 + 2 * rowR + 18;
+  const kinds = items.map((text) => stepPicture(text));
+  const own = items.map((text, i) => withoutOwnMark(text, markOf(i)));
+  const roomOf = (i: number) => (kinds[i] ? 420 : 476) - textX;
+  let set = own.map((text, i) => wrapped(c, text, roomOf(i), font, rowH > 90 ? 38 : rowH > 70 ? 34 : 28));
+  let heights = items.map(() => rowH);
+  if (set.some((row) => row.size < READABLE)) {
+    // Long rows get the height they need, and the picture what is left of the card.
+    const most = (props.captionBelow ? CAPTION_LINE : 880) - (top || 112) - (count - 1) * gap;
+    for (const [size, picture] of [[32, 130], [30, 130], [28, 130], [32, 0], [30, 0], [28, 0], [READABLE, 0], [25, 0], [23, 0], [21, 0]]) {
+      const wide = (text: string) => { c.font = font(size); return c.measureText(text).width; };
+      const broken = own.map((text, i) => breakLines(text, wide, { width: roomOf(i), height: 4 * size * LEADING, max: size, lines: 4, leading: LEADING }));
+      const letters = Math.min(...broken.map((row) => row.size));
+      if (letters < Math.min(size, READABLE)) continue;
+      const next = broken.map(({ lines }) => ({ size: letters, lines }));
+      const tall = next.map((row) => Math.max(2 * rowR + 14, row.lines.length * letters * LEADING + 22));
+      const left = most - tall.reduce((sum, h) => sum + h, 0) - 18;
+      if (left < (picture || -18)) continue;
+      [set, heights] = [next, tall];
+      panelH = picture ? Math.min(panelH, left) : 0;
+      break;
+    }
+  }
+  const above = panelH ? panelH + 18 : 0;
+  const ys = heights.map((_, i) => above + heights.slice(0, i).reduce((sum, h) => sum + h + gap, 0));
+  const high = above + heights.reduce((sum, h) => sum + h, 0) + (count - 1) * gap;
   if (!headed) top = props.captionBelow ? 112 + (CAPTION_LINE - 112 - high) / 2 : Math.max(120, 474 - high / 2);
   const open = ease(t, 0, .5);
 
   c.save();
+  if (!panelH) c.globalAlpha = 0;
   c.translate(0, 24 * (1 - open));
   glass(42, top, 456, panelH, 35, .16);
   const cy = top + panelH / 2, size = panelH / 300;
@@ -397,13 +428,15 @@ export function paintExpertSteps(
   picture(current, .8 + .2 * closed, clamp(closed * 2 - 1), "summary");
   c.restore();
 
+  const early = clock.spoken ? readableEarly(items, (i) => Boolean(markOf(i))) : count;
   items.forEach((text, i) => {
+    const rowH = heights[i];
     const lit = i === 0 ? 1 : ease(t, at[i], .34);
     // At the end the light goes over the lines once more and stays on none of them.
     const mark = marked(i);
     const active = Math.max(i === current ? lit * (1 - marked(0)) : 0, .8 * Math.sin(Math.PI * mark));
     const enter = ease(t, .035 * i, .36);
-    const y = top + panelH + 18 + i * (rowH + gap) + 26 * (1 - enter);
+    const y = top + ys[i] + 26 * (1 - enter);
     const middle = y + rowH / 2;
     c.save();
     c.globalAlpha *= enter;
@@ -417,7 +450,7 @@ export function paintExpertSteps(
     }
     // Still to come: there to be read, but quiet.
     c.globalAlpha *= .46 + .54 * lit;
-    const r = Math.min(25, rowH * .31), left = 42 + 24 + r;
+    const r = rowR, left = 42 + 24 + r;
     if (markOf(i)) {
       oval(left, middle, r, r, "#151b43");
       stroke("#aab4ff", 2);
@@ -445,23 +478,22 @@ export function paintExpertSteps(
         else line("#10143a", r * .2, x, y, x + ax * short, y + ay * short);
       }
     } else star(left, middle, r * (.62 + .2 * Math.sin(Math.PI * mark)), lit > .5 ? "#a9e8ff" : "#8f9ae0");
-    const kind = stepPicture(text);
+    if (i >= early) c.globalAlpha *= lit;
+    const kind = kinds[i];
     if (kind) {
       c.save();
       c.translate(456, middle);
-      const small = rowH / 190;
+      const small = Math.min(rowH, 104) / 190;
       c.scale(small, small);
       paintPicture(c, b, kind, "#cfe6ff", 6.4, 0, currencySign(text, items));
       c.restore();
     }
-    const own = numbered(i) ? text.replace(new RegExp(`^${markOf(i)}[.)]\\s*(?=\\S)`, "u"), "") : text;
-    const from = left + r + 18, width = (kind ? 420 : 476) - from;
-    const { size: letters, lines } = wrapped(c, own, width, font, rowH > 90 ? 38 : rowH > 70 ? 34 : 28);
+    const { size: letters, lines } = set[i];
     c.textAlign = "left";
     c.textBaseline = "alphabetic";
     c.font = font(letters);
     c.fillStyle = "#ffffff";
-    lines.forEach((words, row) => c.fillText(words, from, middle + letters * .34 + (row - (lines.length - 1) / 2) * letters * 1.24));
+    lines.forEach((words, row) => c.fillText(words, textX, middle + letters * .34 + (row - (lines.length - 1) / 2) * letters * LEADING));
     c.restore();
   });
 }

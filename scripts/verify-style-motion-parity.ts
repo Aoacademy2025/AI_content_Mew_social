@@ -10,8 +10,11 @@ import {
 } from "../src/lib/motion-broll-catalog";
 import { motionQuantities } from "../src/lib/thai-quantities";
 import {
-  motionCardTexts, motionInsertCopy, planInsertWindows, timeMotionCard, timeMotionWindows,
+  motionCardTexts, motionInsertCopy, planInsertWindows, spokenPhrases, timeMotionCard, timeMotionWindows,
 } from "../src/lib/motion-insert-copy";
+import { readNumberScene } from "../src/lib/motion-number-scene";
+import { marksInScript } from "../src/lib/spoken-list";
+import { readableEarly, withoutOwnMark } from "../src/lib/waiting-rows";
 import { motionCopyWindows, placeStyleMotionCard, styleMotionPlan, wholeClipStarter } from "../src/lib/style-motion-card";
 import { motionWindowCopy, pickedMotionInsert } from "../src/lib/picked-motion-insert";
 import { shotPlan } from "../src/lib/stock-shot-plan";
@@ -292,4 +295,46 @@ test("a denied, guessed or conditional amount is never put up as a result", () =
     assert.equal(motionInsertCopy("hyperframe.kinetic-stat", text)?.badgeText, undefined, text);
   }
   assert.equal(motionInsertCopy("bento.pricing-verdict", "ไม่ลดราคาจาก 200 บาท เหลือ 100 บาท"), null);
+});
+
+test("a card row is a whole phrase, and the closing sentence is no part of the last step", () => {
+  for (const [script, rows] of [
+    ["ร้านนี้ส่งของให้มากกว่า 250 โรงเรียน ทั่วประเทศ", ["มากกว่า 250 โรงเรียน"]],
+    ["รอบนี้แถมให้อีก 2 กระปุก นะคะ", ["2 กระปุก"]],
+    ["ลูกค้าถามหาไซซ์ M ของเข้าพรุ่งนี้", ["ไซซ์ M"]],
+    ["ลูกค้าบอกว่า ชอบมาก", ["บอกว่า ชอบมาก"]],
+    ["งานเริ่มวันที่ 9 เมษายน 2570", ["9 เมษายน"]],
+    ["ใครกำลังจะย้ายบ้าน เซฟคลิปนี้ไว้", ["ใครกำลังจะย้ายบ้าน เซฟคลิปนี้ไว้"]],
+  ] as const) for (const row of rows) assert.ok(spokenPhrases(script).some(phrase => phrase.includes(row)), `${script}: ${spokenPhrases(script).join(" | ")}`);
+  // A result keeps its own moment, so it is not on screen before it is said.
+  assert.deepEqual(spokenPhrases("ครบเจ็ดวัน ก็มีเงิน 350 บาท"), ["ครบเจ็ดวัน", "ก็มีเงิน 350 บาท"]);
+  assert.deepEqual(spokenPhrases("1. ล้างหน้า 2. ทาครีม แล้วคุณจะเห็นผลในสองสัปดาห์"), ["1. ล้างหน้า", "2. ทาครีม", "แล้วคุณจะเห็นผลในสองสัปดาห์"]);
+  assert.deepEqual(spokenPhrases("4. รอเอกสาร 3 วัน แล้วอย่าลืมเก็บใบเสร็จไว้"), ["4. รอเอกสาร 3 วัน", "แล้วอย่าลืมเก็บใบเสร็จไว้"]);
+  assert.deepEqual(spokenPhrases("เรื่องนี้มี 2 ข้อ หนึ่ง นับสต็อกทุกเช้า สอง จดทุกบาทที่จ่าย"), ["เรื่องนี้มี 2 ข้อ", "หนึ่ง นับสต็อกทุกเช้า", "สอง จดทุกบาทที่จ่าย"]);
+});
+
+test("a waiting row hides a price, a share or a result, and a step keeps the number it has in the script", () => {
+  const plain = () => false, step = () => true;
+  assert.equal(readableEarly(["เราเคยใช้เวลาทั้งวัน", "พอเปลี่ยนระบบ", "เหลือแค่ 2 ชั่วโมง"], plain), 2);
+  assert.equal(readableEarly(["ต้มน้ำ", "บดเมล็ด", "เทน้ำวน"], step), 3);
+  assert.equal(readableEarly(["ต้มน้ำ", "พักไว้ 5 นาที", "เทน้ำวน"], step), 3, "an amount inside a step is something to do");
+  assert.equal(readableEarly(["สมัครวันนี้", "ลด 40%", "ส่งฟรี"], step), 1);
+  assert.equal(withoutOwnMark("3. บดเมล็ด", "3"), "บดเมล็ด");
+  assert.equal(withoutOwnMark("สอง ตั้งราคา", "2"), "ตั้งราคา");
+  assert.equal(withoutOwnMark("สองคนช่วยกัน", "2"), "สองคนช่วยกัน");
+  assert.equal(withoutOwnMark("3.5 ลิตรต่อวัน", "3"), "3.5 ลิตรต่อวัน");
+  const script = "ชงกาแฟ 3 ขั้นตอน 1. ต้มน้ำ 2. บดเมล็ด 3. เทน้ำวน ถ้าชอบกดติดตามไว้";
+  assert.deepEqual(marksInScript(script, ["3. เทน้ำวน", "ถ้าชอบกดติดตามไว้"]), ["3", ""], "what follows the list gets no invented number");
+});
+
+test("the two sides of a verdict never part a number from what it counts", () => {
+  const scene = readNumberScene("bento.pricing-verdict", { copySource: "script", leftText: "ผ่อน 6 เดือนไม่มีดอกเบี้ย", rightText: "ส่งฟรีภายใน 20 กิโลเมตร" });
+  assert.ok(scene?.kind === "versus");
+  assert.deepEqual([scene.left.name, scene.left.reason], ["ผ่อน", "6 เดือนไม่มีดอกเบี้ย"]);
+});
+
+test("what someone writes in a chat is a message, also when it opens the card", () => {
+  const copy = motionInsertCopy("chat.dm-conversation", "ลูกค้าถามต่อว่า ส่งวันนี้ไหม แอดมินตอบว่า ส่งทันค่ะ")!;
+  assert.equal(copy.title, undefined);
+  assert.equal(copy.items!.length, 2);
 });

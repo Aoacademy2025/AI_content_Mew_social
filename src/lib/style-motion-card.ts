@@ -17,7 +17,7 @@ import {
   type Beat, type InsertWindow, type PhraseClock,
 } from "./motion-insert-copy";
 import { motionAction, motionSubject } from "@/remotion/MotionAction";
-import { checklistMarks } from "./spoken-list";
+import { checklistMarks, marksInScript } from "./spoken-list";
 import { isFirstLookText } from "./look";
 import { narrativeMotionDirection } from "./motion-narrative";
 import {
@@ -437,12 +437,15 @@ function cardFromScript(input: {
   /** An earlier card of the same insert carries the heading and this many steps. */
   continued?: boolean;
   stepOffset?: number;
+  /** All that is said, when this card is one part of it. */
+  script?: string;
 }): MotionTemplateConfig {
   const themeId = motionTemplateEntry(input.templateId).themeId;
   const continued = input.continued === true;
   const copy = isFirstLookText() ? undefined : motionInsertCopy(input.templateId, input.spokenText, { continued })
     ?? motionInsertCopy(input.templateId, input.spokenText, { continued, crowded: true });
-  const rowMarks = copy?.items && !continued && input.templateId === "cue.step-checklist" ? checklistMarks(input.spokenText, copy.items) : undefined;
+  const rowMarks = !copy?.items || input.templateId !== "cue.step-checklist" ? undefined
+    : (continued ? undefined : checklistMarks(input.spokenText, copy.items)) ?? (input.script ? marksInScript(input.script, copy.items) : undefined);
   return planMotionSceneForWindow({
     themeId,
     templateId: input.templateId,
@@ -496,6 +499,7 @@ export function writePickedInsertsFromScript(
       templateId,
       continued: Boolean(earlier),
       stepOffset: earlier?.steps,
+      script: entry.scope === "starter" ? windows.map((window) => window.text).join(" ") : undefined,
       windowIndex: index,
       totalWindows: windows.length,
       spokenText,

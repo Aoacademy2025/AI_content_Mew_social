@@ -996,9 +996,10 @@ console.log("\n10. A look that draws its own cards cuts them where the speaker s
       if (lines.length !== copy[last]!.items!.length + (copy[last]!.title ? 1 : 0)
         || lines.some((line) => ms - line.fromMs < Math.min(1_000, ms) - 1)) wrong.held.push(at);
 
-      const heardOffCard = captions.some((caption) => !spokenKey(onCards).includes(spokenKey(caption.text))
-        && Math.min(caption.endMs, closes) - Math.max(caption.startMs, opens) > 180);
-      if (heardOffCard && !copy.every((one) => one === null || one.captionBelow)) wrong.caption.push(at);
+      // The card that is up while words are said that no card has. The other cards keep their full height.
+      const heardOffCard = captions.filter((caption) => !spokenKey(onCards).includes(spokenKey(caption.text)));
+      if (windows.some((w, i) => copy[i] && !copy[i]!.captionBelow && heardOffCard.some((caption) =>
+        Math.min(caption.endMs, closes, w.endMs) - Math.max(caption.startMs, opens, w.startMs) > 180))) wrong.caption.push(at);
       const cards = overlayMotionCards({ bgVideos: shots, durationInFrames: Math.round(endMs * .03) }, { presenter: { avatarMode: mode, avatarIntroSecs: introSecs, avatarTailSecs: tailSecs } });
       for (const { popup, visibleStart, dur } of previewCaptions(captions, { fps: 30, topPercent: 78, motionCards: cards, look: CURRENT_LOOK })) {
         const from = visibleStart / .03, to = (visibleStart + dur) / .03;

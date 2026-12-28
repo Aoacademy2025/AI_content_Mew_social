@@ -29,7 +29,7 @@ const ORDER = ["", "หนึ่ง", "สอง", "สาม", "สี่", "�
 const ENGLISH_ORDER = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
 const SORT = "(?:ข้อ|ขั้น(?:ตอน)?|สเต็ป|สเตป|วิธี|อย่าง|เรื่อง|จุด|อันดับ|สิ่ง|step|tip|no\\.?|number)";
 const NUMERAL = `([0-9๐-๙]{1,2}|${ORDER.slice(1).join("|")})`;
-const OWN_MARK = new RegExp(`^${NUMERAL}[.)](?![0-9๐-๙])`, "u");
+const OWN_MARK = new RegExp(`^(?:${NUMERAL}[.)](?![0-9๐-๙])|(${ORDER.slice(1).join("|")})\\s)`, "u");
 const OWN_ORDER = new RegExp(`^${SORT}\\s*(?:ที่\\s*)?${NUMERAL}(?![0-9๐-๙])`, "iu");
 const FIRST = new RegExp(`^(?:${SORT}แรก|เริ่มแรก|first\\b)`, "iu");
 const LAST = new RegExp(`^(?:และ)?(?:${SORT})?สุดท้าย|^(?:and )?(?:finally|last)\\b`, "iu");
@@ -40,7 +40,7 @@ const numberOf = (text: string) => ORDER.indexOf(text) > 0 ? ORDER.indexOf(text)
 /** The number a phrase gives itself: "1.", "ข้อสอง", "ขั้นที่ 3", "สุดท้าย". */
 function ownNumber(phrase: string, last: number): number {
   const own = phrase.match(OWN_MARK) ?? phrase.match(OWN_ORDER);
-  if (own) return numberOf(own[1]);
+  if (own) return numberOf(own[1] ?? own[2]);
   if (FIRST.test(phrase)) return 1;
   const english = ENGLISH_ORDER.indexOf(phrase.split(/[\s,:]/u)[0].toLowerCase());
   return english > 0 ? english : last && LAST.test(phrase) ? last + 1 : 0;
@@ -147,6 +147,13 @@ export function openListPhrases(phrases: readonly string[]): readonly string[] {
     if (spokenLists(all).some((list) => list.announced === at)) return openListPhrases(all);
   }
   return phrases;
+}
+
+/** The number of each row in the list the whole script tells, for a card that shows a part of it. What is no point has none. */
+export function marksInScript(script: string, items: readonly string[]): string[] | undefined {
+  const phrases = spokenPhrases(script);
+  const points = new Map(spokenLists(phrases).flatMap((list) => [...list.points].map(([i, number]) => [spokenKey(phrases[i]), String(number)] as const)));
+  return points.size ? items.map((item) => points.get(spokenKey(item)) ?? "") : undefined;
 }
 
 /** The marks of a numbered checklist made from `text`, when it announces its points. The other rows get none. */

@@ -86,24 +86,26 @@ const warmMessage = (text: string) => /ขอบคุณ|ขอบใจ|ปร
 const ASKING = /[?？]|(?:ไหม|มั้ย|หรือเปล่า|หรือยัง|รึยัง|เท่าไ(?:ร|หร่)|เมื่อไ(?:ร|หร่)|ที่ไหน|ยังไง|อย่างไร|กี่\S{1,8}|(?<!นะ|น่ะ|ล่ะ)คะ)\s*(?:คะ|ครับ|นะคะ|นะครับ|บ้าง|ดี)?\s*$/u;
 const REPLYING = /^(?:ได้(?:เลย|ค่ะ|ครับ|สิ|แน่นอน)|โอเค|ยินดี|ด้วยความยินดี|รับทราบ|จัดให้|(?:รอ)?สักครู่|มี(?:ค่ะ|ครับ|พร้อมส่ง)|ใช่(?:ค่ะ|ครับ|แล้ว)|ไม่เป็นไร|เดี๋ยว(?:เช็[กค]|ดู|จัด)|ขอโทษ|ขออภัย)/u;
 const VOICES: [RegExp, RegExp] = [
-  /^(?:ลูกค้า|ผู้ซื้อ|คนซื้อ|คนถาม)\s*(?:(?:ถาม|ตอบ|บอก|ทัก|พิมพ์)(?:มา|กลับ)?(?:ว่า)?|ว่า|[:：])/u,
-  /^(?:ร้าน(?:ค้า|เรา)?|แม่ค้า|พ่อค้า|แอดมิน|ทีมงาน|เรา)\s*(?:(?:ถาม|ตอบ|บอก|ทัก|พิมพ์)(?:มา|กลับ)?(?:ว่า)?|ว่า|[:：])/u,
+  /^(?:(?:วัน|ตอน|พอ|แล้ว|เช้า|เย็น|คืน|ต่อมา|จากนั้น)[ก-๎]{0,8}?)?(?:ลูกค้า|ผู้ซื้อ|คนซื้อ|คนถาม)\s*(?:(?:ส่ง[ก-๎]{0,8}?มา)?(?:ถาม|ตอบ|บอก|ทัก|พิมพ์)(?:มา|ต่อ|กลับ|เพิ่ม|อีก)*(?:ว่า)?|ว่า|[:：])/u,
+  /^(?:ร้าน(?:ค้า|เรา)?|แม่ค้า|พ่อค้า|แอดมิน|ทีมงาน|เรา)\s*(?:(?:ถาม|ตอบ|บอก|ทัก|พิมพ์)(?:มา|ต่อ|กลับ|เพิ่ม|อีก|ไป)*(?:ว่า)?|ว่า|[:：])/u,
 ];
 /**
- * Who says each message: false for the person who opens the chat, true for the other
- * one. A message changes sides only when its words show a new speaker: a named speaker,
+ * Who says each message: false for the customer, or the person who opens the chat, true for
+ * the other one. A message changes sides only when its words show a new speaker: a named speaker,
  * the other polite particle, an answer to a question or to a request.
  */
 export function chatSides(texts: readonly string[]): boolean[] {
   const male = [undefined, undefined] as (boolean | undefined)[];
-  let side = 0, first: number | null = null, asker: number | null = null;
+  const speakers = texts.map(text => VOICES.findIndex(voice => voice.test(text)));
+  // A clip has many of these cards: the shop stays on its side, also when it speaks first.
+  let side = speakers.some(voice => voice >= 0) && /^เดี๋ยว.*ให้/u.test(texts[0]) ? 1 : 0;
+  let asker: number | null = null;
   return texts.map((text, i) => {
     const before = texts[i - 1];
-    const named = VOICES.findIndex(voice => voice.test(text));
+    const named = speakers[i];
     const gender = /ครับ|(?<!เ)ผม(?!ร่วง|หงอก|สวย|เสีย|แห้ง)/u.test(text) ? true : /ค่ะ|(?:^|[^ก-๙])หนู|คะ(?:\s|$|[?？])/u.test(text) ? false : undefined;
     if (named >= 0) {
-      first ??= i ? (named === 0 ? side : 1 - side) : named;
-      side = named === first ? 0 : 1;
+      side = named;
     } else if (before !== undefined) {
       const other = 1 - side;
       if (gender !== undefined && male[side] !== undefined && male[side] !== gender) side = other;

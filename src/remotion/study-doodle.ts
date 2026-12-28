@@ -1,6 +1,7 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { currencySign } from "../lib/spoken-price";
 import { spokenClock, type SpokenClock } from "../lib/thai-clock";
+import { readableEarly, withoutOwnMark } from "../lib/waiting-rows";
 import { boardStepArt, paintBoardStep } from "./board-step-art";
 import { breakLines } from "./motion-lines";
 import { motionClock } from "./motion-reveal";
@@ -72,7 +73,7 @@ export function doodleProp(text: string): DoodleProp | null {
   return found;
 }
 
-const BAD = /แย่(?!ง)|เหนื่อย|ขาดทุน|เงียบ|(?<!เร็วกว่า)ช้า|แพง|เครียด|ปวด|พัง|หนี้|เสีย(?!ง)|ล้มเหลว|ลำบาก|วุ่น|ยุ่ง|เบื่อ|ท้อ|เศร้า|ขี้เกียจ|เจ็บ|โดนโกง|หมดแรง|ร้องไห้|ยังไม่|ไม่(?:ทัน|ได้|มี|ไหว|เสร็จ|พอ|ดี|ออก)|หาย(?=$|\s|ไป)|ตก(?=$|\s)/u;
+const BAD = /แย่(?!ง)|เหนื่อย|ขาดทุน|เงียบ|(?<!เร็วกว่า)ช้า|แพง|เครียด|ปวด|พัง|หนี้|เสีย(?!ง)|ล้มเหลว|ลำบาก|วุ่น|ยุ่ง|เบื่อ|ท้อ|เศร้า|ขี้เกียจ|เจ็บ|โดนโกง|หมดแรง|ร้องไห้|ยังไม่|ลืม(?!ตา)|ไม่(?:ทัน|ได้|มี(?!ใคร|หนี้|ปัญหา|ดอกเบี้ย|พลาด)|ไหว|เสร็จ|พอ|ดี|ออก)|หาย(?=$|\s|ไป)|ตก(?=$|\s)/u;
 const RELIEF = /ไม่ต้อง|ไม่(?:เหนื่อย|เครียด|ปวด|แพง|ช้า|ยุ่ง|เบื่อ|พัง)/u;
 const GOOD = /(ไม่(?:ค่อย|ได้)?)?(?:ดีขึ้น|เร็วขึ้น|ง่าย|สบาย|กำไร|สำเร็จ|ขายดี|สนุก|หายดี|หายปวด|แข็งแรง|ชนะ|รวย|ทันที|ประหยัด|ลงตัว|คล่อง|ยิ้ม(?!ไม่)|หัวเราะ(?!ไม่)|มีความสุข|ภูมิใจ|ดีใจ|สดใส)/u;
 /** How the speaker feels about a phrase, when the words say so. */
@@ -1455,11 +1456,12 @@ export function paintStudyDoodle(
       (!title || title === items[0]) &&
       (/^0?1[.)]\s/u.test(items[1]) || /^[0-9๐-๙]+\s*(?:ขั้นตอน|วิธี|ข้อ|steps?\b)/iu.test(items[0]));
     const steps = introLine ? items.slice(1) : items;
-    const rows = [...new Set(steps.map((v, i) => v.replace(new RegExp("^0?" + (i + 1) + "[.)]\\s+"), "")))];
+    const { revealAtMs = [], stepOffset = 0, rowMarks } = config.props ?? {};
+    const markAt = (i: number) => rowMarks?.length === steps.length ? rowMarks[i] : String(i + 1 + stepOffset);
+    const rows = [...new Set(steps.map((v, i) => withoutOwnMark(v, markAt(i))))];
     const heading = introLine ? items[0] : title && !rows.includes(title) ? title : "";
     if (!rows.length && subtitle && subtitle !== heading) rows.push(subtitle);
     // Each step is ticked when it is said. The ticks stay evenly spaced without those times.
-    const { revealAtMs = [], stepOffset = 0, rowMarks } = config.props ?? {};
     // A row that is no point of the announced list has no number, and nothing to tick off.
     const markOf = (i: number) => rowMarks?.length === rows.length ? rowMarks[i] : String(i + 1 + stepOffset);
     const lengthMs = durationMs || 5000;
@@ -1511,7 +1513,7 @@ export function paintStudyDoodle(
     const sc = 1 + 0.04 * (1 - ease(ramp(0, 0.45)));
     if (heading)
       group(270, suppress ? 238 : 174, sc * (suppress ? 0.82 : 1), 0, () => {
-        const [a, b] = heading.length > 9 ? divide(heading, 0.4) : [heading, ""];
+        const [a, b = ""] = breakLines(heading, typeWidth(66), { width: 440, height: 160, max: 66, lines: 2, leading: 1.2 }).lines;
         glow(lime + "33", 16, () => txt(a, 0, b ? -28 : 0, 71, 425, lime, 900, undefined, 0, 0, "center", 66));
         txt(b, 0, 46, 59, 464, white, 800, undefined, 0, 0, "center", 60);
       });
@@ -1538,35 +1540,37 @@ export function paintStudyDoodle(
       const brief = timed && Boolean(heading) && rows.every(row => c.measureText(row).width < 300);
       // The first step is lit from the start, the next one when its turn comes.
       const turnAt = (i: number) => (i ? tickAt(i) - 0.24 : -1);
+      const set = rows.map((str, i) => {
+        const featured = !heading && i === 0 && step > 115;
+        const size = Math.min(featured ? 54 : brief ? 46 : heading ? 31 : 37, step * 0.56);
+        const wide = (text: string) => (setFont(size, featured ? 900 : 700), c.measureText(text).width);
+        const lines = wide(str) <= 350 ? [str] : breakLines(str, wide, { width: 350, height: step - 14, max: size, lines: 3, leading: 1.16 }).lines;
+        return { featured, lines, h: Math.min(size, (step - 14) / lines.length / 1.16) };
+      });
+      const early = timed ? readableEarly(rows, (i) => Boolean(markOf(i))) : rows.length;
       if (timed) {
         const leave = 1 - smooth(ramp(tickAt(rows.length - 1) + 0.4, tickAt(rows.length - 1) + 0.7));
-        const h = Math.min(step - 10, 92);
         // Each step has a bar of its own, so the light is never seen between two rows.
         rows.forEach((_, i) => {
-          const y = first + step * i, on = ramp(turnAt(i) - 0.04, turnAt(i) + 0.06) * (i + 1 < rows.length ? 1 - ramp(turnAt(i + 1) - 0.02, turnAt(i + 1) + 0.1) : 1);
+          const y = first + step * i, h = Math.min(step - 10, Math.max(92, set[i].lines.length * set[i].h * 1.16 + 26)), on = ramp(turnAt(i) - 0.04, turnAt(i) + 0.06) * (i + 1 < rows.length ? 1 - ramp(turnAt(i + 1) - 0.02, turnAt(i + 1) + 0.1) : 1);
           if (on > 0) fade(on * (0.3 + 0.7 * leave), () => {
             rect(48, y - h / 2, 444, h, grad(48, 0, 492, 0, lime + "40", lime + "0d"), 14, lime + "8c", 2);
             rect(48, y - h / 2 + 12, 5, h - 24, lime, 3);
           });
         });
       }
-      rows.forEach((str, i) => {
+      rows.forEach((_, i) => {
         const y = first + step * i,
           start = tickAt(i),
           v = ramp(start, start + 0.38),
           intro = ease(ramp(0.17 + i * 0.15, 0.55 + i * 0.15)),
           hit = sin(PI * v);
         if (i) rect(129, y - step / 2, 335, 1, "#48617a");
-        const featured = !heading && i === 0 && step > 115;
-        const size = Math.min(featured ? 54 : brief ? 46 : heading ? 31 : 37, step * 0.56);
-        setFont(size, featured ? 900 : 700);
-        const [a, b] = c.measureText(str).width > (featured ? 350 : 435) ? divide(str) : [str, ""];
-        fade(0.8 + 0.2 * intro, () => {
-          const h = b ? Math.min(size, step * 0.35) : size;
+        const { featured, lines, h } = set[i];
+        fade((0.8 + 0.2 * intro) * (i < early ? 1 : ramp(turnAt(i), turnAt(i) + 0.2)), () => {
           const x = 128 + 17 * (1 - intro),
             color = v > 0.12 || (timed && t >= turnAt(i)) ? white : "#bbccde";
-          txt(a, x, b ? y - h * 0.58 : y, h, 350, featured ? lime : color, featured ? 900 : 700, null, 0, 0, "left", h);
-          txt(b, x, y + h * 0.58, h, 350, featured ? white : color, featured ? 800 : 700, null, 0, 0, "left", h);
+          lines.forEach((words, row) => txt(words, x, y + (row - (lines.length - 1) / 2) * h * 1.16, h, 350, featured && !row ? lime : color, featured ? (row ? 800 : 900) : 700, null, 0, 0, "left", h));
         });
         group(82, y, Math.min(1, step / 68) * (1 + 0.17 * hit), 0, () => {
           halo(0, 0, 52, lime + (v > 0.25 ? "39" : "10"));

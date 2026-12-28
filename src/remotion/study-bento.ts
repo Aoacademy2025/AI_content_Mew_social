@@ -1,7 +1,9 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
+import { isFirstLookText } from "../lib/look";
 import { motionTextBoundaries } from "../lib/motion-text";
 import { priceTags } from "../lib/spoken-price";
 import { paintExpertSteps } from "./expert-steps";
+import { breakLines } from "./motion-lines";
 import { motionClock } from "./motion-reveal";
 import { paintShopScreen, shopScreen, type ShopScreen } from "./study-shop-screens";
 
@@ -771,7 +773,7 @@ function expertScene(c: Canvas, b: Brushes, p: number, violet: string, blue: str
 }
 
 function headline(c: Canvas, b: Brushes, config: MotionTemplateConfig, shop: boolean, p: number, durationMs?: number) {
-  const props = config.props ?? config;
+  const props = config.props ?? config, firstLook = isFirstLookText();
   const spoken = props.listStyle ? shop ? [props.title, ...props.items ?? []].filter((line): line is string => !!line) : [] : null;
   const title = spoken ? props.title || spoken[0] : props.title || props.headerText || props.subtitle || props.items?.[0];
   if (!title) return;
@@ -791,7 +793,8 @@ function headline(c: Canvas, b: Brushes, config: MotionTemplateConfig, shop: boo
       if (!a || !z) continue;
       // Keep a short Thai verb or preposition with the phrase it introduces.
       const orphan = /\s(?:รับ|ใน|กับ|ที่|และ|หรือ|ให้|จาก|ของ)$/u.test(a);
-      const score = Math.max(width(a), width(z)) + (orphan || !/\s/u.test(text.slice(i - 1, i + 1)) ? 100 : 0);
+      const torn = !firstLook && (/(?:ใน|กับ|ที่|และ|หรือ|ให้|จาก|ของ|ไม่|การ|ความ|[0-9๐-๙])$/u.test(a) || /^(?:ๆ|นี้|นั้น|ครับ|ค่ะ|คะ|ไหม)/u.test(z));
+      const score = Math.max(width(a), width(z)) + (torn ? 300 : 0) + (orphan || !/\s/u.test(text.slice(i - 1, i + 1)) ? 100 : 0);
       if (score < best) {
         lines = [a, z];
         best = score;
@@ -819,17 +822,28 @@ function headline(c: Canvas, b: Brushes, config: MotionTemplateConfig, shop: boo
     });
     return;
   }
-  const lines = split(text);
-  const sizes = lines.map((s, i) => Math.min(i ? 60 : 48, 48 * 462 / width(s)));
+  let lines = split(text);
+  let sizes = lines.map((s, i) => Math.min(i ? 60 : 48, 48 * 462 / width(s)));
+  let first = lines.length === 1 ? 190 : 153, step = 71;
+  if (!firstLook && Math.min(...sizes) < 33) {
+    // A long heading is set on three lines before it gets too small.
+    const set = breakLines(text, width, { width: 462, height: 156, max: 48, lines: 3, leading: 1.24 });
+    if (set.size > Math.min(...sizes)) {
+      lines = set.lines;
+      sizes = lines.map(() => set.size);
+      step = set.size * 1.24;
+      first = 224 - step * (lines.length - 1);
+    }
+  }
   c.textAlign = "center";
   c.textBaseline = "alphabetic";
   lines.forEach((s, i) => {
-    const highlight = i === 1;
+    const highlight = i > 0 && i === lines.length - 1;
     c.font = font(sizes[i]);
     c.fillStyle = shop
       ? highlight ? "#c54508" : "#351d12"
       : highlight ? b.linear(75, 0, 465, 0, "#b7acff", "#97ddff", "#5cd6ff") : "#fcfcff";
-    const y = (lines.length === 1 ? 190 : 153 + i * 71) + 12 * (1 - enter(p, 0, .15));
+    const y = first + i * step + 12 * (1 - enter(p, 0, .15));
     c.fillText(s, 270, y, 462);
   });
 }

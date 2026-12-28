@@ -161,7 +161,9 @@ function versusSide(text: string, reason?: string): VersusSide {
   const amount = side(text);
   if (amount?.label && !amount.note) return { name: opening(amount.label), reason: amount.value, text };
   const words = copy.split(/\s+/u);
-  const head = latinName(words) || (words.length > 2 && words[0].length < 5 ? 2 : 1);
+  let head = latinName(words) || (words.length > 2 && words[0].length < 5 ? 2 : 1);
+  // "ผ่อน 10 เดือน": a number stays with what it counts.
+  if (/^[0-9๐-๙][0-9๐-๙.,]*$/u.test(words[head - 1]) && /^[ก-๎]/u.test(words[head] ?? "")) head += head > 1 ? -1 : 1;
   return { name: words.slice(0, head).join(" "), reason: words.slice(head).join(" "), text };
 }
 

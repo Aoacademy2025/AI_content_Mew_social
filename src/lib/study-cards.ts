@@ -241,8 +241,8 @@ function cardsOf(
     : acts && ![CLOSES_LIST, CALL_TO_ACTION].some((other) => other.test(phrases[i]))
       && (isStep(phrases[i]) || !SUPPORTS.test(phrases[i]) && !LEANS_BACK.test(phrases[i])) ? "check" : "";
   const listStyle = points.size || acts ? "steps" as const : "lines" as const;
-  // Some of what is said meanwhile is on no card, so its caption needs a place.
-  const captionBelow = spokenAt[now] - startMs > EDGE_MS || endMs - spokenAt[to] > EDGE_MS;
+  // Some of what is said before the first row or after the last one is on no card, so its caption needs a place.
+  const captionBelow = (i: number) => i === 0 && spokenAt[now] - startMs > EDGE_MS || i === cuts.length - 2 && endMs - spokenAt[to] > EDGE_MS;
   return cuts.slice(1).map((b, i) => {
     const a = cuts[i];
     const items = rowsOf(b, i);
@@ -253,7 +253,7 @@ function cardsOf(
       title: title || undefined, headerText: undefined, badgeText: undefined, leftText: undefined, rightText: undefined,
       items, listStyle, subtitle: window.text.length <= 120 ? window.text : undefined,
       ...(listStyle === "steps" ? { rowMarks } : {}),
-      ...(captionBelow ? { captionBelow } : {}),
+      ...(captionBelow(i) ? { captionBelow: true } : {}),
     } };
   });
 }

@@ -104,6 +104,8 @@ assert.equal(sides("ใช้มา 7 วัน", "ผิวดีขึ้น�
 assert.equal(sides("มีไซซ์ L ไหมคะ", "มีครับ", "ราคาเท่าไหร่", "390 บาทครับ", "งั้นเอาหนึ่งตัวค่ะ"), "LRLRL");
 assert.equal(sides("ส่ง DHL ได้ไหม", "ได้เลย 2 วันถึง"), "LR");
 assert.equal(sides("ของแตกมาค่ะ", "กล่องบุบด้วย", "ขอโทษนะครับ", "เดี๋ยวส่งใหม่ให้ครับ"), "LLRR");
+assert.equal(sides("แอดมินตอบว่า ส่งพรุ่งนี้ค่ะ", "ลูกค้าถามต่อว่า กี่โมงคะ"), "RL", "the shop keeps its side when it speaks first");
+assert.equal(sides("เดี๋ยวส่งเลขพัสดุให้", "วันเสาร์ลูกค้าส่งรูปมาบอกว่า ใส่พอดี"), "RL");
 assert.equal(sides("ลูกค้า: ส่งวันไหน", "แอดมิน: ส่งพรุ่งนี้ค่ะ", "ลูกค้า: ขอบคุณค่ะ"), "LRL");
 assert.equal(clueKind("กุญแจ"), "key");
 assert.equal(clueKind("พยานปากสำคัญ"), null, "an unknown clue is tagged, not drawn as something else");
