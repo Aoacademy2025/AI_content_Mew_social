@@ -1,6 +1,7 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { motionTextBoundaries } from "../lib/motion-text";
 import { currencySign, spokenMoney } from "../lib/spoken-price";
+import { isFirstLookText } from "../lib/look";
 import { readableEarly, startsLate, withoutOwnMark } from "../lib/waiting-rows";
 import { breakLines } from "./motion-lines";
 import { motionClock } from "./motion-reveal";
@@ -336,7 +337,8 @@ export function paintExpertSteps(
   const markOf = (i: number) => props.rowMarks ? props.rowMarks[i] ?? ""
     : props.listStyle === "steps" ? String(i + 1 + (props.stepOffset ?? 0)) : "";
   const numbered = (i: number) => /^\d/u.test(markOf(i));
-  const marks = clock.spoken ? closingMarks(at, clock.total, items[count - 1]) : null;
+  // A number stays a number: a tick on every row would say that all of it is done.
+  const marks = clock.spoken && (isFirstLookText() || !items.some((_, i) => numbered(i))) ? closingMarks(at, clock.total, items[count - 1]) : null;
   const t = marks ? Math.min(p * clock.total, clock.total - STILL) : p * clock.total;
   const marked = (i: number) => marks ? clamp((t - marks[i]) / .34) : 0;
   // A step without a number is ticked when the next one starts, the last one once it was heard.

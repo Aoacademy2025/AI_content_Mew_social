@@ -156,6 +156,12 @@ export function marksInScript(script: string, items: readonly string[]): string[
   return points.size ? items.map((item) => points.get(spokenKey(item)) ?? "") : undefined;
 }
 
+/** Whether `text` announces a list of another length than these rows. */
+export function otherCount(text: string, rows: number): boolean {
+  const said = spokenPhrases(text).map((phrase) => announcedList(phrase)?.count).find(Boolean);
+  return said !== undefined && said !== rows;
+}
+
 /** The marks of a numbered checklist made from `text`, when it announces its points. The other rows get none. */
 export function checklistMarks(text: string, items: readonly string[]): string[] | undefined {
   const phrases = spokenPhrases(text);

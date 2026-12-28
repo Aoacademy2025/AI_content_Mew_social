@@ -1,6 +1,7 @@
 import {
   fitCardCopy,
   markMotionCatalogSample,
+  motionTemplateEntry,
   normalizeMotionTemplateConfig,
   type MotionBrandCi,
   type MotionMascotId,
@@ -8,7 +9,8 @@ import {
   type MotionTemplateConfig,
   type MotionTemplateId,
 } from "@/lib/motion-broll-catalog";
-import { phraseClock, timeMotionCard, type SpokenToken } from "@/lib/motion-insert-copy";
+import { isFirstLookText } from "@/lib/look";
+import { layoutFor, phraseClock, timeMotionCard, type SpokenToken } from "@/lib/motion-insert-copy";
 import { motionCopyWindows, writePickedInsertsFromScript } from "@/lib/style-motion-card";
 
 type EditedCopy = Pick<MotionSceneProps, "headerText" | "title" | "subtitle" | "badgeText" | "leftText" | "rightText">;
@@ -58,6 +60,8 @@ export function pickedMotionInsert(input: {
   brandCi?: Partial<MotionBrandCi>;
   mascot?: MotionMascotId;
   typed?: EditedCopy;
+  /** Nobody picked this layout for these words, so it may follow them as in a fresh clip. */
+  fit?: boolean;
   /** Where the window sits, and what is said when (words first, then captions). */
   span?: Span;
   speech?: readonly (readonly SpokenToken[] | null | undefined)[];
@@ -65,6 +69,13 @@ export function pickedMotionInsert(input: {
   const template = normalizeMotionTemplateConfig(typeof input.template === "string"
     ? { templateId: input.template } : input.template);
   if (!template) return null;
+  const fitted = input.fit && !input.typed && !isFirstLookText() && input.captionText.trim()
+    ? layoutFor(template.templateId, input.captionText.trim()) : template.templateId;
+  if (fitted !== template.templateId) {
+    const { brandCi, backgroundVariant, mascot } = template;
+    const other = normalizeMotionTemplateConfig({ ...motionTemplateEntry(fitted).defaultProps, templateId: fitted, brandCi, backgroundVariant, mascot });
+    if (other) return pickedMotionInsert({ ...input, fit: false, template: other });
+  }
   const typed = Object.fromEntries(Object.entries(input.typed ?? {}).filter(([, value]) => value !== undefined));
   const text = input.captionText.trim();
   if (!text && !Object.values(typed).some((value) => value.trim())) return null;

@@ -867,8 +867,11 @@ function headline(c: Canvas, b: Brushes, config: MotionTemplateConfig, shop: boo
   };
   if (spoken && spoken.length > 1) {
     const clock = motionClock(config, spoken.length, durationMs);
-    const rows = spoken.flatMap((line, i) => split(line).map((words) => ({ words, i })));
-    const step = rows.length === 2 ? 71 : Math.min(56, 170 / (rows.length - 1));
+    let rows = spoken.flatMap((line, i) => split(line).map((words) => ({ words, i })));
+    // Four lines reach the top edge. A line that fits when it is a little smaller stays whole.
+    const full = !firstLook && rows.length > 3;
+    if (full) rows = spoken.flatMap((line, i) => (width(line) <= 462 * 48 / 38 ? [line] : split(line)).map((words) => ({ words, i })));
+    const step = rows.length === 2 ? 71 : Math.min(56, (full ? 144 : 170) / (rows.length - 1));
     c.textAlign = "center";
     c.textBaseline = "alphabetic";
     rows.forEach(({ words, i }, row) => {

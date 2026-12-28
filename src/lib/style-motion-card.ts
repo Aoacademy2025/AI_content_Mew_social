@@ -14,13 +14,14 @@ import {
 } from "@/lib/motion-broll-catalog";
 import { parseAppliedStyleSnapshot } from "@/lib/style-community-contract";
 import {
-  CALL_TO_ACTION, asks, beatCopy, cardBeats, layoutFor, motionInsertCopy, phrasesInTitle, spokenPhrases, sureInsert, wholePhrases,
+  CALL_TO_ACTION, asks, beatCopy, cardBeats, layoutFor, motionInsertCopy, phrasesInTitle, spokenKey, spokenPhrases, startsAnew, sureInsert, wholePhrases,
   type Beat, type InsertWindow, type PhraseClock,
 } from "./motion-insert-copy";
 import { motionAction, motionSubject } from "@/remotion/MotionAction";
 import { clipArtSubject } from "@/remotion/clip-art-subject";
-import { checklistMarks, marksInScript } from "./spoken-list";
+import { checklistMarks, marksInScript, otherCount } from "./spoken-list";
 import { isFirstLookText } from "./look";
+import { chatVoices } from "./chat-voices";
 import { narrativeMotionDirection, type NarrativeMotionDirection } from "./motion-narrative";
 import {
   normalizeStyleCommunityWindowOverrides,
@@ -189,21 +190,24 @@ function styleCardPlace(input: {
     const free = (i: number) => i === 0 ? opens : at[i] >= opensAtMs;
     const ends = (i: number) => i === count ? closes : at[count] - at[i] >= minRestMs;
     const neutral = (i: number) => !CALL_TO_ACTION.test(phrases[i]) && (!draws(phrases[beat.from]) || !draws(phrases[i]));
+    // A number keeps its own words above it, and a statement ends before the next one begins.
+    const whole = (from: number, to: number) => story || sureInsert(templateId, phrases.slice(from, to).join(" "));
+    const goesOn = (i: number) => templateId !== "paper.quote-stamp" || !startsAnew(phrases[i]);
     while (!free(from) || !ends(to) || at[to] - at[from] < minCardMs) {
       if (!free(from)) {
         if (!opens || from === 0) return null;
         from--;
       } else if (!ends(to)) {
-        if (to === count || beat.edge === "end" || !neutral(to)) return null;
+        if (to === count || beat.edge === "end" || !neutral(to) || !goesOn(to)) return null;
         to++;
-      } else if (from > 0 && beat.edge !== "start" && free(from - 1) && neutral(from - 1)) from--;
-      else if (to < count && beat.edge !== "end" && neutral(to) && (to + 1 < count || closes)) to++;
+      } else if (from > 0 && beat.edge !== "start" && free(from - 1) && neutral(from - 1) && whole(from - 1, to)) from--;
+      else if (to < count && beat.edge !== "end" && neutral(to) && goesOn(to) && (to + 1 < count || closes)) to++;
       else return null;
     }
     if (at[to] - at[from] > (beat.builds ? BUILDING_CARD_MAX_MS : CARD_MAX_MS)) return null;
     const place = { templateId, from, to, startMs: at[from], endMs: at[to], ...(story ? { story } : {}) };
-    const whole = phrases.slice(from, to);
-    return (story ? oneScene(whole, draws) : beatCopy(templateId, whole.join(" "), draws))
+    const own = phrases.slice(from, to);
+    return (story ? oneScene(own, draws) : beatCopy(templateId, own.join(" "), draws))
       && (!input.accepts || input.accepts(place)) ? place : null;
   };
   const said = phrasesInTitle(phrases, input.title);
@@ -453,6 +457,20 @@ export function wholeClipStarter(overrides: unknown): StyleCommunityWindowOverri
 /** The layouts that can stand a number beside a row. */
 const NUMBERS_ROWS = new Set<MotionTemplateId>(["cue.step-checklist", "paper.headline-highlighter", "paper.evidence-dossier"]);
 
+/** Who says each message, when the script quotes somebody. */
+function voicesOf(script: string, items: readonly string[]): string[] | undefined {
+  const phrases = spokenPhrases(script);
+  const voices = chatVoices(phrases, (phrase) => CALL_TO_ACTION.test(phrase) || startsAnew(phrase));
+  if (!voices) return undefined;
+  let next = 0;
+  return items.map((item) => {
+    const at = phrases.findIndex((phrase, i) => i >= next && spokenKey(item).startsWith(spokenKey(phrase)));
+    if (at < 0) return "note";
+    next = at + 1;
+    return voices[at];
+  });
+}
+
 /** One card, every line of it taken from `spokenText`. */
 function cardFromScript(input: {
   templateId: MotionTemplateId;
@@ -470,8 +488,11 @@ function cardFromScript(input: {
   const continued = input.continued === true;
   const copy = isFirstLookText() ? undefined : motionInsertCopy(input.templateId, input.spokenText, { continued })
     ?? motionInsertCopy(input.templateId, input.spokenText, { continued, crowded: true });
-  const rowMarks = !copy?.items || !NUMBERS_ROWS.has(input.templateId) ? undefined
-    : (continued ? undefined : checklistMarks(input.spokenText, copy.items)) ?? (input.script ? marksInScript(input.script, copy.items) : undefined);
+  // "5 อย่าง" over three rows: numbers would say that these are all of them.
+  const uncounted = copy?.items && !continued && otherCount(input.spokenText, copy.items.length) ? copy.items.map(() => "") : undefined;
+  const rowMarks = copy?.items && input.templateId === "chat.dm-conversation" ? voicesOf(input.script ?? input.spokenText, copy.items)
+    : !copy?.items || !NUMBERS_ROWS.has(input.templateId) ? uncounted
+    : (continued ? undefined : checklistMarks(input.spokenText, copy.items)) ?? (input.script ? marksInScript(input.script, copy.items) : undefined) ?? uncounted;
   return planMotionSceneForWindow({
     themeId,
     templateId: input.templateId,
