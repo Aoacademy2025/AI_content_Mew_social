@@ -132,6 +132,9 @@ function captionWindow(
     }
     missing(at, untilMs, at, endMs);
   });
+  // A card that turned its page before the last word was said has shown them all: the same words would come back below.
+  const tailMs = runFrom > startMs && endMs - runTo < 1 && from === runFrom ? runTo - runFrom : 0;
+  if (tailMs && tailMs <= LEAST_SHOWN_MS && missingMs <= tailMs && runFrom - startMs >= LEAST_SHOWN_MS) return null;
   if (lateMs && missingMs <= lateMs || longestMs <= BLINK_MS && missingMs <= Math.min(GAPS_MS, (endMs - startMs) / 2)) return null;
   to = Math.min(endMs, Math.max(to, from + least));
   from = Math.max(startMs, Math.min(from, to - least));
@@ -213,7 +216,7 @@ function captionParts<T extends CaptionPopup>(
   }
   if (parts.length < 2) return [caption];
   return parts.map(({ from, to }, i) => {
-    const start = from ? Math.round(ms[from] * fps / 1000) : popup.start, end = to < phrases.length ? Math.round(ms[to] * fps / 1000) : popup.end;
+    const start = from ? Math.round((ms[from] / 1000) * fps) : popup.start, end = to < phrases.length ? Math.round((ms[to] / 1000) * fps) : popup.end;
     const shows = Math.max(visibleStart, start), left = Math.max(0, Math.min(visibleStart + dur, end) - shows);
     const words = popup.words?.filter(word => word.startFrame >= start && word.startFrame < end);
     const fits = words?.length && normalizeCaptionLexicalText(words.map(({ word }) => word).join("")) === normalizeCaptionLexicalText(said(from, to));
@@ -257,7 +260,7 @@ export function previewCaptions(
   },
 ) {
   const { fps, look } = surfaces, current = isCurrentLook(look);
-  const frame = (ms: number) => Math.round(ms * fps / 1000);
+  const frame = (ms: number) => Math.round((ms / 1000) * fps);
   const popup = (index: number, text: string, start: number, end: number) => {
     const { startMs, endMs } = captions[index], pointNumber = pointNumbers?.get(index);
     return {
@@ -339,15 +342,25 @@ export function settleCaptions<T extends CaptionPopup>(
   const captions = list.flatMap((caption, i) => captionParts(caption, fps, surfaces, wholes[i]));
   const around = captions.length === list.length ? wholes : spoken(captions);
   let changed = false;
-  const settled = captions.map((caption, i) => {
+  const windows = captions.map((caption, i) => {
     const { popup, visibleStart, dur } = caption;
     const startMs = popup.start / fps * 1000, endMs = popup.end / fps * 1000;
     const window = captionWindow(plainText(popup), startMs, endMs, spokenClock(popup, fps), surfaces, around[i]);
     if (window && window[0] === startMs) window[0] = afterTitle(popup, fps, titles) ?? startMs;
+    return window;
+  });
+  const settled = captions.map((caption, i) => {
+    const { popup, visibleStart, dur } = caption;
+    const startMs = popup.start / fps * 1000, endMs = popup.end / fps * 1000;
+    const next = captions[i + 1];
+    // "พอชน" for a moment, before a card that says "พอชนกับอากาศ…" and leaves no other caption of it.
+    const opensCard = popup.contiguousNext && next && !windows[i + 1] && endMs - startMs < LEAST_SHOWN_MS && surfaces.some(({ text, fromMs, card }) =>
+      card !== undefined && fromMs > startMs && fromMs - startMs <= LEAST_LEFT_MS && compact(text).startsWith(compact(plainText(popup)) + compact(plainText(next.popup))));
+    const window = opensCard ? null : windows[i];
     if (window && window[0] === startMs && window[1] === endMs) return caption;
     changed = true;
-    const from = Math.max(visibleStart, window ? Math.round(window[0] * fps / 1000) : visibleStart);
-    const to = Math.min(visibleStart + dur, window ? Math.round(window[1] * fps / 1000) : visibleStart);
+    const from = Math.max(visibleStart, window ? Math.round((window[0] / 1000) * fps) : visibleStart);
+    const to = Math.min(visibleStart + dur, window ? Math.round((window[1] / 1000) * fps) : visibleStart);
     const left = Math.max(0, to - from);
     const start = left ? from : visibleStart;
     return {

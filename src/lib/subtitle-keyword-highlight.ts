@@ -290,8 +290,8 @@ const STRONG_ENGLISH = new Set("free stop never secret sale warning danger win b
 const TELLS_NEXT = new Set("คำตอบ คำถาม เหตุผล สาเหตุ ความลับ ความจริง เคล็ดลับ สรุป หลักฐาน เบื้องหลัง ชื่อ".split(" "));
 const ONE_SYLLABLE_RE = /^[เแโใไ]?(?:ห[งญนมยรลว]|อย|[กขคตปผพจซทศส]ร|[กขคปผพ]ล|[กขค]ว|[ก-ฮ])[ัิ-ู็-๋]*[ยวอ]?[ะาำ]?[่-๋]?(?:[ก-ฮ](?:[ิุ]?์)?)?(?:[ก-ฮ]์)?$/u;
 
-const NEGATION_RE = /^(?:ไม่|อย่า|ห้าม)(?:เคย|มี|ได้|ต้อง|ค่อย|ยอม)?$/u;
-const NEGATION_LINK_RE = /^(?:เคย|มี|ได้|ต้อง|ค่อย|ใช่|ให้|ยอม)$/u;
+const NEGATION_RE = /^(?:ไม่|อย่า|ห้าม)(?:เคย|มี|ได้|ต้อง|ค่อย|ยอม|ควร)?$/u;
+const NEGATION_LINK_RE = /^(?:เคย|มี|ได้|ต้อง|ค่อย|ใช่|ให้|ยอม|ควร)$/u;
 
 const COMPOUND_POWER_ROOTS = [
   "ยอดขาย",
@@ -412,7 +412,7 @@ function countsWith(parts: readonly HighlightableToken[], words: readonly WordAt
   const { clean, partIdx } = words[at]!, after = words[at + 1];
   const gap = (from: number, to: number) => parts.slice(from + 1, to).map(({ text }) => text).join("").replace(/[\u2060\u200B\uFEFF]/gu, "");
   return /^[ก-๎]{2,}$/u.test(clean) && /^[^\S\r\n]?$/u.test(gap(words[at - 1]!.partIdx, partIdx))
-    && ![THAI_STOP_WORDS, STANDALONE_FUNCTION_WORDS, SETS_APART, POWER_WORDS, RESULT_WORDS].some((set) => set.has(clean)) && !CLOSES_RE.test(clean)
+    && !/(?:นี้|หน้า|ที่แล้ว)$/u.test(clean) && ![THAI_STOP_WORDS, STANDALONE_FUNCTION_WORDS, SETS_APART, POWER_WORDS, RESULT_WORDS].some((set) => set.has(clean)) && !CLOSES_RE.test(clean)
     && (!after || CLOSES_RE.test(after.clean) || /[\r\n,.!?…]/u.test(gap(partIdx, after.partIdx)));
 }
 
@@ -544,6 +544,13 @@ export function selectHighlightedTokenIndices(
       at += thing - 1;
     }
   }
+  // "แถมเสื้อฟรี 1 ตัว": one of something is no news, what it costs is.
+  if (candidates.some((item) => item.rank === RESULT && item.score > 0)) {
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const { rank, kind, at } = candidates[i]!;
+      if (rank === QUANTITY && kind?.startsWith("count") && /^(?:1|๑|หนึ่ง)$/u.test(words[at]!.clean)) candidates.splice(i, 1);
+    }
+  }
   // Strong words go before plain results. Among equals the first one wins: in Thai the thing
   // comes before the place it is in.
   candidates.sort((a, b) => b.rank - a.rank
@@ -557,7 +564,8 @@ export function selectHighlightedTokenIndices(
   const light = ({ at, length }: { at: number; length: number }) => { for (let i = at; i < at + length; i++) chosen.add(i); };
   if (!quantities.length) {
     const [best] = candidates;
-    if (!best) return chosen;
+    // "พ่อ แม่": of two things named side by side neither stands out.
+    if (!best || best.rank === OBJECT && words.length === 2 && best.length === 1 && !touches(words[0], words[1])) return chosen;
     light(best);
     // The same word again is the same thing again (ห้ามโอน ห้ามบอก).
     if (best.length === 1 && best.rank === RESULT) candidates.filter(({ at, length }) => length === 1 && words[at]!.clean === words[best.at]!.clean).forEach(light);
@@ -589,10 +597,16 @@ export function expandUnitCompanionIndices(
   const grow = (from: number, to: number) => {
     for (let i = from; i <= to; i++) expanded.add(i);
   };
+  /** Where the lit words start when a word before them turns them around: ไม่ควร|เกิน 1 ช้อนชา. */
+  const turnedFrom = (at: number) => {
+    let from = at;
+    while (from > 0 && touches(words[from - 1], words[from]) && NEGATION_LINK_RE.test(words[from - 1]!.clean)) from--;
+    return from > 0 && touches(words[from - 1], words[from]) && NEGATION_RE.test(words[from - 1]!.clean) ? from - 1 : at;
+  };
   for (const at of highlightedWordIndices) {
     const value = values.find(({ first, last }) => at >= first && at <= last);
     if (value) {
-      grow(value.first, value.last);
+      grow(turnedFrom(value.first), value.last);
       continue;
     }
     const word = words[at], next = words[at + 1];
@@ -604,11 +618,7 @@ export function expandUnitCompanionIndices(
       else if (at > 0 && LATIN_ACRONYM_OR_TERM_RE.test(words[at - 1]!.clean)) expanded.add(at - 1);
       continue;
     }
-    if (!highlightedWordIndices.has(at - 1)) {
-      let from = at;
-      while (from > 0 && touches(words[from - 1], words[from]) && NEGATION_LINK_RE.test(words[from - 1]!.clean)) from--;
-      if (from > 0 && touches(words[from - 1], words[from]) && NEGATION_RE.test(words[from - 1]!.clean)) grow(from - 1, at - 1);
-    }
+    if (!highlightedWordIndices.has(at - 1)) grow(turnedFrom(at), at);
     // "เสียเงินหมื่น": the money takes its amount along.
     if (word.clean.endsWith("เงิน") && next && touches(word, next) && /^(?:ร้อย|พัน|หมื่น|แสน|ล้าน)$/u.test(next.clean)) expanded.add(at + 1);
     // "จอดรถ", "เทียนหอม": a short word is lit with the one it is said with.

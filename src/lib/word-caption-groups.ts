@@ -30,6 +30,8 @@ const THAI_BINDS_PREVIOUS = new Set([
   "ครับ", "ค่ะ", "คะ", "นะ", "นะครับ", "นะคะ",
 ]);
 const THAI_ABBREV_TOKEN_RE = /^(?:[ก-ฮ]{1,4}(?:\.[ก-ฮ]{1,3})*|มี\.ค|เม\.ย|มิ\.ย)\.?$/u;
+/** Letters without a vowel that are a word all the same, so a full stop after them ends a sentence. */
+const THAI_WORDS_OF_CONSONANTS = new Set("คน นม รถ ผม ลม ฝน จน บน ตก หก ผล ศพ มด นก สด หมด รส กด จบ ครบ พบ ลด ปวด ถนน ขนม ตลก ตลอด ผสม ปน ลง หลง สงบ ตรง กรด น".split(" "));
 const THAI_ERA_OR_TITLE_PREFIX_RE = /^(?:ค\.?ศ|พ\.?ศ|จ\.?ศ|ร\.?ศ|ดร|นพ|พญ|ผศ|รศ)\.?$/u;
 const THAI_NUMBER_UNITS = new Set([
   "ปี", "วัน", "เดือน", "ชั่วโมง", "นาที", "วินาที", "บาท", "ล้าน", "แสน", "หมื่น", "พัน", "ร้อย", "ข้อ", "ครั้ง", "ชิ้น", "กล่อง", "คน", "สี",
@@ -271,6 +273,13 @@ export function sentenceCutCost(text: string): (at: number) => number {
   };
 }
 
+/** These say little without what they are done to: โบก|รถ, ร้อง|เพลง. */
+const TAKES_OBJECT = new Set("ขอ ร้อง โบก หยุด ล้าง เปิด ปิด ใส่ อ่าน เขียน ฟัง จอด ขับ ขุด ยก ถือ เช็ด ตัด ต้ม ปรุง จ่าย โอน ถอด สวม หยิบ จับ กด เติม เท ผสม ปลูก รด เช่า จอง ซ่อม แปรง ซัก ตาก รีด วาด ถ่าย เสียบ ปั่น เย็บ ทา".split(" "));
+const SHORT_OBJECT = 10;
+/** "ขอ | อย. ก่อน": the space before a short form is typography. */
+const ASKS_FOR_RE = /(?:ขอ|เลข|จาก|ของ|ผ่าน|มี|ที่|ใน|กับ|ได้|ไป|จด|แจ้ง)$/u;
+const isShortForm = (word: string, after: string) => THAI_ABBREV_TOKEN_RE.test(word) && (word.endsWith(".") || after.startsWith(".")) && !THAI_WORDS_OF_CONSONANTS.has(word.replace(/\.$/u, ""));
+
 /** How much a reader loses when a card ends between two words of one phrase. */
 function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, leftText: string, afterRight: string, opensPhrase: boolean, n: number): number {
   const left = before.tail ? { ...before, word: before.tail } : before;
@@ -306,6 +315,7 @@ function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, lef
   if (n > 1 && opensPhrase && /^[0-9๐-๙]+$/u.test(left.word)) return CUT_BOUND;
   if (n > 1 && !spaced && left.word === "มี" && !THAI_OPENS_PHRASE.has(right.word)) return /^(?:[0-9๐-๙]|มาก|เกือบ|ราว|(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ))/u.test(right.word) ? CUT_BOUND : CUT_MOTION;
   if (n > 1 && !spaced && (LEANS_NEXT.has(left.word) || DESCRIBES_PREVIOUS.has(right.word))) return CUT_BOUND;
+  if (n > 1 && ASKS_FOR_RE.test(left.word) && isShortForm(right.word, afterRight)) return CUT_BOUND;
   if (THAI_LEADS_VERB.has(left.word) || ENGLISH_BINDS_NEXT_RE.test(left.word)) return leaning;
   if (spaced && /[A-Za-z]$/.test(left.word) && /^(?:[0-9]|[A-Za-z-]*[0-9])/.test(right.word)) return CUT_BOUND;
   if (THAI_CLOSES_PHRASE.has(right.word) && !(n === 1 && !THAI_BINDS_PREVIOUS.has(right.word))) return CUT_BOUND;
@@ -323,13 +333,19 @@ function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, lef
   if (THAI_OPENS_PHRASE.has(right.word) || right.word.startsWith("สำหรับ")) return 0;
   if (thai && WHOLE_AMOUNT_RE.test(left.word) && !/^(?:ต่อ|ละ|แรก|ครึ่ง|เต็ม|ถ้วน|หน้า|ที่แล้ว|ก่อน)/u.test(right.word)) return 0.5;
   if (THAI_CLOSES_PHRASE.has(left.word) || THAI_ENDS_THOUGHT.has(left.word)) return 0.5;
+  if (n > 1 && thai && !spaced && TAKES_OBJECT.has(left.word) && !/^(?:ไม่|แล้ว|ให้|ไว้|ทุก|เอง|ใหม่)/u.test(right.word) && baseGraphemeCount(left.word + right.word) <= SHORT_OBJECT) return CUT_BOUND;
   if (right.word.startsWith("ไม่")) return 1;
   // Thai compounds are built from short syllables that the segmenter often separates
   // (ผิด|หวัง, พก|พา); prefer the cut beside a longer word.
   return CUT_PLAIN + (thai && Math.max(baseGraphemeCount(left.word), baseGraphemeCount(right.word)) <= 3 ? 1 : 0);
 }
 
+/** Read digit by digit, so it fills a card. */
+const PHONE_RE = /^0[0-9]{1,2}[- ]?[0-9]{3,4}[- ]?[0-9]{3,4}$/u;
 const GLANCE_WIDTH = 16;
+/** Shorter than this a caption is gone before it is read. */
+const BLINK_MS = 600;
+const TWO_WORDS_WIDTH = 14;
 /** Up to this much is a leftover (ดีไหม, หนาไหม), not a card of its own. */
 const TAIL_WIDTH = 6;
 /** A phrase longer than this reads better in two parts, even when it fits on the line. */
@@ -421,7 +437,7 @@ export function groupTimedCaptionWords(
       unit.word = fullText.slice(unit.startChar, unit.endChar);
       if (point) unit.tail = numbered || gap ? next.word : (unit.tail ?? "") + next.word;
       // A relative-purpose introducer is indivisible, but still reads as three words.
-      unit.count = unit.word === "สำหรับผู้ที่" ? 3 : 1;
+      unit.count = unit.word === "สำหรับผู้ที่" || PHONE_RE.test(unit.word) ? 3 : 1;
     }
     units.push(unit);
     i = unit.last;
@@ -433,8 +449,11 @@ export function groupTimedCaptionWords(
   units.forEach((unit, index) => {
     const gap = index ? gapBefore(index) : "";
     const abbreviated = index > 0 && THAI_ABBREV_TOKEN_RE.test(units[index - 1].word) && /^\.\s*$/u.test(gap);
+    // "ขอ อย. ก่อนขาย", "350 มก. ต่อวัน": the full stop belongs to the short form.
+    const shortForm = abbreviated && !THAI_WORDS_OF_CONSONANTS.has(units[index - 1].word)
+      || index > 0 && ASKS_FOR_RE.test(units[index - 1].word) && isShortForm(unit.word, fullText.slice(unit.endChar));
     const ends = !abbreviated && SENTENCE_BOUNDARY_RE.test(gap)
-      || /\s/u.test(gap) && /[ก-๎]$/u.test(units[index - 1].word) && /^[ก-๙]/u.test(unit.word)
+      || !shortForm && /\s/u.test(gap) && /[ก-๎]$/u.test(units[index - 1].word) && /^[ก-๙]/u.test(unit.word)
       // A measured duration is the point of its phrase and gets its own card.
       || /\s/u.test(gap) && /ใช้เวลา$/u.test(units[index - 1].word) && /^[0-9๐-๙]/u.test(unit.word);
     if (!index || ends || unit.opensPoint) phrases.push([unit]);
@@ -460,6 +479,7 @@ export function groupTimedCaptionWords(
   }
 
   // 4. Divide each phrase at its cheapest word edges.
+  const cards: { first: number; last: number; alone: boolean; opensPoint?: boolean }[] = [];
   const knownBreak = knownBreaks(fullText);
   for (const phrase of joined) {
     const known = phrase.map((unit) => knownBreak(unit.startChar));
@@ -513,11 +533,25 @@ export function groupTimedCaptionWords(
       if (spoken(tail) <= 2 && spoken(pair) <= n + 3 && !last.word.endsWith("ๆ")
         && width(tail[0].first, last.last) <= TAIL_WIDTH && width(pair[0].first, last.last) <= Math.min(oneLine, WHOLE_WIDTH)) cuts.pop();
     }
-    const cards = cuts.map((start, index) => [phrase[start].first, phrase[(cuts[index + 1] ?? phrase.length) - 1].last]);
-    for (const [first, last] of cards) {
-      const text = cardText(first, last);
-      if (text) out.push({ text, startMs: words[first].startMs, endMs: words[last].endMs });
-    }
+    cuts.forEach((start, index) => {
+      const end = (cuts[index + 1] ?? phrase.length) - 1;
+      cards.push({ first: phrase[start].first, last: phrase[end].last, alone: end === start, opensPoint: phrase[start].opensPoint });
+    });
+  }
+
+  // 5. A single word said in a blink shares the card of the word before it ("มารี คูรี"), and the last word
+  // of all that of its sentence.
+  for (let i = cards.length - 1; i > 0 && n > 1; i--) {
+    const left = cards[i - 1], right = cards[i];
+    if (!right.alone || right.opensPoint || !/^[^\S\r\n]+$/u.test(fullText.slice(words[left.last].endChar, words[right.first].startChar))) continue;
+    const said = ({ first, last }: typeof left) => (words[last + 1]?.startMs ?? words[last].endMs) - words[first].startMs;
+    const room = i === cards.length - 1 ? WHOLE_WIDTH : left.alone && !left.opensPoint && said(left) < BLINK_MS ? TWO_WORDS_WIDTH : 0;
+    if (said(right) >= BLINK_MS || width(left.first, right.last) > Math.min(room, oneLine)) continue;
+    cards.splice(i - 1, 2, { first: left.first, last: right.last, alone: false, opensPoint: left.opensPoint });
+  }
+  for (const { first, last } of cards) {
+    const text = cardText(first, last);
+    if (text) out.push({ text, startMs: words[first].startMs, endMs: words[last].endMs });
   }
   return out;
 }
