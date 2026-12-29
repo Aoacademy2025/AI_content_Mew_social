@@ -244,6 +244,10 @@ export function createTimelineEngine(first: DetailedClipSession) {
     if (Math.abs(ms - clock.now()) >= 1) pointer.end();
     endOpening?.(false, false);
     clock.seek(ms);
+    if (desk.staying && clock.now() < session.durationMs) {
+      stopStaying();
+      void play();
+    }
   };
   const stay = () => {
     set({ staying: true });
