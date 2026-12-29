@@ -715,7 +715,8 @@ export function createTimelineEngine(first: DetailedClipSession) {
    * already, else the one under the red line, else the first. The red line stays where it is.
    */
   const chosenFor = (tab: TimelineTab): TimelineSelection | null => {
-    if (desk.selection && TAB_OF[desk.selection.row] === tab) return desk.selection;
+    // How loud the voice is stands in the tool for music.
+    if (desk.selection && (TAB_OF[desk.selection.row] === tab || (desk.selection.row === "voice" && tab === "music"))) return desk.selection;
     const row = (Object.keys(TAB_OF) as (keyof typeof TAB_OF)[]).find((one) => TAB_OF[one] === tab);
     const cards = row && view?.rows[row]?.cards;
     const now = clock.now();
