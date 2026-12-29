@@ -58,6 +58,8 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
   const ActivePanel = panels[model.panel.tab];
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const noticesSlotRef = useRef<HTMLDivElement>(null);
+  const cmdRowRef = useRef<HTMLDivElement>(null);
   const panelBodyRef = useRef<HTMLDivElement>(null);
   const savedPanelScrollRef = useRef(0);
   const tabButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -68,6 +70,8 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
   const [fullScreen, setFullScreen] = useState(false);
   const [writeState, setWriteState] = useState<WriteState | null>(null);
   const [writeBarHeight, setWriteBarHeight] = useState<number | null>(null);
+  const [noticeHeight, setNoticeHeight] = useState(0);
+  const [cmdHeight, setCmdHeight] = useState(0);
   const [handledWishTurn, setHandledWishTurn] = useState<number | null>(null);
   const [wasExportOpen, setWasExportOpen] = useState(model.exporting.isOpen);
   const [wasPanelOpen, setWasPanelOpen] = useState(model.panel.isOpen);
@@ -184,11 +188,40 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     mode,
     writeKind,
     writeBarHeight: mode === "write" ? writeBarHeight : null,
+    noticeHeight: mode === "full" ? 0 : noticeHeight,
+    cmdHeight: mode === "home" ? cmdHeight : 0,
     hasPresenterRow: model.rows.presenter !== null,
     showToolStrip,
   });
 
   usePhoneTouchGuard(rootRef);
+
+  // Measure the notice strip and home command row so neither can push the main export button off screen.
+  useEffect(() => {
+    const slot = noticesSlotRef.current;
+    if (!slot) return;
+    const sync = () => {
+      const next = Math.ceil(slot.getBoundingClientRect().height);
+      setNoticeHeight((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(slot);
+    return () => ro.disconnect();
+  }, [mode, model.notices]);
+
+  useEffect(() => {
+    const row = cmdRowRef.current;
+    if (!row) return;
+    const sync = () => {
+      const next = Math.ceil(row.getBoundingClientRect().height);
+      setCmdHeight((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(row);
+    return () => ro.disconnect();
+  }, [mode, model.chosen, vp.width]);
 
   // When a virtual keyboard opens or a field inside a tool panel receives focus, scroll it into view above the keyboard.
   useEffect(() => {
@@ -308,9 +341,17 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
       setListOpen(false);
       setAllRowsOpen(false);
       if (model.exporting.isOpen) model.exporting.close();
+      if (tabId === "picture" && model.selection?.row !== "pictures") {
+        const pics = model.rows.pictures.cards;
+        if (pics.length > 0) {
+          const now = model.transport.clock.now();
+          const current = pics.find((p) => now >= p.startMs && now < p.endMs) ?? pics[0];
+          model.select({ row: "pictures", id: current.id });
+        }
+      }
       model.panel.open(tabId);
     },
-    [model.exporting, model.panel, rememberOpener],
+    [model, rememberOpener],
   );
 
   const closeActiveTool = useCallback(() => {
@@ -329,13 +370,21 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     restoreFocus("export", ".te-ph-go");
   }, [model.exporting, restoreFocus]);
 
-  // Escape closes the topmost open overlay and returns focus to its opener.
+  // Escape closes the presenter overlay or topmost open mode and returns focus to its opener.
   useEffect(() => {
-    if (mode === "home") return;
+    const presenterOpen = Boolean(model.presenter?.open);
+    if (mode === "home" && !presenterOpen) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest("dialog, [role='dialog'], [role='alertdialog'], [role='menu']")) return;
+      if (document.querySelector("dialog[open]")) return;
+      if (presenterOpen && model.presenter) {
+        event.preventDefault();
+        model.presenter.close();
+        return;
+      }
+      if (mode === "home") return;
       event.preventDefault();
       if (mode === "full") closeFullScreen();
       else if (mode === "write") closeWrite();
@@ -346,7 +395,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mode, closeFullScreen, closeWrite, closeExport, closeList, closeActiveTool, closeRows]);
+  }, [mode, model.presenter, closeFullScreen, closeWrite, closeExport, closeList, closeActiveTool, closeRows]);
 
   const stepZoom = useCallback(
     (delta: number) => {
@@ -430,7 +479,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
 
       {/* Notices strip / floating status from task 4 */}
       {mode !== "full" && (
-        <div className="te-ph-notices-slot">
+        <div ref={noticesSlotRef} className="te-ph-notices-slot">
           <Notices model={model} phone />
         </div>
       )}
@@ -442,7 +491,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
             className="te-ph-frame"
             onClick={(event) => {
               const target = event.target instanceof Element ? event.target : null;
-              if (target?.closest("button, input, textarea, [role=slider]")) return;
+              if (target?.closest("button, input, textarea, [role=slider], .te-stage-sub-drag, .te-stage-head-drag")) return;
               if (model.presenter?.open) return;
               if (mode === "full") {
                 model.transport.toggle();
@@ -484,7 +533,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
 
       {/* Home command row */}
       {showCommandBar && (
-        <div className="te-ph-cmd-row">
+        <div ref={cmdRowRef} className="te-ph-cmd-row">
           <PhoneCommandRow
             model={model}
             hideIcons={vp.narrow}
@@ -567,15 +616,14 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
         </section>
       )}
 
-      {/* Open tool slot (tasks 5 & 6 plugged in here). "ส่งออกคลิป" is hidden so "เสร็จ" is the sole primary action. */}
+      {/* Open tool slot (tasks 5 & 6 plugged in here).
+          Each panel's own head row (title or sub-tabs) sticks at the top beside "เสร็จ".
+          "ส่งออกคลิป" is hidden so "เสร็จ" is the sole primary action. */}
       {mode === "tool" && (
-        <section className="te-ph-panel" aria-label={TAB_TITLE[model.panel.tab]}>
-          <div className="te-ph-panel-head">
-            <h2>{TAB_TITLE[model.panel.tab]}</h2>
-            <button type="button" className="te-ph-done" onClick={closeActiveTool}>
-              เสร็จ
-            </button>
-          </div>
+        <section className="te-ph-panel is-tool-panel" aria-label={TAB_TITLE[model.panel.tab]}>
+          <button type="button" className="te-ph-done te-ph-panel-done" onClick={closeActiveTool}>
+            เสร็จ
+          </button>
           <div ref={panelBodyRef} className="te-ph-panel-body" role="tabpanel" aria-label={TAB_TITLE[model.panel.tab]}>
             <ActivePanel key={model.panel.tab} model={model} phone />
           </div>

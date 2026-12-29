@@ -177,6 +177,7 @@ export function Notices({ model, phone }: NoticesProps) {
             tabIndex={-1}
             className="te-modal"
             data-te-conflict=""
+            data-phone={phone ? "true" : undefined}
           >
             <h2 id={conflictTitleId}>พบข้อมูลโปรเจกต์ 2 เวอร์ชัน</h2>
             <p className="te-modal-more">เลือกเวอร์ชันที่ต้องการใช้ต่อ</p>
@@ -240,6 +241,7 @@ export function Notices({ model, phone }: NoticesProps) {
             tabIndex={-1}
             className="te-modal"
             data-te-question=""
+            data-phone={phone ? "true" : undefined}
           >
             <h2 id={questionTitleId}>{model.question.words}</h2>
             {model.question.more ? <p className="te-modal-more">{model.question.more}</p> : null}

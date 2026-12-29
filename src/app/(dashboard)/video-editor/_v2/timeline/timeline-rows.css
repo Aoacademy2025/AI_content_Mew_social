@@ -62,7 +62,7 @@
 .tr-line::after { top: 1px; left: -9px; width: 18px; height: 18px; border-radius: 50%; box-shadow: 0 0 0 2px var(--pk-paper); }
 .tr-short {
   position: absolute; top: 0; z-index: 6; max-width: 152px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  color: var(--pk-paper); background: var(--pk-ink); pointer-events: none; line-height: 19px;
+  color: var(--pk-paper); background: var(--pk-ink); pointer-events: none; line-height: 1.65;
 }
 .tr-hover { border-left: 1px solid #fff8eea6; font-size: 14px; }
 .tr-hover b,.tr-guide b,.tr-mark b { position: absolute; background: var(--pk-paper); color: var(--pk-ink); padding: 0 6px; white-space: nowrap; line-height: 19px; }

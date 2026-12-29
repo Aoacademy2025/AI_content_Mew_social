@@ -32,11 +32,11 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-.te-ph * {
+:where(.te-ph *) {
   box-sizing: border-box;
 }
 
-.te-ph :where(button) {
+:where(.te-ph button) {
   background: none;
   border: 0;
   padding: 0;
@@ -47,7 +47,7 @@
   touch-action: manipulation;
 }
 
-.te-ph :where(input, textarea) {
+:where(.te-ph input, .te-ph textarea) {
   font: inherit;
   color: inherit;
   user-select: text;
@@ -237,7 +237,8 @@
   min-height: 0;
 }
 
-.te-ph[data-phone-mode="home"] .te-ph-stage {
+.te-ph[data-phone-mode="home"] .te-ph-stage,
+.te-ph[data-phone-mode="export"] .te-ph-stage {
   padding-bottom: 0;
 }
 
@@ -278,40 +279,6 @@
   flex: none;
 }
 
-.te-ph-clip-screen {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  background: #000;
-  border-radius: 2px;
-  container-type: size;
-}
-
-.te-ph-clip-screen > video {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.te-ph-clip-layers {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.te-ph-clip-subs {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 20;
-  width: 100%;
-  height: 100%;
-  transform-origin: 0 0;
-}
-
 /* ── Side column beside clip ─────────────────────────────────────────────── */
 .te-ph-col {
   min-width: 0;
@@ -327,6 +294,11 @@
   justify-content: space-between;
   gap: 4px;
   padding: 0 10px 2px 12px;
+}
+
+.te-ph-col.is-compact.is-tight {
+  gap: 2px;
+  padding-bottom: 0;
 }
 
 .te-ph-col.is-home {
@@ -377,17 +349,22 @@
   height: 18px;
 }
 
-/* Mini caption list beside clip */
+/* Mini caption list beside clip: exact integer rows so the last visible line is never cut */
 .te-ph-caps-scroll {
-  flex: 1 1 0;
+  flex: none;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
+  scroll-snap-type: y mandatory;
   scrollbar-width: none;
-  padding: 2px 2px 4px 14px;
+  padding: 0 2px 0 14px;
   margin-left: -14px;
+}
+
+.te-ph-caps-scroll[hidden] {
+  display: none;
 }
 
 .te-ph-caps-scroll::-webkit-scrollbar {
@@ -395,7 +372,15 @@
 }
 
 .te-ph-cap-item {
+  height: var(--ph-cr, 46px);
+  display: flex;
+  align-items: center;
+  scroll-snap-align: start;
   border-bottom: 1px solid var(--te-rule);
+}
+
+.te-ph-cap-item[data-offscreen="true"] .te-ph-cap-row {
+  visibility: hidden;
 }
 
 .te-ph-cap-item:has(+ .te-ph-cap-item > .te-ph-cap-row.is-selected),
@@ -408,9 +393,10 @@
   display: flex;
   align-items: center;
   width: 100%;
+  height: 100%;
   min-height: 44px;
   text-align: left;
-  padding: 4px 2px;
+  padding: 0 2px;
 }
 
 .te-ph-cap-plate {
@@ -419,13 +405,13 @@
   gap: 6px;
   width: 100%;
   min-width: 0;
-  padding: 4px 6px 4px 2px;
+  padding: 2px 6px 2px 2px;
   border-radius: 3px;
 }
 
 .te-ph-cap-row.is-selected .te-ph-cap-plate {
   background: #fff;
-  padding: 6px 8px;
+  padding: 4px 8px;
   box-shadow:
     0 0 0 2px var(--pk-ink),
     -3px 4px 0 1px var(--pk-red),
@@ -744,7 +730,59 @@
   box-shadow: inset 0 -3px 0 var(--te-rule);
 }
 
-/* Tool side context (steppers, editable words, scope) */
+.te-ph-move-btn {
+  touch-action: none;
+}
+
+.te-ph-mover {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.te-ph-mover-step {
+  width: 44px;
+  padding: 0;
+}
+
+.te-ph-mover-time {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-width: 82px;
+  text-align: center;
+}
+
+.te-ph-mover .te-ph-done {
+  margin-left: auto;
+}
+
+.te-ph-cmd.is-stacked .te-ph-mover {
+  flex-wrap: wrap;
+}
+
+/* Tool side context (steppers, length buttons, editable words, scope) */
+.te-ph-lenp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  max-width: 100%;
+}
+
+.te-ph-lenp-btn {
+  width: 44px;
+  padding: 0;
+}
+
+.te-ph-lenp-val {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .te-ph-tool-ctx {
   display: flex;
   flex-direction: column;
@@ -864,6 +902,10 @@
   overscroll-behavior: contain;
 }
 
+.te-ph[data-phone-mode="rows"] .te-ph-tl-slot {
+  touch-action: pan-y;
+}
+
 .te-ph-tl-slot :focus-visible {
   outline-color: var(--pk-paper);
 }
@@ -909,11 +951,16 @@
 
 /* ── Open tool panel & Full caption list ─────────────────────────────────── */
 .te-ph-panel {
+  position: relative;
   flex: 1 1 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--pk-paper);
+}
+
+.te-ph-panel.is-tool-panel {
+  border-top: 1px solid var(--te-rule);
 }
 
 .te-ph-panel-head {
@@ -960,6 +1007,13 @@
   border-radius: 3px;
 }
 
+.te-ph-done.te-ph-panel-done {
+  position: absolute;
+  top: 4px;
+  right: 10px;
+  z-index: 6;
+}
+
 .te-ph-panel-body {
   flex: 1 1 0;
   min-height: 0;
@@ -969,6 +1023,34 @@
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
   padding: 6px 12px 12px;
+}
+
+.te-ph-panel.is-tool-panel .te-ph-panel-body {
+  padding: 0 12px 12px;
+  scroll-padding-top: 58px;
+}
+
+.te-ph-panel.is-tool-panel .te-ph-panel-body .te-lk[data-phone="true"],
+.te-ph-panel.is-tool-panel .te-ph-panel-body .te-tools[data-phone] {
+  padding: 0 0 14px;
+}
+
+/* Each tool's own head row (title or sub-tabs) sticks beside the pinned "เสร็จ" button. */
+.te-ph-panel.is-tool-panel .te-ph-panel-body .te-lk-ph,
+.te-ph-panel.is-tool-panel .te-ph-panel-body .te-tools-head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--pk-paper);
+  min-height: 52px;
+  padding: 4px 76px 4px 0;
+  margin: 0;
+  border-bottom: 1px solid var(--te-rule);
+}
+
+/* Subtitle scope ("ใช้กับ") already lives in PhoneSideColumn beside the clip. */
+.te-ph-panel.is-tool-panel .te-ph-panel-body .te-lk[data-panel="subtitle"] .te-lk-ph > .te-lk-sg + .te-lk-sg {
+  display: none;
 }
 
 /* Full caption list rows */

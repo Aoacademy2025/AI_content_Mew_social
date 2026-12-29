@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { useClerk } from "@clerk/nextjs";
 import { forgetStarted } from "@/components/create/started-toast";
 import { noteTarget, timeAgo, type Notification } from "@/components/layout/notification-bell";
@@ -195,6 +195,7 @@ export function MoreMenu({ model, phone }: MoreMenuProps) {
         ref={triggerRef}
         type="button"
         className="te-mo"
+        data-phone={phone ? "true" : undefined}
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => {
@@ -278,6 +279,64 @@ export function MoreMenu({ model, phone }: MoreMenuProps) {
                   <div className="te-mp-acct">
                     <b>{me.name || planText(me)}</b>
                     <span>{[allowance, planText(me)].filter(Boolean).join(" · ")}</span>
+                  </div>
+                ) : null}
+
+                {phone ? (
+                  <div className="te-mp-phone-tools">
+                    <button
+                      type="button"
+                      className="te-mp-row"
+                      aria-disabled={!model.transport.opening.available || undefined}
+                      onClick={() => {
+                        if (model.transport.opening.available) closeMenu();
+                        press(model.transport.opening, model.say);
+                      }}
+                    >
+                      <TeIcon name={model.transport.opening.playing ? "stop" : "play"} />
+                      <span>ดู 3 วิแรก</span>
+                    </button>
+
+                    <div className="te-mp-row te-mp-vol">
+                      <TeIcon name={model.transport.muted || model.transport.volume <= 0 ? "mute" : "snd"} />
+                      <span className="te-mp-vol-lbl">เสียงตอนดู</span>
+                      <input
+                        type="range"
+                        className="te-rng te-mp-rng"
+                        min={0}
+                        max={100}
+                        step={1}
+                        aria-label="เสียงตอนดู"
+                        value={model.transport.muted ? 0 : Math.round(model.transport.volume * 100)}
+                        style={{ "--v": `${model.transport.muted ? 0 : Math.round(model.transport.volume * 100)}%` } as CSSProperties}
+                        onChange={(event) => {
+                          const pct = Number(event.target.value);
+                          if (pct <= 0) {
+                            model.transport.setVolume(0);
+                            model.transport.setMuted(true);
+                          } else {
+                            if (model.transport.muted) model.transport.setMuted(false);
+                            model.transport.setVolume(pct / 100);
+                          }
+                        }}
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      className="te-mp-row"
+                      role="switch"
+                      aria-checked={model.view.snap}
+                      onClick={() => model.view.setSnap(!model.view.snap)}
+                    >
+                      <TeIcon name="mag" />
+                      <span>ช่วยวางชิด</span>
+                      <span className="te-mp-row-end">
+                        <span className="te-mp-sw" data-on={model.view.snap ? "true" : undefined} aria-hidden="true">
+                          {model.view.snap ? "เปิด" : "ปิด"}
+                        </span>
+                      </span>
+                    </button>
                   </div>
                 ) : null}
 

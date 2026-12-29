@@ -14,12 +14,13 @@ import "./frame.css";
 
 /** The air around subtitle words in their box does not shrink with the clip: draw at this width and scale down. */
 const WORDS_DRAWN_AT_PX = 340;
+const SEEK_TOLERANCE_MS = 100;
 const NO_WORDS: V2Caption[] = [];
 const noop = () => {};
 
 export function ClipStage({ model, session, phone }: ClipStageProps) {
   const previewDone = !phone ? (model.commandPreview.shown?.done ?? null) : null;
-  const locked = Boolean(phone || previewDone);
+  const locked = Boolean(previewDone);
 
   const effective = useMemo(() => {
     if (!previewDone) return session;
@@ -37,6 +38,30 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
     () => new Map(windows.flatMap(({ index, edit }) => (edit ? [[index, edit] as const] : []))),
     [windows],
   );
+
+  // Track the latest clock target so a lagged `timeupdate` from an older seek cannot overwrite a newer jump.
+  const pendingSeekMsRef = useRef<number | null>(null);
+  const clampToVideoMs = useCallback((targetMs: number, video: HTMLVideoElement) => {
+    const durMs = Number.isFinite(video.duration) && video.duration > 0 ? video.duration * 1_000 : Infinity;
+    return Math.min(targetMs, durMs);
+  }, []);
+
+  useEffect(() => {
+    pendingSeekMsRef.current = null;
+  }, [previewVideoUrl]);
+
+  useEffect(() => {
+    const syncClock = () => {
+      const targetMs = model.transport.clock.now();
+      const video = videoRef.current;
+      if (!video) return;
+      const expectedMs = clampToVideoMs(targetMs, video);
+      if (Math.abs(video.currentTime * 1_000 - expectedMs) > SEEK_TOLERANCE_MS) {
+        pendingSeekMsRef.current = targetMs;
+      }
+    };
+    return model.transport.clock.subscribe(syncClock);
+  }, [model.transport.clock, videoRef, clampToVideoMs]);
 
   // Scale the subtitle box on small clips, matching `clip-player.tsx`
   const screenRef = useRef<HTMLDivElement>(null);
@@ -105,12 +130,43 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
         className="te-stage-video"
         aria-label={model.name || "ตัวอย่างคลิป"}
         playsInline
-        onTimeUpdate={(event) => player.setTimeMs(event.currentTarget.currentTime * 1_000)}
-        onPlay={() => player.setPlaying(true)}
+        onTimeUpdate={(event) => {
+          const video = event.currentTarget;
+          if (video.seeking) return;
+          const videoMs = video.currentTime * 1_000;
+          const pendingMs = pendingSeekMsRef.current;
+          if (pendingMs !== null) {
+            const expectedPendingMs = clampToVideoMs(pendingMs, video);
+            if (Math.abs(videoMs - expectedPendingMs) > SEEK_TOLERANCE_MS) return;
+            pendingSeekMsRef.current = null;
+          }
+          if (video.paused) {
+            const expectedDesiredMs = clampToVideoMs(model.transport.clock.now(), video);
+            if (Math.abs(videoMs - expectedDesiredMs) > SEEK_TOLERANCE_MS) return;
+          }
+          player.setTimeMs(videoMs);
+        }}
+        onSeeked={(event) => {
+          const video = event.currentTarget;
+          const pendingMs = pendingSeekMsRef.current;
+          if (pendingMs !== null) {
+            const expectedPendingMs = clampToVideoMs(pendingMs, video);
+            if (Math.abs(video.currentTime * 1_000 - expectedPendingMs) <= SEEK_TOLERANCE_MS) {
+              pendingSeekMsRef.current = null;
+            }
+          }
+        }}
+        onPlay={() => {
+          pendingSeekMsRef.current = null;
+          player.setPlaying(true);
+        }}
         onPause={() => player.setPlaying(false)}
         onVolumeChange={(event) => player.onPreviewVideoVolumeChange(event.currentTarget)}
         onLoadedMetadata={player.syncPreviewVideoAudio}
-        onError={player.onVideoError}
+        onError={() => {
+          pendingSeekMsRef.current = null;
+          player.onVideoError();
+        }}
       />
 
       {effective.status !== "file_only" && previewVideoUrl ? (
@@ -164,7 +220,7 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
             playing={playing}
             fontFamily={look.fontFamily}
           />
-          {!locked && player.layerVisibility.subtitles ? (
+          {!phone && !locked && player.layerVisibility.subtitles ? (
             <div className="te-stage-sub-guide" style={{ top: `${look.verticalPos}%` }} />
           ) : null}
           <div
@@ -213,7 +269,7 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
       ) : null}
 
       {showPresenterTool && model.presenter?.given ? (
-        <div data-te-presenter-tool="">
+        <div data-te-presenter-tool="" data-phone={phone ? "true" : undefined}>
           <AvatarAdjustOverlay
             {...model.presenter.given}
             silentToast
