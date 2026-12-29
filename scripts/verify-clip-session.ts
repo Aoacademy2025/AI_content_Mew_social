@@ -24,6 +24,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { build, type Plugin } from "esbuild";
 import puppeteer, { type Browser, type Page } from "puppeteer";
+import { verifySubtitleSaveQueue } from "./verify-subtitle-save-queue";
 import { editorClerkStub, editorFontsStub } from "./editor-browser-stubs";
 import type { ClipExportResult, ClipSessionFromHook, WebDraftAdditions } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
 import {
@@ -550,6 +551,7 @@ const said = (sent: Array<{ body: Json }>) => sent.map(({ body }) => [
 ].join(" + "));
 
 const PLAIN: Array<{ name: string; run: () => void | Promise<void> }> = [
+  { name: "the latest edit survives retries, late answers and page restores", run: verifySubtitleSaveQueue },
   {
     name: "a save without pictures is byte for byte what it always was, and says that its captions have no look",
     async run() {
