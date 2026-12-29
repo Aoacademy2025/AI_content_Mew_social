@@ -7,6 +7,7 @@
  *  - `transition` (window) — how the window ENDS: "dissolve" (crossfade into the next window;
  *    the last window fades to black) or "cut" (hard cut; the last window ends without the fade).
  *    Absent = the project default `brollTransition` (config level), absent = "dissolve".
+ *  - `movement` (picture) — choose the camera path from the widest frame.
  *  - `fit` (window) — "cover" (fill the frame, crop) or "contain" (whole picture, letterboxed
  *    over a blurred, darkened copy of itself). Absent = "cover".
  */
@@ -44,11 +45,12 @@ export function effectiveBrollFit(windowValue: unknown): BrollFit {
 
 /** Only the style fields a window actually set (no `undefined` keys — legacy output stays identical). */
 export function brollWindowStyle(
-  window: { transition?: unknown; fit?: unknown } | null | undefined,
-): { transition?: BrollTransition; fit?: BrollFit } {
+  window: { transition?: unknown; fit?: unknown; movement?: unknown } | null | undefined,
+): { transition?: BrollTransition; fit?: BrollFit; movement?: BrollMovement } {
   return {
     ...(isBrollTransition(window?.transition) ? { transition: window.transition } : {}),
     ...(isBrollFit(window?.fit) ? { fit: window.fit } : {}),
+    ...(isBrollMovement(window?.movement) ? { movement: window.movement } : {}),
   };
 }
 

@@ -113,7 +113,7 @@ const TRANSITION_ERROR = "รูปแบบการเปลี่ยนฉา
 /**
  * Validate + normalize the client-sent window edits. Returns the deduped edit list (last-wins
  * per index) or `{ error }` with a Thai message. Every item must change `src`, `enabled`, `start`,
- * `end`, `transition`, or `fit`. Rejects: non-array, 0 or more than MAX_BROLL_WINDOW_EDITS edits, non-integer/negative index, a supplied `src`
+ * `end`, `transition`, `movement` or `fit`. Rejects: non-array, 0 or more than MAX_BROLL_WINDOW_EDITS edits, non-integer/negative index, a supplied `src`
  * that isn't a single flat `.mp4` under /api/renders or /api/stocks (or a validated `motion://` URI), non-boolean `enabled`, and
  * a keyword without a replacement source.
  */
@@ -392,7 +392,10 @@ export function mergeWindowEdits(
     if (!e) { merged.push(base); continue; }
     if (!row && typeof e.start === "number") base.start = e.start;
     if (!row && typeof e.end === "number") base.end = e.end;
-    if (e.src) {
+    // Restoring a moving original can name the very same file. Keep its
+    // provider, duration and playback offset so omission restores legacy playback.
+    const sameMovingPicture = e.src === base.src && base.movement && !e.movement;
+    if (e.src && !sameMovingPicture) {
       // HERO-44: a window the customer was left to fill is hidden only because it had
       // nothing to show. Filling it makes it visible; a hidden window that already had
       // footage keeps its state, and an explicit `enabled` below still wins either way.

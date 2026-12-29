@@ -11,7 +11,7 @@ export type OwnedImportView = { status: string; errorCode: string | null; result
  */
 export type PendingWindowMedia = {
   index: number; status: "ready" | "pending" | "failed"; error?: string; edit?: WindowEdit; original?: true;
-  beside?: Pick<WindowEdit, "transition" | "fit">;
+  beside?: Pick<WindowEdit, "transition" | "fit" | "movement">;
 };
 
 /** A picture this clip already has in another window (two windows swapped on the web). Stored only;
@@ -58,6 +58,7 @@ export function resolvePendingWindowMedia(rootPreview: VideoJobPreviewData | nul
     const style = {
       ...(edit.transition ? { transition: edit.transition } : {}),
       ...(edit.fit ? { fit: edit.fit } : {}),
+      ...(edit.movement ? { movement: edit.movement } : {}),
     };
     const beside = {
       ...style,

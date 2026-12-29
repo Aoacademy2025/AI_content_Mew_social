@@ -28,6 +28,8 @@ import { brollWindowEditEnabled, enqueueBrollRerender, enqueueEditorExport } fro
 import { MAX_BROLL_WINDOW_EDITS, mergeWindowEdits, validateWindowEdits, type WindowEdit } from "@/lib/broll-rerender";
 import {
   BROLL_FITS,
+  BROLL_MOVEMENTS,
+  isBrollMovement,
   BROLL_TRANSITIONS,
   BROLL_TRANSITION_FOLLOW_DEFAULT,
   effectiveBrollFit,
@@ -312,6 +314,8 @@ export const setBrollStyleInputShape = {
     .describe("ช่วง B-roll ที่จะตั้งค่า (windows[].index จาก get_edit_state) — ไม่ส่ง = ตั้งค่าหลักของทั้งคลิป (ใช้ได้กับ transition, punchZoom และ sfxMode)"),
   transition: z.enum(["dissolve", "cut", "default"]).optional()
     .describe("ตอนจบของช่วง: dissolve = ภาพละลายเข้าช่วงถัดไป (ค่าเดิม), cut = ตัดชนทันที, default = ให้ช่วงนี้ตามค่าหลักของคลิป (ใช้ได้เฉพาะเมื่อส่ง windowIndex). ช่วงสุดท้าย: dissolve = จางเป็นสีดำตอนจบคลิป, cut = จบแบบไม่จาง"),
+  movement: z.enum(BROLL_MOVEMENTS).optional()
+    .describe("การขยับภาพนิ่งของช่วงนี้ ดู windows[].allowedMovements ใน get_edit_state"),
   fit: z.enum(["cover", "contain"]).optional()
     .describe("การจัดภาพของช่วง: cover = เต็มจอ ครอปขอบ (ค่าเดิม), contain = เห็นภาพครบทั้งภาพ ขอบบน-ล่างเป็นภาพเดียวกันแบบเบลอและมืดลง (ต้องส่ง windowIndex)"),
   punchZoom: z.boolean().optional()
@@ -753,6 +757,7 @@ function windowStyleView(
     transition: effectiveBrollTransition(ownTransition, draftProjectTransition(draft, base)),
     transitionFollowsDefault: !isBrollTransition(ownTransition),
     fit: effectiveBrollFit(edit?.fit ?? baseWindow?.fit),
+    ...(edit?.movement ? { movement: edit.movement } : {}),
   };
 }
 
@@ -881,6 +886,11 @@ export async function getEditStateTool(userId: string, jobId: unknown) {
   // same coverage function the render route calls, fed the base's bgVideos with every
   // resolvable pending window edit merged on (mirrors the free re-render's own merge).
   const mergedBgVideos = mergedBgVideosForReport(held.root, state.base, state.draft.windowEdits, imports);
+  const { pictureMovementStates } = await import("../broll-movement.server");
+  const movementStates = await pictureMovementStates(userId, state.base.preview, rootPreviewOf(held.root),
+    reportableWindowEdits(held.root, state.draft.windowEdits, imports, state.base.preview.config),
+    new Set(state.draft.windowEdits.filter(e => e.importId && imports.get(e.importId)?.status !== "ready").map(e => e.index)));
+  const byWindow = new Map(movementStates.map(row => [row.index, row]));
   const rendered = renderedWindowSpansMs(mergedBgVideos, previewDurationMs(state.base.preview) / 1_000, RENDER_FPS);
   return {
     jobId: held.root.id,
@@ -896,7 +906,13 @@ export async function getEditStateTool(userId: string, jobId: unknown) {
     headlineHook: state.draft.headlineHook ?? null,
     backgroundMusic: await backgroundMusicView(userId, state.draft, state.base.preview),
     tailHoldMs: state.draft.tailHoldMs,
-    windows: editWindows(held.root, state.draft, state.base, imports, rendered).map(w => ({ ...w, ...(externalRefusal?.windows.find(required => required.index === w.index) ?? {}) })),
+    windows: editWindows(held.root, state.draft, state.base, imports, rendered).map(w => {
+      const state = byWindow.get(w.index);
+      const movementAvailable = state?.movementAvailable ?? false;
+      return { ...w, ...(externalRefusal?.windows.find(required => required.index === w.index) ?? {}),
+        movementAvailable, allowedMovements: movementAvailable ? [...BROLL_MOVEMENTS] : [],
+        ...(state?.movement ? { movement: state.movement } : {}) };
+    }),
     brollTransition: draftProjectTransition(state.draft, state.base),
     punchZoom: draftProjectPunchZoom(state.draft, state.base),
     sfxMode: draftProjectSfxMode(state.draft, state.base),
@@ -1462,7 +1478,7 @@ function originalWindowEdit(
   const rootWindow = rootPreview ? bgVideoAt(rootPreview.config, original) : null;
   if (!rootPreview || !rootWindow) return { ok: false, failure: ORIGINAL_UNAVAILABLE };
   const baseWindow = bgVideoAt(base.preview.config, index);
-  if (baseWindow && baseWindow.src === rootWindow.src && baseWindow.brollEnabled === rootWindow.brollEnabled) {
+  if (baseWindow && !baseWindow.movement && baseWindow.src === rootWindow.src && baseWindow.brollEnabled === rootWindow.brollEnabled) {
     return { ok: true, edit: null };
   }
   const rootSrc = typeof rootWindow.src === "string" && rootWindow.src ? rootWindow.src : null;
@@ -1811,7 +1827,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
 // ── set_broll_style (EP5 #11 hard cut, U3 fit, #4 punchZoom, #3 sfxMode) ────────────────────
 
 const NEXT_STYLE = "ส่ง transition (\"dissolve\" / \"cut\" / \"default\"), fit (\"cover\" / \"contain\"), punchZoom (true / false) และ/หรือ sfxMode (\"none\" / \"subtle\") — ดูค่าที่ใช้ได้ที่ allowed.brollWindowTransitions / allowed.brollFits / allowed.sfxModes ของ get_edit_state";
-const NO_STYLE = editToolFailure("invalid_input", "ต้องส่ง transition, fit, punchZoom หรือ sfxMode อย่างน้อยหนึ่งค่า", NEXT_STYLE);
+const NO_STYLE = editToolFailure("invalid_input", "ต้องส่ง transition, fit, movement, punchZoom หรือ sfxMode อย่างน้อยหนึ่งค่า", NEXT_STYLE);
 const BAD_TRANSITION = editToolFailure("invalid_input", "รูปแบบการเปลี่ยนฉาก b-roll ไม่ถูกต้อง", NEXT_STYLE);
 const BAD_FIT = editToolFailure("invalid_input", "รูปแบบการจัดภาพ b-roll ไม่ถูกต้อง", NEXT_STYLE);
 const BAD_PUNCH_ZOOM = editToolFailure("invalid_input", "ตั้งค่า punchZoom ต้องเป็น true หรือ false", NEXT_STYLE);
@@ -1842,8 +1858,11 @@ const SFX_MODE_PROJECT_LEVEL_ONLY = editToolFailure(
  */
 export async function setBrollStyleTool(user: User, args: ShapeArgs<typeof setBrollStyleInputShape>) {
   if (invalidJobId(args.jobId)) return UNKNOWN_JOB;
-  const { transition, fit, punchZoom, sfxMode } = args;
-  if (transition === undefined && fit === undefined && punchZoom === undefined && sfxMode === undefined) return NO_STYLE;
+  const { transition, fit, movement, punchZoom, sfxMode } = args;
+  if (movement !== undefined && (!isBrollMovement(movement) || fit === "contain" || args.windowIndex === undefined)) {
+    return editToolFailure("invalid_input", "ระบุช่วงและการขยับภาพที่ใช้ได้", "ดู windows[].allowedMovements ใน get_edit_state");
+  }
+  if (transition === undefined && fit === undefined && movement === undefined && punchZoom === undefined && sfxMode === undefined) return NO_STYLE;
   if (transition !== undefined && !isBrollTransitionEdit(transition)) return BAD_TRANSITION;
   if (fit !== undefined && !isBrollFit(fit)) return BAD_FIT;
   if (punchZoom !== undefined && typeof punchZoom !== "boolean") return BAD_PUNCH_ZOOM;
@@ -1909,10 +1928,12 @@ export async function setBrollStyleTool(user: User, args: ShapeArgs<typeof setBr
     if (fit !== undefined) {
       if (fit === effectiveBrollFit(baseWindow?.fit)) delete next.fit;
       else next.fit = fit;
+      if (fit === "contain") delete next.movement;
     }
     const others = draft.windowEdits.filter((candidate) => candidate.index !== index);
+    if (movement !== undefined) next.movement = movement;
     const emptyStyleOnly = next.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
-      && next.transition === undefined && next.fit === undefined;
+      && next.transition === undefined && next.fit === undefined && next.movement === undefined;
     draft.windowEdits = emptyStyleOnly ? others : [...others, next];
     if (draft.windowEdits.length > MAX_DRAFT_WINDOW_EDITS) {
       refused.failure = TOO_MANY_WINDOW_EDITS;
@@ -2167,7 +2188,7 @@ export async function applyVideoTemplateTool(user: User, args: ShapeArgs<typeof 
         if (
           !hasStructure(nextEdit) && nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
           && nextEdit.transition === undefined
-          && nextEdit.fit === undefined
+          && nextEdit.fit === undefined && nextEdit.movement === undefined
         ) {
           return [];
         }
@@ -2563,7 +2584,7 @@ export async function applyStyleCommunityItemTool(
         if (
           !hasStructure(nextEdit) && nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
           && nextEdit.transition === undefined
-          && nextEdit.fit === undefined
+          && nextEdit.fit === undefined && nextEdit.movement === undefined
         ) {
           return [];
         }
@@ -3130,7 +3151,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
           if (
             !hasStructure(nextEdit) && nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
             && nextEdit.transition === undefined
-            && nextEdit.fit === undefined
+            && nextEdit.fit === undefined && nextEdit.movement === undefined
           ) {
             return [];
           }
@@ -3359,11 +3380,12 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
       if (args.brollFit !== undefined) {
         if (args.brollFit === effectiveBrollFit(baseWindow?.fit)) delete nextWindowEdit.fit;
         else nextWindowEdit.fit = args.brollFit;
+        if (args.brollFit === "contain") delete nextWindowEdit.movement;
       }
       const others = nextDraft.windowEdits.filter((candidate) => candidate.index !== windowIdx);
       const emptyStyleOnly = nextWindowEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
         && nextWindowEdit.transition === undefined
-        && nextWindowEdit.fit === undefined;
+        && nextWindowEdit.fit === undefined && nextWindowEdit.movement === undefined;
       nextDraft.windowEdits = emptyStyleOnly ? others : [...others, nextWindowEdit];
       if (nextDraft.windowEdits.length > MAX_DRAFT_WINDOW_EDITS) {
         refused.failure = TOO_MANY_WINDOW_EDITS;
@@ -3990,7 +4012,7 @@ export function registerEditTools(server: McpServer, principal: GatingPrincipal,
     "set_broll_style",
     {
       title: "Set B-roll style",
-      description: "ตั้งรูปแบบของช่วง B-roll โดยไม่เปลี่ยนภาพ ในดราฟต์ของวิดีโอ exportMode \"hold\": transition = ตอนจบของช่วง (\"dissolve\" ละลายเข้าช่วงถัดไป ค่าเดิม / \"cut\" ตัดชน / \"default\" ตามค่าหลักของคลิป), fit = การจัดภาพ (\"cover\" เต็มจอครอปขอบ ค่าเดิม / \"contain\" เห็นภาพครบ ขอบเป็นภาพเดียวกันแบบเบลอและมืด). ส่ง windowIndex เพื่อตั้งทีละช่วง หรือไม่ส่ง windowIndex แล้วส่ง transition \"dissolve\"/\"cut\" เพื่อตั้งค่าหลักของทั้งคลิป (ช่วงที่ตั้งเองแล้วไม่เปลี่ยน). ค่าที่ตั้งยังอยู่แม้เปลี่ยนภาพด้วย replace_broll_window. ดูค่าปัจจุบันที่ get_edit_state.windows[].transition/fit และ brollTransition. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ (ไม่ตัดโควต้าเพิ่ม).",
+      description: "ตั้งรูปแบบของช่วง B-roll โดยไม่เปลี่ยนภาพ ในดราฟต์ของวิดีโอ exportMode \"hold\": transition = ตอนจบของช่วง (\"dissolve\" ละลายเข้าช่วงถัดไป ค่าเดิม / \"cut\" ตัดชน / \"default\" ตามค่าหลักของคลิป), fit = การจัดภาพ (\"cover\" เต็มจอครอปขอบ ค่าเดิม / \"contain\" เห็นภาพครบ ขอบเป็นภาพเดียวกันแบบเบลอและมืด). ส่ง windowIndex เพื่อตั้งทีละช่วง หรือไม่ส่ง windowIndex แล้วส่ง transition \"dissolve\"/\"cut\" เพื่อตั้งค่าหลักของทั้งคลิป (ช่วงที่ตั้งเองแล้วไม่เปลี่ยน). transition และ fit อยู่ต่อเมื่อเปลี่ยนภาพ ส่วน movement ต้องเลือกใหม่จาก windows[].allowedMovements. ดูค่าปัจจุบันที่ get_edit_state.windows[].transition/fit และ brollTransition. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ (ไม่ตัดโควต้าเพิ่ม).",
       inputSchema: setBrollStyleInputShape,
     },
     async (args, extra) =>

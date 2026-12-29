@@ -2021,7 +2021,15 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       }
       const structural = editsRes.some(e => e.removed || e.splitFrom !== undefined);
       const restoring = editsRes.some(e => e.src) && srcBgVideos.some(w => w?.originalIndex !== undefined);
-      const first = src.projectId && (structural || restoring) ? await firstCreateJob(userId, src.projectId, src.id) : null;
+      const movement = editsRes.some(e => e.movement);
+      const first = src.projectId && (structural || restoring || movement) ? await firstCreateJob(userId, src.projectId, src.id) : null;
+      if (movement) {
+        const { movementsAllowed } = await import("../broll-movement.server");
+        if (!await movementsAllowed(userId, preview, first?.preview ?? null, editsRes)) {
+          await failJob(jobId, { code: "invalid_edits", message: "ช่วงนี้ใช้การขยับภาพไม่ได้" });
+          return;
+        }
+      }
       const firstConfig = first?.preview?.config as { bgVideos?: Record<string, unknown>[] } | undefined;
       const mergeRes = mergeWindowEdits(srcBgVideos, editsRes, firstConfig?.bgVideos);
       if ("error" in mergeRes) { await failJob(jobId, mergeRes.error); return; }

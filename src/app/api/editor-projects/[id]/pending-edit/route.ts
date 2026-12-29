@@ -6,12 +6,12 @@ import { discardWebPendingEdit, readDraftBody } from "@/lib/web-subtitle-draft.s
 type Context = { params: Promise<{ id: string }> };
 
 /** The first picture of every window, for "back to the first picture" on the clip pages. */
-export async function GET(_req: Request, ctx: Context) {
+export async function GET(req: Request, ctx: Context) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const { id } = await ctx.params;
-    const answer = await firstPicturesForWeb(user.id, id);
+    const answer = await firstPicturesForWeb(user.id, id, new URL(req.url).searchParams.get("movement") === "1");
     if (!answer) return NextResponse.json({ error: "not_found" }, { status: 404 });
     return NextResponse.json(answer);
   } catch (error) {
