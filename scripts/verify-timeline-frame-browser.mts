@@ -825,6 +825,43 @@ check("MoreMenu (อื่น ๆ): red dot before open, focus trap, projects op
   await errRun.close();
 });
 
+check("Notices: listening starts only after play succeeds and ignores late answers after pause or replacement", async () => {
+  const { page, change, close } = await open("spokenLength");
+  const listen = ".te-notice-btn[aria-pressed]";
+  const pressed = () => page.$eval(listen, (button) => button.getAttribute("aria-pressed"));
+  // Control the order of answers independently of media loading.
+  const audio = await page.$(".te-notice-strip audio");
+  assert.ok(audio);
+  const control = await audio.evaluateHandle((el) => {
+    const requests: ((ok: boolean) => void)[] = [];
+    el.play = () => new Promise<void>((resolve, reject) => requests.push((ok) => ok ? resolve() : reject(new Error("blocked"))));
+    return (index: number, ok: boolean) => requests[index]!(ok);
+  });
+  const answer = async (index: number, ok: boolean) => {
+    await control.evaluate((finish, i, success) => finish(i, success), index, ok);
+    await land(page);
+  };
+  await page.click(listen);
+  assert.equal(await pressed(), "false");
+  await answer(0, false);
+  assert.equal(await pressed(), "false");
+  await page.click(listen);
+  await page.click(listen);
+  await answer(1, true);
+  assert.equal(await pressed(), "false");
+  await page.click(listen);
+  await answer(2, true);
+  assert.equal(await pressed(), "true");
+  await page.click(listen);
+  assert.equal(await pressed(), "false");
+  await page.click(listen);
+  await change({ desk: { notices: [] } });
+  await answer(3, true);
+  await change({ desk: { notices: [{ id: "spoken-length", tone: "news", words: "ฟังอีกครั้ง", listen: "/voice/sample.mp3", buttons: [], dismiss: null }] } });
+  assert.equal(await pressed(), "false");
+  await close();
+});
+
 check("Notices: single strip at a time, spokenLength listen, darkOpening advice, question Esc, conflict non-dismissable", async () => {
   // Two notices -> only first shown, clean layout with no overlap
   const two = await open("twoNotices", { size: [1440, 900] });
