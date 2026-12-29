@@ -20,7 +20,7 @@ button.te-lk,
 .te-cmd {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   min-width: 40px; height: 40px; padding: 0 11px; flex: none;
-  background: #f0e2cb; color: var(--pk-ink); border: 0; border-radius: 3px;
+  background: var(--pk-paper-shade); color: var(--pk-ink); border: 0; border-radius: 3px;
   box-shadow: 0 3px 0 var(--pk-ink); font-size: 16px; font-weight: 600;
   white-space: nowrap; cursor: pointer;
 }
@@ -374,11 +374,11 @@ button.te-lk[aria-disabled="true"] .te-ic-plate,
 }
 .te-mr-top {
   position: absolute; top: 0; left: 0; right: 0; z-index: 4;
-  align-items: flex-end; box-shadow: inset 0 -1px 0 var(--te-rule);
+  align-items: flex-end;
 }
 .te-mr-bottom {
   position: absolute; bottom: 0; left: 0; right: 0; z-index: 4;
-  align-items: flex-start; box-shadow: inset 0 1px 0 var(--te-rule);
+  align-items: flex-start;
 }
 .te-mr-btn {
   display: inline-flex; align-items: center; gap: 7px;
@@ -489,7 +489,7 @@ button.te-rw:hover .te-rw-pen { color: var(--pk-ink); }
 .te-list-toggle {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   min-width: 56px; min-height: 64px; padding: 10px 8px;
-  background: #f0e2cb; color: var(--pk-ink); border: 0; border-radius: 4px;
+  background: var(--pk-paper-shade); color: var(--pk-ink); border: 0; border-radius: 4px;
   box-shadow: 0 3px 0 var(--pk-ink); font-size: 16px; font-weight: 700; cursor: pointer;
 }
 .te-list-toggle:hover { background: #e8d5b6; }
@@ -574,6 +574,11 @@ button.te-rw:hover .te-rw-pen { color: var(--pk-ink); }
 }
 .te-stage-sub-drag > * { pointer-events: auto; }
 .te-stage-sub-drag[data-locked="true"] > * { pointer-events: none; }
+/* The old editor's own signs over the words, in its violet and with letters of 9 px: the edge stays, in red. */
+.te-stage-sub-drag .group > .pointer-events-none.whitespace-nowrap,
+.te-stage-head-drag .group > .pointer-events-none.whitespace-nowrap { display: none; }
+.te-stage-sub-drag .group > .pointer-events-none,
+.te-stage-head-drag .group > .pointer-events-none { border-color: #ff3d1f !important; border-radius: 0; }
 .te-stage-sub-guide {
   position: absolute; left: 8px; right: 8px; z-index: 19; pointer-events: none;
   border-top: 1px dashed rgba(255, 255, 255, 0.35);
@@ -640,7 +645,7 @@ button.te-rw:hover .te-rw-pen { color: var(--pk-ink); }
   box-shadow: none !important;
 }
 .te [data-te-presenter-tool] > div > div:last-child > div:last-child button:first-child {
-  background: #f0e2cb !important;
+  background: var(--pk-paper-shade) !important;
   color: var(--pk-ink) !important;
   border: 2px solid var(--pk-ink) !important;
 }

@@ -309,7 +309,7 @@ check("the server cannot save: said with a button, all of it stays on the page, 
   const first = await seen(page);
   await changeAll(page, clip);
   await until(page, () => window.model.notices[0]?.id === "save-failed");
-  assert.equal(await act(page, ({ save }) => save.state), "unsaved");
+  await until(page, () => window.model.save.state === "unsaved");
   const mine = await seen(page);
   assert.deepEqual(await elsewhere(clip, seen), first);
   await button(page, "save-failed", "ลองอีกครั้ง");
@@ -321,6 +321,35 @@ check("the server cannot save: said with a button, all of it stays on the page, 
   assert.deepEqual([await noticeIds(page), await seen(page)], [[], mine]);
   assert.deepEqual(await elsewhere(clip, seen), mine);
   assert.equal(await steps(page, "undo"), 7, "the history knows nothing of it");
+  await close();
+});
+
+check("the server cannot save a headline: the banner stands still while it is tried again", async () => {
+  const clip = await studio.clip(CLIP);
+  let broken = true;
+  const { page, close } = await visit(clip, { netErrors: true, answer: async (request) =>
+    broken && request.method !== "GET" && request.path.startsWith("/api/editor-projects/") ? { status: 500, body: { error: "internal_error" } } : clip.answer(request) });
+  await headline(page, "ยังไม่ถึงเซิร์ฟเวอร์");
+  await until(page, () => window.model.notices[0]?.id === "save-failed");
+  // It is tried again by itself. The banner stays meanwhile: its button must not go from under the finger.
+  await page.evaluate(() => {
+    const at = window as unknown as { __gone: number; __tries: number };
+    at.__gone = at.__tries = 0;
+    let before = "";
+    const look = () => {
+      const { save, notices } = window.model;
+      if (save.state !== before && save.state === "saving") at.__tries += 1;
+      before = save.state;
+      if (notices[0]?.id !== "save-failed") at.__gone += 1;
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await until(page, () => (window as unknown as { __tries: number }).__tries >= 2);
+  assert.equal(await page.evaluate(() => (window as unknown as { __gone: number }).__gone), 0, "the banner stays while it is tried again");
+  broken = false;
+  await saved(page);
+  assert.deepEqual(await noticeIds(page), [], "and goes by itself when it is saved");
   await close();
 });
 

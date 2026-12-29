@@ -60,6 +60,9 @@ export type Command<Given extends unknown[] = []> = Able & { run: (...given: Giv
 /** Something that is on or off. */
 export type Switch = Able & { on: boolean; set: (on: boolean) => void };
 
+/** Which of the two layouts is on the screen, by the names the usage events have for them. */
+export const surface = () => (window.innerWidth < TIMELINE.computerFromPx ? "mobile" : "desktop");
+
 /** Presses it, or says why it cannot be pressed (`TimelineEditorModel.say`). For every button of the page. */
 export function press<Given extends unknown[]>(command: Command<Given>, say: (words: string) => void, ...given: Given) {
   if (command.available) command.run(...given);
@@ -664,6 +667,8 @@ export type PictureTool = {
   motion: {
     /** The scene of the chosen picture, the waiting one first. Null: it is none. */
     now: MotionTemplateConfig | null;
+    /** The same of any picture, for two that change places. */
+    sceneOf: (windowIndex: number) => MotionTemplateConfig | null;
     /** What is said while a picture is on screen: the words of a new scene. */
     wordsOf: (windowIndex: number) => string;
     /** Colours and letters a new scene takes from this clip. */
@@ -839,6 +844,8 @@ export type TimelineLinks = {
   /** Any other address of the studio: prices, help, "ดูในคลิปของฉัน", the account. */
   go: (href: string) => void;
   openProject: (projectId: string) => void;
+  /** This project was just deleted: on to the next one, or to the clips, and nothing is saved into it any more. */
+  deleted: (next: string | null) => void;
   /** "เริ่มโปรเจกต์ใหม่", "ทำคลิปใหม่" */
   newProject: Command;
   /** "กลับไปหน้าตาเดิม" */

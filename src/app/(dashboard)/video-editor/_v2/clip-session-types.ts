@@ -436,6 +436,8 @@ export type DetailedClipSession = ClipSessionFromHook & {
    * changed: the version of this page is without it then. False: it cannot now, and is to be asked for again.
    */
   takeBack: (parts: ClipWorkParts) => boolean;
+  /** The project was taken away: nothing of this page is saved into it any more. The page goes elsewhere after this. */
+  gone: () => void;
   /** A picture was chosen that the clip cannot take now. A press on its way makes no file without it (`pictures_stopped`). */
   pictureWaits: () => void;
   /** Null: there is one version. */

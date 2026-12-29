@@ -21,6 +21,8 @@ export type PhoneViewportState = {
   landscape: boolean;
   compact: boolean;
   tightCompact: boolean;
+  /** An open tool is short: the clip has taken the height it left free. */
+  roomyTool: boolean;
   low: boolean;
   narrow: boolean;
   veryLow: boolean;
@@ -55,6 +57,7 @@ export function usePhoneViewport({
   writeBarHeight,
   noticeHeight = 0,
   cmdHeight = 0,
+  toolHeight = 0,
   hasPresenterRow,
   showToolStrip,
 }: {
@@ -64,6 +67,8 @@ export function usePhoneViewport({
   writeBarHeight?: number | null;
   noticeHeight?: number;
   cmdHeight?: number;
+  /** How high the open tool's content is, for a tool that may be short. 0: it keeps the usual share. */
+  toolHeight?: number;
   hasPresenterRow: boolean;
   showToolStrip: boolean;
 }): PhoneViewportState {
@@ -160,6 +165,7 @@ export function usePhoneViewport({
     const writeBarH = writeBarHeight && writeBarHeight > 0 ? writeBarHeight : writeKind === "headline" ? 124 : 68;
 
     let fh: number;
+    let roomyTool = false;
     if (mode === "full") {
       fh = Math.min(rawInnerHeight - 122, (width - 34) / 0.5625 + 14);
     } else if (mode === "write") {
@@ -194,6 +200,16 @@ export function usePhoneViewport({
       fh = clamp(innerHeight * 0.3, Math.min(90, room), Math.min(140, room));
     } else {
       fh = landscape ? clamp(innerHeight * 0.42, 120, 210) : innerHeight * 0.31 + 15;
+      if (toolHeight > 0 && !landscape) {
+        // What a short tool leaves free goes to the clip, as far as play and time still fit beside it.
+        const room = innerHeight - topH - pg - 6 - tabsH - toolHeight - 2;
+        const widest = (width - 22 - 168 - 14) / 0.5625 + 14;
+        const grown = Math.min(room, widest);
+        if (grown >= fh + 24) {
+          fh = grown;
+          roomyTool = true;
+        }
+      }
     }
 
     if (mode === "rows" && !landscape && fh > maxClipByWidth) {
@@ -264,13 +280,14 @@ export function usePhoneViewport({
       landscape,
       compact,
       tightCompact,
+      roomyTool,
       low,
       narrow,
       veryLow,
       clipFrameHeight: boundedFh,
       style: style as CSSProperties,
     };
-  }, [box, vvState, mode, writeKind, writeBarHeight, noticeHeight, cmdHeight, hasPresenterRow, showToolStrip]);
+  }, [box, vvState, mode, writeKind, writeBarHeight, noticeHeight, cmdHeight, toolHeight, hasPresenterRow, showToolStrip]);
 }
 
 /**

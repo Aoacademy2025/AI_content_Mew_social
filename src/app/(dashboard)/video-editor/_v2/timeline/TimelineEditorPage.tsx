@@ -12,29 +12,41 @@ import { clipRows } from "@/lib/clip-rows";
 import { useDynamicThaiLoanwords } from "@/lib/use-dynamic-thai-loanwords";
 import type { ClipSession } from "../clip-session-types";
 import { useClipSession } from "../use-clip-session";
+import { CaptionList } from "./CaptionList";
+import { ClipStage } from "./ClipStage";
 import { ExportBox } from "./ExportBox";
+import { MiddleBar } from "./MiddleBar";
+import { MoreMenu } from "./MoreMenu";
+import { Notices } from "./Notices";
+import { PanelRail } from "./PanelRail";
+import { HeadlinePanel } from "./panels/HeadlinePanel";
+import { LogoPanel } from "./panels/LogoPanel";
+import { MusicPanel } from "./panels/MusicPanel";
+import { PicturePanel } from "./panels/PicturePanel";
+import { StylePanel } from "./panels/StylePanel";
+import { SubtitlePanel } from "./panels/SubtitlePanel";
+import { PhoneEditor } from "./phone";
+import { Timeline } from "./Timeline";
 import { CAN } from "./timeline-commands";
 import { TimelineEditor, TimelineFrame } from "./TimelineEditor";
+import { TopBar } from "./TopBar";
 import { hasMusic, type TimelineEditorModel, type TimelineEditorPageProps, type TimelineParts } from "./types";
 import { useTimelineEditor } from "./use-timeline-editor";
 import { useTimelineExport, withExportNotice } from "./use-timeline-export";
 
-/** A place whose part is not there yet. */
-const Empty = () => <div className="te-empty" />;
-
-/** The one list of what the page is made of. A finished part is put in here, one line each. */
+/** The one list of what the page is made of. All of it comes with this file, which the old editor never asks for. */
 export const PARTS: TimelineParts = {
-  TopBar: Empty,
-  MoreMenu: Empty,
-  Notices: Empty,
-  CaptionList: Empty,
-  ClipStage: Empty,
-  MiddleBar: Empty,
-  PanelRail: Empty,
-  Timeline: Empty,
-  panels: { style: Empty, picture: Empty, subtitle: Empty, headline: Empty, logo: Empty, music: Empty },
+  TopBar,
+  MoreMenu,
+  Notices,
+  CaptionList,
+  ClipStage,
+  MiddleBar,
+  PanelRail,
+  Timeline,
+  panels: { style: StylePanel, picture: PicturePanel, subtitle: SubtitlePanel, headline: HeadlinePanel, logo: LogoPanel, music: MusicPanel },
   ExportBox,
-  PhoneEditor: Empty,
+  PhoneEditor,
 };
 
 /** The frame in quiet blocks, in the places where the page will stand. */

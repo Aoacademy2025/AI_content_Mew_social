@@ -33,7 +33,7 @@ import {
   type ClipView, type PictureFile, type RowSwitches, type Words,
 } from "./timeline-commands";
 import {
-  commandPointer, hasMusic, TIMELINE, type PanelWish, type PictureInClip, type TimelineCommandId, type TimelineEditorPageProps, type TimelineMove, type TimelineQuestion,
+  commandPointer, hasMusic, surface, TIMELINE, type PanelWish, type PictureInClip, type TimelineCommandId, type TimelineEditorPageProps, type TimelineMove, type TimelineQuestion,
   type TimelineSelection, type TimelineTab,
 } from "./types";
 import { changedParts, createTimelineHistory, isPicturePart, partsOf, workOf, type PartName, type WorkPart } from "./use-timeline-history";
@@ -470,6 +470,8 @@ export function createTimelineEngine(first: DetailedClipSession) {
       // As the film has it already: nothing waits.
       if (edit.fit === effectiveBrollFit(film?.fit)) delete edit.fit;
       if (edit.transition === (isBrollTransition(film?.transition) ? film.transition : "default")) delete edit.transition;
+      // A picture in a place that is shown anyway switches nothing on.
+      if (bringsPicture(next) && next.enabled && waits?.enabled === undefined && editor.isBrollWindowEnabled(index)) delete edit.enabled;
       return { index, edit: Object.keys(edit).length ? edit : null };
     });
     return editor.replaceWindowEdits(edits);
@@ -548,6 +550,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
     "caption-delete": () => {
       const index = view ? chosenCaption(view) : -1;
       if (index < 0 || session.captions.length < 2 || !putWords(deleteWords(wordsNow(), index))) return;
+      trackEvent("editor_caption_card_deleted", { status: "done", properties: { surface: surface() } });
       const left = idsOf(session.captions);
       set({ selection: { row: "captions", id: left[Math.min(index, left.length - 1)] } });
     },
@@ -575,6 +578,31 @@ export function createTimelineEngine(first: DetailedClipSession) {
     set({ presenterTool: tool });
   };
 
+  /** The first time on a computer, every time on a phone: as the old editor counts it. */
+  let sawLogo = false;
+  const openPanel = (tab: TimelineTab) => {
+    const at = surface();
+    if (tab === "logo" && (at === "mobile" ? !desk.toolOpen || desk.tab !== tab : !sawLogo)) {
+      trackEvent("logo_overlay_panel_opened", { properties: { surface: at } });
+      sawLogo = true;
+    }
+    pointer.end();
+    history.rest();
+    set({ tab, toolOpen: true });
+  };
+  /** Of the chosen picture, else of the one on the screen, else of the first. */
+  const openMotion = (themeId: MotionThemeId) => {
+    if (refused(picturesOff())) return;
+    const now = clock.now();
+    const window = view && (view.clip.windows[chosenPicture(view)]
+      ?? view.clip.windows.find(({ startMs, endMs }) => now >= startMs && now < endMs) ?? view.clip.windows[0]);
+    if (window) {
+      trackEvent("motion_broll_quick_cta_clicked", { properties: { themeId, surface: surface() === "mobile" ? "post-phase-mobile" : "post-phase" } });
+      select({ row: "pictures", id: `picture-${window.index}` });
+    }
+    wish({ tab: "picture", part: "motion", themeId });
+  };
+
   // ── Leaving ──
   const ask = (question: Omit<TimelineQuestion, "busy" | "no"> & { no: string }) => {
     const close = () => set({ question: null });
@@ -596,6 +624,16 @@ export function createTimelineEngine(first: DetailedClipSession) {
       if (saved) return go();
       ask({ words: "ออกจากหน้านี้ไหม", more: "งานล่าสุดยังไม่ได้บันทึก", yes: { name: "ออกเลย", run: go }, no: "อยู่ต่อ" });
     });
+  };
+  /** Nothing of a deleted project is left to save, so nobody is asked about it either. */
+  let isGone = false;
+  const quietWhenGone = (event: Event) => { if (isGone) event.stopImmediatePropagation(); };
+  const deleted = (next: string | null) => {
+    pause();
+    isGone = true;
+    session.gone();
+    if (next) ways?.load(detailEditorHref(next));
+    else ways?.go("/videos");
   };
   const newProject = () => {
     const { project } = session;
@@ -701,10 +739,15 @@ export function createTimelineEngine(first: DetailedClipSession) {
       if (wasPlaying && !session.player.playing && film()?.ended && session.tailHoldMs > 0 && !desk.opening) stay();
       if (desk.kept.length && canTake()) queueMicrotask(giveKept);
     },
+    /** Before any part has effects: the browser runs what listens to `beforeunload` in the order it was added. */
+    come() {
+      addEventListener("beforeunload", quietWhenGone);
+    },
     goAway() {
       endOpening?.(false, false);
       clock.stop();
       pointer.end();
+      removeEventListener("beforeunload", quietWhenGone);
     },
 
     undoReason: (): string | null => {
@@ -753,7 +796,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
     },
     setZoom: (zoom: number) => set({ zoom: Math.max(0, Math.min(1, zoom)) }),
     setSnap: (snap: boolean) => set({ snap }),
-    openPanel: (tab: TimelineTab) => { pointer.end(); history.rest(); set({ tab, toolOpen: true }); },
+    openPanel,
     closePanel: () => set({ toolOpen: false }),
     wishDone: () => { if (desk.wish) set({ wish: null }); },
 
@@ -770,12 +813,13 @@ export function createTimelineEngine(first: DetailedClipSession) {
       if (reason) return say(reason);
       const id = newId();
       if (!putWords(addWords(wordsNow(), clock.now(), session.durationMs, id).words)) return;
+      trackEvent("editor_caption_card_added", { status: "done", properties: { surface: surface() } });
       history.rest();
       set({ selection: { row: "captions", id }, tab: "subtitle" });
     },
 
     useStyle,
-    openMotion: (themeId: MotionThemeId) => { if (!refused(picturesOff())) wish({ tab: "picture", part: "motion", themeId }); },
+    openMotion,
     setLook: (patch: Partial<V2SubConfig>) => { change((editor) => editor.setCfg((look) => restyleSubtitles(look, patch))); },
     setScope: (scope: Desk["scope"]) => set({ scope }),
     setColor: (which: "textColor" | "accentColor", color: string) => {
@@ -841,6 +885,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
     go: (href: string) => leave(() => ways?.go(href)),
     back: () => leave(() => ways?.go(clipHref(session.projectId))),
     openProject: (projectId: string) => leave(() => ways?.load(detailEditorHref(projectId))),
+    deleted,
     newProject,
     saveAsBrand: () => {
       if (!brand) return;

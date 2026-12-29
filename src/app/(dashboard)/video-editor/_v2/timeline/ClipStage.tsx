@@ -62,6 +62,17 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
     return model.transport.clock.subscribe(syncClock);
   }, [model.transport.clock, videoRef, clampToVideoMs]);
 
+  // A new film stands at its start: after an export with new pictures, and when a turned tablet gets the other layout.
+  // It goes to where the red line is.
+  const transportRef = useRef(model.transport);
+  useLayoutEffect(() => { transportRef.current = model.transport; });
+  useLayoutEffect(() => {
+    const { clock, playing, pause, seek } = transportRef.current;
+    const at = clock.now();
+    if (playing) pause();
+    if (at > 0) seek(at);
+  }, [previewVideoUrl]);
+
   // Scale the subtitle box on small clips, matching `clip-player.tsx`
   const screenRef = useRef<HTMLDivElement>(null);
   const [small, setSmall] = useState(1);

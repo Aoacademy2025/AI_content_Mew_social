@@ -4,10 +4,23 @@
  * Full caption list sheet (`ซับทั้งหมด`) on phone:
  * Header ("ซับ N แผ่น", "+ เพิ่มซับ", "เสร็จ") + captions grouped by picture window.
  */
-import { useMemo } from "react";
-import { press, useTime, type CaptionCard, type TimelineEditorModel } from "../types";
+import { useEffect, useMemo, useState } from "react";
+import { press, useTime, type CaptionCard, type FilmStrip, type TimelineEditorModel } from "../types";
+import { useFilmStrip, type StripReader } from "../use-film-strip";
 import { formatMinutesSeconds } from "./phone-format";
 import { PhoneIcon } from "./phone-icons";
+
+/** One reader draws them all, one after the other: a phone cannot hold a film for every row. */
+function ListPicture({ strip, film }: { strip: FilmStrip | null; film: StripReader }) {
+  const [frame, setFrame] = useState("");
+  const { src, startSec, still } = strip ?? { src: "", startSec: 0, still: true };
+  useEffect(() => (src && !still ? film.watch({ src, startSec, still }, setFrame) : undefined), [film, src, startSec, still]);
+  const shown = still ? src : frame;
+  return <div className="te-ph-list-thumb" aria-hidden="true">
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    {shown ? <img src={shown} alt="" /> : null}
+  </div>;
+}
 
 export function PhoneCaptionList({
   model,
@@ -18,6 +31,7 @@ export function PhoneCaptionList({
   onEditCaption: (cardId: string) => void;
   onClose: () => void;
 }) {
+  const film = useFilmStrip(model.transport.playing);
   const nowMs = useTime(model.transport.clock);
   const cards = model.rows.captions.cards;
   const pics = model.rows.pictures.cards;
@@ -26,20 +40,20 @@ export function PhoneCaptionList({
 
   const groups = useMemo(() => {
     if (pics.length === 0) {
-      return [{ key: "all", picture: null as CaptionCard["picture"], items: cards }];
+      return [{ key: "all", strip: null as FilmStrip | null, items: cards }];
     }
-    const grouped: { key: string; picture: CaptionCard["picture"]; items: CaptionCard[] }[] = [];
+    const grouped: { key: string; strip: FilmStrip | null; items: CaptionCard[] }[] = [];
     const assigned = new Set<string>();
     for (const pic of pics) {
       const items = cards.filter((c) => !assigned.has(c.id) && c.startMs >= pic.startMs - 10 && c.startMs < pic.endMs - 10);
       if (items.length > 0) {
         items.forEach((c) => assigned.add(c.id));
-        grouped.push({ key: pic.id, picture: items[0].picture, items });
+        grouped.push({ key: pic.id, strip: pic.strip, items });
       }
     }
     const rest = cards.filter((c) => !assigned.has(c.id));
     if (rest.length > 0) {
-      grouped.push({ key: "rest", picture: rest[0].picture, items: rest });
+      grouped.push({ key: "rest", strip: null, items: rest });
     }
     return grouped;
   }, [cards, pics]);
@@ -67,15 +81,7 @@ export function PhoneCaptionList({
       <div className="te-ph-panel-body te-ph-list-body">
         {groups.map((group) => (
           <div key={group.key} className="te-ph-list-group">
-            <div
-              className="te-ph-list-thumb"
-              aria-hidden="true"
-              style={
-                group.picture?.still
-                  ? { backgroundImage: `url(${group.picture.src})`, backgroundSize: "cover", backgroundPosition: "center" }
-                  : undefined
-              }
-            />
+            <ListPicture strip={group.strip} film={film} />
             <div className="te-ph-list-rows">
               {group.items.map((card) => {
                 const isSelected = selectedId === card.id;

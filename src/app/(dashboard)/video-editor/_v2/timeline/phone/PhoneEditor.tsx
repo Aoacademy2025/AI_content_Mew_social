@@ -26,6 +26,8 @@ import { usePhoneTouchGuard, usePhoneViewport, type PhoneMode, type PhoneWriteKi
 import "./phone.css";
 
 const HOME_ROWS: readonly TimelineRowId[] = ["pictures", "captions"];
+/** Tools whose content can be shorter than their share of the screen. The others fill it, or are still loading when they look short. */
+const SHORT_TOOLS: ReadonlySet<TimelineTab> = new Set<TimelineTab>(["logo", "headline", "subtitle"]);
 const ALL_ROWS: readonly TimelineRowId[] = ["pictures", "captions", "headline", "presenter", "voice", "music"];
 
 const TOOL_TABS: readonly { id: TimelineTab; label: string; icon: PhoneIconName }[] = [
@@ -83,6 +85,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
   const [writeBarHeight, setWriteBarHeight] = useState<number | null>(null);
   const [noticeHeight, setNoticeHeight] = useState(0);
   const [cmdHeight, setCmdHeight] = useState(0);
+  const [toolHeight, setToolHeight] = useState(0);
   const [handledWishTurn, setHandledWishTurn] = useState<number | null>(null);
   const [wasExportOpen, setWasExportOpen] = useState(model.exporting.isOpen);
   const [wasPanelOpen, setWasPanelOpen] = useState(model.panel.isOpen);
@@ -201,6 +204,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     writeBarHeight: mode === "write" ? writeBarHeight : null,
     noticeHeight: mode === "full" ? 0 : noticeHeight,
     cmdHeight: mode === "home" ? cmdHeight : 0,
+    toolHeight: mode === "tool" && SHORT_TOOLS.has(model.panel.tab) ? toolHeight : 0,
     hasPresenterRow: model.rows.presenter !== null,
     showToolStrip,
   });
@@ -242,6 +246,22 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     ro.observe(row);
     return () => ro.disconnect();
   }, [mode, model.chosen, vp.width]);
+
+  // How high the open tool's own content is, so that a short one gives its free height to the clip.
+  useLayoutEffect(() => {
+    const body = panelBodyRef.current;
+    const content = body?.firstElementChild;
+    if (mode !== "tool" || !body || !content) return;
+    const sync = () => {
+      const pad = getComputedStyle(body);
+      const next = Math.ceil(content.getBoundingClientRect().height + (parseFloat(pad.paddingTop) || 0) + (parseFloat(pad.paddingBottom) || 0));
+      setToolHeight((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(content);
+    return () => ro.disconnect();
+  }, [mode, model.panel.tab]);
 
   // When a virtual keyboard opens or a field inside a tool panel receives focus, scroll it into view above the keyboard.
   useEffect(() => {

@@ -51,7 +51,8 @@ function SavedLogos({ model }: PartProps) {
   );
 }
 
-type LastLogo = { config: NonNullable<PanelProps["model"]["logo"]["value"]>; image?: string };
+/** What stood on the clip before "ไม่ใส่". Of this project only: another one has its own logo. */
+type LastLogo = { projectId: string; config: NonNullable<PanelProps["model"]["logo"]["value"]>; image?: string };
 const lastLogos = new WeakMap<Element, LastLogo>();
 
 export function LogoPanel({ model, phone }: PanelProps) {
@@ -60,7 +61,8 @@ export function LogoPanel({ model, phone }: PanelProps) {
   const input = useRef<HTMLInputElement>(null);
   const [askDefault, setAskDefault] = useState(false);
   const shot = model.picture.chosen?.window.picture ?? model.picture.windows.find((w) => w.picture)?.picture;
-  const [last, setLast] = useState<LastLogo>();
+  const [held, setLast] = useState<LastLogo>();
+  const last = held?.projectId === model.projectId ? held : undefined;
   const attach = useCallback((panel: HTMLElement | null) => {
     const root = panel?.closest("[data-timeline-editor]");
     if (root) setLast(lastLogos.get(root));
@@ -98,7 +100,7 @@ export function LogoPanel({ model, phone }: PanelProps) {
         <div className="te-logo-files">
           <button type="button" className="te-tile" aria-pressed={!value} disabled={busy} onClick={(event) => {
             if (!value) return;
-            const remembered = { config: value, image };
+            const remembered = { projectId: model.projectId, config: value, image };
             const root = event.currentTarget.closest("[data-timeline-editor]");
             if (root) lastLogos.set(root, remembered);
             setLast(remembered);

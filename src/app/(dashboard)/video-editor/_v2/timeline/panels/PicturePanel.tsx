@@ -9,14 +9,16 @@ import { seedSearchKeyword } from "@/lib/broll-window-ux";
 import { customerApiErrorMessage } from "@/lib/customer-api-error";
 import { MANAGED_STOCK_BROLL_HINT_HREF } from "@/lib/managed-stock";
 import { pictureFileError, useBrollWindowTools, type SearchCandidate } from "../../use-broll-window-tools";
+import { TeIcon } from "../icons";
 import { MoreSettings } from "../MoreSettings";
 import { pointsAt, press, type PanelProps, type PictureInClip, type PictureTool, type TimelineCommand } from "../types";
-import { MotionScenes } from "./MotionScenes";
+import { MotionScenes, sceneChange } from "./MotionScenes";
 import { Level, Toggle } from "./ToolControls";
 import "./tools.css";
 
 type Chosen = NonNullable<PictureTool["chosen"]>;
 type Slot = Chosen["window"];
+type Change = Parameters<PictureTool["change"]>[0][number];
 type Generation = Parameters<ReturnType<typeof useBrollWindowTools>["fetch"]>[1];
 const seconds = (slot: Slot) => (slot.endMs - slot.startMs) / 1000;
 const trialUsed = "ใช้สิทธิ์ทดลอง Hero AI Image ครบ 8 ภาพแล้ว อัปเกรดเพื่อสร้างต่อหรือเปลี่ยนไปใช้ Stock ฟรี";
@@ -67,10 +69,13 @@ type Work = {
   busy: string;
   notice: string;
   pending: Generation | null;
+  /** The person's own words and way of telling: they wait here while another tool is open. */
+  prompt: string;
+  style: TreatmentPresetId | "";
   picked?: { src: string; id: string };
 };
 function windowWork(root: Element | null, key: string) {
-  let state: Work = { orders: [], busy: "", notice: "", pending: root && readOrder(key) };
+  let state: Work = { orders: [], busy: "", notice: "", pending: root && readOrder(key), prompt: "", style: "" };
   const listeners = new Set<() => void>();
   return {
     get: () => state,
@@ -123,21 +128,29 @@ function sourceEdit({ src, picture, clipDuration, keyword }: PictureInClip, targ
   };
 }
 
+/** What a place shows, as a change of another place. A scene is drawn by code: it goes with its words. Null: only for that place. */
+function carried(picture: PictureTool, from: Slot, to: Slot): Change | null {
+  const motionTemplate = picture.motion.sceneOf(from.index);
+  if (motionTemplate) return sceneChange(to.index, motionTemplate);
+  const file = picture.reuse.list.find((one) => one.src === from.picture?.src);
+  return file ? { windowIndex: to.index, change: sourceEdit(file, to) } : null;
+}
+
 function Several({ model, chosen, change }: PanelProps & { chosen: Chosen; change: PictureTool["change"] }) {
   const { picture, say } = model;
-  const { windows, reuse } = picture;
-  const here = reuse.list.find((one) => one.inUse);
+  const { windows } = picture;
+  const here = chosen.window;
   const [places, setPlaces] = useState<number[]>([]);
   const other = windows.filter((one) => one.index !== chosen.window.index && places.includes(one.index));
   if (windows.length < 2) return null;
-  const swap = other.length === 1 ? reuse.list.find((one) => one.src === other[0].picture?.src) : null;
-  const why = !here ? "ภาพนี้ยังใช้ซ้ำไม่ได้" : !other.length ? "เลือกภาพปลายทางก่อน" : null;
+  const swap = other.length === 1 ? carried(picture, other[0], here) : null;
+  const why = !carried(picture, here, here) ? "ภาพนี้ยังใช้ซ้ำไม่ได้" : !other.length ? "เลือกภาพปลายทางก่อน" : null;
   function apply(exchange: boolean) {
-    if (!here || why) return say(why ?? "ภาพนี้ยังใช้ซ้ำไม่ได้");
-    const changes = other.map((slot) => ({ windowIndex: slot.index, change: sourceEdit(here, slot) }));
+    if (why) return say(why);
+    const changes = other.flatMap((slot) => carried(picture, here, slot) ?? []);
     if (exchange) {
       if (!swap) return say("เลือกภาพที่ใช้ซ้ำได้หนึ่งภาพ");
-      changes.push({ windowIndex: chosen.window.index, change: sourceEdit(swap, chosen.window) });
+      changes.push(swap);
     }
     if (change(changes)) setPlaces([]);
   }
@@ -225,10 +238,9 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
   const [searching, setSearching] = useState(!!seed);
   const [problem, setProblem] = useState("");
   const [keys, setKeys] = useState(false);
-  const { attach, work, state: { busy, notice, pending, picked, orders } } = useWindowWork(key);
+  const { attach, work, state: { busy, notice, pending, picked, orders, prompt, style } } = useWindowWork(key);
   const setNotice = (notice: string) => work.update({ notice });
-  const [prompt, setPrompt] = useState("");
-  const [style, setStyle] = useState<TreatmentPresetId | "">("");
+  const setPrompt = (prompt: string) => work.update({ prompt });
   const [asking, setAsking] = useState(false);
   const wantsMotion = panel.wish?.tab === "picture" && panel.wish.part === "motion";
   const shown = mode === "reuse" && !reuse.list.length ? "library" : mode;
@@ -366,6 +378,8 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
   </div>;
   const making = busy === "กำลังสร้างภาพ";
   const showOrders = shown === "ai" && (making || orders.length > 0);
+  /** On a computer the ordered pictures take the place of the others, on a phone they stand above them. */
+  const showLibrary = !showOrders || phone;
   const found = searching || (problem && problem !== noResults) ? [] : results.items;
   const showCurrent = slot.picture && (slot.edit?.kind === "ai" || slot.edit?.kind === "upload");
   const capacity = (phone ? 8 : 12) - Number(first.state !== "gone") - Number(!!showCurrent);
@@ -396,7 +410,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
           if (aiBlock || stop) return say(aiBlock || stop!);
           setAsking(true);
         }}>{pending && !making ? "ใส่ภาพนี้" : "สร้าง " + price}</button>
-      {!showOrders && left && <span className="te-left">{left}</span>}
+      {!showOrders && !phone && left && <span className="te-left">{left}</span>}
       {(stop || aiBlock) && !pending && <p>{aiBlock || stop}</p>}
     </div> : <>
       <form className="te-tools-row te-search" onSubmit={(event) => {
@@ -452,23 +466,24 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
             return <button key={choice.imageJobId} className="te-tile" type="button" aria-pressed={inUse}
               aria-label={action + " " + (words || "ภาพ AI " + (i + 1))} title={words} aria-disabled={!!busy}
               onClick={() => busy ? say(busy) : picture.choose(index, choice)}>
-              <span className="te-art"><Thumb picture={{ src: choice.src, still: !/\.mp4($|[?#])/i.test(choice.src) }} /></span>
+              <span className="te-art"><Thumb picture={{ src: choice.src, still: !/\.mp4($|[?#])/i.test(choice.src) }} />{!inUse && <b>ใหม่</b>}</span>
               <span>{action}</span>
             </button>;
           })}
         </div>
       </>}
-      {!pending && <>
-        <h3>ลองเล่าแบบนี้</h3>
-        <div className="te-tools-row te-examples">
+      {!(phone && showOrders) && <div className="te-examples" data-under={showOrders || undefined}>
+        <div className="te-order-head"><h3>ลองเล่าแบบนี้</h3>{phone && left && <span className="te-left">{left}</span>}</div>
+        <div className="te-tools-row">
           {["ป่าสนกลางหมอก", "สวนดอกไม้ยามเช้า", "ถนนหลังฝนตก"].map((words) =>
-            <button type="button" className="te-action" key={words} onClick={() => {
+            <button type="button" className="te-action" key={words} aria-disabled={!!pending} onClick={() => {
+              if (pending) return say(busy || "ใส่ภาพที่สั่งไว้ก่อน");
               setPrompt(words);
               description.current?.focus();
             }}>{words}</button>)}
         </div>
-      </>}
-      {!showOrders && <h3>เปลี่ยนเป็นภาพจากคลัง</h3>}
+      </div>}
+      {showLibrary && <h3>{phone ? "ภาพจากคลัง" : "เปลี่ยนเป็นภาพจากคลัง"}</h3>}
     </>}
     {shown === "library" && problem === noResults && <>
       <div className="te-tools-row te-try">
@@ -491,7 +506,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
       {offerReuse && <h3>ภาพอื่นในคลิป</h3>}
     </>}
     {shown === "library" && !problem && phone && !!found.length && <strong>พบ {found.length} ภาพ</strong>}
-    {!showOrders && <div className="te-pictures">
+    {showLibrary && <div className="te-pictures">
       {shown === "reuse" || offerReuse ? reuse.list.map(({ src, picture: pic, numbers, inUse }) => (
         <button type="button" key={src} aria-pressed={inUse} aria-disabled={!!busy} className="te-tile" data-reuse={src}
           onClick={() => busy ? say(busy) : reuse.use(index, src)}>
@@ -512,9 +527,9 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
         </button>)}
       </>}
     </div>}
-    {!showOrders && shown !== "reuse" && visible.length < found.length &&
+    {showLibrary && shown !== "reuse" && visible.length < found.length &&
       <button className="te-more-pictures" type="button" onClick={() => setExpanded(true)}>
-        <KitIcon name="down" />อีก {found.length - visible.length} ภาพ
+        <TeIcon name="dn" />อีก {found.length - visible.length} ภาพ
       </button>}
     {phone && <div className="te-tools-row">
       <strong>ภาพที่ {chosen.number}</strong><div className="te-length">ความยาว {lengthButton(chosen.shorter)}
@@ -530,7 +545,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
           <textarea maxLength={MAX_HERO_BROLL_CUSTOM_PROMPT_LENGTH} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
         </label>
         <label>สไตล์การเล่าเรื่อง
-          <select value={style} onChange={(e) => setStyle(e.target.value as TreatmentPresetId | "")}>
+          <select value={style} onChange={(e) => work.update({ style: e.target.value as TreatmentPresetId | "" })}>
             <option value="">ตามคลิป</option>
             {TREATMENT_PRESETS.map(({ id, thaiLabel }) => <option key={id} value={id}>{thaiLabel}</option>)}
           </select>

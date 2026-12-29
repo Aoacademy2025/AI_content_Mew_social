@@ -134,8 +134,7 @@ export function MoreMenu({ model, phone }: MoreMenuProps) {
     onSuccess: (message) => model.say(message),
     onArchiveActive: (_archivedId, nextProject) => {
       closeMenu();
-      if (nextProject) model.links.openProject(nextProject.id);
-      else model.links.go("/videos");
+      model.links.deleted(nextProject?.id ?? null);
       return true;
     },
   });

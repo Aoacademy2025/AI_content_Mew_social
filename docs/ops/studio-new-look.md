@@ -56,6 +56,43 @@ account switch above cannot decide who sees their new look. They have a switch o
 - `on` is Mew's decision, not part of a deploy.
 - The two switches do not know of each other: signed-in pages follow `STUDIO_NEW_LOOK`, public pages follow `STUDIO_NEW_HOME`.
 
+## The new detailed editor: `STUDIO_NEW_EDITOR`
+
+The page where a finished clip is edited on a timeline (`/video-editor?projectId=…&detail=1`) has a switch of its own, because
+the new look is open to customers already. The rule is `canUseNewEditor` in `src/lib/studio-editor.server.ts`.
+
+| `STUDIO_NEW_EDITOR` in the server `.env` | Who gets the new detailed editor |
+|---|---|
+| not set, or any other value | nobody. The old editor downloads none of its code |
+| `team` | the people `team` means for the look: the team list, and the accounts named in `STUDIO_NEW_LOOK_ACCOUNTS` |
+| `customers` | every signed-in account |
+
+- It counts only in the new look. Someone who went back to the old look has the old editor.
+- Steps 1 and 2, a clip that is still being made, failed or expired: the old editor, also with the switch open. It hands a
+  finished clip over to the new page.
+- The server is asked at each visit. No answer within 3 seconds, or an error: the old editor for this visit.
+- It gives no rights. Plan, minutes, credits and own files keep their own checks.
+
+**To open:** set `STUDIO_NEW_EDITOR=team` in `.env`, then `pm2 restart ai-content --update-env`. No build. Later `customers`. Each
+step is Mew's decision, not part of a deploy.
+
+**To close:** take the line out and restart the same way. A page that is open goes on until its next full load. Projects are
+the same for both editors: what was saved in one opens in the other. What was
+chosen in the new editor and is not in a file yet still never costs a minute, also when the old editor makes that file.
+
+**After opening, look at:**
+
+1. With a team account in the new look: open a finished clip, ปรับแบบละเอียด. The page has a dark timeline at the bottom. With a customer's
+   account, and after กลับไปหน้าตาเดิม, it is the old editor.
+2. Change a caption, a picture, the headline and the song. Wait for บันทึกแล้ว, reload: all of it is there.
+3. Export. The minutes left do not change, the page stays where it was, and the file shows the changes.
+4. The same on a real iPhone and a real Android phone, writing a caption with the phone's own keyboard: the field and เสร็จ stand
+   above the keys. The checks have only the browser's phone sizes.
+5. Sentry for errors with `/video-editor`, and `pm2 logs ai-content` for refused exports (`rerender_not_free`, `free_rerenders_used`).
+
+Checks: `verify:studio-editor-switch`, `verify:timeline-*`. `verify:timeline-inventory` does each tool in the old and in the new
+editor and compares what is sent, `verify:timeline-flow` goes the whole way. Both take a part such as `-- 1/3`, and `CLIP_ONLY=<words>`.
+
 ## One release
 
 1. Check the merged commit's CI, the current production revision, and both previous switch values.
@@ -95,7 +132,7 @@ the launch separate from fully exposed weeks. The report excludes admins, not ev
 | อัปเดต (`/updates`) and เขียนสคริปต์ (`/hero-script`), with the page of a plan that has no script writer | new, on cream. Same requests, same events |
 | `/video-creator` | no page of its own in the new look: it goes to Create and takes along what Create understands. The old look keeps the page |
 | AI Studio (team only) | old |
-| `/video-editor` | keeps its own full-screen bar and timeline. A finished clip opens its own page instead (below), and a clip that is finished while its project is open counts as opened after 6 seconds |
+| `/video-editor` | the old editor, or for a finished clip the new detailed editor (`STUDIO_NEW_EDITOR`, above). It keeps its own full-screen bar and timeline. A finished clip opens its own page instead (below), and a clip that is finished while its project is open counts as opened after 6 seconds |
 | `/admin` | old on purpose, not part of the redesign |
 | `/docs`, the home page, sign-in and sign-up | public switch (above) |
 

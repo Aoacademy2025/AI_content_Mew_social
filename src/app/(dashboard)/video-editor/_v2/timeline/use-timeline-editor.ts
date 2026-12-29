@@ -4,7 +4,7 @@
  * The model of the detailed editor (`TimelineEditorModel`), made from the session of the clip. The engine does things and
  * remembers them (`timeline-engine.ts`); here is only what the page shows.
  */
-import { useEffect, useInsertionEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { baseBackgroundMusicEdit, previewSrcForTrack, speechSegments } from "@/lib/background-music";
 import { isStillBroll } from "@/lib/broll-playback";
 import { trackEvent } from "@/lib/client-telemetry";
@@ -30,7 +30,8 @@ import { hasMusic, type Command, type SavedLooks, type TimelineEditorModelWithou
 type FilmWindow = {
   src?: unknown; keyword?: unknown; clipDuration?: unknown; stillImage?: boolean; provider?: string; motionTemplate?: unknown;
 };
-const filmOf = (config: unknown) => (config as { bgVideos?: (FilmWindow | undefined)[] } | null)?.bgVideos ?? [];
+const NO_FILM: never[] = [];
+const filmOf = (config: unknown) => (config as { bgVideos?: (FilmWindow | undefined)[] } | null)?.bgVideos ?? NO_FILM;
 
 const command = (reason: string | null, run: () => void): Command => ({ ...able(reason), run });
 const isPart = <Item,>(some: readonly Item[], all: readonly Item[]) => {
@@ -82,14 +83,25 @@ function savedLooks<Saved extends EditorStylePreset>(
   };
 }
 
-function noticesOf(session: DetailedClipSession, engine: TimelineEngine): TimelineNotice[] {
+/** Whether the clip could not be saved. It stays so while it is tried again (after 3, 10 and then every 30 seconds): a banner
+ *  that goes for the length of each try moves the page, and its button leaves the finger. Without the net it is not said. */
+function useSaveFailed(session: DetailedClipSession): boolean {
+  const { save, offline, status, puttingPicturesIn, restore, conflict } = session;
+  const others = offline || status !== "ready" || puttingPicturesIn || !!restore || !!conflict;
+  const [failed, setFailed] = useState(false);
+  const next = others || save === "saved" ? false : save === "unsaved" || failed;
+  if (next !== failed) setFailed(next);
+  return next;
+}
+
+function noticesOf(session: DetailedClipSession, engine: TimelineEngine, saveFailed: boolean): TimelineNotice[] {
   const { closed, agreed, unplaced, goingBack } = engine.desk();
   const { editor, project, restore, agentChanges } = session;
   const all: TimelineNotice[] = [];
   const closes = (words: string) => () => engine.closeNotice(words);
   if (session.offline) {
     all.push({ id: "offline", tone: "trouble", words: "ไม่มีเน็ต งานยังอยู่ในเครื่องนี้", buttons: [], dismiss: null });
-  } else if (session.save === "unsaved" && session.status === "ready" && !session.puttingPicturesIn && !restore && !session.conflict) {
+  } else if (saveFailed) {
     all.push({
       id: "save-failed", tone: "trouble", words: "ยังบันทึกไม่ได้", buttons: [{ name: "ลองอีกครั้ง", ...command(null, () => void session.saveNow()) }], dismiss: null,
     });
@@ -164,6 +176,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
   const { previewConfig, preview, effectiveWords, effectiveFullText, cardLen, cfg, logo: logoFile } = ed;
   const config = previewConfig as Record<string, unknown> | null;
   const isReady = session.status === "ready";
+  const saveFailed = useSaveFailed(session);
   const { playing } = given.player;
   const brand = useBrandOffer({ projectId: session.projectId, jobId: isReady ? session.baseJobId : null, allowed: project.brandLibraryAllowed });
 
@@ -228,6 +241,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
     engine.arrive({ session: given, view: { ...view, reuse }, ways, brand: brand && { href: brandHref(brand), properties: brand } });
   });
   useLayoutEffect(() => { engine.settle(); });
+  useInsertionEffect(() => { engine.come(); }, [engine]);
   useEffect(() => () => engine.goAway(), [engine]);
   // Chosen while others go in: only this page knows of it, so the browser asks before it closes.
   const waits = desk.kept.length > 0;
@@ -250,12 +264,12 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
   const { activeTemplateId } = ed;
   const brandCi = useMemo(() => directionForInsert(config, activeTemplateId, captions.map(({ text }) => text).join(" "), cfg)
     ?? { primaryColor: cfg.accentColor, accentColor: cfg.textColor, fontFamily: cfg.fontFamily }, [activeTemplateId, captions, cfg, config]);
-  let scene: MotionTemplateConfig | null = null;
-  if (window) {
-    const { edit } = window;
-    const from = edit && bringsPicture(edit) && !edit.original ? edit : film[window.index];
-    scene = normalizeMotionTemplateConfig(from?.motionTemplate, parseMotionTemplateIdFromUri(from?.src) ?? undefined);
-  }
+  const sceneOf = useCallback((index: number): MotionTemplateConfig | null => {
+    const edit = windows.find((one) => one.index === index)?.edit;
+    const from = edit && bringsPicture(edit) && !edit.original ? edit : film[index];
+    return normalizeMotionTemplateConfig(from?.motionTemplate, parseMotionTemplateIdFromUri(from?.src) ?? undefined);
+  }, [film, windows]);
+  const scene = window ? sceneOf(window.index) : null;
 
   // ── ซับ, พาดหัว, โลโก้ ──
   const caption = chosenCaption(view);
@@ -305,7 +319,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
       transitionDefault: { value: ed.brollTransitionDefault, set: engine.setTransitionDefault },
       ownFile: able(rights.ownFile ? null : "แพ็กเกจนี้ใช้ไฟล์ของตัวเองไม่ได้"),
       ai: rights.aiPicture, aiReason: rights.aiPicture ? null : session.aiPictureReason ?? "คลิปนี้สร้างภาพด้วย AI ไม่ได้", setAiLeft: session.setAiPictureLeft,
-      motion: { now: scene, wordsOf, brandCi, look: drawLook },
+      motion: { now: scene, sceneOf, wordsOf, brandCi, look: drawLook },
       tailHoldMs: session.tailHoldMs, setTailHoldMs: engine.setTailHold,
     },
     subtitle: {
@@ -354,7 +368,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
       } : null,
     },
 
-    say: engine.say, said: desk.said, notices: noticesOf(session, engine), question: desk.question,
+    say: engine.say, said: desk.said, notices: noticesOf(session, engine, saveFailed), question: desk.question,
     conflict: session.conflict && {
       mine: { name: "ฉบับในเครื่องนี้", changedAt: session.conflict.mineChangedAt },
       newest: { name: "ฉบับล่าสุดในสตูดิโอ", changedAt: session.conflict.newestChangedAt },
@@ -364,7 +378,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
     },
 
     links: {
-      back: engine.back, go: engine.go, openProject: engine.openProject,
+      back: engine.back, go: engine.go, openProject: engine.openProject, deleted: engine.deleted,
       newProject: command(goingIn ? GOING_IN : null, engine.newProject), oldLook: engine.oldLook,
       saveAsBrand: brand && command(null, engine.saveAsBrand),
     },
