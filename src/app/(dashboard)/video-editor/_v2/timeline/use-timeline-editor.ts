@@ -138,6 +138,15 @@ function noticesOf(session: DetailedClipSession, engine: TimelineEngine): Timeli
   return all;
 }
 
+/** Asked for the chosen card with every step of the red line, so what is known of a text is kept. */
+function cutTest(wordLook: DetailedClipSession["wordLook"]): ClipFacts["canCut"] {
+  const known = new Map<string, boolean>();
+  return (text) => {
+    if (!known.has(text)) known.set(text, withLookText(wordLook, () => captionCutPlaces(text, loanwordSpans(text)).length > 0));
+    return known.get(text)!;
+  };
+}
+
 export function useTimelineEditor({ session: given, ways }: { session: DetailedClipSession; ways: Ways }): {
   model: TimelineEditorModelWithoutExport;
   /** The session with the pictures that wait for the clip to take them. What the page shows. */
@@ -160,15 +169,8 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
   const shownWords = useMemo<ClipFacts["shownWords"]>(() => (words) => enforceV2ExportCardLineBudget(
     words.captions, words.overrides, effectiveWords, effectiveFullText, cardLen, cfg.fontSize, { look: lineLook },
   ), [cardLen, cfg.fontSize, effectiveFullText, effectiveWords, lineLook]);
-  // Asked for the chosen card with every step of the red line, so what is known of a text is kept.
   const { wordLook } = session;
-  const canCut = useMemo<ClipFacts["canCut"]>(() => {
-    const known = new Map<string, boolean>();
-    return (text) => {
-      if (!known.has(text)) known.set(text, withLookText(wordLook, () => captionCutPlaces(text, loanwordSpans(text)).length > 0));
-      return known.get(text)!;
-    };
-  }, [wordLook]);
+  const canCut = useMemo(() => cutTest(wordLook), [wordLook]);
   const songTitle = useMemo<ClipFacts["songTitle"]>(() => (track) =>
     desk.songs?.find((song) => track !== null && song.track === track)?.title ?? (track ? "เพลงที่เลือกไว้" : "เพลงของคลิปนี้"), [desk.songs]);
   const isOn = hasMusic(session.music);
