@@ -6,9 +6,10 @@
  * Run: node --conditions=react-server --import tsx scripts/verify-timeline-money.mts
  */
 import assert from "node:assert/strict";
-import type { Page } from "puppeteer";
+import type { ElementHandle, Page } from "puppeteer";
 import { RERENDER_SKIP_RATE_PER_HOUR, RERENDER_SKIP_WINDOW_MS, tryConsumeRerenderRate } from "../src/lib/rerender-skip-budget";
 import { PICTURES_LATER } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
+import { shoot } from "./clip-browser-harness.mts";
 import type { StudioClip } from "./clip-studio-server.ts";
 import { CLIP, openTimelineStudio } from "./timeline-studio-harness.mts";
 
@@ -166,6 +167,62 @@ check("refused in the detailed editor: the clip page refuses the same picture, s
   await until(page, () => window.clip.save === "saved");
   const again = await askForFile(page);
   assert.equal(again.ok ? "" : again.code, "pictures_later");
+  assert.deepEqual(await spent(clip), NOTHING);
+  await close();
+});
+
+check("what a person reads on the clip's own page: why there is no file, and that the picture is still chosen; an hour later the same button makes it", async () => {
+  const { clip, src } = await refusedClip();
+  const { page, close } = await visit(clip, { open: false, netErrors: true });
+  await page.evaluate((to) => window.__go(to), `/clip/${clip.id}`);
+  const button = async (words: string) => {
+    const found = await page.waitForFunction((name) => [...document.querySelectorAll("button")].find((one) => one.innerText.trim() === name && !one.disabled), { timeout: 20_000 }, words);
+    await (found.asElement() as ElementHandle<HTMLElement>).evaluate((one) => one.click());
+  };
+  const reads = (words: string) => until(page, (wanted) => document.querySelector<HTMLElement>("main, [data-clip-page]")!.innerText.replace(/\s+/g, "").includes(wanted), words.replace(/\s+/g, ""));
+  await button("ดาวน์โหลดคลิป");
+  await reads(PICTURES_LATER);
+  await reads("ทำไฟล์ไม่ได้ลองอีกครั้งนะ");
+  await shoot(page, "clip-page-refused");
+  await button("ลองอีกครั้ง");
+  await reads(PICTURES_LATER);
+  assert.deepEqual(await spent(clip), NOTHING);
+  anHourLater(clip);
+  await button("ลองอีกครั้ง");
+  await reads("เริ่มดาวน์โหลดแล้ว");
+  assert.equal((await clip.windowsInClip())[1]!.src, src);
+  assert.deepEqual(await spent(clip), { ...NOTHING, pictureJobs: 1, fileJobs: 1, files: 1 });
+  await close();
+});
+
+check("a picture the detailed editor could not save: the clip page brings it back from this browser, and it is free only there too", async () => {
+  const clip = await studio.clip(CLIP);
+  fullHour(clip);
+  let lost = true;
+  let refused = 0;
+  const { page, close } = await visit(clip, {
+    netErrors: true,
+    answer: (request) => {
+      if (!lost || request.method !== "PUT" || !request.path.endsWith("/subtitle-draft")) return clip.answer(request);
+      refused += 1;
+      return { status: 500, body: { error: "save_failed" } };
+    },
+  });
+  page.on("dialog", (dialog) => void dialog.accept());
+  const src = await stock(page, clip, 1);
+  await until(page, () => window.model.save.state === "unsaved");
+  assert.ok(refused > 0);
+  assert.equal(await clip.draft(), null);
+  await page.evaluate((to) => history.replaceState(null, "", to), as(clip, "clip-page"));
+  await page.reload();
+  lost = false;
+  await ready(page);
+  await until(page, () => window.clip.restore !== null);
+  await page.evaluate(() => { window.clip.restore!.restore(); });
+  await until(page, () => window.clip.save === "saved" && window.clip.windows.some(({ edit }) => edit !== null));
+  assert.equal((await clip.draft())!.windowEdits[0]!.src, src);
+  const told = await askForFile(page);
+  assert.equal(told.ok ? "" : told.code, "pictures_later");
   assert.deepEqual(await spent(clip), NOTHING);
   await close();
 });
