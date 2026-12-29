@@ -637,6 +637,9 @@ jobs:
       - name: Verify headline timing and voice loudness in exported files
         run: npm run verify:headline-start && npm run verify:voice-loudness
 
+      - name: Verify edited voice fallback, cancellation and progress
+        run: npm run verify:voice-loudness-fallback
+
       - name: Build
         run: npm run build
 

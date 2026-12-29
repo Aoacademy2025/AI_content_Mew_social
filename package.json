@@ -289,6 +289,7 @@
     "verify:broll-window-structure": "node --conditions=react-server --import tsx scripts/verify-broll-window-structure.ts",
     "verify:broll-movement": "node --conditions=react-server --import tsx scripts/verify-broll-movement.ts",
     "verify:headline-start": "node --conditions=react-server --import tsx scripts/verify-headline-start.ts",
+    "verify:voice-loudness-fallback": "node --import tsx scripts/verify-voice-loudness-fallback.ts",
     "verify:voice-loudness": "node --conditions=react-server --import tsx scripts/verify-voice-loudness.ts",
     "verify:timeline-round2-fields": "node --conditions=react-server --import tsx scripts/verify-timeline-round2-fields.mts",
     "verify:timeline-round2-model": "node --conditions=react-server --import tsx scripts/verify-timeline-round2-model.mts",

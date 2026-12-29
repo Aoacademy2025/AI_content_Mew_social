@@ -17,7 +17,7 @@ export const audioBytes = (file: string) => media("-i", file, "-map", "0:a", "-c
 export async function withMovie(run: (fixture: {
   url: string;
   dir: string;
-  render: (props: SubtitleOverlayConfig, fast: boolean) => Promise<{ video: string; companion?: string }>;
+  render: (props: SubtitleOverlayConfig, fast: boolean, onProgress?: (pct: number) => void) => Promise<{ video: string; companion?: string }>;
 }) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "timeline-media-"));
   const names = ["base.mp4", "quiet.wav", "music.wav", "loud.wav", "normal.wav", "hot.wav"];
@@ -49,7 +49,7 @@ export async function withMovie(run: (fixture: {
     const address = server.address();
     assert(address && typeof address === "object");
     const url = `http://127.0.0.1:${address.port}`;
-    const render = async (props: SubtitleOverlayConfig, fast: boolean) => {
+    const render = async (props: SubtitleOverlayConfig, fast: boolean, onProgress = (_pct: number) => {}) => {
       process.env.FAST_SUBTITLE_BURN = fast ? "1" : "0";
       process.env.RENDER_CONCURRENCY = "2";
       let engine = "";
@@ -63,7 +63,7 @@ export async function withMovie(run: (fixture: {
           get: () => ({ location, mtime: stamp }),
           set: (next, mtime) => { location = next; stamp = mtime; },
         },
-      }, { jobId: "verify-timeline", ...makeCancelSignal(), onProgress: () => {},
+      }, { jobId: "verify-timeline", ...makeCancelSignal(), onProgress,
         hooks: { onRenderDone: report => { engine = report.renderEngine; } } });
       assert.equal(engine, fast ? "fast-burn" : "remotion");
       return { video: join(dir, basename(output.videoUrl)),
