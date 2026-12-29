@@ -739,9 +739,25 @@ check("the first three seconds: played from the start, then back where the perso
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip);
   await act(page, ({ transport }) => transport.seek(9_000));
-  await act(page, ({ transport }) => transport.opening.run());
+  // Observe the preview from the press, before waiting for the page to settle.
+  // At pause the editor immediately seeks back, so read the time before that seek.
+  const stops = await page.evaluateHandle(() => {
+    const film = window.clip.player.videoRef.current!;
+    const pause = film.pause.bind(film);
+    const times: number[] = [];
+    film.pause = () => {
+      if (!film.paused) times.push(film.currentTime);
+      pause();
+    };
+    window.model.transport.opening.run();
+    return times;
+  });
   await page.waitForFunction(() => window.model.transport.opening.playing && window.model.transport.clock.now() < 2_900);
   await page.waitForFunction(() => !window.model.transport.opening.playing, { timeout: 12_000 });
+  const times = await stops.jsonValue();
+  await stops.dispose();
+  assert.equal(times.length, 1);
+  assert.ok(times[0]! >= 3 && times[0]! < 4, `opening stopped at ${times[0]} s`);
   assert.deepEqual(await act(page, ({ transport }) => [transport.clock.now(), transport.playing, transport.opening.advice]), [9_000, false, null]);
   await close();
 });
