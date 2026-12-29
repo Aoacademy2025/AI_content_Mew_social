@@ -1077,6 +1077,24 @@ async function verifyEditorV2ShellBlockedRenderGuards(): Promise<void> {
         buildWeeklySeriesHref: () => "/hero-script",
       };
     }
+    if (specifier === "./use-project-menu") {
+      return {
+        useProjectMenu: () => ({
+          projects: [],
+          projectTotal: 0,
+          projectsLoading: false,
+          projectsError: null,
+          reloadProjects: () => {},
+          projectFilter: "all",
+          setProjectFilter: () => {},
+          visibleProjects: [],
+          deleteProject: null,
+          setDeleteProject: () => {},
+          deletingProjectId: null,
+          archiveProject: async () => {},
+        }),
+      };
+    }
     if (specifier === "@/components/style-community/StyleCommunityDrawer") {
       return { StyleCommunityDrawer: marker("StyleCommunityDrawer") };
     }

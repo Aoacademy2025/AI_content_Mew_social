@@ -23,7 +23,7 @@ const DEFAULT_LAYOUT: AvatarLayout = { scale: 1, offsetX: 0, offsetY: 0 };
 /** Nobody has placed this presenter: the composite seats it on the bottom edge by itself. */
 const isUnplaced = (l: AvatarLayout) => l.scale === 1 && l.offsetX === 0 && l.offsetY === 0;
 
-export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs, avatarVideoUrl, tailAvatarUrl, bgVideoUrl, logoOverlay, logoAsset, logoVisible = true, jobId, onDone, onClose }: {
+export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs, avatarVideoUrl, tailAvatarUrl, bgVideoUrl, logoOverlay, logoAsset, logoVisible = true, jobId, onDone, onClose, silentToast = false }: {
   avatarId: string;
   avatarMode: string;              // full | bookend | bookend-both
   introSecs: number;
@@ -38,8 +38,10 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
    *  จอนี้เคยไม่ส่งอะไรเลย → default true). ค่าเดียวกับ preview หลักเป๊ะ ๆ. */
   logoVisible?: boolean;
   jobId: string | null;
-  onDone: (newVideoUrl: string) => void;
+  onDone: (newVideoUrl: string, kept?: boolean) => void;
   onClose: () => void;
+  /** When true, the caller reports success or failure (used by the detailed editor). */
+  silentToast?: boolean;
 }) {
   const [layout, setLayout] = useState<AvatarLayout>(DEFAULT_LAYOUT);
   // Where the presenter stands in the made clip when nobody has placed it (lib/presenter-seat).
@@ -267,16 +269,21 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
       if (!res.ok || !d?.videoUrl) throw new Error(d?.error ?? `composite failed (${res.status})`);
 
       // 3) persist ลง job — resume งานที่ยังไม่ export จะเห็นตำแหน่งใหม่ (best-effort)
+      let kept = true;
       if (jobId) {
-        await fetch(`/api/videos/jobs/${encodeURIComponent(jobId)}`, {
+        const patched = await fetch(`/api/videos/jobs/${encodeURIComponent(jobId)}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ videoUrl: d.videoUrl }),
-        }).catch(() => {});
+        }).catch(() => null);
+        kept = !!patched?.ok;
       }
 
-      toast.success("ปรับตำแหน่งอวตารแล้ว — บันทึกเป็นค่าเริ่มต้นของอวตารนี้ให้ด้วย");
-      onDone(d.videoUrl as string);
+      if (!silentToast) {
+        if (kept) toast.success("ปรับตำแหน่งอวตารแล้ว — บันทึกเป็นค่าเริ่มต้นของอวตารนี้ให้ด้วย");
+        else toast.warning("ปรับตำแหน่งในคลิปแล้ว แต่ยังเก็บลงงานไม่ได้");
+      }
+      onDone(d.videoUrl as string, kept);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "re-composite ไม่สำเร็จ";
       toast.error(presetSaved ? `${msg} — ตำแหน่งถูกบันทึกไว้แล้ว จะถูกใช้ในการเรนเดอร์ครั้งหน้า` : msg);

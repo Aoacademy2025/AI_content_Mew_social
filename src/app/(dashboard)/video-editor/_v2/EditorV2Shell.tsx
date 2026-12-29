@@ -66,8 +66,6 @@ import { useIsMobile } from "./useIsMobile";
 import { CREDITS_LIVE_CLIENT } from "../_hooks/useCreditsQuota";
 import {
   PROJECT_STATUS_FILTER_LABEL,
-  fetchRecentProjectMenu,
-  filterProjectMenuItems,
   projectDeleteBlocked,
   projectMenuAgentLabel,
   projectMenuDate,
@@ -75,8 +73,8 @@ import {
   type ProjectMenuItem,
   type ProjectStatusFilter,
 } from "./project-menu";
+import { useProjectMenu } from "./use-project-menu";
 import { resolveVideoDownloadFilename } from "@/lib/video-export-name";
-import { customerApiErrorMessage } from "@/lib/customer-api-error";
 import { classifyFailure, failureViewCopy } from "./failure-view";
 import { fetchMe, type MeData } from "@/lib/use-me";
 import { GrantExpiryBanner } from "@/components/billing/grant-expiry-banner";
@@ -195,14 +193,37 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures, clipGoes
   });
   const isMobile = useIsMobile();
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
-  const [projects, setProjects] = useState<ProjectMenuItem[]>([]);
-  const [projectTotal, setProjectTotal] = useState(0);
-  const [projectsLoading, setProjectsLoading] = useState(false);
-  const [projectsError, setProjectsError] = useState<string | null>(null);
-  const [projectsReloadRevision, setProjectsReloadRevision] = useState(0);
-  const [projectFilter, setProjectFilter] = useState<ProjectStatusFilter>("all");
-  const [deleteProject, setDeleteProject] = useState<ProjectMenuItem | null>(null);
-  const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
+  const {
+    projects,
+    projectTotal,
+    projectsLoading,
+    projectsError,
+    reloadProjects,
+    projectFilter,
+    setProjectFilter,
+    visibleProjects,
+    deleteProject,
+    setDeleteProject,
+    deletingProjectId,
+    archiveProject,
+  } = useProjectMenu({
+    activeProjectId: p.projectId,
+    open: projectMenuOpen,
+    onError: (message) => toast.error(message),
+    onSuccess: (message) => toast.success(message),
+    onArchiveActive: (archivedId, nextProject) => {
+      if (!p.completeArchivedProject(archivedId)) return false;
+      if (activeProjectIdRef.current !== archivedId) return false;
+      if (nextProject) {
+        toast.success(`นำโปรเจกต์ออกแล้ว กำลังเปิด ${nextProject.title || "โปรเจกต์ถัดไป"}`);
+        navigateAfterArchivedProject(nextProject.id);
+      } else {
+        toast.success("นำโปรเจกต์ออกแล้ว ตอนนี้ไม่มีโปรเจกต์ค้างอยู่");
+        navigateAfterArchivedProject();
+      }
+      return true;
+    },
+  });
   const [styleDrawerOpen, setStyleDrawerOpen] = useState(false);
   const [styleDrawerModeTab, setStyleDrawerModeTab] = useState<"all_new" | "clip_style" | "motion_insert">("all_new");
   const emptyProjectState = p.projectInitialization === "empty";
@@ -242,21 +263,12 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures, clipGoes
   const activeProjectIdRef = useRef(p.projectId);
   const queryTemplateAppliedRef = useRef(false);
   const mountedRef = useRef(false);
-  const archiveGenerationRef = useRef(0);
-  const archiveAttemptRef = useRef<{
-    token: symbol;
-    generation: number;
-    projectId: string;
-  } | null>(null);
   activeProjectIdRef.current = p.projectId;
 
   useEffect(() => {
     mountedRef.current = true;
-    archiveGenerationRef.current += 1;
     return () => {
       mountedRef.current = false;
-      archiveGenerationRef.current += 1;
-      archiveAttemptRef.current = null;
     };
   }, []);
 
@@ -384,25 +396,6 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures, clipGoes
       savedDocumentTitleRef.current = null;
     };
   }, []);
-
-  useEffect(() => {
-    if (!projectMenuOpen) return;
-    let alive = true;
-    setProjectsLoading(true);
-    setProjectsError(null);
-    fetchRecentProjectMenu()
-      .then((snapshot) => {
-        if (!alive) return;
-        setProjects(snapshot.projects);
-        setProjectTotal(snapshot.total);
-      })
-      .catch((error) => {
-        if (!alive) return;
-        setProjectsError(error instanceof Error ? error.message : "โหลดรายการโปรเจกต์ไม่สำเร็จ กรุณาลองใหม่");
-      })
-      .finally(() => { if (alive) setProjectsLoading(false); });
-    return () => { alive = false; };
-  }, [projectMenuOpen, p.projectId, projectsReloadRevision]);
 
   useEffect(() => {
     if (!editorBlocked) return;
@@ -654,71 +647,8 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures, clipGoes
     if (!p.canRunProjectOperation() && !emptyProjectState) return;
     const project = deleteProject;
     if (!project || deletingProjectId) return;
-    if (projectDeleteBlocked(project.status)) {
-      setDeleteProject(null);
-      toast.error("โปรเจกต์นี้กำลังทำงานอยู่ — รอให้เสร็จก่อนลบ");
-      return;
-    }
-    const attempt = {
-      token: Symbol("archive-project"),
-      generation: archiveGenerationRef.current,
-      projectId: project.id,
-    };
-    const ownsAttempt = () => (
-      mountedRef.current
-      && archiveGenerationRef.current === attempt.generation
-      && archiveAttemptRef.current?.token === attempt.token
-      && archiveAttemptRef.current.projectId === attempt.projectId
-    );
-    archiveAttemptRef.current = attempt;
-    setDeletingProjectId(project.id);
-    try {
-      const res = await fetch(`/api/editor-projects/${encodeURIComponent(project.id)}`, { method: "DELETE" });
-      if (!ownsAttempt()) return;
-      const data = await res.json().catch(() => null);
-      if (!ownsAttempt()) return;
-      if (!res.ok) throw new Error(customerApiErrorMessage(data, "นำโปรเจกต์ออกไม่สำเร็จ กรุณาลองใหม่"));
-      const fallbackProjects = projects.filter((item) => item.id !== project.id);
-      let remainingProjects = fallbackProjects;
-      let remainingTotal = Math.max(0, projectTotal - 1);
-      try {
-        const snapshot = await fetchRecentProjectMenu();
-        remainingProjects = snapshot.projects.filter((item) => item.id !== project.id);
-        remainingTotal = snapshot.total;
-      } catch {
-        toast.error("นำโปรเจกต์ออกแล้ว แต่โหลดรายการล่าสุดไม่สำเร็จ — กำลังใช้รายการที่มีอยู่");
-      }
-      if (!ownsAttempt()) return;
-      setProjects(remainingProjects);
-      setProjectTotal(remainingTotal);
-      setDeleteProject(null);
-      if (activeProjectIdRef.current === project.id) {
-        if (!ownsAttempt()) return;
-        if (!p.completeArchivedProject(project.id)) return;
-        if (!ownsAttempt() || activeProjectIdRef.current !== project.id) return;
-        const nextProject = remainingProjects[0];
-        if (nextProject) {
-          toast.success(`นำโปรเจกต์ออกแล้ว กำลังเปิด ${nextProject.title || "โปรเจกต์ถัดไป"}`);
-          navigateAfterArchivedProject(nextProject.id);
-        } else {
-          toast.success("นำโปรเจกต์ออกแล้ว ตอนนี้ไม่มีโปรเจกต์ค้างอยู่");
-          navigateAfterArchivedProject();
-        }
-        return;
-      }
-      toast.success("นำโปรเจกต์ออกจากรายการแล้ว");
-    } catch (error) {
-      if (!ownsAttempt()) return;
-      toast.error(error instanceof Error ? error.message : "นำโปรเจกต์ออกไม่สำเร็จ");
-    } finally {
-      if (ownsAttempt()) {
-        archiveAttemptRef.current = null;
-        setDeletingProjectId(null);
-      }
-    }
+    await archiveProject(project);
   }
-
-  const visibleProjects = filterProjectMenuItems(projects, projectFilter);
   // jobs/route.ts sends the identical { error: "missing_voice_id" } shape for
   // ElevenLabs (no voiceId, :514) and OmniVoice/Hero Voice (no omniVoiceId, :493) —
   // discriminate on the engine captured at failure time so the title/copy never
@@ -869,7 +799,7 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures, clipGoes
                     onClick={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
-                      setProjectsReloadRevision((value) => value + 1);
+                      reloadProjects();
                     }}
                     className="rounded-[7px] px-2 py-1 focus-visible:outline-2 focus-visible:outline-offset-2"
                     style={{ color: color.link, background: color.selectedBg, border: `1px solid ${color.selectedBorder}`, fontSize: 11 }}

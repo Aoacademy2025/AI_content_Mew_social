@@ -256,6 +256,8 @@ const shellPath = "src/app/(dashboard)/video-editor/_v2/EditorV2Shell.tsx";
 const shellSource = readFileSync(shellPath, "utf8");
 const clipSessionPath = "src/app/(dashboard)/video-editor/_v2/use-clip-session.ts";
 const clipSessionSource = readFileSync(clipSessionPath, "utf8");
+const projectMenuHookPath = "src/app/(dashboard)/video-editor/_v2/use-project-menu.ts";
+const projectMenuHookSource = readFileSync(projectMenuHookPath, "utf8");
 const jobsRoutePath = "src/app/api/videos/jobs/route.ts";
 const jobsRouteSource = readFileSync(jobsRoutePath, "utf8");
 // T5: the route's export / B-roll re-render branches live in this module now. The exact-replay
@@ -597,6 +599,18 @@ function mountEditorShell(input: {
     }
     // The real wiring of project, draft and job, over the stubs below.
     if (specifier === "./use-clip-session") return loadPlainModule(clipSessionSource, clipSessionPath, requireMock);
+    if (specifier === "./use-project-menu") {
+      const mod = { exports: {} as Record<string, unknown> };
+      const run = new Function(
+        "require",
+        "module",
+        "exports",
+        "fetch",
+        compilePlainModule(projectMenuHookSource, projectMenuHookPath),
+      );
+      run(requireMock, mod, mod.exports, input.fetch);
+      return mod.exports;
+    }
     // Its part for the clip pages (`scripts/verify-clip-session.ts`), which the Shell never runs.
     if ([
       "./usePostPhaseEditor", "./pending-edit-view", "./subtitle-draft-storage", "./subtitle-style",
@@ -714,6 +728,7 @@ function mountEditorShell(input: {
   Object.assign(fakeReact, {
     useState: (...args: unknown[]) => runner.react.useState(args[0]),
     useRef: (...args: unknown[]) => runner.react.useRef(args[0]),
+    useCallback: (...args: unknown[]) => runner.react.useCallback(args[0], args[1] as readonly unknown[]),
     useEffect: (...args: unknown[]) => runner.react.useEffect(
       args[0] as () => void | (() => void),
       args[1] as readonly unknown[] | undefined,
