@@ -230,8 +230,7 @@ check("By keyboard alone: each kind of edit, undo and the file", async () => {
     await go("ไม่ใส่เพลง", "Enter");
     await changed("the song is out");
     await tool("picture");
-    // A caption is chosen: first the picture, then what comes in its place.
-    await go("ภาพ 2", "Enter");
+    // The picture under the red line is chosen with its tool.
     await go("[aria-label^='stock ']", "Enter");
     await until(page, () => window.model.picture.windows.some(({ edit }) => edit?.src != null));
     await changed("another picture");
@@ -343,6 +342,16 @@ check("The design's own presses: list, clip and timeline say the same, each comm
       const names = await page.$$eval("[data-te-command]", (found) => found.filter((one) => (one as HTMLElement).checkVisibility()).map((one) => one.getAttribute("data-te-command")));
       assert.ok(names.length > 1, id + " has commands");
       assert.equal(new Set(names).size, names.length, `${id}: ${names}`);
+    }
+
+    // The commands are for what the open tool is about. What is chosen already stays, and the red line stands still.
+    await now.card("caption-2");
+    const line = () => page.evaluate(() => window.model.transport.clock.now());
+    const stood = await line();
+    for (const [tab, chosen] of [["subtitle", "captions caption-2"], ["picture", "pictures picture-0"], ["headline", "headline headline-0"], ["music", "music music-0"], ["logo", null], ["subtitle", "captions caption-2"], ["style", null]] as const) {
+      await now.tap(`[data-te-tab=${tab}]`);
+      assert.deepEqual(await page.evaluate(() => { const it = window.model.selection; return [window.model.panel.tab, it && it.row + " " + it.id]; }), [tab, chosen]);
+      assert.equal(await line(), stood, tab);
     }
 
     // The words are pulled up in the clip: another place, one step back, and nothing of the old editor's violet over them.
