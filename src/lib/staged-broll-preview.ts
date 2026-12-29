@@ -62,8 +62,8 @@ function prepare(rows: BrollCoverageAsset[], film: Film, transition: unknown, fp
 type Shot = ReturnType<typeof prepare>["shots"][number];
 function samePicture(a: Shot, b?: Shot) {
   return b && a.src === b.src && a.startFrame === b.startFrame && a.endFrame === b.endFrame &&
-    a.fit === b.fit && a.brollEnabled === b.brollEnabled && a.tail === b.tail && a.drift === b.drift &&
-    a.playback.safeStart === b.playback.safeStart && a.playback.loopDurationInFrames === b.playback.loopDurationInFrames &&
+    a.fit === b.fit && a.brollEnabled === b.brollEnabled && a.drift === b.drift &&
+    a.clipOffset === b.clipOffset && a.clipDuration === b.clipDuration &&
     a.clock?.movement === b.clock?.movement && a.clock?.offset === b.clock?.offset && a.clock?.frames === b.clock?.frames &&
     a.motionTemplate === b.motionTemplate;
 }
@@ -93,22 +93,21 @@ export function stagedBrollPlan(
   const before = prepare(base.filter(Boolean), film, film.brollTransition, fps, length);
   const after = prepare(rows, film, transition, fps, length);
   const old = new Map(before.shots.map((shot, i) => [shot.startFrame, { shot, previous: before.shots[i - 1] }]));
-  const changed = after.shots.map(shot => !samePicture(shot, old.get(shot.startFrame)?.shot)
-    || (shot.endFrame === length && before.fade !== after.fade));
   const shots = after.shots.map((shot, i) => {
     const was = old.get(shot.startFrame);
     const previous = after.shots[i - 1];
     const head = previous?.tail ?? 0;
-    // Keep the outgoing decoder through the overlap, including when only the incoming picture changed.
-    const draw = changed[i] || (shot.tail && changed[i + 1]);
-    const repairHead = !previous || !samePicture(previous, was?.previous);
-    const seam = repairHead ? Math.max(head, was?.previous?.tail ?? 0) : 0;
-    return { ...shot, head, drawUntil: draw ? shot.endFrame : shot.startFrame + seam };
+    const oldHead = was?.previous?.tail ?? 0;
+    // A changed tail affects the overlap at the start of the next shot, not this picture.
+    const seam = head !== oldHead || (previous && !samePicture(previous, was?.previous)) ? Math.max(head, oldHead) : 0;
+    const drawUntil = samePicture(shot, was?.shot) ? shot.startFrame + seam : shot.endFrame;
+    return { ...shot, head, drawUntil };
   });
+  const fadeFrom = length - (before.fade === after.fade ? 0 : Math.max(before.fade, after.fade));
   const ranges = presenter && planCutawayRecomposite(rows, presenter.ranges, sources).personRanges;
   const lead = transition === "cut" ? 0 : CROSSFADE_FRAMES / fps;
   return {
-    shots, fps, length, fade: after.fade, presenter,
+    shots, fps, length, fade: after.fade, fadeFrom, presenter,
     people: ranges ? applyDissolveLeadIn(ranges, lead) : [],
     background: film.backgroundColors?.length ? backgroundGradientCss(film.backgroundColors) : "black",
   };
@@ -147,7 +146,7 @@ export function stagedFrameAt(plan: Plan, timeMs: number, playing: boolean) {
   if (presenter && person) {
     draw = true;
     layers.push({ key: presenter.src, src: presenter.src, offsetSec: second, durationSec: length / fps, opacity: 1, frame });
-  } else if (uncover || !visible || frame < current.drawUntil) {
+  } else if (uncover || !visible || frame < current.drawUntil || frame >= plan.fadeFrom) {
     draw = true;
     if (visible && current.brollEnabled) {
       const progress = current.head ? Math.min(1, (frame - current.startFrame) / current.head) : 1;
@@ -159,7 +158,10 @@ export function stagedFrameAt(plan: Plan, timeMs: number, playing: boolean) {
     if (presenter && !person && upcoming && upcoming.start - second <= .5) {
       layers.push({ key: presenter.src, src: presenter.src, offsetSec: upcoming.start, durationSec: length / fps, opacity: 0, frame, warm: true });
     } else if (next?.brollEnabled && next.startFrame < next.drawUntil && next.startFrame - frame <= fps / 2) {
+      if (next.head && visible && !layers.length) layers.push({ ...layer(current, current.endFrame, fps, 0), warm: true });
       layers.push({ ...layer(next, next.startFrame, fps, 0), warm: true });
+    } else if (!draw && visible && current.brollEnabled && plan.fadeFrom < length && plan.fadeFrom - frame <= fps / 2) {
+      layers.push({ ...layer(current, plan.fadeFrom, fps, 0), warm: true });
     }
   }
   const fade = plan.fade && !person ? Math.max(0, 1 - (length - frame) / plan.fade) : 0;

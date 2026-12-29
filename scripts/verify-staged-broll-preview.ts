@@ -34,4 +34,8 @@ const project = stagedBrollPlan({ bgVideos, brollTransition: "dissolve" }, spans
 assert.deepEqual(stagedFrameAt(project, 4000, false).layers.map(layer => layer.src), [bgVideos[1].src]);
 const dissolve = stagedBrollPlan({ bgVideos, brollTransition: "cut" }, spans, new Map(), "dissolve")!;
 assert.deepEqual(stagedFrameAt(dissolve, 4134, false).layers.map(layer => layer.opacity), [1, .5]);
+for (const changed of [project, dissolve]) {
+  for (const ms of [500, 3999, 4300, 7400]) assert.equal(stagedFrameAt(changed, ms, false).draw, false, "only a seam at " + ms);
+  assert.equal(stagedFrameAt(changed, 7900, false).draw, true);
+}
 console.log("staged b-roll preview ok");
