@@ -83,7 +83,7 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
   const { headline, subtitle, style, transport, picture, panel, drag, say } = model;
   const hook = headline.value;
   const [phoneSub, setPhoneSub] = useState<0 | 1>(0);
-  const line1Ref = useRef<HTMLInputElement | null>(null);
+  const line1Ref = useRef<HTMLTextAreaElement | null>(null);
 
   const backdrop = useClipSampleBackdrop(model);
   const captionText = sampleCaptionText(model);
@@ -120,18 +120,12 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
       : null;
   const directionPack = directionId ? stylePack(directionId) : null;
 
-  // Determine which of the 3 placement stops is active
+  // Determine which of the 3 placement stops is active from the actual vertical center
+  const requestedCenter = anchor === "bottom" ? 100 - offsetPercent : offsetPercent;
   const activePlaceKey: "top" | "mid" | "bottom" =
-    anchor === "bottom"
-      ? "bottom"
-      : offsetPercent <= 34
-        ? "top"
-        : offsetPercent < 66
-          ? "mid"
-          : "bottom";
+    requestedCenter <= 34 ? "top" : requestedCenter < 66 ? "mid" : "bottom";
 
   // Check if subtitle clamping shifted the headline noticeably from its requested vertical center
-  const requestedCenter = anchor === "bottom" ? 100 - offsetPercent : offsetPercent;
   const clampedShift = hook.enabled
     && headline.shownAtPercent !== null
     && Math.abs(headline.shownAtPercent - requestedCenter) >= 4;
@@ -168,6 +162,7 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
               ...directTemplateTitle(hook, directionPack.id, directionPack.headlineHookPreset),
               preset: directionPack.headlineHookPreset,
               enabled: true,
+              ...(hook.enabled ? {} : { asked: true }),
             })
           }
         >
@@ -211,7 +206,13 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
             aria-pressed={active}
             aria-label={PRESET_THAI_NAME[preset]}
             title={PRESET_THAI_NAME[preset]}
-            onClick={() => headline.set({ preset, artDirection: undefined, enabled: true })}
+            onClick={() =>
+              headline.set({
+                preset,
+                enabled: true,
+                ...(hook.enabled ? {} : { asked: true }),
+              })
+            }
           >
             <span className="te-lk-bx te-lk-bx-head">
               <HeadlineBandSample backdrop={backdrop} hook={previewHook} />
@@ -358,20 +359,27 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
         )}
       </div>
 
-      {/* Writing fields (shown when enabled; on phone under "แบบ") */}
-      {hook.enabled && (!phone || phoneSub === 0) && (
+      {/* Writing fields stay mounted even when headline is blank or switched off so focus and words are never lost */}
+      {(!phone || phoneSub === 0) && (
         <div className="te-lk-plate">
           <label className="te-lk-field">
             <span className="te-lk-field-lbl">บรรทัด 1</span>
-            <input
+            <textarea
               ref={line1Ref}
-              type="text"
+              rows={hook.headline.includes("\n") ? 2 : 1}
               data-te-control="head-line1"
               value={hook.headline}
               maxLength={MAX_HEADLINE_HOOK_CHARS}
               placeholder="บรรทัดแรก"
               aria-label="บรรทัด 1 พาดหัว"
-              onChange={(event) => headline.set({ headline: event.target.value })}
+              onChange={(event) => {
+                const next = event.target.value;
+                if (!hook.enabled && next.trim()) {
+                  headline.set({ headline: next, enabled: true });
+                } else {
+                  headline.set({ headline: next });
+                }
+              }}
             />
           </label>
           <label className="te-lk-field">

@@ -9,7 +9,8 @@
  *   full text effects list, font, exact size 30–160, exact height 10–95%, outline + thickness, shadow,
  *   keyword highlight, point numbers, stat cards
  */
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { CURRENT_LOOK } from "@/lib/look";
 import type { SubtitleFontWeight } from "@/lib/subtitle-font-weight";
 import type { SubTextEffect } from "../../../_components/types";
 import {
@@ -30,6 +31,7 @@ import {
 import { MoreSettings } from "../MoreSettings";
 import type { PanelProps } from "../types";
 import {
+  ColorPickerSwatch,
   DragSlider,
   MiniClipSample,
   PanelSwitch,
@@ -106,9 +108,10 @@ function previewWordsForCardLen(text: string, len: V2CardLen): string {
 }
 
 export function SubtitlePanel({ model, phone }: PanelProps) {
-  const { subtitle, rows, selection, drag, say } = model;
+  const { subtitle, rows, words, selection, drag, say } = model;
   const { look, scope, colors } = subtitle;
   const [subTab, setSubTab] = useState<SubTab>(0);
+  const scopeOneRef = useRef<HTMLButtonElement | null>(null);
 
   const backdrop = useClipSampleBackdrop(model);
   const captionText = sampleCaptionText(model);
@@ -139,8 +142,10 @@ export function SubtitlePanel({ model, phone }: PanelProps) {
   );
 
   const currentWeight = resolveV2FontWeight(look);
-  const hasCardColorOverride = scope.value === "one" && (
-    colors.textColor.toLowerCase() !== look.textColor.toLowerCase()
+  const chosenOverride = chosenCard ? words.overrides[chosenCard.index] : undefined;
+  const hasCardColorOverride = Boolean(subtitle.clearColor) && scope.value === "one" && (
+    Boolean(chosenOverride?.textColor || chosenOverride?.accentColor)
+    || colors.textColor.toLowerCase() !== look.textColor.toLowerCase()
     || colors.accentColor.toLowerCase() !== look.accentColor.toLowerCase()
   );
 
@@ -230,6 +235,7 @@ export function SubtitlePanel({ model, phone }: PanelProps) {
             ทุกแผ่น
           </button>
           <button
+            ref={scopeOneRef}
             type="button"
             data-te-control="sub-scope-one"
             aria-pressed={scope.value === "one"}
@@ -248,8 +254,8 @@ export function SubtitlePanel({ model, phone }: PanelProps) {
               data-te-control="sub-scope-reset"
               style={{ marginLeft: 6 }}
               onClick={() => {
-                subtitle.setColor("textColor", look.textColor);
-                subtitle.setColor("accentColor", look.accentColor);
+                subtitle.clearColor?.();
+                scopeOneRef.current?.focus();
               }}
             >
               คืนค่าเดิม
@@ -278,7 +284,7 @@ export function SubtitlePanel({ model, phone }: PanelProps) {
                   <span className="te-lk-bx te-lk-bx-band">
                     <SubtitleBandSample
                       backdrop={backdrop}
-                      look={{ ...look, preset: preset.value }}
+                      look={{ ...look, preset: preset.value, look: CURRENT_LOOK }}
                       text={captionText}
                       textColor={colors.textColor}
                       accentColor={colors.accentColor}
@@ -379,29 +385,17 @@ export function SubtitlePanel({ model, phone }: PanelProps) {
                       />
                     );
                   })}
-                  <label
-                    className="te-lk-swatch-custom"
-                    data-active={
-                      !TEXT_SWATCHES.some((swatch) => swatch.hex.toLowerCase() === colors.textColor.toLowerCase())
-                        ? "true"
-                        : undefined
-                    }
-                    title="เลือกสีตัวอักษรเอง"
-                  >
-                    <input
-                      type="color"
-                      aria-label="เลือกสีตัวอักษรเอง"
-                      data-te-control="sub-text-color-custom"
-                      value={colors.textColor}
-                      onClick={(event) => {
-                        if (textColorLocked) {
-                          event.preventDefault();
-                          say("แบบซับนี้กำหนดสีตัวอักษรในตัว เปลี่ยนไม่ได้");
-                        }
-                      }}
-                      onChange={(event) => handleSelectColor("textColor", event.target.value)}
-                    />
-                  </label>
+                  <ColorPickerSwatch
+                    value={colors.textColor}
+                    active={!TEXT_SWATCHES.some((swatch) => swatch.hex.toLowerCase() === colors.textColor.toLowerCase())}
+                    locked={textColorLocked}
+                    lockedReason="แบบซับนี้กำหนดสีตัวอักษรในตัว เปลี่ยนไม่ได้"
+                    label="เลือกสีตัวอักษรเอง"
+                    testId="sub-text-color-custom"
+                    drag={drag}
+                    onSelect={(hex) => handleSelectColor("textColor", hex)}
+                    say={say}
+                  />
                 </div>
               </div>
 
@@ -428,29 +422,17 @@ export function SubtitlePanel({ model, phone }: PanelProps) {
                       />
                     );
                   })}
-                  <label
-                    className="te-lk-swatch-custom"
-                    data-active={
-                      !ACCENT_SWATCHES.some((swatch) => swatch.hex.toLowerCase() === colors.accentColor.toLowerCase())
-                        ? "true"
-                        : undefined
-                    }
-                    title="เลือกสีคำเด่นเอง"
-                  >
-                    <input
-                      type="color"
-                      aria-label="เลือกสีคำเด่นเอง"
-                      data-te-control="sub-accent-color-custom"
-                      value={colors.accentColor}
-                      onClick={(event) => {
-                        if (accentColorLocked) {
-                          event.preventDefault();
-                          say("แบบซับนี้กำหนดสีคำเด่นในตัว เปลี่ยนไม่ได้");
-                        }
-                      }}
-                      onChange={(event) => handleSelectColor("accentColor", event.target.value)}
-                    />
-                  </label>
+                  <ColorPickerSwatch
+                    value={colors.accentColor}
+                    active={!ACCENT_SWATCHES.some((swatch) => swatch.hex.toLowerCase() === colors.accentColor.toLowerCase())}
+                    locked={accentColorLocked}
+                    lockedReason="แบบซับนี้กำหนดสีคำเด่นในตัว เปลี่ยนไม่ได้"
+                    label="เลือกสีคำเด่นเอง"
+                    testId="sub-accent-color-custom"
+                    drag={drag}
+                    onSelect={(hex) => handleSelectColor("accentColor", hex)}
+                    say={say}
+                  />
                 </div>
               </div>
             </div>
@@ -562,7 +544,7 @@ export function SubtitlePanel({ model, phone }: PanelProps) {
                 type="button"
                 className="te-lk-btn"
                 data-te-control="sub-made-look"
-                onClick={() => subtitle.set(subtitle.madeLook)}
+                onClick={() => subtitle.set({ ...subtitle.madeLook, look: subtitle.madeLook.look })}
               >
                 แบบของคลิปนี้
               </button>
@@ -605,7 +587,7 @@ export function SubtitlePanel({ model, phone }: PanelProps) {
                     <span className="te-lk-bx te-lk-bx-band">
                       <SubtitleBandSample
                         backdrop={backdrop}
-                        look={{ ...look, preset: preset.value }}
+                        look={{ ...look, preset: preset.value, look: CURRENT_LOOK }}
                         text={captionText}
                         textColor={colors.textColor}
                         accentColor={colors.accentColor}
@@ -638,7 +620,7 @@ export function SubtitlePanel({ model, phone }: PanelProps) {
                     <span className="te-lk-bx te-lk-bx-band">
                       <SubtitleBandSample
                         backdrop={backdrop}
-                        look={{ ...look, preset: preset.value }}
+                        look={{ ...look, preset: preset.value, look: CURRENT_LOOK }}
                         text={captionText}
                         textColor={colors.textColor}
                         accentColor={colors.accentColor}
