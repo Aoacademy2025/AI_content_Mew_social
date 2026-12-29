@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import sharp from "sharp";
-import type { HTTPRequest } from "puppeteer";
+import type { HTTPRequest, Page } from "puppeteer";
 import { coverProbedBrollTimeline } from "../src/lib/broll-coverage";
 import { mergeWindowEdits, type WindowEdit } from "../src/lib/broll-rerender";
 import { buildCutawayCompositeFilter } from "../src/lib/cutaway-composite";
@@ -20,7 +20,13 @@ import { windowsNow } from "./src/lib/broll-windows-now";
 import { StagedBrollPreview } from "./src/app/(dashboard)/video-editor/_v2/StagedBrollPreview";
 function View({ props: { config, edits, transition, frame, presenter, playing = false } }) {
   const videoRef = useRef(null);
-  useLayoutEffect(() => { if (videoRef.current) videoRef.current.currentTime = (frame + .1) / 30; }, [frame]);
+  useLayoutEffect(() => {
+    const film = videoRef.current;
+    if (!film) return;
+    film.currentTime = (frame + .1) / 30;
+    const id = film.requestVideoFrameCallback((_, meta) => { film.dataset.presented = meta.mediaTime; });
+    return () => film.cancelVideoFrameCallback(id);
+  }, [frame]);
   if (!config) return null;
   const waiting = new Map(edits.map(({ index, start, end, ...rest }) => [index, { ...rest, startSec: start, endSec: end }]));
   const spans = config.bgVideos.map(({ start, end }, index) => ({ index, startMs: start * 1000, endMs: end * 1000 }));
@@ -77,11 +83,17 @@ async function render(name: string, windows: BrollVideo[], transition: "cut" | "
   return composed;
 }
 
+await render("base", base, "cut");
+const look = async (page: Page) => sharp(await page.screenshot({ clip: { x: 0, y: 0, width, height } })).removeAlpha().raw().toBuffer();
+const marker = (pixels: Buffer) => pixels[(450 * width + 180) * 3];
+const waitForPicture = (page: Page) => page.waitForFunction(() => {
+  const video = document.querySelector<HTMLVideoElement>("[data-staged-broll-preview]");
+  return video && video.readyState >= 2 && !video.seeking && video.checkVisibility({ opacityProperty: true });
+});
+
 harness.check("Edited windows, edges, playback offsets and seams match FFmpeg", async () => {
-  await render("base", base, "cut");
   const { page, change, close } = await harness.open("ready", { size: [360, 640], netErrors: true });
   const errors: string[] = [];
-  const look = async () => sharp(await page.screenshot({ clip: { x: 0, y: 0, width, height } })).removeAlpha().raw().toBuffer();
   const differs = (preview: Buffer, file: Buffer) => {
     let total = 0, missed = 0;
     for (let at = 0; at < bytes; at += 3) {
@@ -107,11 +119,11 @@ harness.check("Edited windows, edges, playback offsets and seams match FFmpeg", 
       assert.ok(await page.$$eval("#screen video[data-staged-broll-preview]", videos => videos.length <= 2));
       const file = rendered.subarray(i * bytes, (i + 1) * bytes);
       // Chrome says a seek has ended a moment before its frame is on screen, so a pair that differs is looked at again.
-      let preview = await look();
+      let preview = await look(page);
       let off = differs(preview, file);
       for (let again = 0; again < 8 && wrong(off); again++) {
         await new Promise(next => setTimeout(next, 150));
-        preview = await look();
+        preview = await look(page);
         off = differs(preview, file);
       }
       if (shots) await sharp({ create: { width: width * 2, height, channels: 3, background: "black" } })
@@ -123,18 +135,18 @@ harness.check("Edited windows, edges, playback offsets and seams match FFmpeg", 
         errors.push(line);
         // Which side is wrong: what each decoder holds beside what the page and the file show at the mark that comes after 1 s.
         const mark = (418 * width + 180) * 3;
-        const held = () => page.$$eval("#screen video[data-staged-broll-preview]", videos => videos.map(element => {
+        const held = () => page.$$eval("#screen video", videos => videos.map(element => {
           const video = element as HTMLVideoElement;
           const canvas = Object.assign(document.createElement("canvas"), { width: 100, height: 100 });
           const context = canvas.getContext("2d")!;
           context.drawImage(video, 0, 0, 100, 100);
           return { src: video.src.split("/").pop(), at: video.currentTime, of: video.duration, ready: video.readyState, seeking: video.seeking,
-            shown: video.checkVisibility({ opacityProperty: true }), mark: [...context.getImageData(50, 70, 1, 1).data.slice(0, 3)] };
+            presented: video.dataset.presented, shown: video.checkVisibility({ opacityProperty: true }), mark: [...context.getImageData(50, 70, 1, 1).data.slice(0, 3)] };
         }));
         console.log("  file", [...file.subarray(mark, mark + 3)], "page", [...preview.subarray(mark, mark + 3)], "videos", JSON.stringify(await held()));
-        await page.$$eval("#screen video[data-staged-broll-preview]", videos => videos.forEach(video => { (video as HTMLVideoElement).currentTime += .002; }));
+        await page.$$eval("#screen video", videos => videos.forEach(video => { (video as HTMLVideoElement).currentTime += .002; }));
         await new Promise(next => setTimeout(next, 500));
-        const moved = await look();
+        const moved = await look(page);
         console.log("  after one more seek: page", [...moved.subarray(mark, mark + 3)], "videos", JSON.stringify(await held()));
       }
     }
@@ -148,9 +160,8 @@ harness.check("Edited windows, edges, playback offsets and seams match FFmpeg", 
         const video = document.querySelector<HTMLVideoElement>("#screen > video")!;
         return video.readyState >= 2 && !video.seeking;
       });
-      return look();
+      return look(page);
     };
-    const later = await original(45);
     const film = await original(10);
     const covered: string[] = [];
     let release!: () => void;
@@ -165,31 +176,31 @@ harness.check("Edited windows, edges, playback offsets and seams match FFmpeg", 
     for (const name of ["missing", "never", "slow"]) {
       await show("/renders/" + name + ".mp4");
       if (name === "missing") await page.waitForFunction(() => !!document.querySelector<HTMLVideoElement>("[data-staged-broll-preview]")?.error);
-      if (differs(await look(), film).mean >= 2) covered.push(name);
+      if (differs(await look(page), film).mean >= 2) covered.push(name);
     }
     release();
-    const waitForPicture = () => page.waitForFunction(() => {
-      const video = document.querySelector<HTMLVideoElement>("[data-staged-broll-preview]")!;
-      return video.readyState >= 2 && !video.seeking && video.checkVisibility({ opacityProperty: true });
-    });
-    await waitForPicture();
-    const marker = (pixels: Buffer) => pixels[(450 * width + 180) * 3];
-    assert.ok(marker(await look()) > 100, "the red picture comes in");
+    await waitForPicture(page);
+    const red = await look(page);
+    assert.ok(marker(red) > 100, "the red picture comes in");
     await page.$eval("[data-staged-broll-preview]", video => {
+      // Hold the decoded image despite a new seek until canplay lets the decoder catch up.
+      Object.defineProperty(video, "currentTime", { configurable: true, writable: true, value: (video as HTMLVideoElement).currentTime });
       Object.defineProperty(video, "readyState", { configurable: true, value: 1 });
       video.dispatchEvent(new Event("waiting"));
     });
     await show("/renders/slow.mp4", 45);
-    if (differs(await look(), later).mean >= 2) covered.push("stalled seek");
+    if (differs(await look(page), red).mean >= 2) covered.push("stalled seek");
     await page.$eval("[data-staged-broll-preview]", video => {
+      Reflect.deleteProperty(video, "currentTime");
       Reflect.deleteProperty(video, "readyState");
       video.dispatchEvent(new Event("canplay"));
     });
-    await waitForPicture();
-    assert.ok(marker(await look()) < 30, "the second frame has its black marker");
-    assert.deepEqual(covered, [], "the film must stay visible until the new frame is ready");
+    await waitForPicture(page);
+    assert.ok(marker(await look(page)) < 30, "the second frame has its black marker");
     page.off("request", intercept);
     await page.setRequestInterception(false);
+
+    assert.deepEqual(covered, [], "keep the film until the first frame, then keep the edited picture");
 
     await compare("fit-off-move-split", [
       { index: 0, src: wide, clipDuration: 8, fit: "cover" }, { index: 1, fit: "contain" }, { index: 2, enabled: false },
@@ -210,6 +221,59 @@ harness.check("Edited windows, edges, playback offsets and seams match FFmpeg", 
     await page.waitForFunction(() => document.querySelector<HTMLVideoElement>("#screen > video")!.currentTime > 2.25);
     assert.ok(await ready!.evaluate(video => video.isConnected && video.checkVisibility({ opacityProperty: true })
       && (video as HTMLVideoElement).readyState >= 2), "the preloaded video continues through the cut");
+  } finally { await close(); }
+});
+
+harness.check("The edited picture stays visible when dragged in either direction and during playback", async () => {
+  const drag = "/renders/drag.mp4";
+  const { page, change, close } = await harness.open("ready", { size: [360, 640] });
+  try {
+    ffmpeg("-f", "lavfi", "-i", "color=c=0xc92630:s=1080x1920:r=30:d=9",
+      "-vf", "drawbox=x=400:y=1200:w=280:h=300:t=fill:c=black:enable='gte(t,1)'",
+      "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-g", "250", "-sc_threshold", "0", join(files, "drag.mp4"));
+    const show = (frame: number) => change({ props: { config, edits: [{ index: 0, src: drag }], transition: "cut", frame } });
+    const covered: string[] = [];
+    await show(4);
+    await waitForPicture(page);
+    const sample = async (name: string, run: () => Promise<void>) => {
+      const tracker = await page.evaluateHandle(() => {
+        let frames = 0, visible = 0, flips = 0, last = true;
+        const read = () => {
+          const video = document.querySelector<HTMLVideoElement>("#screen video[data-staged-broll-preview]");
+          const shown = !!video?.checkVisibility({ opacityProperty: true });
+          frames++;
+          if (shown) visible++;
+          if (shown !== last) flips++;
+          last = shown;
+          id = requestAnimationFrame(read);
+        };
+        let id = requestAnimationFrame(read);
+        return () => { cancelAnimationFrame(id); return { frames, visible, flips }; };
+      });
+      await run();
+      const { frames, visible, flips } = await tracker.evaluate(stop => stop());
+      await tracker.dispose();
+      console.log(`${name}: ${visible}/${frames} visible, ${flips} flips`);
+      if (!frames || frames !== visible || flips) covered.push(name);
+    };
+    for (const step of [1, -1]) {
+      await sample(step > 0 ? "forward" : "backward", async () => {
+        for (let frame = step > 0 ? 5 : 54; frame >= 4 && frame <= 55; frame += step) {
+          await show(frame);
+          await new Promise(resolve => setTimeout(resolve, 16));
+        }
+        await waitForPicture(page);
+      });
+      assert.ok(step > 0 ? marker(await look(page)) < 30 : marker(await look(page)) > 100, "drag reaches the right frame");
+    }
+    await sample("playback", async () => {
+      await change({ props: { config, edits: [{ index: 0, src: drag }], transition: "cut", frame: 4, playing: true } });
+      await page.$eval("#screen > video", video => (video as HTMLVideoElement).play());
+      await page.waitForFunction(() => document.querySelector<HTMLVideoElement>("#screen > video")!.currentTime >= 4 / 30 + 1.4);
+      await page.$eval("#screen > video", video => (video as HTMLVideoElement).pause());
+    });
+    assert.ok(marker(await look(page)) < 30, "playback reaches the second mark");
+    assert.deepEqual(covered, [], "the edited picture stays visible through seeks and playback");
   } finally { await close(); }
 });
 await harness.finish();
