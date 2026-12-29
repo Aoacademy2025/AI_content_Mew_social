@@ -585,6 +585,9 @@ check("a logo is one step each: put on with its file, changed, taken off, put ba
   await act(page, ({ logo }) => logo.file.upload(new File(["x"], "logo.png", { type: "image/png" })));
   await page.waitForFunction(() => window.model.logo.value && window.model.logo.file.asset);
   await pause(50);
+  const saving = await page.evaluate(() => [...window.models].filter((model) => model.save.state === "saving")
+    .map((model) => model.logo.retrySave === null));
+  assert.ok(saving.length && saving.every(Boolean), "an ordinary save never offers a retry");
   const put = (await seen(page)).logo!;
   await act(page, ({ logo }) => logo.set(null));
   await act(page, ({ logo }, config) => logo.set({ ...config }), put);

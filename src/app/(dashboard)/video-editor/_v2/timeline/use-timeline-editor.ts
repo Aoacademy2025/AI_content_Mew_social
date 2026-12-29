@@ -278,6 +278,9 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
   const hook = session.headline;
   const automatic = automaticTitleTime(hook, ed.totalDurationMs);
   const { logoEntitlement } = project;
+  // logoFile.unsaved also covers an ordinary autosave in progress, even
+  // for another tool. There is nothing to retry until that save fails.
+  const logoSaveFailed = project.saveStatus === "error";
 
   const model = engine.same<TimelineEditorModelWithoutExport>("model", {
     projectId: session.projectId,
@@ -347,9 +350,9 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
       value: session.logo, set: engine.setLogo,
       shown: { ...able(!rights.logo ? NO_LOGO_RIGHT : session.logo ? null : "คลิปนี้ยังไม่มีโลโก้"), on: !!session.logo?.enabled, set: engine.showLogo },
       file: {
-        asset: logoFile.asset, loading: logoFile.loading, saving: logoFile.saving, unsaved: logoFile.unsaved, error: logoFile.error, upload: engine.uploadLogo,
+        asset: logoFile.asset, loading: logoFile.loading, saving: logoFile.saving, unsaved: logoSaveFailed, error: logoFile.error, upload: engine.uploadLogo,
       },
-      saveAsDefault: engine.saveLogoAsDefault, retrySave: logoFile.unsaved && !logoFile.saving ? engine.retryLogoSave : null,
+      saveAsDefault: engine.saveLogoAsDefault, retrySave: logoSaveFailed && !logoFile.saving ? engine.retryLogoSave : null,
       saved: savedLooks(ed, ed.stylePresets.logo, "logo", engine),
     },
     music: {
