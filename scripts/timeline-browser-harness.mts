@@ -743,6 +743,16 @@ const View = ({ props }) => { window.__status = props.status; return <TimelineEd
     await close();
   });
 
+  check("a clip the page cannot go on with, but the shell can: the shell opens it itself and does not hand it back", async () => {
+    const clip = await newClip();
+    const { page, close } = await visit(clip);
+    await stood(page, ["new"]);
+    await page.evaluate((leaving) => window.__leave(leaving), { why: "gone", jobId: clip.root.id } as const);
+    await page.waitForFunction(() => document.querySelectorAll("video").length > 0, { timeout: 20_000 });
+    await stood(page, ["new", "old"]);
+    await close();
+  });
+
   for (const startAt of ["script", "receipt"] as const) {
     check(startAt === "script" ? "made again, from the script: the shell at its script, without the old clip" : "made again, from the price: the shell at the price, without the old clip, and the new one is handed over", async () => {
       const clip = await newClip();
