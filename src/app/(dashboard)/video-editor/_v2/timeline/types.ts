@@ -458,6 +458,8 @@ export type SubtitleTool = {
   colors: { textColor: string; accentColor: string };
   /** Text or accent colour, `#rrggbb`, for the scope. */
   setColor: (which: "textColor" | "accentColor", color: string) => void;
+  /** Takes the chosen caption's own colours away, so it follows the colours of all again. */
+  clearColor?: () => void;
   /** "จังหวะคำ": cuts all cards anew, one step. */
   cardLen: V2CardLen;
   setCardLen: (cardLen: V2CardLen) => void;
