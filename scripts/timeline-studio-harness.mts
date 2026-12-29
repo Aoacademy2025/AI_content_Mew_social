@@ -96,8 +96,8 @@ const View = () => {
   if (usePathname() === "/clip-page") return <ClipPage key={projectId} projectId={projectId} />;
   if (usePathname() === "/old-editor") return <OldEditor key={projectId} />;
   // A clip's own page, as a person sees it.
-  const own = /^\/clip\/(?!sample-clip$)([^/]+)$/.exec(usePathname())?.[1];
-  if (own) return <ClipGate projectId={own} page="finished" />;
+  const [, own, edit] = /^\/clip\/(?!sample-clip$)([^/]+)(\/edit)?$/.exec(usePathname()) ?? [];
+  if (own) return <ClipGate key={edit} projectId={own} page={edit ? "edit" : "finished"} />;
   if (usePathname() !== "/video-editor" || !projectId || projectId === "sample-clip") return <main data-clip-page="away">another page</main>;
   return <div data-clip-page="detailed" className="flex min-h-0 flex-1 flex-col"><Toaster /><TimelineEditorPage key={projectId} projectId={projectId} onLeave={onLeave} /></div>;
 };`;

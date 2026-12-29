@@ -14,6 +14,8 @@ import {
   clearSubtitleDraft,
   decidePendingEditResyncAction,
   hasUnsavedSubtitleChanges,
+  isForDetailedEditor,
+  joinSubtitleDrafts,
   parseStoredSubtitleDraft,
   readSubtitleDraft,
   rekeySubtitleDraft,
@@ -27,6 +29,7 @@ import {
 import {
   DEFAULT_V2_SUB, buildV2BurnConfig, resolveSmartDefaultV2Sub, restyleSubtitles, type V2SubConfig,
 } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { NO_PICTURES, applyPicturesPatch, type PicturesPatch } from "../src/app/(dashboard)/video-editor/_v2/pending-edit-view";
 import { sameStyle, swapStyle } from "../src/app/(dashboard)/video-editor/_v2/style-step";
 import { createEditorExportSnapshot, parseEditorExportSnapshot } from "../src/lib/editor-export-snapshot";
 import { normalizeSubtitleStylePresetConfig } from "../src/lib/editor-style-preset-contract";
@@ -382,6 +385,83 @@ console.log("3) Re-key / migration on adoptJob (B-roll apply + reload survival)"
     "source draft remains intact if destination write fails",
   );
   pass("rekeySubtitleDraft preserves source draft when destination write hits quota");
+}
+
+console.log("3b) What only the detailed editor can give back has a place of its own");
+{
+  const owner = { accountId: "acct-1", projectId: "proj-1" };
+  const scope = { ...owner, jobId: "job-1" };
+  const waiting = { ...scope, detailed: true };
+  const picture = (src: string) => ({ picture: { kind: "stock" as const, src, keyword: "ข่าว", clipDuration: 7 } });
+  const free = (at: number, src: string) => ({ windows: [[at, picture(src)]] as PicturesPatch["windows"], overlays: {}, freeOnly: true as const });
+  const typed = (text: string) => makeState({ captions: [{ text, startMs: 0, endMs: 1_500, tag: "hook" }] });
+  assert.equal(subtitleDraftKey(scope), `${SUBTITLE_DRAFT_STORAGE_PREFIX}acct-1:proj-1:job-1`, "the key of every copy until now");
+  assert.notEqual(subtitleDraftKey({ ...owner, jobId: "job-1:detailed" }), subtitleDraftKey(waiting));
+  assert.deepEqual([
+    {}, { unsavedPictures: { windows: [], overlays: { headlineHook: null } } }, { unsavedPictures: { ...free(1, "a.mp4"), freeOnly: undefined } },
+    { unsavedPictures: free(1, "a.mp4") }, { unsavedPictures: { windows: [], overlays: {}, transition: "cut" as const } },
+    { unsavedPictures: { windows: [], overlays: {}, transition: null } },
+  ].map((copy) => isForDetailedEditor(copy)), [false, false, false, true, true, true]);
+  pass("a free picture and a way from picture to picture are the detailed editor's, everything else is anybody's");
+
+  const storage = new MemoryStorage();
+  assert.equal(writeSubtitleDraft(storage, scope, { ...typed("แบบละเอียด"), unsavedPictures: free(1, "a.mp4") }, 1_000), true);
+  assert.deepEqual([...storage.map.keys()], [subtitleDraftKey(waiting)]);
+  assert.equal(readSubtitleDraft(storage, scope), null, "no other page finds it");
+  assert.equal(writeSubtitleDraft(storage, scope, typed("หน้าคลิป"), 2_000), true);
+  assert.equal(clearSubtitleDraft(storage, scope), true);
+  assert.equal(readSubtitleDraft(storage, waiting)?.captions[0].text, "แบบละเอียด");
+  pass("words written or cleared on another page leave it as it is");
+
+  const told = { ...readSubtitleDraft(storage, waiting)!, told: true as const };
+  assert.equal(writeSubtitleDraft(storage, scope, told, told.savedAt), true);
+  assert.deepEqual(readSubtitleDraft(storage, waiting), told);
+  pass("that the person was told is kept with it");
+
+  assert.equal(writeSubtitleDraft(storage, scope, typed("หน้าคลิป"), 2_000), true);
+  assert.equal(writeSubtitleDraft(storage, scope, { ...typed("ทั้งหมด"), unsavedPictures: free(1, "b.mp4") }, 3_000, { alone: true }), true);
+  assert.deepEqual([readSubtitleDraft(storage, scope), readSubtitleDraft(storage, waiting)?.captions[0].text], [null, "ทั้งหมด"]);
+  assert.equal(writeSubtitleDraft(storage, scope, typed("คำอย่างเดียว"), 4_000, { alone: true }), true);
+  assert.deepEqual([readSubtitleDraft(storage, scope)?.captions[0].text, readSubtitleDraft(storage, waiting)], ["คำอย่างเดียว", null]);
+  pass("the detailed editor itself keeps one copy, in the place that fits what is in it");
+
+  // A full browser: everything else goes first, and this never.
+  const full = new MemoryStorage();
+  assert.equal(writeSubtitleDraft(full, scope, { ...typed("รออยู่"), unsavedPictures: free(1, "a.mp4") }, 1), true);
+  assert.equal(writeSubtitleDraft(full, { ...owner, jobId: "older" }, typed("เก่า"), 2), true);
+  full.setItem = () => { throw new DOMException("Quota exceeded", "QuotaExceededError"); };
+  assert.equal(writeSubtitleDraft(full, { ...owner, jobId: "new" }, typed("ใหม่"), 3), false);
+  assert.deepEqual([...full.map.keys()], [subtitleDraftKey(waiting)]);
+  pass("it is never thrown away to make room");
+
+  // Pictures that do not fit beside the words: from another page nothing is written, rather than a copy that says less.
+  const room = new MemoryStorage();
+  const huge = free(1, `${"a".repeat(SUBTITLE_DRAFT_MAX_BYTES)}.mp4`);
+  assert.equal(writeSubtitleDraft(room, scope, typed("หน้าคลิป"), 1), true);
+  assert.equal(writeSubtitleDraft(room, scope, { ...typed("แบบละเอียด"), unsavedPictures: huge }, 2), false);
+  assert.equal(readSubtitleDraft(room, scope)?.captions[0].text, "หน้าคลิป");
+  assert.equal(writeSubtitleDraft(room, scope, { ...typed("แบบละเอียด"), unsavedPictures: huge }, 3, { alone: true }), true);
+  assert.equal(readSubtitleDraft(room, scope)?.captions[0].text, "แบบละเอียด");
+  pass("too much for one copy: the words of another page are not written over");
+
+  // The clip has a new video.
+  const moved = new MemoryStorage();
+  const next = { ...owner, jobId: "job-2" };
+  assert.equal(writeSubtitleDraft(moved, scope, { ...typed("แบบละเอียด"), unsavedPictures: free(1, "a.mp4") }, 1), true);
+  assert.equal(writeSubtitleDraft(moved, scope, typed("หน้าคลิป"), 2), true);
+  assert.equal(rekeySubtitleDraft(moved, owner, "job-1", "job-2")?.captions[0].text, "หน้าคลิป");
+  assert.ok(readSubtitleDraft(moved, waiting), "each is carried along by itself");
+  assert.equal(rekeySubtitleDraft(moved, owner, "job-1", "job-2", true)?.captions[0].text, "แบบละเอียด");
+  assert.deepEqual([...moved.map.keys()].sort(), [subtitleDraftKey(next), subtitleDraftKey({ ...next, detailed: true })]);
+  assert.equal(writeSubtitleDraft(moved, scope, { ...typed("ไม่ใช้"), onlyPictures: true, unsavedPictures: { ...free(1, "b.mp4"), transition: "cut" } }, 3), true);
+  const both = rekeySubtitleDraft(moved, owner, "job-1", "job-2", true)!;
+  assert.deepEqual([both.captions[0].text, both.onlyPictures, both.unsavedPictures!.transition, both.unsavedPictures!.freeOnly, both.savedAt, both.jobId],
+    ["แบบละเอียด", undefined, "cut", true, 3, "job-2"]);
+  const shown = applyPicturesPatch(NO_PICTURES, both.unsavedPictures!);
+  assert.equal(shown.windows.get(1)?.src, "b.mp4");
+  assert.equal(joinSubtitleDrafts(both, { ...both, ...typed("หลังสุด"), told: true }).captions[0].text, "หลังสุด");
+  assert.equal(joinSubtitleDrafts(both, { ...both, told: true }).told, undefined, "something new in it is said again");
+  pass("two of them become one: the later wins where both say something, and nothing else is lost");
 }
 
 console.log("4) SecurityError (private browsing) and QuotaExceededError safety");
