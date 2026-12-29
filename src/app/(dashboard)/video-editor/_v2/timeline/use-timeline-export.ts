@@ -1,24 +1,49 @@
 "use client";
 
-/**
- * Making the file, as far as the page needs it to be whole: the press, its answer, and the job of the file. What the
- * export box says and does beyond that (task 7: the file goes to the browser by itself, a page opened again, the offer
- * for a first clip) is not here yet. What it gives stays the same thing while nothing of it changes, as the model does.
- */
-import { useCallback, useInsertionEffect, useMemo, useRef, useState } from "react";
-import type { ClipExportResult } from "../clip-session-types";
+import { useAuth } from "@clerk/nextjs";
+import { useCallback, useEffect, useEffectEvent, useInsertionEffect, useMemo, useRef, useState } from "react";
+import { askedFiles, rememberAsked, rememberHanded } from "@/lib/asked-files";
+import { authenticatedFetch } from "@/lib/authenticated-fetch";
+import { isAuthSessionEnded } from "@/lib/auth-session-ended";
+import { trackEvent } from "@/lib/client-telemetry";
+import { trackClipDownload } from "@/lib/clip-download-telemetry";
+import { buildHeroSocialHandoffUrl, buildSocialPostCaptionPack, resolveStudioHandoffVideoUrl } from "@/lib/social-post-handoff";
+import { clipStarted } from "@/lib/use-active-clips";
+import { resolveVideoDownloadFilename } from "@/lib/video-export-name";
+import type { ClipExportResult, ClipLatestFile } from "../clip-session-types";
 import { CAN } from "./timeline-commands";
-import { PICTURES_LATER, type TimelineExport, type TimelineExportInput, type TimelineExportState, type TimelineNotice, type UseTimelineExport } from "./types";
+import { PICTURES_LATER, TIMELINE, type TimelineExport, type TimelineExportInput, type TimelineExportState, type TimelineNotice, type UseTimelineExport } from "./types";
 
-function download(url: string, name: string) {
+function surface() {
+  return window.innerWidth < TIMELINE.computerFromPx ? "mobile" : "desktop";
+}
+
+function download(file: ClipLatestFile, input: TimelineExportInput, kind: "clip" | "tiktok_sound") {
+  const url = kind === "clip" ? file.videoUrl : file.tiktokSoundVideoUrl;
+  if (!url || !resolveStudioHandoffVideoUrl(url)) return;
+  const { headline, script } = input.socialPost ?? {};
+  const name = resolveVideoDownloadFilename({ projectTitle: input.session.name, headline, script });
   const link = document.createElement("a");
   link.href = url;
-  link.download = name;
+  link.download = kind === "clip" ? name : name.replace(/\.mp4$/i, "-forTikTokSound.mp4");
+  document.body.append(link);
   link.click();
+  link.remove();
+  trackClipDownload({ surface: `post_${surface()}`, kind, jobId: file.jobId, videoId: file.videoId ?? undefined });
+}
+
+function schedulePost(post: TimelineExportInput["socialPost"], videoUrl: string, say: TimelineExportInput["model"]["say"]) {
+  if (!post) return;
+  const clip = { ...post, videoUrl };
+  void navigator.clipboard?.writeText(buildSocialPostCaptionPack(clip).captionText)
+    .then(() => say("คัดลอกแคปชันแล้ว")).catch(() => {});
+  window.open(buildHeroSocialHandoffUrl(clip), "_blank", "noopener,noreferrer");
 }
 
 const FAILED = "ทำไฟล์ไม่ได้ ลองอีกครั้งนะ";
+const OFFLINE = "ไม่มีเน็ต ลองอีกครั้งเมื่อเน็ตกลับมา";
 const CHANGED: TimelineExportState = { step: "ask", note: "มีการแก้คลิป เริ่มส่งออกใหม่ได้เลย" };
+const STOPPED = { ...CHANGED };
 type Refused = Extract<ClipExportResult, { ok: false }>;
 
 function refusedState({ code, message, captionIndex }: Refused, { model, session }: TimelineExportInput): TimelineExportState {
@@ -29,82 +54,256 @@ function refusedState({ code, message, captionIndex }: Refused, { model, session
       const card = cards[captionIndex ?? -1] ?? cards.find(({ empty }) => empty);
       return card ? { step: "empty-caption", cardId: card.id } : { step: "ask", note: null };
     }
+    case "too_many_jobs": return { step: "failed", words: message ?? "ทำพร้อมกันได้ 3 งาน รอให้เสร็จสักงานก่อน", plans: false };
+    // The session maps both stale_project and stale_revision to this answer.
     case "stale_revision": return { step: "ask", note: "คลิปนี้ถูกแก้จากที่อื่น ดูแล้วกดอีกครั้ง" };
-    case "pictures_stopped": return CHANGED;
-    default: return { step: "failed", words: message ?? (session.offline ? "ไม่มีเน็ต ลองอีกครั้งเมื่อเน็ตกลับมา" : FAILED), plans: code === "forbidden" };
+    case "pictures_stopped": return STOPPED;
+    default:
+      if (isAuthSessionEnded()) return { step: "failed", words: "เข้าสู่ระบบอีกครั้งเพื่อส่งออกคลิป", signIn: true, plans: false };
+      return { step: "failed", words: message ?? (session.offline ? OFFLINE : FAILED), plans: code === "forbidden" };
   }
 }
 
+type Answer = { changes: number; given: TimelineExportState | { jobId: string; again: boolean; editedBeforeReload?: boolean | null } };
+
+// The worker clears the ordered caption draft only on success. Its presence while rendering
+// does not distinguish that draft from later edits. Project autosaves can bump the project
+// revision on their own, so remember actual edits to the film separately.
+type Session = TimelineExportInput["session"];
+const receiptKey = (s: Session) => `timeline-order:${s.accountId}:${s.projectId}`;
+function restoreMusicChoice(s: Session) {
+  try {
+    const dual = localStorage.getItem(receiptKey(s) + ":dual");
+    if (dual !== null) s.editor?.setDualTikTokExport?.(dual === "true");
+  } catch { /* Keep the choice already in the session. */ }
+}
+
+function rememberOrder(s: Session, jobId: string, changed: boolean) {
+  try {
+    localStorage.setItem(receiptKey(s), JSON.stringify({ jobId, changed, draft: s.draftRevision }));
+  } catch { /* A live order still works without storage. */ }
+}
+
+/** Null means this editor has no reliable record of what went into the file. */
+function editedSince(s: Session, jobId: string): boolean | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(receiptKey(s)) ?? "null");
+    if (saved?.jobId !== jobId || typeof saved.changed !== "boolean"
+      || (saved.draft !== null && (!Number.isSafeInteger(saved.draft) || saved.draft < 0))) return null;
+    return saved.changed || (s.draftRevision !== null && saved.draft !== s.draftRevision);
+  } catch { return null; }
+}
+
+const picturesWait = ({ editor, windows }: TimelineExportInput["session"]) =>
+  (editor?.pendingBrollEditCount ?? 0) > 0 || windows.some(({ edit }) => edit);
+
 export const useTimelineExport: UseTimelineExport = (input) => {
-  const { session, model, withoutMusicToo } = input;
+  const { session, model, withoutMusicToo, socialPost } = input;
+  const { latestFile, puttingPicturesIn, changes, expiringGrant, projectId, status, afterPicturesAreIn } = session;
+  // The file ledger belongs to Clerk, not the database id on the session.
+  const { userId } = useAuth();
   const now = useRef(input);
   useInsertionEffect(() => { now.current = input; });
   const [isOpen, setOpen] = useState(false);
   const [asking, setAsking] = useState(false);
-  /** `changes`: what the person had changed by then. After another change it says nothing of the clip any more. */
-  const [answer, setAnswer] = useState<{ given: { jobId: string } | TimelineExportState; changes: number } | null>(null);
-  // Also another way from picture to picture, and a picture the clip has not taken yet.
-  const waits = (session.editor?.pendingBrollEditCount ?? 0) > 0 || session.windows.some(({ edit }) => edit);
-  const { latestFile, puttingPicturesIn, changes: changesNow, name, expiringGrant } = session;
-  // A refusal is over when nothing waits any more, whichever way that came about, any other when something was changed.
-  // It does not come back when that is undone. That something was changed stays true.
-  if (answer && "step" in answer.given && answer.given !== CHANGED
-    && (answer.given.step === "pictures-later" ? !waits : answer.changes !== changesNow)) setAnswer(null);
-
-  const state = useMemo((): TimelineExportState => {
-    if (puttingPicturesIn) return { step: "pictures" };
-    if (asking) return waits ? { step: "pictures" } : { step: "making", percent: null };
-    if (!answer) return { step: "ask", note: null };
-    const { given, changes } = answer;
-    if ("step" in given) return given;
-    if (latestFile?.jobId !== given.jobId || latestFile.state === "making") {
-      return { step: "making", percent: latestFile?.jobId === given.jobId ? latestFile.percent : null };
-    }
-    if (latestFile.state === "failed" || !latestFile.videoUrl) {
-      return { step: "failed", words: latestFile.message ?? FAILED, plans: latestFile.errorCode === "duration_exceeded" };
-    }
-    if (changes !== changesNow) return CHANGED;
-    const { videoUrl } = latestFile;
-    return {
-      step: "ready", again: () => download(videoUrl, `${name || "clip"}.mp4`), tiktokSound: null, schedulePost: null,
-      followUp: { available: false, reason: "ยังทำตอนต่อไปจากหน้านี้ไม่ได้", run: () => {} }, keptUntil: latestFile.expiresAt,
-    };
-  }, [answer, asking, changesNow, latestFile, name, puttingPicturesIn, waits]);
-  const isMaking = state.step === "making" || state.step === "pictures";
-
+  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [resumedAt, setResumedAt] = useState<number | null>(null);
+  const [handedOver, setHandedOver] = useState(false);
+  const pressing = useRef(false);
+  const waits = picturesWait(session);
   const open = useCallback(() => setOpen(true), []);
   const close = useCallback(() => setOpen(false), []);
-  const start = useCallback(async () => {
-    if (isMaking) return;
-    const { session } = now.current;
-    setOpen(true);
+
+  // After a reload there is no live press to receive pictures_stopped. An edit cancels the stored wish too.
+  if (!asking && session.thenMakeFile && resumedAt === null) setResumedAt(changes);
+  if (resumedAt !== null && !session.thenMakeFile) {
+    setResumedAt(null);
+    if (!asking && resumedAt !== changes) setAnswer({ given: STOPPED, changes });
+  }
+  useEffect(() => {
+    if (resumedAt !== null) restoreMusicChoice(now.current.session);
+  }, [resumedAt]);
+
+  // A refusal belongs to this edit. The hourly limit lasts while pictures wait, a stopped order until the next press.
+  if (answer && "step" in answer.given && answer.given !== STOPPED
+    && (answer.given.step === "pictures-later" ? !waits : answer.changes !== changes
+      || (answer.given.step === "failed" && answer.given.words === OFFLINE && !session.offline))) setAnswer(null);
+
+  const start = useCallback(async (resume = false) => {
+    const { session, byItself, model } = now.current;
+    if (pressing.current || session.latestFile?.state === "making" || (session.puttingPicturesIn && !resume)) return;
+    pressing.current = true;
+    if (!resume) setOpen(true);
     setAnswer(null);
     setAsking(true);
-    const { changes } = session;
+    if (byItself.wanted) byItself.done();
+    const pictures = picturesWait(session);
+    // A recovered picture job can finish before its first render here.
+    if (!model.music.isOn) session.editor?.setDualTikTokExport?.(false);
+    else if (resume) restoreMusicChoice(session);
+    else if (pictures) {
+      try { localStorage.setItem(receiptKey(session) + ":dual", String(!!session.editor?.dualTikTokExport)); }
+      catch { /* A live press already has its choice. */ }
+    }
+    if (pictures) session.setThenMakeFile(true);
     const result = await session.exportNow({ picturesConfirmed: true })
       .catch((): ClipExportResult => ({ ok: false, code: "failed", message: null }));
+    const current = now.current;
+    if ((pictures || current.session.thenMakeFile) && (result.ok || result.code !== "offline")) current.session.setThenMakeFile(false);
+    if (result.ok) {
+      const { jobId } = result;
+      const again = result.reused && askedFiles(userId).some((f) => f.jobId === jobId && f.state === "handed");
+      rememberOrder(current.session, jobId, current.session.changes !== session.changes);
+      rememberAsked(userId, { jobId, projectId: session.projectId });
+      if (current.session.latestFile?.state !== "ready" || current.session.latestFile.jobId !== jobId) clipStarted();
+      setAnswer({ given: { jobId, again }, changes: session.changes });
+    } else {
+      const given = refusedState(result, current);
+      if (given.step === "empty-caption") current.model.select({ row: "captions", id: given.cardId });
+      setAnswer({ given, changes: current.session.changes });
+    }
+    pressing.current = false;
     setAsking(false);
-    const given = result.ok ? { jobId: result.jobId } : refusedState(result, now.current);
-    if ("step" in given && given.step === "empty-caption") now.current.model.select({ row: "captions", id: given.cardId });
-    setAnswer({ given, changes });
-  }, [isMaking]);
+  }, [userId]);
 
+  // The session finishes a picture job recovered from storage. A live press already continues on its own.
+  useEffect(() => {
+    afterPicturesAreIn(() => void start(true));
+    return () => afterPicturesAreIn(null);
+  }, [afterPicturesAreIn, start]);
+
+  const tried = useRef<string | null>(null);
+  useEffect(() => {
+    const { byItself, session, model } = now.current;
+    const { baseJobId, editor, captions } = session;
+    if (!byItself.wanted || status !== "ready" || !baseJobId || tried.current === baseJobId
+      || model.conflict || session.puttingPicturesIn || session.thenMakeFile || !captions.length) return;
+    tried.current = baseJobId;
+    // pendingEditBanner also covers drafts with no individual change marks and unfilled external windows.
+    if (session.latestFile || session.project?.activeExportJobId || session.agentChanges || editor?.pendingEditBanner
+      || session.changes || captions.some(({ text }) => !text.trim()) || editor?.firstEmptyCaption?.() != null) return;
+    trackEvent("editor_auto_export_triggered", { status: "started", properties: { surface: surface(), jobId: baseJobId } });
+    void start();
+  }, [input.byItself.wanted, status, session.baseJobId, session.captions.length, model.conflict, puttingPicturesIn, session.thenMakeFile, start]);
+
+  // Follow an order from this visit or one the browser still has outstanding after a reload.
+  const given = answer?.given;
+  const order = given && "jobId" in given ? given : null;
+  // The clip page shares the file ledger but has no timeline receipt. Its draft can still
+  // be cleared when the session reads the finished job. Never create a receipt on its behalf.
+  const outside = order?.editedBeforeReload === null;
+  const edited = answer?.changes !== changes || (outside ? session.draftRevision !== null : order?.editedBeforeReload === true);
+  useEffect(() => {
+    if (order && !outside && edited && order.jobId === latestFile?.jobId) rememberOrder(now.current.session, order.jobId, true);
+  }, [order, outside, edited, latestFile?.jobId]);
+  const delivered = useRef<Answer["given"] | null>(null);
+  const recovered = useRef<string | null>(null);
+  const follow = useEffectEvent(() => {
+    if (asking || !latestFile || status !== "ready") return;
+    const { jobId, state } = latestFile;
+    if (!order || order.jobId !== jobId) {
+      if ((given && "step" in given) || recovered.current === jobId) return;
+      const file = askedFiles(userId).find((f) => f.projectId === projectId && f.jobId === jobId);
+      if (!file) return;
+      const editedBeforeReload = editedSince(session, jobId);
+      if (file.state === "handed" && editedBeforeReload === null) return;
+      recovered.current = jobId;
+      setAnswer({ given: { jobId, again: false, editedBeforeReload }, changes: 0 });
+      return;
+    }
+    if (state !== "ready" || !resolveStudioHandoffVideoUrl(latestFile.videoUrl) || delivered.current === order) return;
+    delivered.current = order;
+    recovered.current = jobId;
+    if (rememberHanded(userId, { jobId, projectId }) || order.again) {
+      download(latestFile, now.current, "clip");
+      setHandedOver(true);
+    }
+  });
+  useEffect(() => {
+    const read = () => follow();
+    read();
+    window.addEventListener("storage", read);
+    return () => window.removeEventListener("storage", read);
+  }, [asking, latestFile, order, status, userId]);
+
+  const give = useCallback((file: ClipLatestFile, kind: "clip" | "tiktok_sound") => {
+    download(file, now.current, kind);
+    setHandedOver(true);
+  }, []);
+
+  const following = useRef(false);
+  const [pending, setPending] = useState(false);
+  const followUp = useCallback(async () => {
+    const { session, model } = now.current;
+    if (following.current) return;
+    following.current = true;
+    setPending(true);
+    try {
+      if (!await session.saveNow() || session.project?.canRunProjectOperation() === false) throw new Error();
+      const response = await authenticatedFetch(`/api/editor-projects/${encodeURIComponent(session.projectId)}/follow-up`, { method: "POST" });
+      const result = await response.json();
+      if (!response.ok || typeof result?.projectId !== "string" || !result.projectId) throw new Error();
+      const url = new URL("/video-editor", window.location.origin);
+      url.searchParams.set("ui", "v2");
+      url.searchParams.set("projectId", result.projectId);
+      if (Array.isArray(result.fallbacks) && result.fallbacks.length) {
+        url.searchParams.set("followUpFallback", result.fallbacks.filter((word: unknown) => typeof word === "string").join(" · ").slice(0, 1200));
+      }
+      trackEvent("editor_follow_up_started", { properties: { surface: "post_export" } });
+      window.location.assign(url.href);
+    } catch {
+      model.say("เริ่มตอนต่อไปไม่ได้ ลองอีกครั้งนะ");
+      following.current = false;
+      setPending(false);
+    }
+  }, []);
+
+  // Polls replace latestFile even when neither the phase nor the percentage has changed.
+  const making = latestFile?.state === "making";
+  const percent = latestFile?.percent ?? null;
+  const finished = making ? null : latestFile;
+  const state = useMemo((): TimelineExportState => {
+    if (puttingPicturesIn || (asking && waits)) return { step: "pictures" };
+    if (asking) return { step: "making", percent: null };
+    if (making) return { step: "making", percent };
+    if (given && "step" in given) return given;
+    if (!order) return { step: "ask", note: null };
+    if (finished?.jobId !== order.jobId) return { step: "ask", note: "คลิปนี้ถูกแก้จากที่อื่น ดูแล้วกดอีกครั้ง" };
+    if (finished.state === "failed" || !finished.videoUrl || !resolveStudioHandoffVideoUrl(finished.videoUrl)) {
+      return { step: "failed", words: finished.message ?? FAILED, plans: finished.errorCode === "duration_exceeded" };
+    }
+    if (edited) return CHANGED;
+    const { videoUrl } = finished;
+    return {
+      step: "ready", again: () => give(finished, "clip"),
+      tiktokSound: resolveStudioHandoffVideoUrl(finished.tiktokSoundVideoUrl) ? () => give(finished, "tiktok_sound") : null,
+      schedulePost: socialPost ? () => schedulePost(socialPost, videoUrl, now.current.model.say) : null,
+      followUp: { ...(pending ? { available: false, reason: "กำลังเริ่มตอนต่อไป" } : CAN), run: followUp },
+      changeOrder: () => setAnswer(null),
+    };
+  }, [edited, asking, followUp, give, given, finished, making, percent, order, pending, puttingPicturesIn, socialPost, waits]);
+
+  const isMaking = asking || puttingPicturesIn || latestFile?.state === "making";
   const { isOn } = model.music;
   return useMemo(() => ({
     isOpen, open, close, state, hasMusic: isOn, withoutMusicToo,
     start: { ...(isMaking ? { available: false, reason: "กำลังทำไฟล์อยู่" } : CAN), run: () => { void start(); } },
-    handedOver: false, expiringGrant,
-  }), [close, expiringGrant, isMaking, isOn, isOpen, open, start, state, withoutMusicToo]);
+    handedOver, expiringGrant,
+  }), [close, expiringGrant, handedOver, isMaking, isOn, isOpen, open, start, state, withoutMusicToo]);
 };
 
 const OVER_IT = ["save-failed", "offline"];
-/** The strip for pictures that cannot go in now: while the box is closed on that state. */
-export function withPicturesLater(notices: TimelineNotice[], { isOpen, state, open, start }: TimelineExport, closed: (() => void) | null): TimelineNotice[] {
-  if (isOpen || state.step !== "pictures-later" || !closed) return notices;
-  const later: TimelineNotice = {
-    id: "pictures-later", tone: "trouble", words: state.words, dismiss: closed,
-    buttons: [{ name: "ลองอีกครั้ง", ...CAN, run: () => { open(); start.run(); } }],
+/** A closed box must still explain why no file came. An edit after delivery is quiet. */
+export function withExportNotice(notices: TimelineNotice[], { isOpen, state, open }: TimelineExport, closed: (() => void) | null): TimelineNotice[] {
+  if (isOpen || !closed || state === CHANGED) return notices;
+  const words = state.step === "ask" ? state.note : state.step === "empty-caption" ? "มีซับที่ยังว่างอยู่"
+    : "words" in state ? state.words : null;
+  if (!words) return notices;
+  const notice: TimelineNotice = {
+    id: state.step === "pictures-later" ? "pictures-later" : "export", tone: "trouble", words, dismiss: closed,
+    buttons: [{ name: "เปิดดู", ...CAN, run: open }],
   };
-  const place = notices.findLastIndex(({ id }) => OVER_IT.includes(id)) + 1;
-  return [...notices.slice(0, place), later, ...notices.slice(place)];
+  // The general offline strip has no action. Put the export-specific offline answer first.
+  const place = words === OFFLINE ? 0 : notices.findLastIndex(({ id }) => OVER_IT.includes(id)) + 1;
+  return [...notices.slice(0, place), notice, ...notices.slice(place)];
 }

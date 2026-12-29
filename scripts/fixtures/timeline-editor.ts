@@ -196,7 +196,7 @@ const QUIET_SONG: BackgroundMusicEdit = { track: null, volume: .25, ducking: fal
 const fourthEmpty = ({ captions }: SampleClip): Partial<SampleClip> => ({ captions: captions.map((one, place) => place === 3 ? { ...one, text: "" } : one) });
 const withLogo = (): Partial<SampleClip> => ({ logo: { enabled: true, assetId: "sample-logo", position: "top-right", sizePct: 18, opacity: .9 } });
 const READY: Extract<TimelineExportState, { step: "ready" }> = {
-  step: "ready", again: nothing, tiktokSound: null, schedulePost: nothing, followUp: { ...CAN, run: nothing }, keptUntil: "2099-12-26T05:00:00.000Z",
+  step: "ready", again: nothing, tiktokSound: null, schedulePost: nothing, followUp: { ...CAN, run: nothing },
 };
 
 const LATER: TimelineExportState = { step: "pictures-later", words: PICTURES_LATER };
