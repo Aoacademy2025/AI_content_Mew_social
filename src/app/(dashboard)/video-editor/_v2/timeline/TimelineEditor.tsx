@@ -131,8 +131,9 @@ function usePageKeys(model: TimelineEditorModel) {
       const { target } = event;
       const at = target instanceof Element ? target : null;
       if (event.defaultPrevented || at?.closest(`audio, video, ${BOXES}`)) return;
-      // The undo of a field stays the field's own.
-      if (at?.closest(FIELDS)) return;
+      // A slider uses its own arrows, but has no editing history.
+      const range = at?.matches("input[type=range]");
+      if (!range && at?.closest(FIELDS)) return;
       const { history, say, transport } = now.current;
       const key = event.key.toLowerCase();
       if ((event.metaKey || event.ctrlKey) && !event.altKey && (key === "z" || key === "y")) {
@@ -140,7 +141,7 @@ function usePageKeys(model: TimelineEditorModel) {
         press(key === "y" || event.shiftKey ? history.redo : history.undo, say);
         return;
       }
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (range || event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === " ") {
         if (at?.closest("[data-te-presenter-tool]")) return;
         if (at && at === reached && at.closest(PRESSED)) return;
