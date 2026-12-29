@@ -556,6 +556,7 @@ export function PostPhase({
                 playing={ed.playing}
                 spans={ed.brollTimelineSpans}
                 edits={ed.windowEdits}
+                videoRef={ed.videoRef}
               />
               <LogoOverlayPreview
                 value={logoOverlay}
@@ -564,7 +565,7 @@ export function PostPhase({
               />
               <HeadlineHookPreview
                 hook={ed.headlineHook}
-                totalDurationMs={ed.totalDurationMs}
+                totalDurationMs={ed.titleClipMs}
                 videoRef={ed.videoRef}
                 playing={ed.playing}
                 onTopPercent={(topPercent) => ed.setHeadlineHook({ topPercent })}
@@ -593,7 +594,7 @@ export function PostPhase({
                 statCards={plannedStatCards}
                 headlineHook={previewTitle}
                 words={ed.preview?.words}
-                clipMs={ed.totalDurationMs}
+                clipMs={ed.titleClipMs}
               />
               {ed.adjustingAvatar && ed.canAdjustAvatar && ed.preview && (
                 <AvatarAdjustOverlay

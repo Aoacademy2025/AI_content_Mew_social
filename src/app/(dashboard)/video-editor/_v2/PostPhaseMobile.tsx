@@ -520,6 +520,7 @@ export function PostPhaseMobile({
             playing={ed.playing}
             spans={ed.brollTimelineSpans}
             edits={ed.windowEdits}
+            videoRef={ed.videoRef}
           />
           <LogoOverlayPreview
             value={logoOverlay}
@@ -528,7 +529,7 @@ export function PostPhaseMobile({
           />
           <HeadlineHookPreview
             hook={ed.headlineHook}
-            totalDurationMs={ed.totalDurationMs}
+            totalDurationMs={ed.titleClipMs}
             videoRef={ed.videoRef}
             playing={ed.playing}
             onTopPercent={(topPercent) => ed.setHeadlineHook({ topPercent })}
@@ -557,7 +558,7 @@ export function PostPhaseMobile({
             statCards={plannedStatCards}
             headlineHook={previewTitle}
             words={ed.preview?.words}
-            clipMs={ed.totalDurationMs}
+            clipMs={ed.titleClipMs}
           />
           {!ed.playing && !ed.adjustingAvatar && !busy && (
             <button

@@ -11,6 +11,7 @@ import { StagedBrollPreview } from "@/app/(dashboard)/video-editor/_v2/StagedBro
 import { StatCardPreview } from "@/app/(dashboard)/video-editor/_v2/StatCardPreview";
 import { V2CaptionOverlay } from "@/app/(dashboard)/video-editor/_v2/V2CaptionOverlay";
 import type { V2Caption } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { headlineClipMs } from "@/lib/headline-hook";
 import { useClipsMayPlay } from "@/components/create/use-calm";
 import { SubtitleFonts } from "@/components/subtitle-fonts";
 import type { ClipPlayerProps } from "./clip-props";
@@ -58,6 +59,7 @@ export function ClipPlayer({ session, autoPlay, children }: ClipPlayerProps) {
     void video.play().catch(() => {});
   }, [autoPlay, mayStart, previewMuted, previewVideoUrl, togglePreviewMute, videoRef]);
 
+  const titleClipMs = headlineClipMs(session.headline, session.durationMs, session.tailHoldMs);
   return (
     <div className="cl-film" ref={film}>
       <SubtitleFonts />
@@ -79,11 +81,11 @@ export function ClipPlayer({ session, autoPlay, children }: ClipPlayerProps) {
         <div className="cl-layers" aria-hidden="true">
           <StagedBrollPreview
             config={player.previewConfig} transition={player.brollTransitionDefault}
-            timeMs={timeMs} playing={playing} spans={windows} edits={edits}
+            timeMs={timeMs} playing={playing} spans={windows} edits={edits} videoRef={videoRef}
           />
           <LogoOverlayPreview value={session.logo ?? undefined} asset={session.logoFile.asset} visible={player.layerVisibility.logo} />
           <HeadlineHookPreview
-            hook={session.headline} totalDurationMs={session.durationMs} videoRef={videoRef} playing={playing} onTopPercent={fixed}
+            hook={session.headline} totalDurationMs={titleClipMs} videoRef={videoRef} playing={playing} onTopPercent={fixed}
           />
           <StatCardPreview cards={player.plannedStatCards} videoRef={videoRef} timeMs={timeMs} playing={playing} fontFamily={look.fontFamily} />
           <div className="cl-subs" style={small < 1 ? { width: `${100 / small}%`, height: `${100 / small}%`, transform: `scale(${small})` } : undefined}>
@@ -91,7 +93,7 @@ export function ClipPlayer({ session, autoPlay, children }: ClipPlayerProps) {
               captions={player.layerVisibility.subtitles ? shown.captions : NO_WORDS} overrides={shown.overrides} cfg={look}
               videoRef={videoRef} playing={playing} onVerticalPos={fixed} suppressUntilMs={player.subtitleSuppressionEndMs}
               statCards={player.plannedStatCards} headlineHook={session.headline} motionCards={player.motionCards} words={player.words}
-              clipMs={session.durationMs}
+              clipMs={titleClipMs}
             />
           </div>
         </div>

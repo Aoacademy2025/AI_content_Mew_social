@@ -370,7 +370,8 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
     setPicking(null);
     setTool(name);
     // A headline that is over at this time cannot be judged.
-    if (name === "headline" && session.headline.enabled && timeMs > session.headline.durationMs) { pause(); seek(0); }
+    const { enabled, startMs = 0, durationMs: lasts, wholeClip } = session.headline;
+    if (name === "headline" && enabled && !wholeClip && (timeMs < startMs || timeMs > startMs + lasts)) { pause(); seek(startMs); }
   };
 
   const latest = useRef({ press, tick, pictureWaits });

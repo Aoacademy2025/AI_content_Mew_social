@@ -62,6 +62,9 @@ import {
   normalizeHeadlineHookSuggestions,
   resolveInitialPostPhaseHeadlineHook,
   timeOfStyle,
+  headlineClipMs,
+  headlineTimePatch,
+  type HeadlineTime,
   titleInLook,
   type HeadlineHookConfig,
   type HeadlineHookSuggestion,
@@ -159,7 +162,7 @@ import {
   type PreviewAudioState,
   type PreviewListenerIntent,
 } from "@/lib/background-music";
-import { useBackgroundMusicPreview } from "./useBackgroundMusicPreview";
+import { useBackgroundMusicPreview, type VoiceEdit } from "./useBackgroundMusicPreview";
 
 export type ExportState =
   | { phase: "idle" }
@@ -702,6 +705,7 @@ export function usePostPhaseEditor(
   /** The title a style puts on the screen over these cards, also when none is saved. */
   const titleOnScreen = useCallback(
     ({ title, cfg: design, templateId }: StyleInUse, cards: V2Caption[]) => {
+      const clipMs = headlineClipMs(title, totalDurationMs, tailHoldMs);
       const asked = titleInLook(resolveInitialPostPhaseHeadlineHook({
         headlineOverride: title,
         hasSavedSnapshot,
@@ -712,14 +716,14 @@ export function usePostPhaseEditor(
             : null,
         captions: cards,
         headlineSourceText,
-        totalDurationMs,
+        totalDurationMs: clipMs,
         subtitleVerticalPos: design.verticalPos,
         accentColor: design.accentColor,
         firstLook: isFirstLookClip(preview),
       }), design.look);
       return titleForPreview(asked, nextConfig, cards.length ? design.verticalPos : null, cards, preview?.words);
     },
-    [hasSavedSnapshot, headlineSourceText, totalDurationMs, preview, nextConfig],
+    [hasSavedSnapshot, headlineSourceText, totalDurationMs, tailHoldMs, preview, nextConfig],
   );
   const savedTitle = headlineOverride ?? headlineHook;
   const [headlineSuggestions, setHeadlineSuggestions] = useState<HeadlineHookSuggestion[]>([]);
@@ -741,18 +745,31 @@ export function usePostPhaseEditor(
 
   const headlineSuggestionAbortRef = useRef<AbortController | null>(null);
 
+  /** The time the title had when it was put over the whole clip. */
+  const titleTimeRef = useRef<HeadlineTime | null>(null);
+
   function setHeadlineHook(patch: Partial<HeadlineHookConfig>) {
+    // On screen a late title is held inside the clip. The time that was chosen stays, for when the clip is longer again.
+    const kept = savedTitle?.startMs && !savedTitle.wholeClip ? savedTitle : null;
+    const current = kept ? { ...resolvedHeadlineHook, startMs: kept.startMs, durationMs: kept.durationMs } : resolvedHeadlineHook;
+    if (patch.wholeClip && !current.wholeClip) {
+      titleTimeRef.current = { startMs: current.startMs, durationMs: current.durationMs, timeChosen: current.timeChosen };
+    }
     const merged = applyHeadlineHookPatchWithFallback(
-      resolvedHeadlineHook,
-      patch,
+      current,
+      headlineTimePatch(patch, current, titleTimeRef.current),
       headlineSourceText,
       totalDurationMs,
     );
     const next = normalizeHeadlineHookDraft(
       merged,
-      totalDurationMs,
+      headlineClipMs(merged, totalDurationMs, tailHoldMs),
       cfg.verticalPos,
     );
+    if (next && merged.startMs && !merged.wholeClip) {
+      if (patch.startMs === undefined) next.startMs = merged.startMs;
+      if (patch.durationMs === undefined && merged.durationMs) next.durationMs = merged.durationMs;
+    }
     // A chosen title style brings the captions along: one clip has one look.
     if (next && ("look" in patch || isTitleStylePick(patch))) {
       const inUse = styleInUse();
@@ -773,7 +790,7 @@ export function usePostPhaseEditor(
   }
 
   /** The newest of the style, also for a key that was bound in an earlier render. */
-  const styleNow = { title: savedTitle, shown: resolvedHeadlineHook, templateId: activeTemplateId, totalDurationMs, putTitle, onTemplateSelect };
+  const styleNow = { title: savedTitle, shown: resolvedHeadlineHook, templateId: activeTemplateId, totalDurationMs, tailHoldMs, putTitle, onTemplateSelect };
   const styleRef = useRef(styleNow);
   styleRef.current = styleNow;
   const transitionRef = useRef<{ now?: BrollTransition; put: (value: BrollTransition) => void }>({ put: () => {} });
@@ -822,7 +839,21 @@ export function usePostPhaseEditor(
     [preview?.captions, preview?.words],
   );
   const [previewAudio, setPreviewAudio] = useState<PreviewAudioState>(DEFAULT_PREVIEW_AUDIO_STATE);
-  const bgmPreviewActive = Boolean(changedMusic && musicVoiceSrc);
+  // A changed voice alone plays with the clip's own music, which then makes room for it as in the file (ADR 0076). A
+  // silent voice needs no room.
+  const heardMusic = useMemo<BackgroundMusicEdit | undefined>(() => {
+    if (changedVoiceVolume === undefined) return changedMusic;
+    const music = changedMusic ?? { ...baseMusic.edit, ducking: true };
+    return changedVoiceVolume === 0 ? { ...music, ducking: false } : music;
+  }, [changedMusic, changedVoiceVolume, baseMusic]);
+  const voiceEdit = useMemo<VoiceEdit | undefined>(
+    () => (changedVoiceVolume === undefined ? undefined : { volume: changedVoiceVolume, made: madeVoiceVolume, likeFilm: !changedMusic }),
+    [changedVoiceVolume, madeVoiceVolume, changedMusic],
+  );
+  const madeMusicFile = preview?.config?.bgmFile;
+  const madeMusicSrc = voiceEdit?.likeFilm && !baseMusic.edit.track && typeof madeMusicFile === "string" && /^(\/|https?:)/.test(madeMusicFile)
+    ? madeMusicFile : undefined;
+  const bgmPreviewActive = Boolean(heardMusic && musicVoiceSrc);
   const previewListenerIntent = useMemo<PreviewListenerIntent>(
     () => ({ muted: previewAudio.muted, volume: previewAudio.volume }),
     [previewAudio.muted, previewAudio.volume],
@@ -842,11 +873,13 @@ export function usePostPhaseEditor(
   }, []);
   useBackgroundMusicPreview({
     videoRef,
-    music: changedMusic,
+    music: heardMusic,
     voiceSrc: musicVoiceSrc,
     segments: musicSegments,
     listenerIntent: previewListenerIntent,
     onListenerIntentChange: handleBgmListenerIntentChange,
+    voiceEdit,
+    musicSrc: madeMusicSrc,
   });
 
   function setBackgroundMusic(patch: Partial<BackgroundMusicEdit>) {
@@ -3045,7 +3078,9 @@ export function usePostPhaseEditor(
       const next = swapStyle(now, from.style, snapshot.style);
       // Later words on the former style: the same rules as when they are typed there.
       if (next.title !== now.title && next.title !== snapshot.style.title) {
-        next.title = normalizeHeadlineHookDraft(next.title, styleRef.current.totalDurationMs, next.cfg.verticalPos) ?? undefined;
+        next.title = normalizeHeadlineHookDraft(
+          next.title, headlineClipMs(next.title, styleRef.current.totalDurationMs, styleRef.current.tailHoldMs), next.cfg.verticalPos,
+        ) ?? undefined;
       }
       putStyle(next);
     }
@@ -3344,7 +3379,7 @@ export function usePostPhaseEditor(
       templateId: nextTemplateId,
       currentHeadlineHook: resolvedHeadlineHook,
       headlineSourceText,
-      totalDurationMs,
+      totalDurationMs: headlineClipMs(resolvedHeadlineHook, totalDurationMs, tailHoldMs),
     });
     const matchedFont = subtitleFontOption(resolved.subtitleConfig.fontFamily);
     const nextCfg = numbersStayOff<V2SubConfig>({
@@ -3358,7 +3393,9 @@ export function usePostPhaseEditor(
     chooseStyle({
       cfg: nextCfg,
       title: resolved.headlineHook
-        ? normalizeHeadlineHookDraft(resolved.headlineHook, totalDurationMs, nextCfg.verticalPos) ?? undefined
+        ? normalizeHeadlineHookDraft(
+          resolved.headlineHook, headlineClipMs(resolved.headlineHook, totalDurationMs, tailHoldMs), nextCfg.verticalPos,
+        ) ?? undefined
         : inUse.title,
       templateId: nextTemplateId,
       ...(inUse.transition ? { transition: pendingApplyRef.current ? inUse.transition : resolved.brollTransition } : {}),
@@ -3922,7 +3959,9 @@ export function usePostPhaseEditor(
       presenter: preview && effectiveLayerVisibility.avatar ? { ...preview, cutawayPersonRanges } : null,
     }),
   }), [cutawayPersonRanges, effectiveLayerVisibility.avatar, preview, nextConfig]);
-  const headlineEndMs = headlineHookEndMs(resolvedHeadlineHook, totalDurationMs);
+  const titleClipMs = headlineClipMs(resolvedHeadlineHook, totalDurationMs, tailHoldMs);
+  const headlineEndMs = headlineHookEndMs(resolvedHeadlineHook, titleClipMs);
+  const headlineStartMs = resolvedHeadlineHook?.startMs;
   // As in the file: subtitles are hidden under the headline only where the two would touch.
   const subtitleSuppressionEndMs = subtitleWaitsForHeadline(cfg.verticalPos, resolvedHeadlineHook) ? headlineEndMs : 0;
   const statCardsPlan = useMemo(
@@ -3931,6 +3970,7 @@ export function usePostPhaseEditor(
       enabled: Boolean(cfg.statCards),
       subtitlesVisible: effectiveLayerVisibility.subtitles,
       headlineHookEndMs: headlineEndMs,
+      ...(headlineStartMs ? { headlineStartMs } : {}),
       totalDurationMs,
       shots: overlayShots,
       motionCards,
@@ -3946,6 +3986,7 @@ export function usePostPhaseEditor(
       cfg.look,
       effectiveLayerVisibility.subtitles,
       headlineEndMs,
+      headlineStartMs,
       totalDurationMs,
       overlayShots,
       motionCards,
@@ -3983,6 +4024,8 @@ export function usePostPhaseEditor(
     onPreviewVideoVolumeChange,
     syncPreviewVideoAudio,
     headlineHook: resolvedHeadlineHook,
+    /** The clip length that title is measured with. */
+    titleClipMs,
     totalDurationMs,
     headlineSourceText,
     subtitleSuppressionEndMs,

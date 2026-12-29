@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { startPlayback } from "@/lib/media-playback";
+import { gainToFilm, measuredLoudness } from "@/lib/preview-loudness";
 import {
   bgmGainAt,
   loopedPositionSec,
@@ -34,6 +35,11 @@ import {
  *
  * The video stays muted while a change is active, so its native mute / volume controls are read
  * as the creator's intent (`nextPreviewListenerIntent`) and applied to the voice and the music.
+ *
+ * A changed VOICE level plays the same way, with `voiceEdit`. The film is near -14 LUFS and the voice file is not, so with
+ * the clip's own music both are brought to the film's level first: the level that was made sounds as before, and louder is
+ * louder (ADR 0076). Louder than the file needs Web Audio. Until the voice is measured and ready, or where it cannot be,
+ * the film itself plays, quieter if that was asked. A silent voice is silent there too.
  */
 
 const DRIFT_SEC = 0.25;
@@ -43,6 +49,18 @@ const VOICE_STALL_MS = 5_000;
 /** HTMLMediaElement.HAVE_FUTURE_DATA: enough buffered to keep playing. */
 const HAVE_FUTURE_DATA = 3;
 const VOLUME_EPSILON = 1e-4;
+/** Peaks of a louder voice are held under full scale, as in the file. */
+const LIMIT = { threshold: -1.5, knee: 0, ratio: 20, attack: 0.002, release: 0.15 };
+/** What a browser adds after its limiter (`DynamicsCompressorNode`, "makeup gain"), taken off again. */
+const LIMIT_MAKEUP = 10 ** ((-LIMIT.threshold * (1 - 1 / LIMIT.ratio) * 0.6) / 20);
+
+export type VoiceEdit = {
+  /** 0 to 2, and what the clip was made with. */
+  volume: number;
+  made: number;
+  /** The clip's own music plays, so this has to sound like the film. Beside another song the levels are as ever. */
+  likeFilm: boolean;
+};
 
 type AudioContextCtor = typeof AudioContext;
 
@@ -63,6 +81,8 @@ export function useBackgroundMusicPreview({
   segments,
   listenerIntent,
   onListenerIntentChange,
+  voiceEdit,
+  musicSrc,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   /** The changed music; undefined = no change (the video keeps its own audio). */
@@ -74,15 +94,29 @@ export function useBackgroundMusicPreview({
   listenerIntent?: PreviewListenerIntent;
   /** Notified when native `<video>` controls update the creator's mute/volume intent. */
   onListenerIntentChange?: (next: PreviewListenerIntent) => void;
+  /** A changed voice level. `music` is then what plays with it, also when that is the clip's own. */
+  voiceEdit?: VoiceEdit;
+  /** The clip's own music when it is no file of the library. */
+  musicSrc?: string;
 }) {
   // Volume / ducking / timing read by the frame loop without restarting the players.
-  const liveRef = useRef({ music, segments, listenerIntent, onListenerIntentChange });
+  const liveRef = useRef({ music, segments, listenerIntent, onListenerIntentChange, voiceEdit });
   const applyExternalIntentRef = useRef<((next: PreviewListenerIntent) => void) | null>(null);
   useEffect(() => {
-    liveRef.current = { music, segments, listenerIntent, onListenerIntentChange };
-  }, [music, segments, listenerIntent, onListenerIntentChange]);
+    liveRef.current = { music, segments, listenerIntent, onListenerIntentChange, voiceEdit };
+  }, [music, segments, listenerIntent, onListenerIntentChange, voiceEdit]);
   const active = !!music && !!voiceSrc;
-  const bgmSrc = active ? previewSrcForTrack(music?.track) : null;
+  const bgmSrc = active ? musicSrc ?? previewSrcForTrack(music?.track) : null;
+  const measures = active && voiceEdit ? voiceSrc : null;
+  const [heard, setHeard] = useState<{ src: string; lufs: number | null } | null>(null);
+  useEffect(() => {
+    if (!measures) return;
+    let gone = false;
+    void measuredLoudness(measures).then((lufs) => { if (!gone) setHeard({ src: measures, lufs }); });
+    return () => { gone = true; };
+  }, [measures]);
+  /** How loud the voice file is. Only a file that could be read may go through Web Audio. */
+  const voiceLufs = measures && heard?.src === measures ? heard.lufs : null;
 
   useEffect(() => {
     if (!active || !voiceSrc || typeof window === "undefined") return;
@@ -97,19 +131,34 @@ export function useBackgroundMusicPreview({
     }
     let ctx: AudioContext | null = null;
     let gain: GainNode | null = null;
-    if (bgm) {
+    let voiceGain: GainNode | null = null;
+    if (bgm || voiceLufs !== null) {
       try {
         const Ctor = window.AudioContext
           ?? (window as unknown as { webkitAudioContext?: AudioContextCtor }).webkitAudioContext;
         if (Ctor) {
           ctx = new Ctor();
-          gain = ctx.createGain();
-          ctx.createMediaElementSource(bgm).connect(gain);
-          gain.connect(ctx.destination);
+          let out: AudioNode = ctx.destination;
+          if (voiceLufs !== null) {
+            const limiter = new DynamicsCompressorNode(ctx, LIMIT);
+            limiter.connect(new GainNode(ctx, { gain: 1 / LIMIT_MAKEUP })).connect(ctx.destination);
+            out = limiter;
+          }
+          if (bgm) {
+            gain = ctx.createGain();
+            ctx.createMediaElementSource(bgm).connect(gain);
+            gain.connect(out);
+          }
+          if (voiceLufs !== null) {
+            voiceGain = ctx.createGain();
+            ctx.createMediaElementSource(voice).connect(voiceGain);
+            voiceGain.connect(out);
+          }
         }
       } catch {
         ctx = null;
         gain = null;
+        voiceGain = null;
       }
     }
 
@@ -121,6 +170,8 @@ export function useBackgroundMusicPreview({
     let holdingVideoMuted = false;
     let blocked = false;
     let voiceFailed = false;
+    /** The film's own sound is the one that is heard. */
+    let filmPlays = false;
     let stalledSince = 0;
     let errorAt = 0;
     const onVoiceError = () => {
@@ -137,7 +188,7 @@ export function useBackgroundMusicPreview({
         lastVideoVolume,
       });
       lastVideoVolume = observedVolume;
-      const next = !holdingVideoMuted && (blocked || voiceFailed)
+      const next = !holdingVideoMuted && filmPlays
         ? observed
         : nextPreviewListenerIntent(intent, observed);
       if (next.muted !== intent.muted || Math.abs(next.volume - intent.volume) > VOLUME_EPSILON) {
@@ -198,18 +249,24 @@ export function useBackgroundMusicPreview({
         }
       }
     };
-    const applyListenerLevel = (t: number) => {
-      const level = previewListenerLevel(intent);
+    const setVoice = (level: number) => {
       // iOS ignores element.volume but honours muted, so a mute there still silences the voice.
       if (!priming.has(voice) && voice.muted !== (level === 0)) voice.muted = level === 0;
-      if (voice.volume !== level) voice.volume = level;
+      if (voiceGain) voiceGain.gain.value = level;
+      else if (voice.volume !== level) voice.volume = level;
+    };
+    const applyListenerLevel = (t: number) => {
       const live = liveRef.current;
+      const edit = live.voiceEdit;
+      const toFilm = edit?.likeFilm && voiceLufs !== null ? gainToFilm(voiceLufs, edit.made) : 1;
+      const level = previewListenerLevel(intent);
+      setVoice(!edit ? level : voiceGain ? level * edit.volume * toFilm : level * Math.min(1, edit.volume));
       if (live.music) {
         setGain(bgmGainAt(t * 1000, {
           volume: live.music.volume,
           ducking: live.music.ducking,
           segments: live.segments,
-        }) * level);
+        }) * level * toFilm);
       } else if (level === 0) {
         setGain(0);
       }
@@ -220,8 +277,8 @@ export function useBackgroundMusicPreview({
       if (video) {
         setMediaVolume(video, intent.volume);
         lastVideoVolume = video.volume;
-        if (blocked || voiceFailed) {
-          video.muted = intent.muted;
+        if (filmPlays) {
+          video.muted = intent.muted || liveRef.current.voiceEdit?.volume === 0;
           holdingVideoMuted = false;
         }
       }
@@ -255,22 +312,35 @@ export function useBackgroundMusicPreview({
       const v = video;
       const live = liveRef.current;
       if (!v || !live.music) return;
-      if (blocked || voiceFailed) {
+      const t = v.currentTime;
+      const edit = live.voiceEdit;
+      const silentVoice = edit?.volume === 0;
+      const voiceDone = silentVoice || (Number.isFinite(voice.duration) && t >= voice.duration - 0.05);
+      // Beside the clip's own music the film goes on until the voice can take over at the same level.
+      const waits = !silentVoice && edit?.likeFilm === true
+        && (!voiceGain || ctx?.state !== "running" || (!voiceDone && voice.readyState < HAVE_FUTURE_DATA));
+      filmPlays = waits;
+      // A silent voice needs no voice file: only its music plays.
+      if (blocked || voiceFailed) filmPlays = blocked || !silentVoice;
+      if (filmPlays) {
         // Never leave the creator with a silent preview: fall back to the video's own audio.
-        v.muted = intent.muted;
-        setMediaVolume(v, intent.volume);
+        v.muted = intent.muted || silentVoice;
+        setMediaVolume(v, intent.volume * (edit ? Math.min(1, edit.volume / (edit.made || 1)) : 1));
         lastVideoVolume = v.volume;
         holdingVideoMuted = false;
         pauseAll();
+        if (waits && !blocked && !voiceFailed && !voiceDone) align(voice, t);
         return;
+      }
+      if (edit && !holdingVideoMuted) {
+        setMediaVolume(v, intent.volume);
+        lastVideoVolume = v.volume;
       }
       holdingVideoMuted = true;
       v.muted = true;
-      const t = v.currentTime;
       const rate = v.playbackRate || 1;
       applyListenerLevel(t);
       for (const el of elements) if (el.playbackRate !== rate) el.playbackRate = rate;
-      const voiceDone = Number.isFinite(voice.duration) && t >= voice.duration - 0.05;
       if (!voiceDone) align(voice, t);
       if (bgm && Number.isFinite(bgm.duration)) align(bgm, loopedPositionSec(t, bgm.duration));
       const playingNow = !v.paused && !v.ended;
@@ -305,12 +375,12 @@ export function useBackgroundMusicPreview({
       }
       void ctx?.close().catch(() => {});
     };
-  }, [active, bgmSrc, voiceSrc, videoRef]);
+  }, [active, bgmSrc, voiceSrc, videoRef, voiceLufs]);
 
   const listenerMuted = listenerIntent?.muted;
   const listenerVolume = listenerIntent?.volume;
   useEffect(() => {
     if (listenerMuted === undefined || listenerVolume === undefined) return;
     applyExternalIntentRef.current?.({ muted: listenerMuted, volume: listenerVolume });
-  }, [listenerMuted, listenerVolume, active, bgmSrc, voiceSrc]);
+  }, [listenerMuted, listenerVolume, active, bgmSrc, voiceSrc, voiceLufs]);
 }
