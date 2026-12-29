@@ -668,6 +668,25 @@ for (const [endpoint, words, result] of [
   });
 }
 
+harness.check("a bulk change cannot overwrite a window that is waiting", async () => {
+  const slow = delayed("/select");
+  const h = await harness.open("chosenPicture", { answer: slow.respond });
+  const { page } = h;
+  await press(page, label("ตัวเลือก 1"));
+  await selectWindow(h, 0);
+  await press(page, ".te-more-by");
+  await press(page, byText("ภาพ 2"));
+  for (const action of ["ใช้กับภาพที่เลือก", "สลับภาพ", "จัดฉากทั้งคลิป"]) {
+    await press(page, byText(action), true);
+    await said(h, "กำลังเปลี่ยนภาพ");
+  }
+  assert.equal((await h.calls("picture.change")).length, 0);
+  await slow.finish(page, { body: stock });
+  await press(page, byText("จัดฉากทั้งคลิป"));
+  assert.equal((await h.calls("picture.change")).length, 1);
+  await h.close();
+});
+
 harness.check("window keeps an AI refusal while away", async () => {
   const slow = delayed("/generate");
   const h = await harness.open("chosenPicture", { netErrors: true, answer: slow.respond, model: paid });

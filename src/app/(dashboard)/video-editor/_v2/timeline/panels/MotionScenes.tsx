@@ -33,7 +33,9 @@ function Sample({ config, look }: { config: MotionTemplateConfig; look: unknown 
   return <canvas ref={canvas} width={180} height={320} aria-hidden="true" />;
 }
 
-export function MotionScenes({ model, chosen }: PartProps & { chosen: NonNullable<PictureTool["chosen"]> }) {
+export function MotionScenes({ model, chosen, change, busy }: PartProps & {
+  chosen: NonNullable<PictureTool["chosen"]>; change: PictureTool["change"]; busy: boolean;
+}) {
   const { picture, words, say, panel } = model;
   const { motion, windows } = picture;
   const { now, brandCi, look } = motion;
@@ -77,7 +79,7 @@ export function MotionScenes({ model, chosen }: PartProps & { chosen: NonNullabl
       return [sceneChange(one.index, plan(one, index))];
     });
     if (!changes.length) return say(noWords);
-    if (picture.change(changes)) {
+    if (change(changes)) {
       const here = changes.find((one) => one.windowIndex === span.index);
       if (here) setDraft(here.change.motionTemplate);
     }
@@ -93,7 +95,7 @@ export function MotionScenes({ model, chosen }: PartProps & { chosen: NonNullabl
       if (!edited) setDraft({ themeId: theme, templateId: id });
       return say(noWords);
     }
-    if (picture.change([sceneChange(span.index, config)])) setDraft(config);
+    if (change([sceneChange(span.index, config)])) setDraft(config);
   }
 
   return (
@@ -118,7 +120,7 @@ export function MotionScenes({ model, chosen }: PartProps & { chosen: NonNullabl
       </div>
       <div className="te-scene-grid">
         {templates.map(({ id, thaiLabel }) => (
-          <button key={id} type="button" className="te-tile" aria-pressed={active?.templateId === id} onClick={() => pick(id)}>
+          <button key={id} type="button" className="te-tile" aria-disabled={busy} aria-pressed={active?.templateId === id} onClick={() => pick(id)}>
             <span className="te-art"><Sample config={plan(span, chosen.number - 1, id)} look={look} /></span>
             {thaiLabel.split(" (")[0]}
           </button>

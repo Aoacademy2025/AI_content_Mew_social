@@ -82,6 +82,9 @@ function windowWork(root: Element | null, key: string) {
       state = { ...state, ...change };
       listeners.forEach((tell) => tell());
     },
+    busyAt(other: string): string | undefined {
+      return root ? editors.get(root)?.get(other)?.get().busy : undefined;
+    },
     start(busy: string) {
       const pathname = window.location.pathname;
       this.update({ busy, notice: "" });
@@ -120,7 +123,7 @@ function sourceEdit({ src, picture, clipDuration, keyword }: PictureInClip, targ
   };
 }
 
-function Several({ model, chosen }: PanelProps & { chosen: Chosen }) {
+function Several({ model, chosen, change }: PanelProps & { chosen: Chosen; change: PictureTool["change"] }) {
   const { picture, say } = model;
   const { windows, reuse } = picture;
   const here = reuse.list.find((one) => one.inUse);
@@ -136,7 +139,7 @@ function Several({ model, chosen }: PanelProps & { chosen: Chosen }) {
       if (!swap) return say("เลือกภาพที่ใช้ซ้ำได้หนึ่งภาพ");
       changes.push({ windowIndex: chosen.window.index, change: sourceEdit(swap, chosen.window) });
     }
-    if (picture.change(changes)) setPlaces([]);
+    if (change(changes)) setPlaces([]);
   }
   return <>
     <h3>ใช้ภาพนี้หลายช่วง</h3>
@@ -206,7 +209,8 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
   const { videoJobId, projectId, accountId, brollRegionPreference, stockMood } = request;
   const slot = chosen.window;
   const { index, first } = slot;
-  const key = "timeline-picture:" + JSON.stringify([accountId, projectId, index]);
+  const keyFor = (place: number) => "timeline-picture:" + JSON.stringify([accountId, projectId, place]);
+  const key = keyFor(index);
   const tools = useBrollWindowTools({ brollRegionPreference, stockMood: stockMood ?? undefined });
   const input = useRef<HTMLInputElement>(null);
   const description = useRef<HTMLInputElement>(null);
@@ -335,6 +339,19 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
     } catch { if (isThere()) setNotice(noAnswer); }
     finally { work.update({ busy: "" }); }
   }
+
+  // A swap or a whole-clip scene change can also target a window whose
+  // picker is closed. Keep the edit atomic while its earlier choice arrives.
+  const changeSources: PictureTool["change"] = (changes) => {
+    for (const { windowIndex } of changes) {
+      const waiting = work.busyAt(keyFor(windowIndex));
+      if (waiting) {
+        say(waiting);
+        return false;
+      }
+    }
+    return picture.change(changes);
+  };
 
   function lengthButton(command: TimelineCommand) {
     return <button type="button" className="te-action" aria-label={command.name} aria-disabled={!command.available}
@@ -519,8 +536,8 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
           </select>
         </label>
       </>}
-      <Several model={model} phone={phone} chosen={chosen} />
-      <MotionScenes model={model} chosen={chosen} />
+      <Several model={model} phone={phone} chosen={chosen} change={changeSources} />
+      <MotionScenes model={model} chosen={chosen} change={changeSources} busy={!!busy} />
     </MoreSettings>
   </section>;
 }
