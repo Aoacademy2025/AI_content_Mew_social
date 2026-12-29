@@ -302,6 +302,11 @@ export function createSubtitleSaveQueue(options: {
       lastSaved = { baseJobId, revision: outcome.revision, state, withheld: left };
       withheld = left ? item : null;
       if (sent) endWordsAlone();
+      // The time of the words alone ended while they were on their way. Nothing else would bring what was left out.
+      if (left && !pending && wordsAlone.timer === null && JSON.stringify(additionsOf(item).sent) !== JSON.stringify(sent)) {
+        pending = item;
+        due = true;
+      }
       const { kind: _saved, ...saved } = outcome;
       item.onSaved?.(saved, sent);
       if (!closed) options.onSaved?.(item, saved, sent);

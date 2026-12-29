@@ -142,6 +142,8 @@ const SAVE_AGAIN_MS = [3_000, 10_000, 30_000];
 
 /** Holds the saves while the draft is read again. */
 const READING = {};
+/** Holds every save of a project that was taken away. */
+const GONE = {};
 
 const NO_NET = {
   subscribe(tell: () => void) {
@@ -745,6 +747,10 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
         await rendered();
         return latest.current.save === "saved";
       },
+      gone() {
+        subtitleSave?.pause(GONE);
+        latest.current.p.completeArchivedProject(projectId);
+      },
       setThenMakeFile: (on: boolean) => (on ? latest.current.editor.setThenMakeFile(true) : makeNoFile()),
       afterPicturesAreIn: (run: (() => void) | null) => { afterPicturesRef.current = run; },
       async exportNow(): Promise<ClipExportResult> {
@@ -759,7 +765,7 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
         return run.result;
       },
     };
-  }, [detailed, readDraft, refresh, rendered, savePictures, subtitleSave]);
+  }, [detailed, projectId, readDraft, refresh, rendered, savePictures, subtitleSave]);
 
   const { recovery } = p;
   const conflict = useMemo(() => (detailed && recovery.status === "conflict" ? {
@@ -866,7 +872,7 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
   };
   if (!detailed) return session;
   return {
-    ...session, project: p, editor, change: actions.changed, takeBack: actions.takeBack, pictureWaits: actions.pictureWaits, conflict,
+    ...session, project: p, editor, change: actions.changed, takeBack: actions.takeBack, gone: actions.gone, pictureWaits: actions.pictureWaits, conflict,
     aiPictureReason: job.sceneRerollCapability?.message ?? null,
     structureOff: draft.structureOff, voiceAvailable: serverSays?.voiceAvailable ?? null,
   };

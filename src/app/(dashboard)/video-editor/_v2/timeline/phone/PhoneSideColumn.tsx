@@ -542,7 +542,7 @@ export function PhoneSideColumn({
           model={model}
           showStrip={showToolStrip}
           showMute={false}
-          trailing={fullScreenIconBtn}
+          trailing={vp.roomyTool ? undefined : fullScreenIconBtn}
           className="is-inline"
         />
         <ToolSideContext
@@ -551,6 +551,12 @@ export function PhoneSideColumn({
           onEditCaption={onEditCaption}
           onEditHeadline={onEditHeadline}
         />
+        {vp.roomyTool && (
+          <button type="button" className="te-ph-fs-btn" onClick={onOpenFull}>
+            <PhoneIcon name="full" />
+            <span>ดูเต็มจอ</span>
+          </button>
+        )}
       </div>
     );
   }

@@ -166,6 +166,8 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
           if (broken.has(userId)) throw new Error(broken.get(userId));
           const videoUrl = newRender(`out-${made += 1}.mp4`);
           const burn = body.subtitleOverlayConfig as Json | undefined;
+          // The file without music lies beside the other one: the job looks for it there.
+          if (burn?.dualTikTokExport === true) newRender(`out-${made}-tiktok-nobgm.mp4`);
           if (burn) burns.set(projectId, [...burns.get(projectId) ?? [], structuredClone(burn)]);
           if (render) {
             const request = new Request("https://example.test/api/videos/render", { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
@@ -265,7 +267,12 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
           version: 2, mode: "preview", videoUrl,
           preview: {
             captions, fullText: text, audioDurationMs: durationMs,
-            words: captions.map(({ text: word, startMs, endMs }) => ({ word, startMs, endMs })),
+            // Each word knows its place in the text: cards of another length are cut out of the text there.
+            words: captions.map(({ text: word, startMs, endMs }, at) => {
+              const startChar = captions.slice(0, at).reduce((from, before) => text.indexOf(before.text, from) + before.text.length, 0);
+              const from = text.indexOf(word, startChar);
+              return { word, startMs, endMs, startChar: from, endChar: from + word.length };
+            }),
             ...(uploaded ? { avatarMode: "direct", avatarVideoUrl: videoUrl } : { voiceUrl: voice }),
             config: { durationInFrames: Math.round(durationMs * 0.03), ...(uploaded ? {} : { voiceFile: voice }), bgVideos: windows, ...config },
             ...preview,

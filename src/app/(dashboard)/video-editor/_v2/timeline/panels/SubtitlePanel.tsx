@@ -544,6 +544,7 @@ export function SubtitlePanel({ model, phone }: PanelProps) {
                 type="button"
                 className="te-lk-btn"
                 data-te-control="sub-made-look"
+                aria-pressed={(Object.keys(subtitle.madeLook) as (keyof typeof subtitle.madeLook)[]).every((key) => JSON.stringify(subtitle.look[key]) === JSON.stringify(subtitle.madeLook[key]))}
                 onClick={() => subtitle.set({ ...subtitle.madeLook, look: subtitle.madeLook.look })}
               >
                 แบบของคลิปนี้

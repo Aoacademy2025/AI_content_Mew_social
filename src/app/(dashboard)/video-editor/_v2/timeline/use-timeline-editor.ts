@@ -84,14 +84,25 @@ function savedLooks<Saved extends EditorStylePreset>(
   };
 }
 
-function noticesOf(session: DetailedClipSession, engine: TimelineEngine): TimelineNotice[] {
+/** Whether the clip could not be saved. It stays so while it is tried again (after 3, 10 and then every 30 seconds): a banner
+ *  that goes for the length of each try moves the page, and its button leaves the finger. Without the net it is not said. */
+function useSaveFailed(session: DetailedClipSession): boolean {
+  const { save, offline, status, puttingPicturesIn, restore, conflict } = session;
+  const others = offline || status !== "ready" || puttingPicturesIn || !!restore || !!conflict;
+  const [failed, setFailed] = useState(false);
+  const next = others || save === "saved" ? false : save === "unsaved" || failed;
+  if (next !== failed) setFailed(next);
+  return next;
+}
+
+function noticesOf(session: DetailedClipSession, engine: TimelineEngine, saveFailed: boolean): TimelineNotice[] {
   const { closed, agreed, unplaced, goingBack } = engine.desk();
   const { editor, project, restore, agentChanges } = session;
   const all: TimelineNotice[] = [];
   const closes = (words: string) => () => engine.closeNotice(words);
   if (session.offline) {
     all.push({ id: "offline", tone: "trouble", words: "ไม่มีเน็ต งานยังอยู่ในเครื่องนี้", buttons: [], dismiss: null });
-  } else if (session.save === "unsaved" && session.status === "ready" && !session.puttingPicturesIn && !restore && !session.conflict) {
+  } else if (saveFailed) {
     all.push({
       id: "save-failed", tone: "trouble", words: "ยังบันทึกไม่ได้", buttons: [{ name: "ลองอีกครั้ง", ...command(null, () => void session.saveNow()) }], dismiss: null,
     });
@@ -166,6 +177,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
   const { previewConfig, preview, effectiveWords, effectiveFullText, cardLen, cfg, logo: logoFile } = ed;
   const config = previewConfig as Record<string, unknown> | null;
   const isReady = session.status === "ready";
+  const saveFailed = useSaveFailed(session);
   const { playing } = given.player;
   const brand = useBrandOffer({ projectId: session.projectId, jobId: isReady ? session.baseJobId : null, allowed: project.brandLibraryAllowed });
 
@@ -238,6 +250,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
     engine.arrive({ session: given, view: { ...view, reuse }, ways, brand: brand && { href: brandHref(brand), properties: brand } });
   });
   useLayoutEffect(() => { engine.settle(); });
+  useInsertionEffect(() => { engine.come(); }, [engine]);
   useEffect(() => () => engine.goAway(), [engine]);
   // Chosen while others go in: only this page knows of it, so the browser asks before it closes.
   const waits = desk.kept.length > 0;
@@ -367,7 +380,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
       } : null,
     },
 
-    say: engine.say, said: desk.said, notices: noticesOf(session, engine), question: desk.question,
+    say: engine.say, said: desk.said, notices: noticesOf(session, engine, saveFailed), question: desk.question,
     conflict: session.conflict && {
       mine: { name: "ฉบับในเครื่องนี้", changedAt: session.conflict.mineChangedAt },
       newest: { name: "ฉบับล่าสุดในสตูดิโอ", changedAt: session.conflict.newestChangedAt },

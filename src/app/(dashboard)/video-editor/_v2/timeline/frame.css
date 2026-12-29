@@ -574,6 +574,11 @@ button.te-rw:hover .te-rw-pen { color: var(--pk-ink); }
 }
 .te-stage-sub-drag > * { pointer-events: auto; }
 .te-stage-sub-drag[data-locked="true"] > * { pointer-events: none; }
+/* The old editor's own signs over the words, in its violet and with letters of 9 px: the edge stays, in red. */
+.te-stage-sub-drag .group > .pointer-events-none.whitespace-nowrap,
+.te-stage-head-drag .group > .pointer-events-none.whitespace-nowrap { display: none; }
+.te-stage-sub-drag .group > .pointer-events-none,
+.te-stage-head-drag .group > .pointer-events-none { border-color: #ff3d1f !important; border-radius: 0; }
 .te-stage-sub-guide {
   position: absolute; left: 8px; right: 8px; z-index: 19; pointer-events: none;
   border-top: 1px dashed rgba(255, 255, 255, 0.35);
