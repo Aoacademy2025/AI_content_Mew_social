@@ -140,6 +140,17 @@ const makePlainPanel = (label) => function PlainPanel() {
           style={{ flex: 1, minHeight: 44, padding: "0 10px", fontSize: 16, background: "#fff", color: "#0b0b0b", border: "2px solid #0b0b0b", borderRadius: 3 }}
         />
       </label>
+      <div style={{ height: 220, flex: "none", borderRadius: 3, background: "#f6ead9", border: "1px dashed #d8ccb8" }} />
+      <label style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44 }}>
+        <span>ท้ายแถบ</span>
+        <input
+          type="text"
+          data-panel-low-field={label}
+          aria-label={"ช่องท้ายแถบ " + label}
+          defaultValue={""}
+          style={{ flex: 1, minHeight: 44, padding: "0 10px", fontSize: 16, background: "#fff", color: "#0b0b0b", border: "2px solid #0b0b0b", borderRadius: 3 }}
+        />
+      </label>
     </div>
   );
 };
@@ -494,6 +505,101 @@ async function run() {
     await land(page);
     assert.deepEqual(await calls("setName"), [["setName", "ชื่อใหม่"]], "setName called once on commit");
     assert.equal((await now()).model.name, "ชื่อใหม่");
+
+    // 1 (round 2): type, blur (saves), type again, เสร็จ (saves again); then save on blur, type more, Esc keeps last saved name.
+    await page.click(".te-ph-title-btn");
+    await land(page);
+    await page.keyboard.type(" A");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await land(page);
+    assert.equal((await now()).model.name, "ชื่อใหม่ A", "blur saves first edit");
+    assert.equal(await page.$eval(".te-ph", (el) => el.getAttribute("data-phone-mode")), "write", "bar stays open after blur");
+
+    await page.focus(".te-ph-write input");
+    await page.keyboard.type(" B");
+    await page.click(".te-ph-done");
+    await land(page);
+    assert.equal((await now()).model.name, "ชื่อใหม่ A B", "typing after blur is saved on เสร็จ");
+
+    await page.click(".te-ph-title-btn");
+    await land(page);
+    await page.keyboard.type(" C");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await land(page);
+    assert.equal((await now()).model.name, "ชื่อใหม่ A B C");
+    const callsAfterBlurSave = (await calls("setName")).length;
+    await page.focus(".te-ph-write input");
+    await page.keyboard.type(" D");
+    await page.keyboard.press("Escape");
+    await land(page);
+    assert.equal((await now()).model.name, "ชื่อใหม่ A B C", "Esc reverts to last saved name");
+    assert.equal((await calls("setName")).length, callsAfterBlurSave, "Esc after blur-save does not save unsaved tail");
+    await close();
+  });
+
+  check("long wrapped headline in write bar at 360x640 and 390x664 above keyboard", async () => {
+    const { page, now, change, close } = await open("chosenCaption", { size: [360, 640], desk: { toolOpen: false } });
+    const sampleHeadline = (await now()).model.headline.value;
+    const LONG_58 = "วิธีเล่าเรื่องสั้นให้คนดูหยุดฟังตั้งแต่สามวินาทีแรกทุกคลิป";
+    assert.equal([...LONG_58].length, 58);
+
+    const cases = [
+      { size: [360, 640] as const, vvH: 350, label: "360x640" },
+      { size: [390, 664] as const, vvH: 370, label: "390x664" },
+    ];
+
+    for (const { size: [width, height], vvH, label } of cases) {
+      await setPhoneViewport(page, width, height);
+      await simulateVisualViewport(page, height, 0, 1);
+
+      // Start with the sample headline (25 chars) and open headline write bar.
+      await change({ clip: { headline: { ...sampleHeadline, enabled: true } } });
+      await page.click('[data-phone-tab="headline"]');
+      await land(page);
+      await page.click('[data-phone-opener="write-headline-1"]');
+      await land(page);
+      await simulateVisualViewport(page, vvH, 0, 1);
+
+      const sampleGeom = await page.evaluate(() => {
+        const ta = document.querySelector<HTMLTextAreaElement>(".te-ph-write textarea")!;
+        const clip = document.querySelector(".te-ph-frame")!.getBoundingClientRect();
+        const bar = document.querySelector(".te-ph-write")!.getBoundingClientRect();
+        return { scrollH: ta.scrollHeight, clientH: ta.clientHeight, clipTop: clip.top, clipBottom: clip.bottom, barTop: bar.top, barBottom: bar.bottom };
+      });
+      assert.ok(sampleGeom.scrollH <= sampleGeom.clientH + 2, `sample headline not cut at ${label}: ${JSON.stringify(sampleGeom)}`);
+      assert.ok(sampleGeom.clipBottom <= sampleGeom.barTop + 1 && sampleGeom.barBottom <= vvH + 1, `sample headline & clip whole at ${label}: ${JSON.stringify(sampleGeom)}`);
+
+      // Now type/set a 58-letter headline: textarea grows and bar + clip remain whole above keyboard.
+      await change({ clip: { headline: { ...sampleHeadline, headline: LONG_58, enabled: true } } });
+      await land(page);
+      await shoot(page, `phone-headline-long-${label}`);
+
+      const longGeom = await page.evaluate(() => {
+        const ta = document.querySelector<HTMLTextAreaElement>(".te-ph-write textarea")!;
+        const clip = document.querySelector(".te-ph-frame")!.getBoundingClientRect();
+        const bar = document.querySelector(".te-ph-write")!.getBoundingClientRect();
+        const isLandscape = document.querySelector(".te-ph")!.classList.contains("is-landscape");
+        return {
+          scrollH: ta.scrollHeight,
+          clientH: ta.clientHeight,
+          clipTop: clip.top,
+          clipBottom: clip.bottom,
+          clipHeight: clip.height,
+          barTop: bar.top,
+          barBottom: bar.bottom,
+          isLandscape,
+        };
+      });
+      assert.equal(longGeom.isLandscape, false, `portrait keyboard never flips to landscape at ${label}`);
+      assert.ok(longGeom.scrollH <= longGeom.clientH + 2, `58-letter headline not cut at ${label}: ${JSON.stringify(longGeom)}`);
+      assert.ok(longGeom.clipTop >= 0 && longGeom.clipHeight >= 48 && longGeom.clipBottom <= longGeom.barTop + 1, `clip clear of grown bar at ${label}: ${JSON.stringify(longGeom)}`);
+      assert.ok(longGeom.barBottom <= vvH + 1, `grown write bar stays inside visualViewport at ${label}: ${JSON.stringify(longGeom)}`);
+
+      await page.click(".te-ph-done"); // close write bar
+      await land(page);
+      await page.click(".te-ph-done"); // close headline tool
+      await land(page);
+    }
     await close();
   });
 
@@ -537,6 +643,34 @@ async function run() {
     await page.click(".te-ph-done");
     await land(page);
     await simulateVisualViewport(page, 844, 0, 1);
+
+    // 3 + 4 (round 2): portrait phone (360x640) with keyboard open in a tool stays portrait (never is-landscape),
+    // and a field low in the panel scrolls into view above the keyboard.
+    await setPhoneViewport(page, 360, 640);
+    await simulateVisualViewport(page, 640, 0, 1);
+    await page.click('[data-phone-tab="style"]');
+    await land(page);
+    await page.focus('[data-panel-low-field="สไตล์"]');
+    await simulateVisualViewport(page, 300, 0, 1);
+    const lowFieldGeom = await page.evaluate(() => {
+      const root = document.querySelector(".te-ph")!;
+      const clip = document.querySelector(".te-ph-frame")!.getBoundingClientRect();
+      const input = document.querySelector<HTMLInputElement>('[data-panel-low-field="สไตล์"]')!.getBoundingClientRect();
+      return {
+        isLandscape: root.classList.contains("is-landscape"),
+        clipTop: clip.top,
+        clipBottom: clip.bottom,
+        clipHeight: clip.height,
+        inputTop: input.top,
+        inputBottom: input.bottom,
+      };
+    });
+    assert.equal(lowFieldGeom.isLandscape, false, "360x640 with 300px keyboard stays portrait");
+    assert.ok(lowFieldGeom.clipTop >= 0 && lowFieldGeom.clipHeight >= 50 && lowFieldGeom.clipBottom <= 301, `clip visible: ${JSON.stringify(lowFieldGeom)}`);
+    assert.ok(lowFieldGeom.inputTop >= 0 && lowFieldGeom.inputBottom <= 301, `low panel field scrolled above keyboard: ${JSON.stringify(lowFieldGeom)}`);
+    await page.click(".te-ph-done");
+    await land(page);
+    await simulateVisualViewport(page, 640, 0, 1);
 
     // 10. Landscape phones (844x390, 667x375): ส่งออกคลิป & ดูเต็มจอ reachable on home; clip never covers write field under keyboard.
     for (const [width, height] of LANDSCAPE_SIZES) {
