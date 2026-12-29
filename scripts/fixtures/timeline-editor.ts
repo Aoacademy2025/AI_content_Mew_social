@@ -841,6 +841,8 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     const add = (picture: ClipPicture | null, number?: number) => {
       if (!picture || picture.atSec !== undefined) return;
       const one = all.get(picture.src) ?? { src: picture.src, picture, numbers: [], inUse: false };
+      const file = files.get(picture.src);
+      if (file) Object.assign(one, { clipDuration: file.clipDuration, keyword: file.keyword });
       all.set(picture.src, number ? { ...one, numbers: [...one.numbers, number], inUse: one.inUse || number === at + 1 } : one);
     };
     clip.windows.forEach(({ picture, edit: waiting }, place) => { if (waiting?.kind !== "ai") add(picture, place + 1); });
