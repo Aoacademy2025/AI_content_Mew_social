@@ -396,6 +396,46 @@ for (const kind of ["stock", "upload", "ai"] as const) {
   });
 }
 
+// The two possible deletions at zero have exactly the same times and window numbers.
+for (const kind of ["stock", "ai"] as const) for (const side of [0, 1]) {
+  check(`Opposite deletions (${kind}, requested ${side ? "right" : "left"}): the last deletion wins through undo and redo`, async () => {
+    const { clip, page, now, ask, arrive, pictures, made, openOrders, close } = await late(kind);
+    const remove = async (at: number) => {
+      await all.choose(page, "pictures", at);
+      assert.equal(await all.command(page, "picture-delete"), null);
+    };
+    await now.card("picture-0");
+    await now.seek(1_500);
+    await now.command("picture-split");
+    await saved(page);
+    await all.choose(page, "pictures", side);
+    await ask();
+    await remove(1 - side);
+    await all.undo(page);
+    await all.redo(page);
+    await all.undo(page);
+    await remove(side);
+    await all.undo(page);
+    await all.redo(page);
+    await saved(page);
+    const before = await pictures();
+    await arrive();
+    await saved(page);
+    assert.deepEqual(await pictures(), before);
+    assert.match(await all.said(page) ?? "", GONE);
+    assert.equal(clip.paid.length, kind === "ai" ? 1 : 0);
+    assert.equal(await openOrders(), clip.paid.length);
+    await now.card("picture-0");
+    await now.tool("picture");
+    if (kind === "ai") await now.find("ภาพที่สั่งไว้รออยู่");
+    else {
+      await now.tap("ใช้ซ้ำจากคลิปนี้");
+      assert.ok(await page.$(`[data-reuse="${made()}"]`));
+    }
+    await close();
+  });
+}
+
 check("The server refuses an AI picture: its order stays, also after a reload, and brings the same picture without another payment", async () => {
   let refuse = true;
   const { clip, page, now, pictures, ask, arrive, openOrders, orders, made, close } = await late("ai", { netErrors: true, answer: (one) => async (request) => {
