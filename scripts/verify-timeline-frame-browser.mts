@@ -401,6 +401,84 @@ check("CaptionList whole-line caps (no cut rows at 1440x900 & 1280x720, true N, 
   await playRun.close();
 });
 
+check("caption divider never shrinks the list on Right after resizing both other panes", async () => {
+  const { page, close } = await open("normal", { size: [1280, 720] });
+  for (const [selector, dx, dy] of [[".te-sep-panel", -60, 0], [".te-sep-h", 0, -40]] as const) {
+    const { x, y } = await page.$eval(selector, el => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy);
+    await page.mouse.up();
+    await land(page);
+  }
+  const width = () => page.$eval(".te-list-wrap", el => el.getBoundingClientRect().width);
+  const before = await width();
+  await page.focus(".te-sep-list");
+  await page.keyboard.press("ArrowRight");
+  await land(page);
+  const after = await width();
+  assert.ok(after >= before, `Right moved the list from ${before} to ${after}`);
+  assert.ok(before <= await page.$eval(".te-sep-list", el => Number(el.getAttribute("aria-valuemax"))));
+  await close();
+});
+
+for (const test of ["save over subtitles", "keyboard placement"]) check("presenter tool " + test, async () => {
+  const { page, change, close } = await open("presenterPlace", {
+    size: [1280, 720],
+    answer: ({ path }) => {
+      if (path.startsWith("/api/avatar-presets/")) return { body: { layout: null } };
+      if (path === "/api/heygen/preview-bg") return { body: { previewUrl: null } };
+      return null;
+    },
+  });
+  const tool = "[data-te-presenter-tool]";
+  await page.waitForSelector(tool);
+  if (test === "save over subtitles") {
+    await change({ timeMs: 6_200 });
+    await wind(page, 6_200);
+    await land(page);
+    const hits = await page.$eval(tool, el => {
+      const save = [...el.querySelectorAll("button")].find(b => b.textContent?.includes("บันทึกตำแหน่งนี้"))!;
+      const r = save.getBoundingClientRect();
+      const sub = document.querySelector(".te-stage-sub-drag > div")!.getBoundingClientRect();
+      const x = (Math.max(r.left, sub.left) + Math.min(r.right, sub.right)) / 2;
+      const y = (Math.max(r.top, sub.top) + Math.min(r.bottom, sub.bottom)) / 2;
+      return { overlap: y > sub.top && y < sub.bottom && y > r.top && y < r.bottom,
+        save: save.contains(document.elementFromPoint(x, y)),
+        layer: document.elementsFromPoint(x, y).some(node => !!node.closest("[data-te-clip-layers]")) };
+    });
+    assert.deepEqual(hits, { overlap: true, save: true, layer: false });
+  } else {
+    const slider = tool + " input[type=range]";
+    await page.focus(slider);
+    await page.keyboard.down("Shift");
+    await page.keyboard.press("Tab");
+    await page.keyboard.up("Shift");
+    const box = tool + " [tabindex='0']:focus";
+    assert.ok(await page.$(box), "Shift+Tab from size reaches the presenter");
+    for (const selector of [box, slider]) assert.match(await page.$eval(selector, el => el.getAttribute("aria-label") ?? ""), /[ก-๙]/);
+    const position = () => page.$eval(box, el => [parseFloat(el.style.left), parseFloat(el.style.top)]);
+    const start = await position();
+    await page.keyboard.press("ArrowLeft");
+    const small = await position();
+    await page.keyboard.down("Shift");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.up("Shift");
+    const big = await position();
+    assert.ok(start[0] > small[0] && small[0] - big[0] > start[0] - small[0]);
+    await page.keyboard.press("ArrowUp");
+    assert.ok((await position())[1] < start[1]);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowRight");
+    assert.ok((await position())[0] > big[0]);
+    assert.equal((await position())[1], start[1]);
+  }
+  await close();
+});
+
 check("ClipStage: real preview layers (broll, headline, stat cards, logo), headline & subtitle drag, small-clip scale, presenter tool", async () => {
   // Real layers with staged broll, headline, stat cards, captions + headline drag (item 5) + subtitle drag + small clip scale (item 6)
   const { page, calls, change, now, close } = await open("picturesWait", { size: [1440, 900] });
@@ -466,12 +544,23 @@ check("ClipStage: real preview layers (broll, headline, stat cards, logo), headl
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   });
   assert.ok(subBox, "visible subtitle overlay found for drag");
+  const originalHeight = (await now()).model.subtitle.look.verticalPos;
+  await page.mouse.move(subBox.x, subBox.y);
+  await page.mouse.down();
+  await page.mouse.move(subBox.x, subBox.y - 30, { steps: 4 });
+  await page.keyboard.press("Escape");
+  await page.mouse.move(subBox.x, subBox.y - 45);
+  await page.mouse.up();
+  await land(page);
+  assert.equal((await calls("drag.cancel")).length, 1, "Escape cancels subtitle height");
+  assert.equal((await now()).model.subtitle.look.verticalPos, originalHeight, "movement after Escape cannot change the height");
+  assert.equal((await calls("drag.commit")).length, 1, "release after Escape does not commit");
   await page.mouse.move(subBox.x, subBox.y);
   await page.mouse.down();
   await page.mouse.move(subBox.x, subBox.y - 30, { steps: 4 });
   await page.mouse.up();
   await land(page);
-  assert.equal((await calls("drag.start")).length, 2, "subtitle drag calls drag.start once");
+  assert.equal((await calls("drag.start")).length, 3, "each subtitle drag starts once");
   assert.equal((await calls("drag.commit")).length, 2, "subtitle drag calls drag.commit once");
 
   // Item 6: on small clip (< 340px wide at 1024x768), subtitle box scales down with WORDS_DRAWN_AT_PX
@@ -563,6 +652,7 @@ check("Command preview (pointsAt): hover & keyboard focus show ถ้ากด�
   const { page, close } = await open("chosenCaption", { size: [1440, 900] });
   await wind(page, 1_000);
 
+  const controls = await page.evaluateHandle(() => [...document.querySelectorAll(".te-cap-col button, .te-rw-input")]);
   // Hover "ลบ" command -> wait > 120ms -> preview appears
   await page.hover('[data-te-command="caption-delete"]');
   await new Promise((r) => setTimeout(r, TIMELINE.previewAfterMs + 100));
@@ -585,6 +675,10 @@ check("Command preview (pointsAt): hover & keyboard focus show ถ้ากด�
   await land(page);
   assert.equal(await page.$("[data-te-preview-words]"), null);
   assert.equal(await page.$("[data-te-striped]"), null);
+
+  assert.ok(await controls.evaluate((nodes) => nodes.length > 0 && nodes.every((node) => node.isConnected && node.getClientRects().length)),
+    "the same caption controls return after the preview");
+  await controls.dispose();
 
   // Keyboard focus on "รวมกับถัดไป" (Tab into it so :focus-visible matches)
   await page.focus('[data-te-command="caption-split"]');
@@ -823,6 +917,43 @@ check("MoreMenu (อื่น ๆ): red dot before open, focus trap, projects op
   await errRun.page.waitForSelector(".te-mp-note-item");
   assert.match(await errRun.page.$eval(".te-mp-note-item", (el) => el.textContent ?? ""), /กลับมาแล้ว/);
   await errRun.close();
+});
+
+check("Notices: listening starts only after play succeeds and ignores late answers after pause or replacement", async () => {
+  const { page, change, close } = await open("spokenLength");
+  const listen = ".te-notice-btn[aria-pressed]";
+  const pressed = () => page.$eval(listen, (button) => button.getAttribute("aria-pressed"));
+  // Control the order of answers independently of media loading.
+  const audio = await page.$(".te-notice-strip audio");
+  assert.ok(audio);
+  const control = await audio.evaluateHandle((el) => {
+    const requests: ((ok: boolean) => void)[] = [];
+    el.play = () => new Promise<void>((resolve, reject) => requests.push((ok) => ok ? resolve() : reject(new Error("blocked"))));
+    return (index: number, ok: boolean) => requests[index]!(ok);
+  });
+  const answer = async (index: number, ok: boolean) => {
+    await control.evaluate((finish, i, success) => finish(i, success), index, ok);
+    await land(page);
+  };
+  await page.click(listen);
+  assert.equal(await pressed(), "false");
+  await answer(0, false);
+  assert.equal(await pressed(), "false");
+  await page.click(listen);
+  await page.click(listen);
+  await answer(1, true);
+  assert.equal(await pressed(), "false");
+  await page.click(listen);
+  await answer(2, true);
+  assert.equal(await pressed(), "true");
+  await page.click(listen);
+  assert.equal(await pressed(), "false");
+  await page.click(listen);
+  await change({ desk: { notices: [] } });
+  await answer(3, true);
+  await change({ desk: { notices: [{ id: "spoken-length", tone: "news", words: "ฟังอีกครั้ง", listen: "/voice/sample.mp3", buttons: [], dismiss: null }] } });
+  assert.equal(await pressed(), "false");
+  await close();
 });
 
 check("Notices: single strip at a time, spokenLength listen, darkOpening advice, question Esc, conflict non-dismissable", async () => {

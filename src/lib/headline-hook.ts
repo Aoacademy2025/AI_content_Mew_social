@@ -2,6 +2,7 @@ import { CURRENT_LOOK, isCurrentLook, lookField, withLookText, type Look } from 
 import type { ActiveStylePackId } from "./style-pack-catalog";
 import { openingTitle, truncateAtWordBoundary } from "./opening-title";
 import { sanitizeSubtitleDisplayText } from "./subtitle-text-sanitization";
+import { clampTailHoldMs } from "./tail-hold";
 
 export { firstHeadlineLine, truncateAtWordBoundary } from "./opening-title";
 
@@ -464,6 +465,55 @@ export function headlineTiming(hook: { startMs?: number; durationMs: number; who
   return { startMs: clamp(hook.startMs ?? 0, 0, total - durationMs), durationMs };
 }
 
+/** The title has a place of its own on the time line: it starts later, or stays for the whole clip. */
+export const isTimedHeadline = (hook: { startMs?: number; wholeClip?: boolean } | null | undefined): boolean =>
+  Boolean(hook?.startMs || hook?.wholeClip);
+
+/** The clip length a title is measured with. A timed one may stand over the held end too, by the frames of the file. */
+export function headlineClipMs(
+  hook: { startMs?: number; wholeClip?: boolean } | null | undefined, durationMs: number, tailHoldMs: number,
+): number {
+  if (!isTimedHeadline(hook)) return durationMs;
+  return Math.round((Math.round(durationMs * 30 / 1000) + Math.round(clampTailHoldMs(tailHoldMs) * 30 / 1000)) * 1000 / 30);
+}
+
+/**
+ * Where a hand puts the title: its start, its end, or all of it. `clip`: its length without the held end. One that starts
+ * with the clip ends inside the film, a later one may stand over the held end too.
+ */
+export function moveHeadlineTime(
+  { startMs, endMs }: { startMs: number; endMs: number }, part: "start" | "end" | "whole", toMs: number,
+  clip: { durationMs: number; tailHoldMs: number },
+): { startMs: number; endMs: number } {
+  if (part === "end" && !startMs) return { startMs, endMs: clampHeadlineHookDurationMs(toMs, clip.durationMs) };
+  const total = headlineClipMs({ startMs: 1 }, clip.durationMs, clip.tailHoldMs);
+  const length = (ms: number) => clampHeadlineHookDurationMs(ms, total);
+  if (part === "end") return { startMs, endMs: startMs + Math.min(length(toMs - startMs), total - startMs) };
+  if (part === "start") return { startMs: clamp(Math.round(toMs), Math.max(0, endMs - length(total)), Math.max(0, endMs - length(0))), endMs };
+  const own = length(endMs - startMs);
+  const from = clamp(Math.round(toMs), 0, total - own);
+  return { startMs: from, endMs: from + own };
+}
+
+export type HeadlineTime = Pick<HeadlineHookConfig, "startMs" | "durationMs" | "timeChosen">;
+
+/**
+ * What a change means for the time of the title. A start or a length of its own ends "the whole clip", and switching that
+ * off brings back `before`, the time it had until then. Null: nobody knows, so it gets the usual opening time.
+ */
+export function headlineTimePatch(
+  patch: Partial<HeadlineHookConfig>, current: HeadlineHookConfig, before: HeadlineTime | null,
+): Partial<HeadlineHookConfig> {
+  if (patch.wholeClip) return { ...patch, startMs: undefined };
+  const own = patch.startMs !== undefined || patch.durationMs !== undefined;
+  const chosen = patch.startMs !== undefined && !("timeChosen" in patch) ? { timeChosen: true as const } : {};
+  if (!current.wholeClip || !(own || "wholeClip" in patch)) return { ...patch, ...chosen };
+  return {
+    startMs: before?.startMs, durationMs: before?.durationMs, timeChosen: before?.timeChosen,
+    ...patch, ...chosen, wholeClip: undefined,
+  };
+}
+
 export function headlineStartFrame(hook: { startMs?: number; wholeClip?: boolean } | null | undefined, fps: number) {
   return hook?.startMs && !hook.wholeClip ? Math.ceil(hook.startMs * fps / 1000) : 0;
 }
@@ -604,9 +654,10 @@ export const isScriptTitle = (hook: Partial<HeadlineHookConfig>) => hook.leadTex
 /** The time of a title nobody set one for: with the voice for a title from the script, else by the length of the clip. */
 export function automaticTitleTime(
   hook: HeadlineHookConfig, totalDurationMs: number,
-): Pick<HeadlineHookConfig, "durationMs" | "timeChosen"> {
+): Pick<HeadlineHookConfig, "durationMs" | "timeChosen" | "startMs" | "wholeClip"> {
   const durationMs = isScriptTitle(hook) ? SMART_DEFAULT_HEADLINE_DURATION_MS : autoHeadlineHookDurationMs(totalDurationMs);
-  return { durationMs: clampHeadlineHookDurationMs(durationMs, totalDurationMs), timeChosen: undefined };
+  return { durationMs: clampHeadlineHookDurationMs(durationMs, totalDurationMs), timeChosen: undefined,
+    ...(isTimedHeadline(hook) ? { startMs: undefined, wholeClip: undefined } : {}) };
 }
 
 /**

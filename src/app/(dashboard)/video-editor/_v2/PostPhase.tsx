@@ -103,6 +103,8 @@ export function PostPhase({
   onHeadlineHookChange,
   backgroundMusic,
   onBackgroundMusicChange,
+  voiceVolume,
+  onVoiceVolumeChange,
   logoEligible,
   logoEntitlement,
   logoEntitlementStalled,
@@ -148,6 +150,8 @@ export function PostPhase({
   onHeadlineHookChange: (next: HeadlineHookConfig | undefined) => void;
   backgroundMusic?: BackgroundMusicEdit;
   onBackgroundMusicChange?: (next: BackgroundMusicEdit | undefined, mirror?: BackgroundMusicEdit) => void;
+  voiceVolume?: number;
+  onVoiceVolumeChange?: (next: number | undefined) => void;
   logoEligible: boolean;
   logoEntitlement: LogoEntitlementState;
   /** HERO-17: the automatic retry ladder is spent, so the panel must offer a manual one. */
@@ -201,6 +205,8 @@ export function PostPhase({
     onHeadlineHookChange,
     backgroundMusic,
     onBackgroundMusicChange,
+    voiceVolume,
+    onVoiceVolumeChange,
     logoEligible,
     projectSaveStatus,
     onRetryProjectSave,
@@ -556,6 +562,7 @@ export function PostPhase({
                 playing={ed.playing}
                 spans={ed.brollTimelineSpans}
                 edits={ed.windowEdits}
+                videoRef={ed.videoRef}
               />
               <LogoOverlayPreview
                 value={logoOverlay}
@@ -564,7 +571,7 @@ export function PostPhase({
               />
               <HeadlineHookPreview
                 hook={ed.headlineHook}
-                totalDurationMs={ed.totalDurationMs}
+                totalDurationMs={ed.titleClipMs}
                 videoRef={ed.videoRef}
                 playing={ed.playing}
                 onTopPercent={(topPercent) => ed.setHeadlineHook({ topPercent })}
@@ -593,7 +600,7 @@ export function PostPhase({
                 statCards={plannedStatCards}
                 headlineHook={previewTitle}
                 words={ed.preview?.words}
-                clipMs={ed.totalDurationMs}
+                clipMs={ed.titleClipMs}
               />
               {ed.adjustingAvatar && ed.canAdjustAvatar && ed.preview && (
                 <AvatarAdjustOverlay

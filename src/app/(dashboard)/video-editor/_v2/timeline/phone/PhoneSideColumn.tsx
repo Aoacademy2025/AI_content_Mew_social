@@ -236,7 +236,8 @@ function ToolSideContext({
       model.selection?.row === "captions"
         ? caps.findIndex((c) => c.id === model.selection!.id)
         : -1;
-    const idx = selectedIdx >= 0 ? selectedIdx : 0;
+    const now = model.transport.clock.now();
+    const idx = selectedIdx >= 0 ? selectedIdx : Math.max(0, caps.findIndex(c => now >= c.startMs && now < c.endMs));
     const active = caps[idx];
     if (!active) return null;
     const step = (delta: -1 | 1) => {
@@ -337,10 +338,10 @@ function ToolSideContext({
         </div>
       );
     }
-    const endMs = Math.min(h.durationMs, model.transport.durationMs);
+    const { startMs, endMs } = model.rows.headline.cards[0] ?? { startMs: 0, endMs: Math.min(h.durationMs, model.transport.durationMs) };
     return (
       <div className="te-ph-tool-ctx">
-        <span className="te-ph-chip">พาดหัว 0:00–{formatMinutesSeconds(endMs)}</span>
+        <span className="te-ph-chip">พาดหัว {formatMinutesSeconds(startMs)}–{formatMinutesSeconds(endMs)}</span>
         <button type="button" className="te-ph-word-btn" data-phone-opener="write-headline-1" onClick={() => onEditHeadline(1)}>
           <span data-te-dots>{h.headline || "บรรทัด 1"}</span>
           <PhoneIcon name="pen" className="te-ph-cap-pen" />
@@ -516,13 +517,7 @@ export function PhoneSideColumn({
           compactHead={vp.low}
           hideIcons={vp.low}
           headTrailing={mode === "rows" ? fullScreenIconBtn : undefined}
-          onWriteCaption={() => {
-            const selectedId =
-              model.selection?.row === "captions"
-                ? model.selection.id
-                : model.rows.captions.cards[0]?.id;
-            if (selectedId) onEditCaption(selectedId);
-          }}
+          onWriteCaption={onEditCaption}
           onWriteHeadline={() => onEditHeadline(1)}
         />
         {mode === "rows" && !vp.veryLow && (
@@ -542,7 +537,7 @@ export function PhoneSideColumn({
           model={model}
           showStrip={showToolStrip}
           showMute={false}
-          trailing={fullScreenIconBtn}
+          trailing={vp.roomyTool ? undefined : fullScreenIconBtn}
           className="is-inline"
         />
         <ToolSideContext
@@ -551,6 +546,12 @@ export function PhoneSideColumn({
           onEditCaption={onEditCaption}
           onEditHeadline={onEditHeadline}
         />
+        {vp.roomyTool && (
+          <button type="button" className="te-ph-fs-btn" onClick={onOpenFull}>
+            <PhoneIcon name="full" />
+            <span>ดูเต็มจอ</span>
+          </button>
+        )}
       </div>
     );
   }

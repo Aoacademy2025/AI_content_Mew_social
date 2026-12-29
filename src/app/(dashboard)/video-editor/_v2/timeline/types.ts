@@ -60,6 +60,9 @@ export type Command<Given extends unknown[] = []> = Able & { run: (...given: Giv
 /** Something that is on or off. */
 export type Switch = Able & { on: boolean; set: (on: boolean) => void };
 
+/** Which of the two layouts is on the screen, by the names the usage events have for them. */
+export const surface = () => (window.innerWidth < TIMELINE.computerFromPx ? "mobile" : "desktop");
+
 /** Presses it, or says why it cannot be pressed (`TimelineEditorModel.say`). For every button of the page. */
 export function press<Given extends unknown[]>(command: Command<Given>, say: (words: string) => void, ...given: Given) {
   if (command.available) command.run(...given);
@@ -148,6 +151,8 @@ export type FilmStrip = { src: string; still: boolean; startSec: number };
 export type PictureCard = TimelineCard & {
   /** `ClipWindow.index`: the number the functions of `picture` want. */
   windowIndex: number;
+  /** `ClipWindow.place`: only while splits or deletes wait. */
+  place?: number;
   /** The "4" of "ภาพ 4". */
   number: number;
   /** Where its small frames come from. A waiting picture has its own file. Null: plain colour. */
@@ -591,6 +596,11 @@ export const PICTURES_LATER = "ใส่ภาพใหม่ครบ 10 คร
  *   are what they were, and the draft still has its pictures. An hour later the same pictures go in. The same eleventh
  *   job without the field is charged as today.
  */
+/**
+ * One place of the clip, whatever number it has by now: halves get other numbers when one of them goes and when the
+ * pictures are put in. `index` is its number at this moment, null while it is not there. `id` never changes.
+ */
+export type PicturePlace = { readonly id: number; readonly index: number | null };
 export type PictureTool = {
   /** May pictures of this clip be changed? With the words of the plan when not. */
   right: Able;
@@ -613,8 +623,12 @@ export type PictureTool = {
    * the length of the film as the search or the upload gave it, for a still that of its place. A choice that the clip cannot take
    * now is kept and given again by the model. False: this picture cannot be used at all, and the reason was said. That
    * pictures are being put in is no such reason.
+   *
+   * What comes later than the press is given to the place it was asked for (`placeAt`), not to a number. When that is
+   * gone the answer is false, no other place gets the picture, and the person is told where it is kept.
    */
-  choose: (windowIndex: number, choice: PictureChoice) => boolean;
+  choose: (at: number | PicturePlace, choice: PictureChoice) => boolean;
+  placeAt: (windowIndex: number) => PicturePlace;
   /** "ใช้ซ้ำจากคลิปนี้": a picture that is in this clip already, at the chosen place too. */
   reuse: {
     /**
@@ -664,6 +678,8 @@ export type PictureTool = {
   motion: {
     /** The scene of the chosen picture, the waiting one first. Null: it is none. */
     now: MotionTemplateConfig | null;
+    /** The same of any picture, for two that change places. */
+    sceneOf: (windowIndex: number) => MotionTemplateConfig | null;
     /** What is said while a picture is on screen: the words of a new scene. */
     wordsOf: (windowIndex: number) => string;
     /** Colours and letters a new scene takes from this clip. */
@@ -818,7 +834,7 @@ export type TimelineExportInput = {
     project?: { canRunProjectOperation: () => boolean; activeExportJobId: string | null };
     /** Picture count includes changes to transitions. The banner also covers edits without individual marks. */
     editor?: Pick<PostPhaseEditor, "pendingBrollEditCount"> & Partial<Pick<PostPhaseEditor,
-      "firstEmptyCaption" | "pendingEditBanner" | "dualTikTokExport" | "setDualTikTokExport"
+      "firstEmptyCaption" | "pendingEditBanner" | "dualTikTokExport" | "setDualTikTokExport" | "baseUrl" | "work" | "voiceVolume"
     >>;
   };
   model: Omit<TimelineEditorModel, "exporting">;
@@ -839,6 +855,8 @@ export type TimelineLinks = {
   /** Any other address of the studio: prices, help, "ดูในคลิปของฉัน", the account. */
   go: (href: string) => void;
   openProject: (projectId: string) => void;
+  /** This project was just deleted: on to the next one, or to the clips, and nothing is saved into it any more. */
+  deleted: (next: string | null) => void;
   /** "เริ่มโปรเจกต์ใหม่", "ทำคลิปใหม่" */
   newProject: Command;
   /** "กลับไปหน้าตาเดิม" */

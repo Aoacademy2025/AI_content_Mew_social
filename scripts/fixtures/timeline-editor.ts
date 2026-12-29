@@ -23,6 +23,7 @@ import type { HeadlineEditorStylePreset, LogoEditorStylePreset, SubtitleEditorSt
 import {
   mergeCaptionWithNext, splitCaption, type V2Caption, type V2CardLen, type V2CardOverrides, type V2SubConfig,
 } from "../../src/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { aiPicturePlaced } from "../../src/lib/ai-picture-orders";
 import { backgroundMusicTrackFilename, speechSegments, type BackgroundMusicEdit } from "../../src/lib/background-music";
 import { moveBrollBoundary } from "../../src/lib/broll-timeline-boundary";
 import { avatarLayerUnavailableReason } from "../../src/lib/editor-layer-visibility";
@@ -333,7 +334,7 @@ function kept() {
 }
 
 /** Read all the time, so nobody wants to know. */
-const QUIET = /^(transport\.clock|words\.loanwordSpans|picture\.motion\.wordsOf|presenter\.given)/;
+const QUIET = /^(transport\.clock|words\.loanwordSpans|picture\.motion\.(wordsOf|sceneOf)|presenter\.given)/;
 
 export type LiveTimeline = {
   now: () => { model: TimelineEditorModel; session: ClipSession };
@@ -994,7 +995,10 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
           },
         },
         request: { accountId: base.accountId, projectId: base.projectId, videoJobId: base.baseJobId!, ...base.pictureSearch },
-        choose: (index, choice) => {
+        // Here every picture keeps its number.
+        placeAt: (index) => memo(`place ${index}`, [], () => ({ id: index, index })),
+        choose: (at, choice) => {
+          const index = typeof at === "number" ? at : at.index!;
           if (facts.picturesOff) { say(facts.picturesOff); return false; }
           const made = madeWithAt.get(index)!;
           if (choice.kind === "original") {
@@ -1005,6 +1009,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
           const still = choice.kind === "ai" || (choice.kind === "upload" && choice.stillImage);
           const file = { picture: { src: choice.src, still }, keyword: choice.kind === "stock" ? choice.keyword : null, clipDuration: still ? undefined : choice.clipDuration };
           if (choice.kind !== "ai") chosenFiles.add(choice.src);
+          else if (choice.imageJobId) aiPicturePlaced(choice.imageJobId);
           meet(file);
           putAt(index, { ...file, edit: { ...choice, stillImage: still } });
           return true;
@@ -1035,6 +1040,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
         ai: rights.aiPicture, aiReason: rights.aiPicture ? null : "คลิปนี้สร้างภาพด้วย AI ไม่ได้", setAiLeft: nothing,
         motion: {
           now: pictureAt < 0 ? null : clip.windows[pictureAt].edit?.motionTemplate ?? null,
+          sceneOf: (index) => clip.windows.find((item) => item.index === index)?.edit?.motionTemplate ?? null,
           wordsOf: (index) => {
             const window = clip.windows.find((item) => item.index === index);
             return window ? clip.captions.filter((item) => item.startMs < window.endMs && item.endMs > window.startMs).map((item) => item.text).join(" ") : "";
@@ -1061,6 +1067,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
         saved: savedLooks([{ id: "saved-1", kind: "subtitle" as const, name: "ซับประจำร้าน", createdAt: DAY, updatedAt: DAY, config: { ...stylePackSubtitlePreset(activeStylePacks()[0]) } }], (look) => edit({ look: { ...clip.look, ...look.config } })),
       },
       headline: {
+        wholeClip: { ...CAN, on: !!clip.headline.wholeClip, set: (wholeClip) => edit({ headline: { ...clip.headline, wholeClip } }) },
         value: clip.headline, set: (patch) => edit({ headline: { ...clip.headline, ...patch } }),
         shownAtPercent: !clip.headline.enabled ? null : clip.headline.anchor === "bottom" ? 100 - headlineHookOffsetPercent(clip.headline) : headlineHookOffsetPercent(clip.headline),
         automaticTime: { on: !clip.headline.timeChosen, use: () => edit({ headline: { ...clip.headline, durationMs: autoHeadlineHookDurationMs(durationMs), timeChosen: undefined } }) },
@@ -1112,7 +1119,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
         handedOver: desk.exporting.step === "ready", expiringGrant: null,
       },
       links: {
-        back: nothing, go: nothing, openProject: nothing, newProject: { ...CAN, run: nothing }, oldLook: nothing, saveAsBrand: { ...CAN, run: nothing },
+        back: nothing, go: nothing, openProject: nothing, deleted: nothing, newProject: { ...CAN, run: nothing }, oldLook: nothing, saveAsBrand: { ...CAN, run: nothing },
       },
     };
   };

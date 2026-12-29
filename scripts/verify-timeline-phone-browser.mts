@@ -509,6 +509,21 @@ async function run() {
     await close();
   });
 
+  check("subtitle tool opens on the caption at the red line with no selection", async () => {
+    const { page, change, now, close } = await open("normal", { size: [390, 844], desk: { toolOpen: false }, answer: phoneAnswer });
+    const card = (await now()).model.rows.captions.cards[3];
+    await change({ timeMs: card.startMs + 100 });
+    assert.equal((await now()).model.selection, null);
+    await page.click('[data-phone-tab="subtitle"]');
+    await land(page);
+    const edit = '[data-phone-opener="write-caption"]';
+    assert.equal(await page.$eval(edit, el => el.getAttribute("aria-label")), "แก้คำซับ " + card.number);
+    await page.click(edit);
+    await land(page);
+    assert.equal((await now()).model.selection?.id, card.id);
+    await close();
+  });
+
   check("3. all six real tools open: sub-tabs in head row beside เสร็จ, ส่งออกคลิป hidden, panel scrolls, clip visible", async () => {
     const { page, close } = await open("chosenCaption", { size: [390, 844], desk: { toolOpen: false }, answer: phoneAnswer });
 
@@ -516,6 +531,7 @@ async function run() {
 
     for (const [width, height] of SHOT_SIZES) {
       await setPhoneViewport(page, width, height);
+      const clipHeights: Partial<Record<(typeof tabs)[number], number>> = {};
       for (const tabId of tabs) {
         await page.click(`[data-phone-tab="${tabId}"]`);
         await land(page);
@@ -544,6 +560,12 @@ async function run() {
             hasHead: Boolean(headR),
             sameHeadBand,
             overlapDone,
+            clipHeight: clipR.height,
+            // Everything beside the clip has room there: not cut at the side, not under the panel.
+            sideCut: Array.from(document.querySelectorAll<HTMLElement>(".te-ph-col button, .te-ph-col .te-ph-chip, .te-ph-col .te-ph-time")).filter((node) => {
+              const r = node.getBoundingClientRect();
+              return node.checkVisibility() && (r.right > window.innerWidth || r.bottom > doneR.top + 1 || r.left < clipR.right);
+            }).map((node) => node.textContent || node.getAttribute("aria-label")),
             clipVisible: clipR.top >= 0 && clipR.height >= 120 && clipR.bottom < doneR.top + 4,
             overflowX: document.documentElement.scrollWidth - window.innerWidth,
           };
@@ -555,6 +577,8 @@ async function run() {
         assert.equal(toolCheck.sameHeadBand, true, `sub-tabs/head stand beside เสร็จ in ${tabId} at ${width}x${height}`);
         assert.equal(toolCheck.overlapDone, false, `head controls clear of เสร็จ in ${tabId} at ${width}x${height}`);
         assert.equal(toolCheck.clipVisible, true, `clip visible in ${tabId} at ${width}x${height}`);
+        clipHeights[tabId] = toolCheck.clipHeight;
+        assert.deepEqual(toolCheck.sideCut, [], `nothing beside the clip is cut in ${tabId} at ${width}x${height}`);
         assert.equal(toolCheck.overflowX, 0, `no overflowX in ${tabId} at ${width}x${height}`);
 
         // Point 4: Headline tool hides the panel's duplicate writing plate on phones; side column is the one place.
@@ -590,6 +614,8 @@ async function run() {
 
         assert.deepEqual(await measurePhoneClean(page, { main: false }), {}, `tool ${tabId} at ${width}x${height}`);
       }
+      // A short tool leaves its free height to the clip instead of an empty half page.
+      assert.ok(clipHeights.logo! >= clipHeights.picture! + 24, `the clip is higher in the short logo tool at ${width}x${height} (${JSON.stringify(clipHeights)})`);
       await page.click(".te-ph-panel-done");
       await land(page);
     }
@@ -856,7 +882,7 @@ async function run() {
           }),
         };
       });
-      assert.deepEqual(check.labels, ["แก้คำ", "แยก", "รวมถัดไป", "ย้าย", "ลบ"], `all 5 commands present in ทุกแถว (${label})`);
+      assert.deepEqual([...check.labels].sort(), ["แก้คำ", "แยก", "รวมถัดไป", "ย้าย", "ลบ"].sort(), `all 5 commands present in ทุกแถว (${label})`);
       assert.deepEqual(check.bad, [], `all 5 commands visible without scroll or cut in ทุกแถว (${label})`);
     };
 
@@ -918,6 +944,28 @@ async function run() {
     await land(page);
     assert.equal((await now()).model.rows.captions.shown?.on, true, "row switch toggles captions back on");
 
+    await page.click(".te-ph-done");
+    await land(page);
+    await setPhoneViewport(page, 390, 844);
+
+    // The commands beside the clip in ทุกแถว show their whole name, for each kind of card.
+    await page.click(".te-ph-rows-btn");
+    await land(page);
+    for (const [width, height] of SHOT_SIZES) for (const id of ["picture-0", "caption-1", "headline-0", "music-0"]) {
+      await setPhoneViewport(page, width, height);
+      await page.$eval(`.tr-card[data-card-id="${id}"]`, (node) => (node as HTMLElement).click());
+      await land(page);
+      const names = await page.$$eval(".te-ph-cmd.is-stacked .te-ph-cmd-btn", (nodes) => nodes.map((node) => {
+        const words = document.createRange();
+        words.selectNodeContents(node);
+        const inner = words.getBoundingClientRect(), outer = node.getBoundingClientRect();
+        const go = document.querySelector(".te-ph-go")?.getBoundingClientRect();
+        return { name: node.textContent, cut: inner.left < outer.left || inner.right > outer.right || (!!go && go.height > 0 && outer.bottom > go.top) };
+      }));
+      assert.ok(names.length > 1, `${id} has commands in ทุกแถว`);
+      assert.deepEqual(names.filter(({ cut }) => cut), [], `${id}: no command of ทุกแถว is cut or covered at ${width}x${height}`);
+    }
+    await setPhoneViewport(page, 390, 844);
     await page.click(".te-ph-done");
     await land(page);
 
@@ -1049,6 +1097,14 @@ async function run() {
     assert.equal(presInfo.overflowX, 0);
     for (const b of presInfo.btns) {
       assert.ok(b.h >= 43.5 && b.w >= 43.5 && b.right <= 391, `presenter button fits & >= 44px: ${JSON.stringify(b)}`);
+    }
+    for (const reverse of [false, true]) {
+      if (reverse) await page.keyboard.down("Shift");
+      for (let i = 0; i < 7; i++) {
+        await page.keyboard.press("Tab");
+        assert.ok(await page.$("[data-te-presenter-tool] :focus"), "Tab stays inside the presenter tool");
+      }
+      if (reverse) await page.keyboard.up("Shift");
     }
     await page.keyboard.press("Escape");
     await land(page);

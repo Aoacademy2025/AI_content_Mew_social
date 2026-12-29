@@ -51,6 +51,15 @@ export type FirstPicture =
 export type ClipWindow = ClipSpan & {
   /** The number the server knows it by. Not its place on the time line. */
   index: number;
+  /** Its place among the others while splits or deletes wait. Without it the number says it. */
+  place?: number;
+  /** The window of the present base it is made of, and of the clip as it was first made. Missing: the same as `index`. */
+  baseIndex?: number;
+  originalIndex?: number;
+  /** The window as the next file has it. Only while something waits. The preview draws from it. */
+  window?: Record<string, unknown>;
+  /** A movement can be chosen for the picture it shows, as far as the server has said. Only the detailed editor asks. */
+  canMove?: boolean;
   /** What is on screen now: the waiting picture if there is one, else the one in the clip. Null for a scene drawn by code that is not in the film yet. */
   picture: ClipPicture | null;
   /** The word its picture was searched with. Null when it was not searched. */
@@ -172,8 +181,9 @@ export type AgentChanges = {
 
 /** A window's change as `PUT .../subtitle-draft` takes it: the server's own names and seconds. */
 export type WebWindowEdit = Omit<ServerWindowEdit, "index" | "replacementKind"> & {
-  /** `original`: the first picture, taken by the server from its own record. Left out when only time, `fit` … change. */
-  replacementKind?: ServerWindowEdit["replacementKind"] | "original";
+  /** `original`: the first picture, taken by the server from its own record. Left out when only time, `fit` … change.
+   *  `style`: a new half shows the picture the clip has now, not the one the draft has for its parent. */
+  replacementKind?: ServerWindowEdit["replacementKind"] | "original" | "style";
 };
 
 /** `edit: null`: back to the picture in the present base. */
@@ -184,6 +194,8 @@ export type WebDraftOverlays = {
   headlineHook?: HeadlineHookConfig | null;
   logoOverlay?: LogoOverlayConfig | null;
   backgroundMusic?: BackgroundMusicEdit | null;
+  /** 0 to 2, 0 is silent. `null`: as the clip was made. */
+  voiceVolume?: number | null;
 };
 
 /** What the body of `PUT /api/editor-projects/:id/subtitle-draft` may carry beside the words. */
@@ -436,10 +448,16 @@ export type DetailedClipSession = ClipSessionFromHook & {
    * changed: the version of this page is without it then. False: it cannot now, and is to be asked for again.
    */
   takeBack: (parts: ClipWorkParts) => boolean;
+  /** The project was taken away: nothing of this page is saved into it any more. The page goes elsewhere after this. */
+  gone: () => void;
   /** A picture was chosen that the clip cannot take now. A press on its way makes no file without it (`pictures_stopped`). */
   pictureWaits: () => void;
   /** Null: there is one version. */
   conflict: ClipConflict | null;
+  /** The server takes no splits and no deletes. Known from the first one it refused. */
+  structureOff: boolean;
+  /** Whether the voice of the clip is a file of its own, in the server's words. Null: it has not said it. */
+  voiceAvailable: boolean | null;
   /** Why no AI picture can be made for this clip, in the server's words. Null: it can, or nobody said why not. */
   aiPictureReason: string | null;
 };

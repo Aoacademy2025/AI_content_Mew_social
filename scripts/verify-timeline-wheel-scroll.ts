@@ -82,8 +82,8 @@ assert.match(
 );
 assert.match(
   timelineSource,
-  /const onTimelineWheel = \(event: WheelEvent\) => \{\s*(?:\/\/.*\s*)*if \(dragRef\.current \|\| scrubbingRef\.current\) return;/,
-  "the wheel handler bails out while a caption edge is being dragged or the playhead is being scrubbed",
+  /const onTimelineWheel = \(event: WheelEvent\) => \{\s*(?:\/\/.*\s*)*if \(dragRef\.current \|\| brollBoundaryDragRef\.current \|\| scrubbingRef\.current\) return;/,
+  "the wheel handler bails out while a caption edge, picture boundary or playhead is being dragged",
 );
 
 console.log("Timeline wheel-scroll wiring verified.");

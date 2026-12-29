@@ -87,6 +87,35 @@ check("\"the newest\" takes over all of the other window's project, keeps the wo
   await close();
 });
 
+check("\"the newest\" and then the clip cannot be read: this window's headline, song and voice level are gone at once, and the next change is not saved over the other window's", async () => {
+  const clip = await studio.clip(CLIP);
+  let fails = false;
+  const { page, close } = await visit(clip, {
+    netErrors: true,
+    answer: async (request) => fails && request.path.startsWith("/api/videos/jobs/") ? { status: 500, body: {} } : clip.answer(request),
+  });
+  const { draftJson } = await clip.row();
+  const theirs = { ...JSON.parse(draftJson!), headlineHook: { enabled: true, headline: "ของอีกหน้าต่าง" }, backgroundMusic: { track: "/music/other.mp3", volume: 0.2 }, voiceVolume: 0.6 };
+  await until(page, () => window.model.music.voiceVolume!.available);
+  await studio.prisma.editorProject.update({ where: { id: clip.id }, data: { draftJson: JSON.stringify(theirs), draftRevision: { increment: 1 } } });
+  await headline(page, "ของหน้าต่างนี้");
+  await act(page, ({ music }) => { music.set({ track: "/music/calm.mp3" }); music.voiceVolume!.set(0.4); });
+  await until(page, () => window.model.conflict !== null);
+  fails = true;
+  // Looked at in the very moment the question goes away, and in no later one.
+  const first = await page.evaluate(() => new Promise<unknown[]>((tell) => {
+    const look = () => window.model.conflict ? void requestAnimationFrame(look) : tell([window.model.headline.value.headline, window.model.music.value.track, window.model.music.voiceVolume!.value]);
+    window.model.conflict!.takeNewest();
+    look();
+  }));
+  assert.deepEqual(first, ["ของอีกหน้าต่าง", "/music/other.mp3", 0.6]);
+  await act(page, (model) => { model.headline.set({ subheadline: "บรรทัดสอง" }); });
+  await saved(page);
+  const { headlineHook, backgroundMusic, voiceVolume } = JSON.parse((await clip.row()).draftJson!);
+  assert.deepEqual([headlineHook.headline, headlineHook.subheadline, backgroundMusic.track, voiceVolume], ["ของอีกหน้าต่าง", "บรรทัดสอง", "/music/other.mp3", 0.6]);
+  await close();
+});
+
 check("a file during such a question: none is made, the box says it, and after the answer the next press makes it", async () => {
   const { clip, mine: { page, close }, other } = await twoWindows();
   await press(page);
@@ -309,7 +338,7 @@ check("the server cannot save: said with a button, all of it stays on the page, 
   const first = await seen(page);
   await changeAll(page, clip);
   await until(page, () => window.model.notices[0]?.id === "save-failed");
-  assert.equal(await act(page, ({ save }) => save.state), "unsaved");
+  await until(page, () => window.model.save.state === "unsaved");
   const mine = await seen(page);
   assert.deepEqual(await elsewhere(clip, seen), first);
   await button(page, "save-failed", "ลองอีกครั้ง");
@@ -321,6 +350,35 @@ check("the server cannot save: said with a button, all of it stays on the page, 
   assert.deepEqual([await noticeIds(page), await seen(page)], [[], mine]);
   assert.deepEqual(await elsewhere(clip, seen), mine);
   assert.equal(await steps(page, "undo"), 7, "the history knows nothing of it");
+  await close();
+});
+
+check("the server cannot save a headline: the banner stands still while it is tried again", async () => {
+  const clip = await studio.clip(CLIP);
+  let broken = true;
+  const { page, close } = await visit(clip, { netErrors: true, answer: async (request) =>
+    broken && request.method !== "GET" && request.path.startsWith("/api/editor-projects/") ? { status: 500, body: { error: "internal_error" } } : clip.answer(request) });
+  await headline(page, "ยังไม่ถึงเซิร์ฟเวอร์");
+  await until(page, () => window.model.notices[0]?.id === "save-failed");
+  // It is tried again by itself. The banner stays meanwhile: its button must not go from under the finger.
+  await page.evaluate(() => {
+    const at = window as unknown as { __gone: number; __tries: number };
+    at.__gone = at.__tries = 0;
+    let before = "";
+    const look = () => {
+      const { save, notices } = window.model;
+      if (save.state !== before && save.state === "saving") at.__tries += 1;
+      before = save.state;
+      if (notices[0]?.id !== "save-failed") at.__gone += 1;
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await until(page, () => (window as unknown as { __tries: number }).__tries >= 2);
+  assert.equal(await page.evaluate(() => (window as unknown as { __gone: number }).__gone), 0, "the banner stays while it is tried again");
+  broken = false;
+  await saved(page);
+  assert.deepEqual(await noticeIds(page), [], "and goes by itself when it is saved");
   await close();
 });
 
@@ -391,6 +449,86 @@ async function lostAnswer() {
   const netIsBack = () => { lost = false; };
   return { clip, page, close, revision, before, netIsBack };
 }
+/** Start a fresh browser with the journal left on disk at the time of the lost answer. */
+async function interruptedSave() {
+  const { clip, page, close, revision, before } = await lostAnswer();
+  const key = "editor-v2-recovery:" + clip.id;
+  const journal = await page.evaluate((name) => JSON.parse(localStorage.getItem(name)!), key);
+  assert.ok(journal.baseJobId);
+  await close();
+  async function reopen(surface: "video-editor" | "old-editor" | "clip-page", copy = journal) {
+    const opened = await harness.open("ready", { answer: clip.answer });
+    await studio.serveMedia(opened.page);
+    const url = addressOf(clip).replace("/video-editor?", `/${surface}?`);
+    await opened.page.evaluate((name, data, to) => {
+      localStorage.setItem(name, JSON.stringify(data));
+      window.__go(to);
+    }, key, copy, url);
+    return opened;
+  }
+  return { clip, before, revision, key, journal, reopen };
+}
+
+for (const surface of ["video-editor", "old-editor", "clip-page"] as const) {
+  check(`lost acknowledgement on reopening ${surface}: use the saved version once`, async () => {
+    const { clip, before, revision, key, reopen } = await interruptedSave();
+    if (surface === "video-editor") {
+      await elsewhere(clip, async (other) => {
+        await headline(other, "เปลี่ยนไป"); await saved(other);
+        await headline(other, "ถึงแล้วแต่ไม่รู้"); await saved(other);
+      });
+    }
+    const current = await revision();
+    assert.equal(current, before + (surface === "video-editor" ? 3 : 1));
+    const { page, close, requests } = await reopen(surface);
+    if (surface === "old-editor") await until(page, () => window.old?.editor.videoRef.current != null);
+    else await ready(page);
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 2_500)));
+    assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), null);
+    // The old editor also marks a finished clip as seen, with no draft or revision.
+    const saves = () => requests.filter((r) => r.method === "PATCH" && r.path === "/api/editor-projects/" + clip.id
+      && JSON.stringify(r.body) !== JSON.stringify({ touchLastOpened: true }));
+    assert.deepEqual(saves().map((r) => r.body), []);
+    assert.equal(await revision(), current);
+    await page.evaluate(() => {
+      if (window.old) window.old.whole.setProjectTitle("เขียนต่อ");
+      else window.clip.setHeadline({ headline: "เขียนต่อ", enabled: true });
+    });
+    await until(page, () => window.old
+      ? window.old.whole.projectTitle === "เขียนต่อ" && window.old.whole.saveStatus === "saved"
+      : window.clip.headline.headline === "เขียนต่อ" && window.clip.save === "saved");
+    assert.deepEqual(saves().map((r) => (r.body as { expectedDraftRevision: number }).expectedDraftRevision), [current]);
+    assert.equal(await revision(), current + 1);
+    await close();
+  });
+}
+
+check("lost acknowledgement on reopening: keep asking for a different draft or an unverified base", async () => {
+  const { clip, before, revision, key, journal, reopen } = await interruptedSave();
+  async function stillAsks(copy: typeof journal) {
+    const { page, close } = await reopen("old-editor", copy);
+    await until(page, () => document.body.innerText.includes("ใช้ฉบับในเครื่อง"));
+    assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), JSON.stringify(copy));
+    assert.equal(await revision(), before + 1);
+    await close();
+  }
+  await stillAsks({ ...journal, draft: { ...journal.draft, script: "ต่างกัน" } });
+  await stillAsks({ ...journal, baseJobId: "another-job" });
+  await stillAsks({ ...journal, baseJobId: undefined });
+  // Hydration can discard a malformed logo or supply the project title. Neither
+  // a local nor a server-side difference may disappear in the comparison.
+  const differences = [{ logoOverlay: { invalid: true } }, { projectTitle: undefined }];
+  for (const change of differences) {
+    await stillAsks({ ...journal, draft: { ...journal.draft, ...change } });
+  }
+  for (const change of differences) {
+    await studio.prisma.editorProject.update({
+      where: { id: clip.id }, data: { draftJson: JSON.stringify({ ...journal.draft, ...change }) },
+    });
+    await stillAsks(journal);
+  }
+});
+
 check("the answer and the look at the server were both lost, and nothing was typed since: one edit stays one version", async () => {
   const { clip, page, close, revision, before, netIsBack } = await lostAnswer();
   netIsBack();

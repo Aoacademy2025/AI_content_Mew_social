@@ -26,6 +26,8 @@ import { usePhoneTouchGuard, usePhoneViewport, type PhoneMode, type PhoneWriteKi
 import "./phone.css";
 
 const HOME_ROWS: readonly TimelineRowId[] = ["pictures", "captions"];
+/** Tools whose content can be shorter than their share of the screen. The others fill it, or are still loading when they look short. */
+const SHORT_TOOLS: ReadonlySet<TimelineTab> = new Set<TimelineTab>(["logo", "headline", "subtitle"]);
 const ALL_ROWS: readonly TimelineRowId[] = ["pictures", "captions", "headline", "presenter", "voice", "music"];
 
 const TOOL_TABS: readonly { id: TimelineTab; label: string; icon: PhoneIconName }[] = [
@@ -83,6 +85,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
   const [writeBarHeight, setWriteBarHeight] = useState<number | null>(null);
   const [noticeHeight, setNoticeHeight] = useState(0);
   const [cmdHeight, setCmdHeight] = useState(0);
+  const [toolHeight, setToolHeight] = useState(0);
   const [handledWishTurn, setHandledWishTurn] = useState<number | null>(null);
   const [wasExportOpen, setWasExportOpen] = useState(model.exporting.isOpen);
   const [wasPanelOpen, setWasPanelOpen] = useState(model.panel.isOpen);
@@ -201,6 +204,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     writeBarHeight: mode === "write" ? writeBarHeight : null,
     noticeHeight: mode === "full" ? 0 : noticeHeight,
     cmdHeight: mode === "home" ? cmdHeight : 0,
+    toolHeight: mode === "tool" && SHORT_TOOLS.has(model.panel.tab) ? toolHeight : 0,
     hasPresenterRow: model.rows.presenter !== null,
     showToolStrip,
   });
@@ -242,6 +246,22 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     ro.observe(row);
     return () => ro.disconnect();
   }, [mode, model.chosen, vp.width]);
+
+  // How high the open tool's own content is, so that a short one gives its free height to the clip.
+  useLayoutEffect(() => {
+    const body = panelBodyRef.current;
+    const content = body?.firstElementChild;
+    if (mode !== "tool" || !body || !content) return;
+    const sync = () => {
+      const pad = getComputedStyle(body);
+      const next = Math.ceil(content.getBoundingClientRect().height + (parseFloat(pad.paddingTop) || 0) + (parseFloat(pad.paddingBottom) || 0));
+      setToolHeight((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(content);
+    return () => ro.disconnect();
+  }, [mode, model.panel.tab]);
 
   // When a virtual keyboard opens or a field inside a tool panel receives focus, scroll it into view above the keyboard.
   useEffect(() => {
@@ -303,9 +323,9 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     (line: 1 | 2) => {
       rememberOpener("write", `[data-phone-opener="write-headline-${line}"], [data-phone-command="headline-write"]`);
       model.transport.pause();
-      const endMs = Math.min(model.headline.value.durationMs, model.transport.durationMs);
+      const { startMs, endMs } = model.rows.headline.cards[0] ?? { startMs: 0, endMs: Math.min(model.headline.value.durationMs, model.transport.durationMs) };
       const now = model.transport.clock.now();
-      if (now >= endMs) model.transport.seek(Math.min(300, Math.floor(endMs / 2)));
+      if (now < startMs || now >= endMs) model.transport.seek(startMs + Math.min(300, Math.floor((endMs - startMs) / 2)));
       setWriteState({ kind: "headline", line });
     },
     [model, rememberOpener],
@@ -361,13 +381,12 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
       setListOpen(false);
       setAllRowsOpen(false);
       if (model.exporting.isOpen) model.exporting.close();
-      if (tabId === "picture" && model.selection?.row !== "pictures") {
-        const pics = model.rows.pictures.cards;
-        if (pics.length > 0) {
-          const now = model.transport.clock.now();
-          const current = pics.find((p) => now >= p.startMs && now < p.endMs) ?? pics[0];
-          model.select({ row: "pictures", id: current.id });
-        }
+      const row = tabId === "picture" ? "pictures" : tabId === "subtitle" ? "captions" : null;
+      if (row && model.selection?.row !== row) {
+        const cards = model.rows[row].cards;
+        const now = model.transport.clock.now();
+        const current = cards.find((card) => now >= card.startMs && now < card.endMs) ?? cards[0];
+        if (current) model.select({ row, id: current.id });
       }
       model.panel.open(tabId);
     },
@@ -441,11 +460,6 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     tabButtonRefs.current[nextIdx]?.focus();
     if (mode === "tool") openToolTab(nextTab.id);
   };
-
-  const selectedCaptionId =
-    model.selection?.row === "captions"
-      ? model.selection.id
-      : model.rows.captions.cards[0]?.id ?? null;
 
   const toolKeyboard = mode === "tool" && vp.keyboardOpen;
   const showTopBar = mode !== "full" && !toolKeyboard && !(mode === "write" && (vp.low || vp.keyboardOpen || vp.landscape));
@@ -557,7 +571,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
           <PhoneCommandRow
             model={model}
             hideIcons={false}
-            onWriteCaption={() => { if (selectedCaptionId) openCaptionWrite(selectedCaptionId); }}
+            onWriteCaption={openCaptionWrite}
             onWriteHeadline={() => openHeadlineWrite(1)}
           />
         </div>

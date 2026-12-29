@@ -137,7 +137,7 @@ for (const size of sizes) {
     assert.deepEqual(h.requests.filter((r) => r.path.endsWith("/search")).at(-1)?.body,
       { keyword: "กาแฟ", brollRegionPreference, ...(stockMood && { stockMood }) });
     await press(page, label("ตัวเลือก 1"));
-    await last(h, "picture.choose", index, { kind: "stock", ...stock, keyword: "กาแฟ" });
+    await last(h, "picture.choose", { id: index, index }, { kind: "stock", ...stock, keyword: "กาแฟ" });
     assert.deepEqual(h.requests.find((r) => r.path.endsWith("/select"))?.body,
       { keyword: "กาแฟ", provider: "pexels", videoUrl: candidates[0].videoUrl });
     const after = (await h.now()).model;
@@ -146,7 +146,7 @@ for (const size of sizes) {
     await press(page, byText("ภาพเดิม"), true);
     await last(h, "picture.choose", index, { kind: "original" });
     await sendFile(page, "photo.jpg");
-    await last(h, "picture.choose", index, { kind: "upload", ...upload, clipDuration: (original.endMs - original.startMs) / 1000 });
+    await last(h, "picture.choose", { id: index, index }, { kind: "upload", ...upload, clipDuration: (original.endMs - original.startMs) / 1000 });
     assert.match(String(h.requests.find(({ path }) => path.endsWith("/upload"))?.body), /photo.jpg/);
     await press(page, byText("ใช้ซ้ำจากคลิปนี้"));
     const first = (await h.now()).model.picture.reuse.list[0];
@@ -336,7 +336,7 @@ for (const size of sizes) {
     assert.equal(ask(h).length, 2);
     assert.equal((ask(h)[1].body as { requestId: string }).requestId, requestId);
     await last(h, "picture.setAiLeft", { balance: 12, allowanceLeft: null });
-    await last(h, "picture.choose", slot.index, { kind: "ai", src: ai.src, imageJobId: ai.imageJobId, clipDuration: (slot.endMs - slot.startMs) / 1000 });
+    await last(h, "picture.choose", { id: slot.index, index: slot.index }, { kind: "ai", src: ai.src, imageJobId: ai.imageJobId, clipDuration: (slot.endMs - slot.startMs) / 1000 });
     await press(page, label("กลับไปคลังภาพ"));
     await h.change({ model: { picture: { ai: { allowanceLeft: 2 } } } });
     await press(page, label("ภาพ AI"), true);
@@ -624,8 +624,8 @@ for (const leave of ["remove editor", "change path"]) {
     await slow.finish(page, { body: ai });
     assert.equal((await h.calls("picture.choose")).length, 0);
     assert.equal((await h.calls("picture.setAiLeft")).length, 0);
-    const stored = await page.evaluate(() => Object.entries(localStorage).find(([k]) => k.startsWith("timeline-picture:"))?.[1]);
-    assert.equal(JSON.parse(stored).request.requestId, requestId);
+    const stored = await page.evaluate(() => Object.entries(localStorage).find(([k]) => k.startsWith("clip-ai-picture:"))?.[1]);
+    assert.equal(JSON.parse(stored).requestId, requestId);
     if (leave === "change path") {
       await page.evaluate((url) => history.replaceState(null, "", url), before);
       await selectWindow(h, 0);
@@ -713,7 +713,7 @@ for (const fallback of ["session", "memory"]) {
     }, fallback === "memory");
     await order(page);
     await slow.finish(page, { status: 502, body: null });
-    if (fallback === "session") assert.ok(await page.evaluate(() => Object.keys(sessionStorage).some((k) => k.startsWith("timeline-picture:"))));
+    if (fallback === "session") assert.ok(await page.evaluate(() => Object.keys(sessionStorage).some((k) => k.startsWith("clip-ai-picture:"))));
     await press(page, byText("ใส่ภาพนี้"));
     assert.deepEqual(ask(h)[1].body, ask(h)[0].body);
     assert.equal((await h.calls("picture.choose")).length, 1);
@@ -825,7 +825,15 @@ for (const size of sizes) {
     await shoot(page, "making");
     await slow.finish(page, { body: { ...ai, imageJobId: "first", src: "/create/news/small.mp4" } });
     assert.equal(await page.$(".te-making"), null);
-    await press(page, byText(examples[0]));
+    // Where there is room the examples stay below the ordered pictures. Elsewhere the next words are typed.
+    const stay = await page.evaluate(() => !!document.querySelector(".te-examples")?.checkVisibility());
+    assert.equal(stay, size[1] >= 800 && size[0] >= 1024);
+    if (stay) await press(page, byText(examples[0]));
+    else {
+      const field = await page.$(label("เล่าภาพที่อยากได้"));
+      await field!.click({ count: 3 });
+      await field!.type(examples[0]!);
+    }
     await press(page, byText("สร้าง 7 เครดิต"));
     await press(page, byText("สร้างเลย"));
     assert.equal((await page.$$(".te-orders button")).length, 2);

@@ -2,12 +2,13 @@
 
 /**
  * Command row for the chosen item on a phone.
- * Uses the exact Round 1 commands from `model.chosen` (full Thai names such as "แยกตรงเส้นแดง"),
+ * Uses the commands from `model.chosen` (full Thai names such as "แยกตรงเส้นแดง"),
  * plus the phone-specific "แก้คำ" shortcut for captions and "ย้าย" for whole-movable cards
  * (tap to enter 0.1 s nudge mode with เสร็จ, or drag horizontally straight from "ย้าย").
  * No `commandPreview` on phone.
  */
 import { Fragment, useEffect, useRef, useState, type PointerEvent } from "react";
+import { moveHeadlineTime } from "@/lib/headline-hook";
 import { axis, captionMove, snapTime } from "@/lib/timeline-geometry";
 import { press, TIMELINE, type CaptionCard, type TimelineCommandId, type TimelineEditorModel } from "../types";
 import { formatClockTenths } from "./phone-format";
@@ -35,6 +36,9 @@ const COMMAND_ICON: Record<TimelineCommandId, PhoneIconName> = {
 
 const PHONE_SHORT_LABEL: Partial<Record<TimelineCommandId, string>> = {
   "caption-split": "แยก",
+  "picture-split": "แยก",
+  "headline-here": "มาที่เส้นแดง",
+  "headline-remove": "ลบ",
   "caption-merge": "รวมถัดไป",
 };
 
@@ -51,6 +55,7 @@ type DragSession = {
   startMs: number;
   lengthMs: number;
   index: number;
+  headline: boolean;
   scale: number;
   stops: number[];
   clipEnd: number;
@@ -73,22 +78,25 @@ export function PhoneCommandRow({
   compactHead?: boolean;
   hideIcons?: boolean;
   headTrailing?: React.ReactNode;
-  onWriteCaption: () => void;
+  onWriteCaption: (cardId: string) => void;
   onWriteHeadline: () => void;
 }) {
   const { chosen, selection, say, words, transport } = model;
   const [movingCardId, setMovingCardId] = useState<string | null>(null);
   const moveBtnRef = useRef<HTMLButtonElement>(null);
   const dragRef = useRef<DragSession | null>(null);
+  const ignoreDragClick = useRef(false);
 
   const selectedCaption =
     selection?.row === "captions"
       ? model.rows.captions.cards.find((card) => card.id === selection.id) ?? null
       : null;
 
-  const wholeAble = selectedCaption?.moves.whole ?? null;
+  const selectedTitle = selection?.row === "headline" ? model.rows.headline.cards[0] : null;
+  const movable = selectedTitle ?? selectedCaption;
+  const wholeAble = movable?.moves.whole ?? null;
   const inMoveMode = Boolean(
-    movingCardId && selectedCaption && selectedCaption.id === movingCardId && wholeAble?.available,
+    movingCardId && movable && movable.id === movingCardId && wholeAble?.available,
   );
 
   // Close move mode on Escape without closing the parent rows view.
@@ -153,40 +161,53 @@ export function PhoneCommandRow({
 
   const clipEnd = Math.max(1, transport.durationMs - model.picture.tailHoldMs);
 
-  const captionMoveRoom = (() => {
-    if (!selectedCaption) return { canLeft: false, canRight: false };
+  const room = (() => {
+    if (selectedTitle) return { canLeft: selectedTitle.startMs > 0, canRight: selectedTitle.endMs < transport.durationMs };
+    if (!movable) return { canLeft: false, canRight: false };
     const cards = model.rows.captions.cards;
-    const listIdx = cards.findIndex((c) => c.id === selectedCaption.id);
+    const listIdx = cards.findIndex((c) => c.id === movable.id);
     const prevEnd = listIdx > 0 ? cards[listIdx - 1].endMs : 0;
     const nextStart = listIdx >= 0 && listIdx < cards.length - 1 ? cards[listIdx + 1].startMs : clipEnd;
     return {
-      canLeft: selectedCaption.startMs > prevEnd + 1,
-      canRight: selectedCaption.endMs < nextStart - 1,
+      canLeft: movable.startMs > prevEnd + 1,
+      canRight: movable.endMs < nextStart - 1,
     };
   })();
-  const canMoveWhole = Boolean(wholeAble?.available && (captionMoveRoom.canLeft || captionMoveRoom.canRight));
+  const canMoveWhole = Boolean(wholeAble?.available && (room.canLeft || room.canRight));
   const moveDisabledReason = !wholeAble?.available
     ? (wholeAble?.reason ?? "ย้ายซับนี้ไม่ได้")
     : "ติดช่วงข้างเคียงแล้ว ย้ายไม่ได้";
 
-  const nudgeCaption = (deltaMs: number) => {
-    if (!selectedCaption || !wholeAble) return;
+  const titleAt = (startMs: number, endMs: number, time: number) =>
+    moveHeadlineTime({ startMs, endMs }, "whole", time, { durationMs: clipEnd, tailHoldMs: model.picture.tailHoldMs });
+
+  const nudge = (deltaMs: number) => {
+    if (!movable || !wholeAble) return;
     if (!wholeAble.available) {
       say(wholeAble.reason);
       return;
     }
+    if (selectedTitle) {
+      const { startMs, endMs } = selectedTitle;
+      const to = titleAt(startMs, endMs, startMs + deltaMs);
+      if (to.startMs === startMs) return say("ถึงขอบคลิปแล้ว");
+      model.drag.start();
+      model.drag.change({ row: "headline", ...to });
+      model.drag.commit();
+      return;
+    }
     const cards = model.rows.captions.cards;
-    const listIdx = cards.findIndex((c) => c.id === selectedCaption.id);
+    const listIdx = cards.findIndex((c) => c.id === movable.id);
     if (listIdx < 0) return;
     const moved = captionMove(
       cards,
       listIdx,
       "whole",
-      selectedCaption.startMs + deltaMs,
+      movable.startMs + deltaMs,
       clipEnd,
       { ...TIMELINE, captionStepMs: 1 },
     );
-    if (!moved.length || moved[0].startMs === selectedCaption.startMs) {
+    if (!moved.length || moved[0].startMs === movable.startMs) {
       say("ติดช่วงข้างเคียงแล้ว เลื่อนไม่ได้");
       return;
     }
@@ -195,10 +216,10 @@ export function PhoneCommandRow({
     model.drag.commit();
   };
 
-  if (inMoveMode && selectedCaption) {
-    const { canLeft, canRight } = captionMoveRoom;
+  if (inMoveMode && movable) {
+    const { canLeft, canRight } = room;
     return (
-      <div className={["te-ph-cmd is-moving", stacked ? "is-stacked" : ""].filter(Boolean).join(" ")} role="region" aria-label="ย้ายซับ">
+      <div className={["te-ph-cmd is-moving", stacked ? "is-stacked" : ""].filter(Boolean).join(" ")} role="region" aria-label={selectedTitle ? "ย้ายพาดหัว" : "ย้ายซับ"}>
         <div className="te-ph-cmd-head">
           <span className="te-ph-chip">{chosen.name}</span>
           {headTrailing}
@@ -210,12 +231,12 @@ export function PhoneCommandRow({
             data-phone-move-nudge="-100"
             aria-label="เร็วขึ้น 0.1 วินาที"
             aria-disabled={!canLeft}
-            onClick={() => nudgeCaption(-TIMELINE.keyStepMs)}
+            onClick={() => nudge(-TIMELINE.keyStepMs)}
           >
             <PhoneIcon name="back" plate={canLeft} />
           </button>
           <span className="te-ph-mover-time" data-phone-move-time>
-            เริ่ม {formatClockTenths(selectedCaption.startMs)}
+            เริ่ม {formatClockTenths(movable.startMs)}
           </span>
           <button
             type="button"
@@ -223,7 +244,7 @@ export function PhoneCommandRow({
             data-phone-move-nudge="100"
             aria-label="ช้าลง 0.1 วินาที"
             aria-disabled={!canRight}
-            onClick={() => nudgeCaption(TIMELINE.keyStepMs)}
+            onClick={() => nudge(TIMELINE.keyStepMs)}
           >
             <PhoneIcon name="back" flip plate={canRight} />
           </button>
@@ -244,16 +265,17 @@ export function PhoneCommandRow({
   }
 
   const onMovePointerDown = (event: PointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0 || !selectedCaption || !canMoveWhole) return;
+    if (event.button !== 0 || !movable || !canMoveWhole) return;
     const cards = model.rows.captions.cards;
-    const listIdx = cards.findIndex((c) => c.id === selectedCaption.id);
-    if (listIdx < 0) return;
+    const listIdx = cards.findIndex((c) => c.id === movable.id);
+    if (listIdx < 0 && !selectedTitle) return;
+    ignoreDragClick.current = false;
     const stripWidth = document.getElementById("te-timeline-strip")?.clientWidth || window.innerWidth;
     const a = axis(stripWidth, transport.durationMs, model.view.zoom, true);
     const stops = [0, clipEnd, transport.durationMs, transport.clock.now()];
     for (const track of Object.values(model.rows)) {
       for (const other of track?.cards ?? []) {
-        if (other.id === selectedCaption.id) continue;
+        if (other.id === movable.id) continue;
         stops.push(other.startMs, other.endMs);
       }
     }
@@ -265,9 +287,10 @@ export function PhoneCommandRow({
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
-      startMs: selectedCaption.startMs,
-      lengthMs: selectedCaption.endMs - selectedCaption.startMs,
+      startMs: movable.startMs,
+      lengthMs: movable.endMs - movable.startMs,
       index: listIdx,
+      headline: !!selectedTitle,
       scale: a.scale,
       stops,
       clipEnd,
@@ -295,6 +318,10 @@ export function PhoneCommandRow({
       TIMELINE.snapPx / drag.scale,
       drag.lengthMs,
     );
+    if (drag.headline) {
+      model.drag.change({ row: "headline", ...titleAt(drag.startMs, drag.startMs + drag.lengthMs, time) });
+      return;
+    }
     const moved = captionMove(drag.cards, drag.index, "whole", time, drag.clipEnd, TIMELINE);
     if (moved.length) {
       model.drag.change({ row: "captions", cards: moved });
@@ -306,17 +333,14 @@ export function PhoneCommandRow({
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
     if (drag.startedDrag) {
+      ignoreDragClick.current = true;
       if (cancelled) model.drag.cancel();
       else model.drag.commit();
-      return;
-    }
-    if (!cancelled && selectedCaption && canMoveWhole) {
-      setMovingCardId(selectedCaption.id);
     }
   };
 
   const renderMoveButton = () => {
-    if (!selectedCaption || !wholeAble) return null;
+    if (!movable || !wholeAble) return null;
     return (
       <button
         ref={moveBtnRef}
@@ -333,7 +357,9 @@ export function PhoneCommandRow({
             say(moveDisabledReason);
             return;
           }
-          if (event.detail === 0) setMovingCardId(selectedCaption.id);
+          // Wait for the click. Replacing this button on touch-up sends
+          // the following synthetic click to the nudge under the finger.
+          if (!event.detail || !ignoreDragClick.current) setMovingCardId(movable.id);
         }}
       >
         {!hideIcons && <PhoneIcon name="mv" plate={canMoveWhole} />}
@@ -360,18 +386,20 @@ export function PhoneCommandRow({
       )}
       <div className="te-ph-cmd-list">
         {selectedCaption && (
-          <button type="button" className="te-ph-cmd-btn" data-phone-opener="write-caption" onClick={onWriteCaption}>
+          <button type="button" className="te-ph-cmd-btn" data-phone-opener="write-caption" onClick={() => onWriteCaption(selectedCaption.id)}>
             {!hideIcons && <PhoneIcon name="pen" />}
             <span>แก้คำ</span>
           </button>
         )}
         {chosen.commands.map((command) => {
+          // Beside the clip on a small phone "ย้าย" goes before the long "รวมถัดไป": then all five stand in two rows.
+          const moveBefore = stacked && compactHead && chosen.commands.some((c) => c.id === "caption-merge") ? "caption-merge" : "caption-delete";
           const shortLabel = PHONE_SHORT_LABEL[command.id];
           const isTail = TAIL_COMMANDS.has(command.id);
           const isWide = command.id === "caption-merge";
           return (
             <Fragment key={command.id}>
-              {command.id === "caption-delete" && renderMoveButton()}
+              {(command.id === moveBefore || command.id === "headline-remove") && renderMoveButton()}
               <button
                 type="button"
                 className={["te-ph-cmd-btn", isTail ? "is-tail" : "", isWide ? "is-wide" : ""].filter(Boolean).join(" ")}
@@ -386,12 +414,16 @@ export function PhoneCommandRow({
                   press(command, say);
                 }}
               >
-                {!hideIcons && <PhoneIcon name={COMMAND_ICON[command.id]} plate={command.available} />}
+                {!hideIcons && <PhoneIcon name={command.id === "voice-muted" && command.name === "เปิดเสียงพูด" ? "snd" : COMMAND_ICON[command.id]} plate={command.available} />}
                 <span>{shortLabel ?? command.name}</span>
               </button>
             </Fragment>
           );
         })}
+        {selection?.row === "voice" && <button type="button" className="te-ph-cmd-btn"
+          onClick={() => model.panel.open("music")}>
+          {!hideIcons && <PhoneIcon name="snd" />}<span>ความดัง</span>
+        </button>}
         {selectedCaption && wholeAble && !chosen.commands.some((c) => c.id === "caption-delete") && renderMoveButton()}
       </div>
     </div>

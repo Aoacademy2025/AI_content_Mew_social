@@ -109,7 +109,8 @@ export function createSubtitleSaveQueue(options: {
   transport: SubtitleSaveTransport;
   clock?: SubtitleSaveClock;
   // For the owner of the queue; not called once it is closed. `off`: nothing is saved at all.
-  onStatus?: (status: SubtitleSaveStatus, off: boolean) => void;
+  // `structureOff`: the server takes no splits and no deletes.
+  onStatus?: (status: SubtitleSaveStatus, off: boolean, structureOff: boolean) => void;
   onSaved?: (item: SubtitleSaveItem, saved: SubtitleSaved, sent: WebDraftAdditions | undefined) => void;
   onConflict?: (error: SubtitleSaveConflict) => void;
 }) {
@@ -137,6 +138,9 @@ export function createSubtitleSaveQueue(options: {
   let wasOff = false;
   /** The server takes no pictures. */
   let picturesOff = false;
+  /** It takes pictures, but no splits and no deletes. */
+  let structureOff = false;
+  let wasStructureOff = false;
   /** What the server refused, word for word: it is not sent again as it is. */
   const refused: { pictures?: string; overlays?: string } = {};
   /** The server broke on a save with pictures. Until this timer ends the words go alone. */
@@ -201,7 +205,11 @@ export function createSubtitleSaveQueue(options: {
     const hasPictures = Object.keys(pictures).length > 0;
     if (outcome.kind === "disabled") {
       if (!hasPictures || picturesOff) return false;
-      picturesOff = true;
+      if (pictures.windows?.some(({ edit }) => edit?.splitFrom !== undefined || edit?.removed)) {
+        // Taken back, everything else can be saved again.
+        structureOff = true;
+        refused.pictures = JSON.stringify(pictures);
+      } else picturesOff = true;
       return true;
     }
     if (outcome.kind !== "rejected") return false;
@@ -251,10 +259,11 @@ export function createSubtitleSaveQueue(options: {
       : stopped || failing || withheld ? "error"
         : unsaved ? "saving"
           : lastSaved ? "saved" : "idle";
-    if (next !== status || off !== wasOff) {
+    if (next !== status || off !== wasOff || structureOff !== wasStructureOff) {
       status = next;
       wasOff = off;
-      if (!closed) options.onStatus?.(next, off);
+      wasStructureOff = structureOff;
+      if (!closed) options.onStatus?.(next, off, structureOff);
     }
     if (!sending && (stopped || holders.size > 0 || !unsaved)) endFlushes();
   }
@@ -283,6 +292,13 @@ export function createSubtitleSaveQueue(options: {
       pump();
       return;
     }
+    // pump took unanswered first. Only a newer pagehide request could have filled it
+    // during this send. Keep a successful revision, but never retry or stop on the older request.
+    if (unanswered && outcome.kind !== "saved") {
+      due = true;
+      pump();
+      return;
+    }
     if (leaveOut(sent, outcome)) {
       // The words do not wait for the pictures: once more at once, without what was refused.
       pending ??= item;
@@ -293,11 +309,16 @@ export function createSubtitleSaveQueue(options: {
       lastSaved = { baseJobId, revision: outcome.revision, state, withheld: left };
       withheld = left ? item : null;
       if (sent) endWordsAlone();
+      // The time of the words alone ended while they were on their way. Nothing else would bring what was left out.
+      if (left && !pending && !unanswered && wordsAlone.timer === null && JSON.stringify(additionsOf(item).sent) !== JSON.stringify(sent)) {
+        pending = item;
+        due = true;
+      }
       const { kind: _saved, ...saved } = outcome;
       item.onSaved?.(saved, sent);
       if (!closed) options.onSaved?.(item, saved, sent);
-      // Text typed while a retry was waiting has had its pause already.
-      if (pending && timer === null) due = true;
+      // A retry may have used up the typing timer, even if pagehide moved the text to unanswered.
+      if ((pending || unanswered) && timer === null) due = true;
     } else if (outcome.kind === "conflict") {
       stopped = "conflict";
       conflictRevision = expectedRevision;

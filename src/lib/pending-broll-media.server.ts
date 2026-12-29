@@ -34,8 +34,9 @@ import { sceneRerollSources } from "@/lib/scene-reroll-source";
  * the server's own record. The merged list is checked as a whole before anything is written.
  */
 
-/** `edit: null` = back to the picture the clip has now. `original` = back to its first picture. */
-export type SentWindow = { index: number; edit: WindowEdit | null; original?: true };
+/** `edit: null` = back to the picture the clip has now. `original` = back to its first picture.
+ *  `asShown` = a new half that names no picture on purpose: it shows the one the clip has now. */
+export type SentWindow = { index: number; edit: WindowEdit | null; original?: true; asShown?: true };
 
 const BESIDE_FIELDS = ["removed", "splitFrom", "start", "end", "transition", "fit", "movement"] as const;
 type Beside = Pick<WindowEdit, (typeof BESIDE_FIELDS)[number]>;
@@ -69,15 +70,16 @@ export function parseSentWindows(value: unknown): SentWindow[] | null {
     if (sent.has(index) && (raw.splitFrom !== undefined || raw.removed !== undefined)) return null;
     if (raw.index !== undefined && raw.index !== index) return null;
     const original = raw.replacementKind === "original";
+    const asShown = raw.replacementKind === STYLE_ONLY_REPLACEMENT_KIND && raw.src === undefined && raw.splitFrom !== undefined;
     // Of a request for the first picture only the fields beside the picture are read.
     const checked = validateWindowEdits([original
       ? { ...beside(raw as Partial<Beside>), index, enabled: raw.enabled ?? true }
-      : { ...raw, index }]);
+      : { ...raw, index, ...(asShown ? { replacementKind: undefined } : {}) }]);
     if ("error" in checked) return null;
     const own = checked[0]!;
     if (original && raw.movement !== undefined) return null;
     if (original && raw.enabled === undefined) delete own.enabled;
-    sent.set(index, { index, edit: own, ...(original ? { original: true as const } : {}) });
+    sent.set(index, { index, edit: own, ...(original ? { original: true as const } : {}), ...(asShown ? { asShown: true as const } : {}) });
   }
   return [...sent.values()];
 }
@@ -129,6 +131,9 @@ export async function mergeSentWindows(input: {
   const { userId, baseJobId, basePreview, firstPreview, draft, sent } = input;
   const baseWindows = mediaWindows(basePreview.config);
   const entries = new Map(draft.windowEdits.map((edit) => [edit.index, edit]));
+  const before = new Map(entries);
+  /** What the draft had for this window. Another half may have had its number. */
+  const storedFor = (index: number, edit: WindowEdit) => (before.get(index)?.splitFrom === edit.splitFrom ? before.get(index) : undefined);
   const imports = await ownedDraftImports(userId, draft);
   const shownNow = new Map(resolvePendingWindowMedia(firstPreview, draft.windowEdits, imports, basePreview.config).map((media) => [media.index, media.edit]));
   const own = await ownFiles(userId, baseJobId, [...new Set(sent.flatMap(({ edit }) => (edit?.src && !isMotionBrollUri(edit.src) ? [edit.src] : [])))]);
@@ -164,7 +169,7 @@ export async function mergeSentWindows(input: {
   function entryFor({ index, edit, original }: SentWindow & { edit: WindowEdit }): PendingEditWindowEdit | null | "refused" {
     if (edit.removed) return styled(index, edit);
     if (original) return firstPicture(index, edit);
-    const stored = entries.get(index);
+    const stored = storedFor(index, edit);
     const { src, replacementKind: kind } = edit;
     // An agent's import has no file to send back while it runs: an edit without one never removes it,
     // and leaves its transition and fit unless it names them.
@@ -246,14 +251,16 @@ export async function mergeSentWindows(input: {
     if (entry) entries.set(window.index, entry);
     else entries.delete(window.index);
   }
-  // A new half inherits the picture waiting at its parent, including an unresolved import.
-  for (const { index, edit, original } of sent) {
-    if (edit?.splitFrom === undefined || original || edit.src || shownNow.has(index)) continue;
-    const left = entries.get(edit.splitFrom);
-    if (!left || left.removed) continue;
+  // A new half that names no picture has the one that waited at its parent before this save, also a file still on its way.
+  // What this very save does with the parent is for the first half alone. Of a file on its way a page cannot know.
+  for (const { index, edit, original, asShown } of sent) {
+    if (edit?.splitFrom === undefined || original || edit.src || storedFor(index, edit)) continue;
+    const left = before.get(edit.splitFrom);
+    if (!left || left.removed || (asShown && (!left.importId || shownNow.get(edit.splitFrom)?.src))) continue;
     const picture = { ...left };
     delete picture.start;
     delete picture.end;
+    if (asShown) delete picture.enabled;
     if (edit.fit === "contain") delete picture.movement;
     entries.set(index, { ...picture, index, ...beside(edit), ...(edit.enabled === undefined ? {} : { enabled: edit.enabled }) });
   }

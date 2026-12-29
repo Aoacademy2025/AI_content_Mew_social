@@ -30,7 +30,8 @@ const WORDS = {
 
 /** The third row, open, and the place under it, in the sizes of the edit page. A chosen picture is put into the row. */
 const VIEW = `
-import { useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { clipOf, settleAiOrders } from "./src/lib/ai-picture-orders";
 import { PicturePicker } from "./src/components/clip/picture-picker";
 import { useGivePictures } from "./src/components/clip/use-row-picture";
 const CSS = \`
@@ -58,13 +59,27 @@ const put = (item, choice) => choice.kind === "original"
   : { ...item, picture: { src: choice.src, still: choice.src.endsWith(".jpg") }, edit: choice, first: item.first.state === "shown" ? { state: "there", picture: item.picture } : item.first };
 /** It holds what was chosen, as the clip does: also while the picker is closed. \`busy\`: it can take no picture now. */
 const Page = ({ session, props }) => {
-  useGivePictures();
-  const busy = useRef(false);
-  busy.current = props.busy === true;
   const at = props.at ?? 2;
   const [open, setOpen] = useState(props.open ?? true);
   const [chosen, setChosen] = useState({});
   const [right, setRight] = useState(session.rights.aiPicture);
+  const accountId = props.nobody ? null : session.accountId;
+  useGivePictures({
+    accountId, projectId: session.projectId, baseJobId: session.baseJobId, windows: session.windows,
+    setPicture: (index, choice) => {
+      if (props.busy) { window.__refused += 1; return false; }
+      window.__picks.push(choice);
+      setChosen((before) => ({ ...before, [index]: [...before[index] ?? [], choice] }));
+      return true;
+    },
+    setAiPictureLeft: (left) => { window.__left.push(left); setRight((before) => before && { ...before, ...left }); },
+  });
+  // The server has taken what was chosen, unless it refuses it.
+  useEffect(() => {
+    if (props.refuses) return;
+    const all = Object.values(chosen).flat();
+    settleAiOrders(clipOf(accountId, session.projectId), ({ src }) => all.some((one) => one.src === src));
+  });
   const row = { ...session.rows[at], ...props.row };
   const span = (chosen[at] ?? []).reduce(put, session.windows[at]);
   return (
@@ -76,15 +91,8 @@ const Page = ({ session, props }) => {
           <div><p>{row.text}</p><button type="button" data-swap="" aria-expanded={open} onClick={() => setOpen(!open)}>เปลี่ยนภาพ</button></div>
         </div>
         {open && <div className="st-alt"><PicturePicker
-          key={span.index} accountId={props.nobody ? null : session.accountId} projectId={session.projectId} baseJobId={session.baseJobId}
+          key={span.index} accountId={accountId} projectId={session.projectId}
           row={row} window={span} search={session.pictureSearch} rights={{ ...session.rights, aiPicture: right }}
-          onChange={(choice) => {
-            if (busy.current) { window.__refused += 1; return false; }
-            window.__picks.push(choice);
-            setChosen((before) => ({ ...before, [at]: [...before[at] ?? [], choice] }));
-            return true;
-          }}
-          onAiPictureLeft={(left) => { window.__left.push(left); setRight((before) => before && { ...before, ...left }); }}
           onClose={() => { setOpen(false); document.querySelector("[data-swap]").focus(); }}
         /></div>}
       </div>
@@ -645,8 +653,8 @@ harness.check("AI: a double press is one order, written down before it is sent",
   await noQuestion();
   paidOnce(server, 1);
   const [[key, kept]] = await order();
-  assert.equal(key, "clip-ai-picture:sample-account:sample-clip:2");
-  assert.deepEqual([kept.requestId, kept.videoJobId], [server.orders[0].requestId, "sample-base-job"]);
+  assert.equal(key, `clip-ai-picture:sample-account:sample-clip:${kept.requestId}`);
+  assert.deepEqual([kept.requestId, kept.videoJobId, kept.sceneIndex], [server.orders[0].requestId, "sample-base-job", server.orders[0].sceneIndex]);
   assert.ok((await page.evaluate(() => (window as { __kept?: string }).__kept))!.includes(kept.requestId), "the id is kept before the request goes out");
   await close();
 });
@@ -689,6 +697,36 @@ harness.check("AI: loaded again before the answer came: nothing is sent by itsel
   assert.equal((await picked(1))[0].kind, "ai");
   paidOnce(server, 2);
   assert.deepEqual([server.orders[1].videoJobId, await order()], ["sample-base-job", []]);
+  await close();
+});
+harness.check("AI: the save refuses the picture: its order stays with the very same words, until a save takes it", async () => {
+  const server = studio();
+  const { pictures, order1, picked, order, change, page, close } = await open("ready", server, { props: { refuses: true } });
+  await pictures();
+  await order1();
+  await picked(1);
+  await land(page);
+  const [[, kept]] = await order();
+  assert.deepEqual([kept.requestId, kept.sceneIndex, kept.made.imageJobId], [server.orders[0].requestId, server.orders[0].sceneIndex, "image-1"]);
+  await change({ props: {} });
+  await land(page);
+  assert.deepEqual([await order(), server.payments()], [[], 1]);
+  await close();
+});
+harness.check("AI: an order this browser kept before orders had scenes still brings its picture", async () => {
+  const server = studio();
+  const { page, pictures, reload, press, says: sees, picked, order, close } = await open("ready", server);
+  await pictures();
+  await page.evaluate(() => localStorage.setItem("clip-ai-picture:sample-account:sample-clip:2", JSON.stringify({
+    requestId: "11111111-1111-4111-8111-111111111111", videoJobId: "sample-base-job", at: Date.now() - 3_600_000,
+  })));
+  await reload();
+  await sees(WORDS.waits);
+  await press(WORDS.put);
+  assert.equal((await picked(1))[0].kind, "ai");
+  await land(page);
+  assert.deepEqual([server.orders.map((one) => [one.requestId, one.videoJobId, one.sceneIndex]), await order()],
+    [[["11111111-1111-4111-8111-111111111111", "sample-base-job", 2]], []]);
   await close();
 });
 harness.check("AI: an order of yesterday is over, and an order of another row, clip or person is not this one", async () => {

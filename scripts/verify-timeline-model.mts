@@ -243,10 +243,13 @@ check("a place that is not there does nothing: no fault, no step, nothing change
   // A card that is not there cannot be chosen: the one that is stays so, and so does the step of who types in it.
   await choose(page, "captions", 1);
   const chosen = await act(page, ({ selection, panel }) => ({ selection, tab: panel.tab }));
+  await act(page, (model) => model.select({ row: "captions", id: "not-there" }));
+  assert.deepEqual(await act(page, ({ selection, panel }) => ({ selection, tab: panel.tab })), chosen);
+  // Another tool takes the choice along, on a computer: there is no song here, so nothing is chosen.
   await act(page, (model) => { model.panel.open("music"); model.words.setText(1, "หมา"); });
   await act(page, (model) => model.select({ row: "captions", id: "not-there" }));
   await act(page, (model) => model.words.setText(1, "หมานอน"));
-  assert.deepEqual(await act(page, ({ selection, panel }) => ({ selection, tab: panel.tab })), { ...chosen, tab: "music" });
+  assert.deepEqual(await act(page, ({ selection, panel }) => ({ selection, tab: panel.tab })), { selection: null, tab: "music" });
   assert.equal(await steps(page, "undo"), 1);
   await act(page, (model) => model.select(null));
   assert.equal(await act(page, ({ selection }) => selection), null, "nothing can be chosen, on purpose");
@@ -326,7 +329,7 @@ check("the commands of a picture, the headline and the music", async () => {
   const { page, close } = await visit(clip);
   await choose(page, "pictures", 1);
   assert.equal(await act(page, ({ panel }) => panel.tab), "picture");
-  assert.deepEqual(await reasons(page), { "picture-change": null, "picture-shorter": null, "picture-longer": null });
+  assert.deepEqual(await reasons(page), { "picture-change": null, "picture-split": "เส้นแดงใกล้ขอบภาพเกินไป", "picture-shorter": null, "picture-longer": null, "picture-delete": null });
   await command(page, "picture-longer");
   const { windows } = await seen(page);
   assert.deepEqual([windows[1]!.endMs, windows[2]!.startMs, windows[2]!.endMs], [6_500, 6_500, 9_000]);
@@ -582,6 +585,9 @@ check("a logo is one step each: put on with its file, changed, taken off, put ba
   await act(page, ({ logo }) => logo.file.upload(new File(["x"], "logo.png", { type: "image/png" })));
   await page.waitForFunction(() => window.model.logo.value && window.model.logo.file.asset);
   await pause(50);
+  const saving = await page.evaluate(() => [...window.models].filter((model) => model.save.state === "saving")
+    .map((model) => model.logo.retrySave === null));
+  assert.ok(saving.length && saving.every(Boolean), "an ordinary save never offers a retry");
   const put = (await seen(page)).logo!;
   await act(page, ({ logo }) => logo.set(null));
   await act(page, ({ logo }, config) => logo.set({ ...config }), put);
@@ -739,9 +745,25 @@ check("the first three seconds: played from the start, then back where the perso
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip);
   await act(page, ({ transport }) => transport.seek(9_000));
-  await act(page, ({ transport }) => transport.opening.run());
+  // Observe the preview from the press, before waiting for the page to settle.
+  // At pause the editor immediately seeks back, so read the time before that seek.
+  const stops = await page.evaluateHandle(() => {
+    const film = window.clip.player.videoRef.current!;
+    const pause = film.pause.bind(film);
+    const times: number[] = [];
+    film.pause = () => {
+      if (!film.paused) times.push(film.currentTime);
+      pause();
+    };
+    window.model.transport.opening.run();
+    return times;
+  });
   await page.waitForFunction(() => window.model.transport.opening.playing && window.model.transport.clock.now() < 2_900);
   await page.waitForFunction(() => !window.model.transport.opening.playing, { timeout: 12_000 });
+  const times = await stops.jsonValue();
+  await stops.dispose();
+  assert.equal(times.length, 1);
+  assert.ok(times[0]! >= 3 && times[0]! < 4, `opening stopped at ${times[0]} s`);
   assert.deepEqual(await act(page, ({ transport }) => [transport.clock.now(), transport.playing, transport.opening.advice]), [9_000, false, null]);
   await close();
 });

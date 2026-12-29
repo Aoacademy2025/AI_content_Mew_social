@@ -62,11 +62,13 @@ export type UnsavedPictures = {
 
 /**
  * Only the detailed editor can give this copy back. On another page its pictures would lose the promise that they cost no
- * minute, and how one picture gives way to the next is not saved there at all. So it is kept in a place of its own: the
+ * minute, how one picture gives way to the next is not saved there at all, and there is nothing there to split, delete or
+ * move a picture with. So it is kept in a place of its own: the
  * other pages never offer, overwrite or clear it, they carry it along to a new video of the clip and say that it waits.
  */
 export function isForDetailedEditor({ unsavedPictures }: UnsavedPictures): boolean {
-  return unsavedPictures?.freeOnly === true || unsavedPictures?.transition !== undefined;
+  return unsavedPictures?.freeOnly === true || unsavedPictures?.transition !== undefined
+    || Boolean(unsavedPictures?.windows.some(([, { splitFrom, removed, movement }]) => splitFrom !== undefined || removed !== undefined || movement));
 }
 
 export type StoredSubtitleDraft = Omit<SubtitleDraftState, "pictures"> & UnsavedPictures & {
@@ -210,7 +212,7 @@ function subtitleConfigEquals(
     && left.verticalPos === right.verticalPos
     && Boolean(left.highlightKeywords) === Boolean(right.highlightKeywords)
     && Boolean(left.numberPoints) === Boolean(right.numberPoints)
-    && left.look === right.look
+    && (left.look ?? undefined) === (right.look ?? undefined)
     && Boolean(left.statCards) === Boolean(right.statCards)
     && (left.sfxMode ?? "none") === (right.sfxMode ?? "none")
   );
@@ -454,7 +456,7 @@ export function writeSubtitleDraft(
   scope: SubtitleDraftScope,
   state: Omit<SubtitleDraftState, "pictures"> & UnsavedPictures,
   now = Date.now(),
-  options?: { preserveKeys?: readonly string[]; evict?: boolean },
+  options?: { preserveKeys?: readonly string[]; evict?: boolean; preservePictures?: boolean },
 ): boolean {
   const detailed = isForDetailedEditor(state);
   const key = subtitleDraftKey({ ...scope, detailed });
@@ -480,7 +482,7 @@ export function writeSubtitleDraft(
   const serialized = JSON.stringify(payload);
   if (utf8ByteLength(serialized) > SUBTITLE_DRAFT_MAX_BYTES) {
     // Without its pictures it would be an ordinary copy, and might take the place of another one.
-    if (!state.unsavedPictures || detailed) return false;
+    if (!state.unsavedPictures || detailed || options?.preservePictures) return false;
     // The words are never given up for the pictures.
     return writeSubtitleDraft(storage, scope, { ...state, unsavedPictures: undefined, onlyPictures: undefined }, now, options);
   }

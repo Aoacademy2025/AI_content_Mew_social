@@ -631,6 +631,12 @@ jobs:
           npm run verify:docs-and-updates
           npm run verify:pricing-northstar
 
+      - name: Verify picture splits, removals and camera movements
+        run: npm run verify:broll-window-structure && npm run verify:broll-movement
+
+      - name: Verify headline timing and voice loudness in exported files
+        run: npm run verify:headline-start && npm run verify:voice-loudness
+
       - name: Build
         run: npm run build
 
@@ -791,3 +797,121 @@ jobs:
 
       - name: Verify the timing strip and the AI marks in a real browser
         run: npm run verify:clip-timing-browser
+
+  # The detailed editor (`STUDIO_NEW_EDITOR`), in two jobs beside each other for the same reason as "Clip pages".
+  timeline-parts:
+    name: Timeline editor, parts
+    # Pinned like "Build".
+    runs-on: ubuntu-24.04
+    env:
+      DATABASE_URL: "file:./ci.db"
+      NEXT_DISABLE_ESLINT: "1"
+      CI: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Verify who gets the new detailed editor, and that the old one is the same without it
+        run: npm run verify:studio-editor-switch && npm run verify:timeline-harness && npm run verify:timeline-entry
+
+      - name: Verify the arithmetic of the timeline
+        run: npm run verify:timeline-geometry
+
+      - name: Verify a caption is cut where the red line stands
+        run: npm run verify:caption-split-at
+
+      - name: Verify new pictures are refused rather than charged
+        run: npm run verify:free-pictures
+
+      - name: Verify how pictures change is saved from the web
+        run: npm run verify:picture-transition-save
+
+      - name: Verify the model of the detailed editor and its one history
+        run: npm run verify:timeline-model
+
+      - name: Verify the session of the detailed editor (two windows, an agent, no net, a reload)
+        run: npm run verify:timeline-session
+
+      - name: Verify the timeline in a real browser
+        run: npm run verify:timeline-browser
+
+      - name: Verify the frame of the detailed editor on a computer in a real browser
+        run: npm run verify:timeline-frame-browser
+
+      - name: Verify the detailed editor on a phone in a real browser
+        run: npm run verify:timeline-phone-browser
+
+      - name: Verify the tools สไตล์, ซับ and พาดหัว of the detailed editor in a real browser
+        run: npm run verify:timeline-looks
+
+      - name: Verify the tools ภาพ, โลโก้ and เพลง of the detailed editor in a real browser
+        run: npm run verify:timeline-tools-browser
+
+  timeline-whole:
+    name: Timeline editor, whole
+    # Pinned like "Build".
+    runs-on: ubuntu-24.04
+    env:
+      DATABASE_URL: "file:./ci.db"
+      NEXT_DISABLE_ESLINT: "1"
+      CI: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Verify the detailed editor never takes a minute and makes the file of what is seen
+        run: npm run verify:timeline-money
+
+      - name: Verify free exports and downloads in the detailed editor
+        run: npm run verify:timeline-export
+
+      # Each line of the plan's inventory: done in the old editor and in the new one, and what is sent is compared.
+      - name: Verify every tool of the old editor in the detailed editor, on a computer and a phone
+        run: npm run verify:timeline-inventory
+
+      - name: Verify the new picture, headline and voice draft fields
+        run: npm run verify:timeline-round2-fields
+
+      - name: Install media tools for timeline previews and exports
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Verify picture, headline and voice commands and their history
+        run: npm run verify:timeline-round2-model
+
+      - name: Verify saving and applying picture, headline and voice edits
+        run: npm run verify:timeline-round2-session
+
+      - name: Verify picture movement and sound in the preview
+        run: npm run verify:timeline-round2-preview
+
+      - name: Verify round two controls with mouse, keys and touch
+        run: npm run verify:timeline-round2-controls
+
+      - name: Verify the whole way through the detailed editor, from opening it to the second file
+        run: npm run verify:timeline-flow

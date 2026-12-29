@@ -148,8 +148,9 @@ function sentences(stretch: Stretch, cards: readonly ClipSpan[]): Stretch[] {
 }
 
 /** Everything else of an edit is only seen in the detailed editor and leaves the picture where it is. */
+const BESIDE: readonly string[] = ["fit", "transition", "movement"];
 const waits = ({ edit }: ClipWindow) =>
-  Object.entries(edit ?? {}).some(([key, value]) => value !== undefined && key !== "fit" && key !== "transition");
+  Object.entries(edit ?? {}).some(([key, value]) => value !== undefined && !BESIDE.includes(key));
 
 export const clipRows: ClipRowsFn = (clip) => withLookText(clip.wordLook, () => rowsOf(clip));
 

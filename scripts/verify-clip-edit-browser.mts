@@ -41,10 +41,11 @@ const Player = (props) => {
   return <ClipPlayer {...props} session={long ? { ...session, player: { ...player, videoRef: own } } : session} />;
 };
 const OfferStrip = () => <p data-offer="">ใช้ฟรีได้อีก 3 วัน <a className="pk-lk" href="/pricing">ดูแพ็กเกจ</a></p>;
-const PicturePicker = ({ row, window: shown, onChange, onClose }) => (
+let giveTo = () => false;
+const PicturePicker = ({ row, window: shown, onClose }) => (
   <div data-picker={shown.index}>
     <div style={{ display: "flex", gap: 14 }}>
-      {["coffee-comic", "doodle", "rainy", "unboxing"].map((name) => <button key={name} type="button" aria-label={"ภาพ " + name} style={{ width: 72, height: 128, background: "var(--pk-ink)" }} onClick={() => onChange({ kind: "stock", src: name, keyword: "กาแฟ", clipDuration: 5 })} />)}
+      {["coffee-comic", "doodle", "rainy", "unboxing"].map((name) => <button key={name} type="button" aria-label={"ภาพ " + name} style={{ width: 72, height: 128, background: "var(--pk-ink)" }} onClick={() => giveTo(shown.index, { kind: "stock", src: name, keyword: "กาแฟ", clipDuration: 5 })} />)}
     </div>
     <input aria-label="ค้นหาภาพ" style={{ height: 48, border: "3px solid var(--pk-ink)" }} />
     <button type="button" className="pk-lk" style={{ minWidth: 44 }} onClick={onClose}>ปิด</button>
@@ -68,7 +69,6 @@ const parts = { Player, Name, FileStatus, OfferStrip, PicturePicker, subtitle, h
 
 /** What the session and the history do with a change, as far as this page can see it. */
 const View = ({ session, file, history, phone, props, change }) => {
-  useGivePictures();
   // The edits of the clip are always those of now, also for a picker that is closed.
   const given = useRef(props);
   given.current = props;
@@ -91,6 +91,8 @@ const View = ({ session, file, history, phone, props, change }) => {
       moveJoint: (index, seconds) => { history.edits.moveJoint(index, seconds); return seconds * 1000; },
     },
   };
+  giveTo = mine.edits.setPicture;
+  useGivePictures({ ...session, setPicture: mine.edits.setPicture });
   return <EditPage session={{ ...session, saveNow: async () => { await session.saveNow(); return !props.unsaved; } }} file={file} history={mine} surface={phone ? "edit_mobile" : "edit_desktop"} startMs={props.startMs ?? null} parts={parts} />;
 };`;
 

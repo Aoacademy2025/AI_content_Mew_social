@@ -1183,8 +1183,9 @@ check("an AI picture that comes while others cannot be put in: it lands all the 
   await fileState(page, "failed");
   assert.match((await clip.jobs("create")).at(-1)!.errorMessage!, /ไม่สำเร็จ \(\w+\): ffmpeg exited/);
   assert.match(await page.$eval(".ed-file", (node) => node.textContent!), /ทำไฟล์ไม่ได้ ลองอีกครั้งนะ/);
-  assert.deepEqual([await machineWords(page), await openOrders(page)], [[], 0]);
+  assert.deepEqual(await machineWords(page), []);
   await saved(page);
+  assert.equal(await openOrders(page), 0);
   await undo(page);
   assert.deepEqual([await pictureOf(page, 1), await pictureOf(page, 3), await canUndo(page)], [first[1], stock, true]);
   clip.breaks(null);
@@ -1265,6 +1266,128 @@ check("the page is left before an AI picture has its turn: the order stays, and 
   await another(page, 1, () => press(page, ".pic-say .pk-lk"));
   await saved(page);
   assert.deepEqual([clip.paid.length, orders.length, orders[1], await openOrders(page)], [1, 2, orders[0], 0]);
+  await close();
+});
+
+// ── A picture that comes late, when the windows have other numbers ─────────
+
+type LateKind = "stock" | "upload" | "ai";
+/** Picture 1 is in two halves: rows 0 and 1, the second under the number 6. A picture is asked for `row`, and its answer
+ *  waits for `arrive`. When the pictures go into the clip, every window from there on has another number. */
+async function askedForLater(kind: LateKind, { row = 2, answer: given, ...options }: { row?: number; netErrors?: boolean; answer?: (clip: StudioClip) => Answerer } = {}) {
+  const clip = await studio.clip(CLIP);
+  const half = clip.stock("news");
+  await clip.agent((draft) => { draft.windowEdits = [{ index: 6, src: half, clipDuration: 7, replacementKind: "stock", splitFrom: 0, start: 1.5 } as never]; });
+  const gate = Promise.withResolvers<void>();
+  const orders: Record<string, unknown>[] = [];
+  let made = "";
+  const own = given?.(clip) ?? clip.answer;
+  const opened = await visit(clip, { ...options, answer: async (request) => {
+    const answer = await own(request);
+    if (!/broll-window\/(select|upload|generate)$/.test(request.path)) return answer;
+    if (request.path.endsWith("/generate")) orders.push(request.body as Record<string, unknown>);
+    if (made) return answer;
+    made = (answer as { body: { src: string } }).body.src;
+    await gate.promise;
+    return answer;
+  } });
+  const { page } = opened;
+  assert.equal((await shown(page)).rows.length, 7);
+  const before: (string | null)[] = [];
+  for (let at = 0; at < 7; at += 1) before.push(await pictureOf(page, at));
+  assert.equal(before[1], half);
+  await pictures(page, row);
+  if (kind === "stock") await press(page, "[aria-label='stock tips']");
+  else if (kind === "upload") await (await page.$(".pic input[type=file]") as ElementHandle<HTMLInputElement>).uploadFile("public/logo.png");
+  else { await press(page, ".pic-act:last-of-type"); await page.click("dialog .pk-go"); }
+  for (const end = Date.now() + timeout; !made;) { assert.ok(Date.now() < end, "it was asked for"); await land(page); }
+  const now = async () => { const all: (string | null)[] = []; for (let at = 0; at < before.length; at += 1) all.push(await pictureOf(page, at)); return all; };
+  return { ...opened, clip, orders, before, now, made, arrive: async () => { gate.resolve(); await land(page); } };
+}
+const GONE = "ช่องเดิมของภาพไม่อยู่แล้ว";
+
+for (const kind of ["stock", "upload", "ai"] as const) {
+  check(`a picture comes late (${kind}): the others went in meanwhile and the rows have other numbers. It goes into its own row`, async () => {
+    const { clip, before, now, made, arrive, page, close, orders } = await askedForLater(kind);
+    await download(page);
+    await fileState(page, "started");
+    assert.deepEqual((await inTheFile(clip)).pictures, before, "the press did not wait for it");
+    await arrive();
+    await until(page, () => document.querySelector("[data-row] .ed-pic .ed-dot") === null);
+    await saved(page);
+    assert.deepEqual(await now(), before.with(2, made));
+    assert.deepEqual([clip.paid.length, orders.length, await openOrders(page)], kind === "ai" ? [1, 1, 0] : [0, 0, 0]);
+    await download(page);
+    await fileState(page, "started");
+    assert.deepEqual((await inTheFile(clip)).pictures, before.with(2, made));
+    await close();
+  });
+
+  check(`a picture comes late (${kind}) and its row is gone: no other row gets it, it is offered, and nothing is lost`, async () => {
+    const { clip, before, made, arrive, page, close } = await askedForLater(kind, { netErrors: true, row: 1 });
+    // The split is undone in another browser. The page hears of it with its next save.
+    await clip.elsewhere((draft) => { draft.windowEdits = []; });
+    await pictures(page, 5);
+    await another(page, 5, () => page.click("[aria-label='stock compare']"));
+    await until(page, () => document.querySelectorAll("[data-row]").length === 6);
+    await saved(page);
+    const rows = before.toSpliced(1, 1).with(4, await pictureOf(page, 4));
+    await arrive();
+    await page.waitForFunction((words) => document.querySelector(".ed-notes")?.textContent?.includes(words), { timeout }, GONE);
+    const now = async () => { const all: (string | null)[] = []; for (let at = 0; at < 6; at += 1) all.push(await pictureOf(page, at)); return all; };
+    assert.deepEqual(await now(), rows);
+    await shoot(page, `late-gone-${kind}`);
+    await jump(page, 0);
+    await another(page, 0, () => press(page, ".ed-lost .pk-b2"));
+    assert.deepEqual(await now(), rows.with(0, made));
+    await saved(page);
+    assert.deepEqual([clip.paid.length, await openOrders(page), await page.$(".ed-lost")], [kind === "ai" ? 1 : 0, 0, null]);
+    await close();
+  });
+}
+
+check("the server refuses an AI picture that is there: its order stays, and brings the same picture later, paid once", async () => {
+  let refuse = false;
+  const { clip, before, made, arrive, orders, page, close, again } = await askedForLater("ai", { netErrors: true, answer: (one) => async (request) => {
+    if (refuse && request.method === "PUT" && JSON.stringify(request.body).includes('"ai"')) return { status: 400, body: { error: "invalid_window_media" } };
+    return one.answer(request);
+  } });
+  refuse = true;
+  await arrive();
+  await isIn(page, 2, before[2]!);
+  await until(page, () => document.querySelector("[data-save]")?.getAttribute("data-save") === "unsaved");
+  assert.equal(await openOrders(page), 1, "only a picture that the server has ends its order");
+  refuse = false;
+  // With the next picture all of them are sent again.
+  await pictures(page, 5);
+  await another(page, 5, () => page.click("[aria-label='stock compare']"));
+  await saved(page);
+  assert.deepEqual([await openOrders(page), await pictureOf(page, 2), clip.paid.length, orders.length], [0, made, 1, 1]);
+  await again();
+  assert.equal(await pictureOf(page, 2), made);
+  await close();
+});
+
+check("the page is loaded again after an AI picture was refused: one press brings it with the very same order, paid once", async () => {
+  let refuse = true;
+  const { clip, before, made, arrive, orders, page, close } = await askedForLater("ai", { netErrors: true, answer: (one) => async (request) => {
+    if (refuse && request.method === "PUT" && JSON.stringify(request.body).includes('"ai"')) return { status: 400, body: { error: "invalid_window_media" } };
+    return one.answer(request);
+  } });
+  await arrive();
+  await isIn(page, 2, before[2]!);
+  await until(page, () => document.querySelector("[data-save]")?.getAttribute("data-save") === "unsaved");
+  // The copy this browser keeps of the pictures goes too: only the order is left.
+  await page.evaluateOnNewDocument(() => { for (const key of Object.keys(localStorage)) if (!key.startsWith("clip-ai-picture:")) localStorage.removeItem(key); });
+  page.once("dialog", (dialog) => void dialog.accept());
+  refuse = false;
+  await page.reload();
+  await ready(page);
+  assert.deepEqual([await pictureOf(page, 2), await openOrders(page)], [before[2], 1]);
+  await pictures(page, 2);
+  await another(page, 2, () => press(page, ".pic-say .pk-lk"));
+  await saved(page);
+  assert.deepEqual([orders.length, orders[1], clip.paid.length, await pictureOf(page, 2), await openOrders(page)], [2, orders[0], 1, made, 0]);
   await close();
 });
 

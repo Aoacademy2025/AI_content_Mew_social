@@ -11,7 +11,7 @@
 import { externalWindowStates } from "@/lib/external-media";
 import {
   applyPicturesPatch, draftAdditions, draftPictures, joinPatches, mergePictures, patchIsEmpty, picturesDiff, refreshPendingWindowMedia, savedPictures,
-  webPendingWindowEdits, NO_PICTURES, type DraftPictures, type PicturesPatch,
+  structureAndMovement, webPendingWindowEdits, NO_PICTURES, type DraftPictures, type PicturesPatch,
 } from "./pending-edit-view";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast as sonnerToast, type ExternalToast } from "sonner";
@@ -62,6 +62,9 @@ import {
   normalizeHeadlineHookSuggestions,
   resolveInitialPostPhaseHeadlineHook,
   timeOfStyle,
+  headlineClipMs,
+  headlineTimePatch,
+  type HeadlineTime,
   titleInLook,
   type HeadlineHookConfig,
   type HeadlineHookSuggestion,
@@ -92,16 +95,18 @@ import {
   type CutawayBrollSegment,
 } from "@/lib/cutaway-plan";
 import {
-  mergeWindowEdits,
   resolveBrollExportSource,
   type BrollExportSource,
 } from "@/lib/broll-rerender";
 import { brollWindowSpans } from "@/lib/broll-spans";
+import { hasNewStructure, mergedWindows, moveJointNow, numberHalves, placesNow, windowsNow, withoutEdit } from "@/lib/broll-windows-now";
 import {
   effectiveBrollFit,
   effectiveBrollTransition,
+  isBrollMovement,
   isBrollTransition,
   type BrollFit,
+  type BrollMovement,
   type BrollTransition,
   type BrollTransitionEdit,
 } from "@/lib/broll-window-style";
@@ -124,6 +129,7 @@ import {
 } from "@/lib/broll-apply-recovery";
 import { FREE_RERENDERS_USED_CODE, RERENDER_NOT_FREE_CODE } from "@/lib/rerender-skip-budget";
 import { addCopy, browserCopies, sameCopy } from "./browser-copies";
+import { keptDiff, putKeptBack, withHomes, type KeptClip } from "./kept-pictures";
 import { PENDING_EDIT_BANNER_TEXT, type WebPendingEdit, type WebPendingEditDraft } from "./pending-edit-view";
 import {
   SUBTITLE_DRAFT_DEBOUNCE_MS,
@@ -135,10 +141,8 @@ import {
   decidePendingEditResyncAction,
   hasUnsavedSubtitleChanges,
   readSubtitleDraft,
-  rekeySubtitleDraft,
   safeSubtitleDraftStorage,
   subtitleDraftEquals,
-  subtitleDraftKey,
   writeSubtitleDraft,
   type StoredSubtitleDraft,
   type SubtitleDraftScope,
@@ -149,6 +153,7 @@ import type { SubtitleSaveItem, SubtitleSaveQueue } from "./subtitle-save-queue"
 import {
   applyObservedPreviewAudio,
   baseBackgroundMusicEdit,
+  baseVoiceVolume,
   DEFAULT_PREVIEW_AUDIO_STATE,
   setPreviewAudioVolume,
   speechSegments,
@@ -157,7 +162,7 @@ import {
   type PreviewAudioState,
   type PreviewListenerIntent,
 } from "@/lib/background-music";
-import { useBackgroundMusicPreview } from "./useBackgroundMusicPreview";
+import { useBackgroundMusicPreview, type VoiceEdit } from "./useBackgroundMusicPreview";
 
 export type ExportState =
   | { phase: "idle" }
@@ -189,6 +194,12 @@ export type WindowEdit = {
   motionTemplate?: MotionTemplateConfig;
   /** `src` is the picture the clip was first made with. The draft takes it from the server's own record. */
   original?: true;
+  /** How a picture that stands still moves (ADR 0075). Absent: nobody chose. */
+  movement?: BrollMovement;
+  /** The second half of this window, cut at `startSec` (ADR 0074). */
+  splitFrom?: number;
+  /** Taken away: the one before it plays on. */
+  removed?: true;
 };
 
 export type PendingBrollIntent = "export" | "new-project";
@@ -198,6 +209,8 @@ const DETAILED_WAITS_TEXT = "การแก้จากหน้าปรับ
 /** Longer than a save takes. Until then a copy that another tab has just written may only be on its way to the server. */
 const COPY_SETTLES_MS = 2_500;
 /** One toast at a time says what stops a save or an export. */
+const PARTLY_BACK_TEXT = "ใส่กลับได้บางส่วน ที่เหลือเก็บไว้ในเครื่องนี้";
+const NOT_BACK_TEXT = "ช่วงเดิมไม่อยู่แล้ว เก็บภาพไว้ในเครื่องนี้ให้แล้ว";
 const SUBTITLE_NOTICE = { id: "editor-subtitle-notice" };
 
 type Say = (text: string, options?: ExternalToast) => unknown;
@@ -233,6 +246,8 @@ export type ClipWork = {
   logo: LogoOverlayConfig | undefined;
   /** Undefined: the clip's own. */
   music: BackgroundMusicEdit | undefined;
+  /** How loud the voice is. Undefined: as the clip was made. */
+  voice: number | undefined;
   layers: EditorLayerVisibility;
 };
 /** `windows`: whole changes for some of them. `null`: nothing waits there. */
@@ -249,7 +264,7 @@ const comesLater = (code: unknown) => code === FREE_RERENDERS_USED_CODE;
 
 /** What only an AI agent puts into a draft. */
 const agentPart = (draft: WebPendingEditDraft | null | undefined) => JSON.stringify(
-  draft && !draft.webOnly ? [draft.headlineHook ?? null, draft.backgroundMusic ?? null, draft.windowEdits ?? [], draft.brollTransition ?? null] : null,
+  draft && !draft.webOnly ? [draft.headlineHook ?? null, draft.backgroundMusic ?? null, draft.voiceVolume ?? null, draft.windowEdits ?? [], draft.brollTransition ?? null] : null,
 );
 
 const samePictures = (left: DraftPictures, right: DraftPictures) => (
@@ -260,6 +275,12 @@ const windowsAlone = (windows: ReadonlyMap<number, WindowEdit>): DraftPictures =
 const inOneRender = (windows: ReadonlyMap<number, WindowEdit>, transition: BrollTransition | undefined): DraftPictures => ({
   ...windowsAlone(windows), ...(transition ? { transition } : {}),
 });
+
+/** The pictures of a config, by number. */
+const baseWindowsOf = (config: unknown): unknown[] | null => {
+  const { bgVideos } = (config ?? {}) as { bgVideos?: unknown };
+  return Array.isArray(bgVideos) ? bgVideos : null;
+};
 
 type CaptionEditSnapshot = {
   captions: V2Caption[];
@@ -306,6 +327,9 @@ const ignoreBackgroundMusicChange = (_next: BackgroundMusicEdit | undefined, _mi
   void _next;
   void _mirror;
 };
+const ignoreVoiceVolumeChange = (_next: number | undefined) => {
+  void _next;
+};
 const ignoreProjectSaveRetry = () => undefined;
 const alwaysReadyForProjectOperation = () => true;
 const ignoreReloadPendingEdit = async () => null;
@@ -334,6 +358,9 @@ export type UsePostPhaseEditorOptions = {
   backgroundMusic?: BackgroundMusicEdit;
   /** `mirror` = the music Step 2 should re-render with (defaults to `next`). */
   onBackgroundMusicChange?: (next: BackgroundMusicEdit | undefined, mirror?: BackgroundMusicEdit) => void;
+  /** How loud the voice is in the project (undefined = as the video was made). */
+  voiceVolume?: number;
+  onVoiceVolumeChange?: (next: number | undefined) => void;
   logoEligible?: boolean;
   projectSaveStatus?: LogoProjectSaveStatus;
   onRetryProjectSave?: () => void;
@@ -446,6 +473,8 @@ export function usePostPhaseEditor(
     onHeadlineHookChange = ignoreHeadlineHookChange,
     backgroundMusic,
     onBackgroundMusicChange = ignoreBackgroundMusicChange,
+    voiceVolume,
+    onVoiceVolumeChange = ignoreVoiceVolumeChange,
     logoEligible = false,
     projectSaveStatus = "idle",
     onRetryProjectSave = ignoreProjectSaveRetry,
@@ -515,6 +544,8 @@ export function usePostPhaseEditor(
   const [musicOverride, setMusicOverrideState] = useState<BackgroundMusicEdit | undefined>(
     () => pendingDraft?.backgroundMusic,
   );
+  /** Apart from the music: another song leaves the voice as loud as it was. */
+  const [voiceOverride, setVoiceOverrideState] = useState<number | undefined>(() => pendingDraft?.voiceVolume);
   /** With `savePictures`: the logo of an agent's draft (`null`: none). Undefined: the project's. */
   const [logoOverride, setLogoOverride] = useState<LogoOverlayConfig | null | undefined>(
     () => (savePictures ? draftPictures(pendingDraft).overlays?.logoOverlay : undefined),
@@ -592,9 +623,9 @@ export function usePostPhaseEditor(
   const pictures = useMemo<DraftPictures | null>(() => (savePictures ? {
     ...inOneRender(windowEdits, savesTransition ? brollTransitionDraft ?? undefined : undefined),
     overlays: overAgentDraft
-      ? { headlineHook: headlineOverride ?? null, logoOverlay: logoOverride ?? null, backgroundMusic: musicOverride ?? null }
+      ? { headlineHook: headlineOverride ?? null, logoOverlay: logoOverride ?? null, backgroundMusic: musicOverride ?? null, voiceVolume: voiceOverride ?? null }
       : null,
-  } : null), [savePictures, savesTransition, windowEdits, brollTransitionDraft, overAgentDraft, headlineOverride, logoOverride, musicOverride]);
+  } : null), [savePictures, savesTransition, windowEdits, brollTransitionDraft, overAgentDraft, headlineOverride, logoOverride, musicOverride, voiceOverride]);
   const currentSubtitleState = useMemo<SubtitleDraftState>(
     () => ({ captions, overrides, cfg, cardLen, tailHoldMs, ...(pictures ? { pictures } : {}) }),
     [captions, overrides, cfg, cardLen, tailHoldMs, pictures],
@@ -610,7 +641,7 @@ export function usePostPhaseEditor(
   const [restorableSubtitleDraft, setRestorableSubtitleDraft] = useState<StoredSubtitleDraft | null>(null);
   const restorableSubtitleDraftRef = useRef<StoredSubtitleDraft | null>(null);
   restorableSubtitleDraftRef.current = restorableSubtitleDraft;
-  /** The copies the detailed editor may touch. The other pages have their one ordinary copy. */
+  /** All pages share the ordinary key. Only the detailed editor also offers detailed copies. */
   const [copies] = useState(() => browserCopies(safeSubtitleDraftStorage));
   /** Another tab changed what the banner offers. "again": and the person had answered the old question. */
   const [offerChanged, setOfferChanged] = useState<"changed" | "again" | null>(null);
@@ -619,7 +650,6 @@ export function usePostPhaseEditor(
   const [detailedCopy, setDetailedCopy] = useState<StoredSubtitleDraft | null>(null);
   /** The order that was let go here while its pictures found no other place yet (`letOrderGo`). */
   const leftOrderRef = useRef<string | null>(null);
-  const dismissedRestorableDraftRef = useRef(false);
   const hasEditedSubtitlesInSessionRef = useRef(false);
   const activeDraftJobIdRef = useRef<string | null>(job.jobId);
   const draftOwnerRef = useRef({ accountId, projectId });
@@ -666,19 +696,19 @@ export function usePostPhaseEditor(
   ), [captions, effectiveFullText, script]);
   const hasSavedSnapshot = Boolean(editSnapshot || agentDraft);
   const [configOverride, setConfigOverride] = useState<Record<string, unknown> | null>(null);
+  /** The video that `configOverride` is of. */
+  const [configJobId, setConfigJobId] = useState<string | null>(null);
   const previewConfig = configOverride ?? preview?.config ?? null;
   /** The base as the next file has it: with the pictures that still wait. */
   const nextConfig = useMemo(() => {
     const base = previewConfig as { bgVideos?: unknown[] } | null;
-    const merged = windowEdits.size && Array.isArray(base?.bgVideos) ? mergeWindowEdits(
-      base.bgVideos, Array.from(windowEdits, ([index, e]) => ({ ...e, index, start: e.startSec, end: e.endSec })),
-    ) : null;
-    return merged && !("error" in merged)
-      ? { ...base, bgVideos: retimeMotionWindows(merged.bgVideos, preview?.words, preview?.captions) } : base;
+    const merged = windowEdits.size && Array.isArray(base?.bgVideos) ? mergedWindows(base.bgVideos, windowEdits) : null;
+    return merged ? { ...base, bgVideos: retimeMotionWindows(merged, preview?.words, preview?.captions) } : base;
   }, [previewConfig, windowEdits, preview?.words, preview?.captions]);
   /** The title a style puts on the screen over these cards, also when none is saved. */
   const titleOnScreen = useCallback(
     ({ title, cfg: design, templateId }: StyleInUse, cards: V2Caption[]) => {
+      const clipMs = headlineClipMs(title, totalDurationMs, tailHoldMs);
       const asked = titleInLook(resolveInitialPostPhaseHeadlineHook({
         headlineOverride: title,
         hasSavedSnapshot,
@@ -689,14 +719,14 @@ export function usePostPhaseEditor(
             : null,
         captions: cards,
         headlineSourceText,
-        totalDurationMs,
+        totalDurationMs: clipMs,
         subtitleVerticalPos: design.verticalPos,
         accentColor: design.accentColor,
         firstLook: isFirstLookClip(preview),
       }), design.look);
       return titleForPreview(asked, nextConfig, cards.length ? design.verticalPos : null, cards, preview?.words);
     },
-    [hasSavedSnapshot, headlineSourceText, totalDurationMs, preview, nextConfig],
+    [hasSavedSnapshot, headlineSourceText, totalDurationMs, tailHoldMs, preview, nextConfig],
   );
   const savedTitle = headlineOverride ?? headlineHook;
   const [headlineSuggestions, setHeadlineSuggestions] = useState<HeadlineHookSuggestion[]>([]);
@@ -718,18 +748,31 @@ export function usePostPhaseEditor(
 
   const headlineSuggestionAbortRef = useRef<AbortController | null>(null);
 
+  /** The time the title had when it was put over the whole clip. */
+  const titleTimeRef = useRef<HeadlineTime | null>(null);
+
   function setHeadlineHook(patch: Partial<HeadlineHookConfig>) {
+    // On screen a late title is held inside the clip. The time that was chosen stays, for when the clip is longer again.
+    const kept = savedTitle?.startMs && !savedTitle.wholeClip ? savedTitle : null;
+    const current = kept ? { ...resolvedHeadlineHook, startMs: kept.startMs, durationMs: kept.durationMs } : resolvedHeadlineHook;
+    if (patch.wholeClip && !current.wholeClip) {
+      titleTimeRef.current = { startMs: current.startMs, durationMs: current.durationMs, timeChosen: current.timeChosen };
+    }
     const merged = applyHeadlineHookPatchWithFallback(
-      resolvedHeadlineHook,
-      patch,
+      current,
+      headlineTimePatch(patch, current, titleTimeRef.current),
       headlineSourceText,
       totalDurationMs,
     );
     const next = normalizeHeadlineHookDraft(
       merged,
-      totalDurationMs,
+      headlineClipMs(merged, totalDurationMs, tailHoldMs),
       cfg.verticalPos,
     );
+    if (next && merged.startMs && !merged.wholeClip) {
+      if (patch.startMs === undefined) next.startMs = merged.startMs;
+      if (patch.durationMs === undefined && merged.durationMs) next.durationMs = merged.durationMs;
+    }
     // A chosen title style brings the captions along: one clip has one look.
     if (next && ("look" in patch || isTitleStylePick(patch))) {
       const inUse = styleInUse();
@@ -750,7 +793,7 @@ export function usePostPhaseEditor(
   }
 
   /** The newest of the style, also for a key that was bound in an earlier render. */
-  const styleNow = { title: savedTitle, shown: resolvedHeadlineHook, templateId: activeTemplateId, totalDurationMs, putTitle, onTemplateSelect };
+  const styleNow = { title: savedTitle, shown: resolvedHeadlineHook, templateId: activeTemplateId, totalDurationMs, tailHoldMs, putTitle, onTemplateSelect };
   const styleRef = useRef(styleNow);
   styleRef.current = styleNow;
   const transitionRef = useRef<{ now?: BrollTransition; put: (value: BrollTransition) => void }>({ put: () => {} });
@@ -784,6 +827,10 @@ export function usePostPhaseEditor(
   }
 
   const changedMusic = musicOverride ?? backgroundMusic;
+  const madeVoiceVolume = baseVoiceVolume(preview?.config);
+  const chosenVoiceVolume = voiceOverride ?? voiceVolume;
+  /** Undefined: the voice is as loud as the clip was made with, so there is nothing to do. */
+  const changedVoiceVolume = chosenVoiceVolume === madeVoiceVolume ? undefined : chosenVoiceVolume;
   const baseMusic = useMemo(() => baseBackgroundMusicEdit(preview?.config), [preview?.config]);
   // Same voice the burn re-mixes (backgroundMusicVoiceFile on the server): without one the music
   // cannot be changed, so the panel says so and the export never sends a change.
@@ -795,7 +842,27 @@ export function usePostPhaseEditor(
     [preview?.captions, preview?.words],
   );
   const [previewAudio, setPreviewAudio] = useState<PreviewAudioState>(DEFAULT_PREVIEW_AUDIO_STATE);
-  const bgmPreviewActive = Boolean(changedMusic && musicVoiceSrc);
+  // A changed voice alone plays with the clip's own music, which then makes room for it as in the file (ADR 0076). A
+  // silent voice needs no room.
+  const heardMusic = useMemo<BackgroundMusicEdit | undefined>(() => {
+    if (changedVoiceVolume === undefined) return changedMusic;
+    const music = changedMusic ?? { ...baseMusic.edit, ducking: true };
+    return changedVoiceVolume === 0 ? { ...music, ducking: false } : music;
+  }, [changedMusic, changedVoiceVolume, baseMusic]);
+  // Where the voice has a level to choose, another song alone is heard at the level of the film too: the first touch of
+  // the voice is no jump there either. Everywhere else a song alone plays as ever.
+  const hearsLevel = changedVoiceVolume !== undefined || (clip?.detailed === true && !!changedMusic && madeVoiceVolume > 0);
+  const sameMusic = !changedMusic || (changedMusic.track === null && !baseMusic.hasMusic);
+  const voiceEdit = useMemo<VoiceEdit | undefined>(
+    () => (hearsLevel ? { volume: changedVoiceVolume ?? madeVoiceVolume, made: madeVoiceVolume, filmStandsIn: sameMusic } : undefined),
+    [hearsLevel, changedVoiceVolume, madeVoiceVolume, sameMusic],
+  );
+  // The server takes the voice of the config first. A level is measured on that very file.
+  const heardVoiceSrc = voiceEdit && typeof configVoiceFile === "string" && configVoiceFile.startsWith("/") ? configVoiceFile : musicVoiceSrc;
+  const madeMusicFile = preview?.config?.bgmFile;
+  const madeMusicSrc = voiceEdit && !changedMusic && !baseMusic.edit.track && typeof madeMusicFile === "string" && /^(\/|https?:)/.test(madeMusicFile)
+    ? madeMusicFile : undefined;
+  const bgmPreviewActive = Boolean(heardMusic && musicVoiceSrc);
   const previewListenerIntent = useMemo<PreviewListenerIntent>(
     () => ({ muted: previewAudio.muted, volume: previewAudio.volume }),
     [previewAudio.muted, previewAudio.volume],
@@ -815,11 +882,13 @@ export function usePostPhaseEditor(
   }, []);
   useBackgroundMusicPreview({
     videoRef,
-    music: changedMusic,
-    voiceSrc: musicVoiceSrc,
+    music: heardMusic,
+    voiceSrc: heardVoiceSrc,
     segments: musicSegments,
     listenerIntent: previewListenerIntent,
     onListenerIntentChange: handleBgmListenerIntentChange,
+    voiceEdit,
+    musicSrc: madeMusicSrc,
   });
 
   function setBackgroundMusic(patch: Partial<BackgroundMusicEdit>) {
@@ -835,6 +904,14 @@ export function usePostPhaseEditor(
     touchTool("backgroundMusic");
     setMusicOverrideState(next);
     onBackgroundMusicChange(next);
+  }
+
+  /** Undefined: as the clip was made. */
+  function setVoiceVolume(next: number | undefined) {
+    touchTool("voiceVolume");
+    const level = next === undefined || next === madeVoiceVolume ? undefined : Math.min(2, Math.max(0, next));
+    setVoiceOverrideState(level);
+    onVoiceVolumeChange(level);
   }
 
   function resetBackgroundMusic() {
@@ -956,18 +1033,15 @@ export function usePostPhaseEditor(
     () => brollWindowSpans(previewConfig, totalDurationMs),
     [previewConfig, totalDurationMs],
   );
+  const baseWindows = baseWindowsOf(previewConfig);
+  /** The clip that the numbers of waiting pictures are of. */
+  const keptClip: KeptClip = { jobId: (configOverride && configJobId) || job.jobId || "", base: baseWindows ?? [], spans: baseBrollTimelineSpans };
+  /** The pictures as they will be, with what waits. Everything that shows or counts pictures reads this. */
   const brollTimelineSpans = useMemo(
-    () => baseBrollTimelineSpans
-      .map((span) => {
-        const edit = windowEdits.get(span.index);
-        return {
-          ...span,
-          startMs: typeof edit?.startSec === "number" ? edit.startSec * 1_000 : span.startMs,
-          endMs: typeof edit?.endSec === "number" ? edit.endSec * 1_000 : span.endMs,
-        };
-      })
-      .sort((left, right) => left.startMs - right.startMs),
-    [baseBrollTimelineSpans, windowEdits],
+    () => windowsNow(baseWindows, windowEdits, baseBrollTimelineSpans).map((now) => ({
+      ...baseBrollTimelineSpans.find(({ index }) => index === now.baseIndex)!, ...now,
+    })),
+    [baseWindows, baseBrollTimelineSpans, windowEdits],
   );
   useEffect(() => {
     if (
@@ -1034,7 +1108,7 @@ export function usePostPhaseEditor(
   function browserCopy(): (Omit<SubtitleDraftState, "pictures"> & UnsavedPictures) | null {
     if (!savePictures) return hasUnsavedSubtitleEditsRef.current ? currentSubtitleStateRef.current : null;
     const { pictures: held = NO_PICTURES, ...words } = currentSubtitleStateRef.current;
-    const patch = picturesDiff(subtitleBaselineRef.current.pictures ?? NO_PICTURES, held);
+    const patch = keptDiff(keptClip, subtitleBaselineRef.current.pictures ?? NO_PICTURES, held);
     // While pictures are being put in, the journal keeps them.
     const unsavedPictures: PicturesPatch = { windows: [], overlays: {}, ...patch, ...(pendingApplyRef.current ? { windows: [], transition: undefined } : {}) };
     const nothing = patchIsEmpty(unsavedPictures);
@@ -1052,21 +1126,10 @@ export function usePostPhaseEditor(
 
   function writeBrowserCopy(scope: SubtitleDraftScope) {
     const copy = browserCopy();
-    if (!clip?.detailed) {
-      if (copy) writeSubtitleDraft(safeSubtitleDraftStorage(), scope, copy);
-      else if (savePictures && hasEditedSubtitlesInSessionRef.current) clearCopies(scope);
-      return;
-    }
     const kept = !copy || copies.keep(scope, copy);
     if (!copy) copies.clear();
-    if (kept && !copies.holdsMore(scope)) clearLeftOrder();
-    askAgain();
-  }
-
-  /** The copies this page may clear. What waits for the detailed editor is cleared there, or by "throw it away". */
-  function clearCopies(scope: SubtitleDraftScope) {
-    if (clip?.detailed) copies.clear();
-    else clearSubtitleDraft(safeSubtitleDraftStorage(), scope);
+    if (clip?.detailed && kept && !copies.holdsMore(scope)) clearLeftOrder();
+    if (clip?.detailed || restorableSubtitleDraftRef.current) askAgain();
   }
 
   function offer(copy: StoredSubtitleDraft | null, changed: typeof offerChanged = null) {
@@ -1076,9 +1139,11 @@ export function usePostPhaseEditor(
     setOfferChanged(changed);
   }
 
-  /** The detailed editor: the banner asks about the oldest copy that says anything new, beside the server and `shown`. */
+  const waitingCopies = () => copies.waiting(copyScope(), Boolean(clip?.detailed));
+
+  /** The banner asks about the oldest copy that says anything new, beside the server and `shown`. */
   function askAgain(shown: SubtitleDraftState = currentSubtitleStateRef.current) {
-    const waiting = copies.waiting(copyScope());
+    const waiting = waitingCopies();
     const says = waiting.filter((copy) => isWorthOffering(copy, subtitleBaselineRef.current, shown));
     const asked = restorableSubtitleDraftRef.current;
     const isAsked = (copy: StoredSubtitleDraft) => sameCopy(copy, asked);
@@ -1088,13 +1153,16 @@ export function usePostPhaseEditor(
 
   /** The server has these: nobody needs to be asked about them. */
   function releaseSavedCopies() {
-    for (const one of copies.waiting(copyScope())) if (!isWorthOffering(one, subtitleBaselineRef.current)) copies.answer(copyScope(), one);
+    for (const one of waitingCopies()) {
+      if (one.unsavedPictures && !savePictures) continue;
+      if (!isWorthOffering(one, subtitleBaselineRef.current)) copies.answer(copyScope(), one);
+    }
   }
 
   /** Whether the answer is one to what is there now. Else nothing may be done with it: another tab has dealt with that copy,
    *  or has changed it, and then the person is asked anew. The first press after a change may still mean the old question. */
-  function takesAnswer(asked: StoredSubtitleDraft): boolean {
-    if (!clip?.detailed || (offerChangedRef.current !== "changed" && copies.answer(copyScope(), asked))) return true;
+  function takesAnswer(asked: StoredSubtitleDraft, left: StoredSubtitleDraft | null = null): boolean {
+    if (offerChangedRef.current !== "changed" && copies.answer(copyScope(), asked, left)) return true;
     askAgain();
     offer(restorableSubtitleDraftRef.current, "again");
     return false;
@@ -1112,6 +1180,13 @@ export function usePostPhaseEditor(
       else copies.clear();
     }
     askAgain();
+  }
+
+  /** Pictures of a clip page that have no place now. The banner there holds back every save, so they wait where that does not. */
+  function leaveForDetailedEditor(copy: StoredSubtitleDraft) {
+    const left = { ...copy, unsavedPictures: { ...copy.unsavedPictures!, freeOnly: true as const } };
+    if (addCopy(safeSubtitleDraftStorage(), copyScope(), left, copy.savedAt)) findDetailedCopy();
+    else setDetailedCopy(left);
   }
 
   /** Looks again what waits for the detailed editor. */
@@ -1133,7 +1208,7 @@ export function usePostPhaseEditor(
     return {
       ...pictures,
       overlays: pictures.overlays
-        ?? { headlineHook: headlineHook ?? null, logoOverlay: projectLogo ?? null, backgroundMusic: backgroundMusic ?? null },
+        ?? { headlineHook: headlineHook ?? null, logoOverlay: projectLogo ?? null, backgroundMusic: backgroundMusic ?? null, voiceVolume: voiceVolume ?? null },
     };
   }
 
@@ -1144,19 +1219,14 @@ export function usePostPhaseEditor(
       if (!copy.onlyPictures && !subtitleDraftEquals(copy, state)) return true;
       if (!savePictures || !unsavedPictures) return false;
       const there = withTools(state.pictures);
-      return picturesDiff(there, applyPicturesPatch(there, unsavedPictures)) !== null;
+      const { pictures, missed } = putKeptBack(there, unsavedPictures, keptClip, picturesFit);
+      return missed !== null || picturesDiff(there, pictures) !== null;
     });
   }
 
-  function clearStoredSubtitleDraft(jobIds: Array<string | null | undefined>) {
+  function clearStoredSubtitleDraft() {
     cancelSubtitleDraftWrite();
-    const seen = new Set<string>();
-    for (const rawId of jobIds) {
-      const id = typeof rawId === "string" ? rawId.trim() : "";
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      clearCopies(copyScope(id));
-    }
+    copies.clear();
   }
 
   /** Changes the waiting pictures and what the server has of them: on screen, and at once for the effects that follow. */
@@ -1166,10 +1236,11 @@ export function usePostPhaseEditor(
     if (changed?.windows.length) setWindowEditsState(new Map(held.windows));
     if (changed?.transition !== undefined) setBrollTransitionDraft(changed.transition);
     const tools = held.overlays && before.overlays ? changed?.overlays ?? {}
-      : held.overlays ?? (before.overlays ? { headlineHook: null, logoOverlay: undefined, backgroundMusic: null } : {});
+      : held.overlays ?? (before.overlays ? { headlineHook: null, logoOverlay: undefined, backgroundMusic: null, voiceVolume: null } : {});
     if ("headlineHook" in tools) setHeadlineOverrideState(tools.headlineHook ?? undefined);
     if ("logoOverlay" in tools) setLogoOverride(tools.logoOverlay);
     if ("backgroundMusic" in tools) setMusicOverrideState(tools.backgroundMusic ?? undefined);
+    if ("voiceVolume" in tools) setVoiceOverrideState(tools.voiceVolume ?? undefined);
     currentSubtitleStateRef.current = { ...currentSubtitleStateRef.current, pictures: held };
     if (!samePictures(subtitleBaselineRef.current.pictures ?? NO_PICTURES, onServer)) {
       subtitleBaselineRef.current = { ...subtitleBaselineRef.current, pictures: onServer };
@@ -1180,6 +1251,7 @@ export function usePostPhaseEditor(
 
   /** The windows still follow one another: what touched still touches, and nothing overlaps. */
   function picturesFit({ windows }: DraftPictures): boolean {
+    if (hasNewStructure(windows)) return placesNow(baseWindows ?? [], windows) !== null;
     const spans = baseBrollTimelineSpans.map(({ index, startMs, endMs }) => {
       const { startSec, endSec } = windows.get(index) ?? {};
       return { startMs, endMs, from: startSec === undefined ? startMs : startSec * 1_000, to: endSec === undefined ? endMs : endSec * 1_000 };
@@ -1210,7 +1282,7 @@ export function usePostPhaseEditor(
       const kept: WebDraftOverlays = {};
       const { overlays: own } = withTools();
       for (const name of ownToolsRef.current) {
-        const agents = name === "headlineHook" ? "headline" as const : name === "backgroundMusic" ? "music" as const : null;
+        const agents = name === "headlineHook" ? "headline" as const : name === "backgroundMusic" || name === "voiceVolume" ? "music" as const : null;
         Object.assign(agents && draft?.agentChanges?.other.includes(agents) ? lostTools : kept, { [name]: own?.[name] ?? null });
       }
       ownToolsRef.current.clear();
@@ -1225,8 +1297,10 @@ export function usePostPhaseEditor(
       setWindowHistory({ undo: 0, redo: 0 });
     }
     holdPictures(merged, theirs);
+    // Whose the lost ones are is read from what stood here.
+    const whose = lost && keptDiff(keptClip, base, mine)?.windows;
     const gone = { windows: [], overlays: lostTools };
-    return joinPatches(lost, picturesDiff(theirs, applyPicturesPatch(theirs, gone)));
+    return joinPatches(lost && { ...lost, windows: withHomes(lost.windows, whose) }, picturesDiff(theirs, applyPicturesPatch(theirs, gone)));
   }
 
   const copyOf = (state: SubtitleDraftState, kept: UnsavedPictures): StoredSubtitleDraft => {
@@ -1238,10 +1312,8 @@ export function usePostPhaseEditor(
   function offerCopy(copy: StoredSubtitleDraft) {
     cancelSubtitleDraftWrite();
     // Without room in the browser's storage the banner still holds it while this page is open.
-    if (clip?.detailed) copies.leave(copyScope(copy.jobId), copy);
-    else writeSubtitleDraft(safeSubtitleDraftStorage(), copyScope(copy.jobId), copy);
-    if (clip?.detailed) askAgain();
-    else offer(copy);
+    copies.leave(copyScope(copy.jobId), copy);
+    askAgain();
     toast(SUBTITLE_CONFLICT_TEXT, SUBTITLE_NOTICE);
   }
 
@@ -1256,11 +1328,14 @@ export function usePostPhaseEditor(
   const isDetailedOrder = (operation: PendingBrollApply) => Boolean(operation.mustBeFree) && !clip?.detailed;
 
   /** What such an order has that no draft of the server holds. */
-  function onlyInOrder({ draftEdits, brollTransition }: PendingBrollApply): PicturesPatch | null {
+  function onlyInOrder(operation: PendingBrollApply): PicturesPatch | null {
+    const { draftEdits, brollTransition } = operation;
     const { transition } = draftPictures(pendingDraft);
     const windows = subtitleBaselineRef.current.pictures?.windows ?? waitingIn(pendingDraft);
-    return picturesDiff(inOneRender(windows, transition),
-      inOneRender(new Map([...windows, ...(draftEdits as [number, WindowEdit][])]), brollTransition ?? transition));
+    const [there, here] = [inOneRender(windows, transition),
+      inOneRender(new Map([...windows, ...(draftEdits as [number, WindowEdit][])]), brollTransition ?? transition)];
+    // Of an older video nothing is known here but the numbers.
+    return operation.sourceJobId === keptClip.jobId ? keptDiff(keptClip, there, here) : picturesDiff(there, here);
   }
 
   /** That, as a copy for the detailed editor. Without the words, so that it needs little more room than the order. */
@@ -1335,7 +1410,9 @@ export function usePostPhaseEditor(
         subtitleBaselineRef.current = saved;
         hasUnsavedSubtitleEditsRef.current = hasUnsavedSubtitleChanges(currentSubtitleStateRef.current, saved);
         setSubtitleBaseline(saved);
-        if (clip?.detailed) releaseSavedCopies();
+        releaseSavedCopies();
+        if (!hasUnsavedSubtitleEditsRef.current) copies.clear();
+        if (restorableSubtitleDraftRef.current) askAgain();
       },
       onConflict: (error) => {
         if (!mountedRef.current) return false;
@@ -1461,7 +1538,6 @@ export function usePostPhaseEditor(
     originalCapsRef.current = pendingDraft?.originalCaptions ?? editSnapshot?.originalCaptions ?? preview?.captions ?? [];
     committedRef.current = cloneCaptions(captions);
     historyRef.current = { past: [], future: [] };
-    dismissedRestorableDraftRef.current = false;
     hasEditedSubtitlesInSessionRef.current = false;
     copies.forget();
     saveConflictRef.current = "none";
@@ -1481,8 +1557,8 @@ export function usePostPhaseEditor(
     const ownerChanged = previousOwner.accountId !== accountId || previousOwner.projectId !== projectId;
     if (ownerChanged) {
       cancelSubtitleDraftWrite();
-      dismissedRestorableDraftRef.current = false;
       hasEditedSubtitlesInSessionRef.current = false;
+      copies.forget();
       restorableSubtitleDraftRef.current = null;
       setRestorableSubtitleDraft(null);
       setDetailedCopy(null);
@@ -1490,54 +1566,18 @@ export function usePostPhaseEditor(
       activeDraftJobIdRef.current = job.jobId;
     }
 
-    const storage = safeSubtitleDraftStorage();
-    const previousJobId = activeDraftJobIdRef.current;
-    if (clip?.detailed && job.jobId) {
-      takeCopiesAlong(previousJobId, job.jobId);
-    } else if (!ownerChanged && previousJobId && job.jobId && previousJobId !== job.jobId) {
-      const copy = browserCopy();
-      if (copy && !restorableSubtitleDraftRef.current) {
-        cancelSubtitleDraftWrite();
-        const prevKey = subtitleDraftKey({ accountId, projectId, jobId: previousJobId });
-        const wrote = writeSubtitleDraft(
-          storage,
-          { accountId, projectId, jobId: job.jobId },
-          copy,
-          Date.now(),
-          prevKey ? { preserveKeys: [prevKey] } : undefined,
-        );
-        if (wrote) clearSubtitleDraft(storage, { accountId, projectId, jobId: previousJobId });
-      } else {
-        rekeySubtitleDraft(storage, { accountId, projectId }, previousJobId, job.jobId);
-      }
-      rekeySubtitleDraft(storage, { accountId, projectId }, previousJobId, job.jobId, true);
-      activeDraftJobIdRef.current = job.jobId;
-    } else if (!activeDraftJobIdRef.current && job.jobId) {
-      activeDraftJobIdRef.current = job.jobId;
-    }
-
-    if (!accountId || !projectId || !job.jobId) return;
+    if (!job.jobId) return;
+    takeCopiesAlong(activeDraftJobIdRef.current, job.jobId);
+    if (!accountId || !projectId) return;
     // If a B-roll rerender finished on the server while the tab was closed, migrate the
     // subtitle draft from the verified sourceJobId onto the newly active jobId.
     const pendingBroll = readPendingBrollApply(brollStorage(), accountId, projectId);
     const finishedFrom = pendingBroll.kind === "found"
       && pendingBroll.operation.jobId === job.jobId
       && pendingBroll.operation.sourceJobId !== job.jobId ? pendingBroll.operation.sourceJobId : null;
-    if (clip?.detailed) {
-      if (finishedFrom) takeCopiesAlong(finishedFrom, job.jobId);
-      return;
-    }
-    if (finishedFrom) rekeySubtitleDraft(storage, { accountId, projectId }, finishedFrom, job.jobId, true);
+    if (finishedFrom) takeCopiesAlong(finishedFrom, job.jobId);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- what waits in the browser is only known by looking
     findDetailedCopy();
-    if (wordsAreUnsaved() || dismissedRestorableDraftRef.current) return;
-
-    if (finishedFrom && !readSubtitleDraft(storage, { accountId, projectId, jobId: job.jobId })) {
-      rekeySubtitleDraft(storage, { accountId, projectId }, finishedFrom, job.jobId);
-    }
-
-    const stored = readSubtitleDraft(storage, { accountId, projectId, jobId: job.jobId });
-    offer(stored && isWorthOffering(stored, subtitleBaselineRef.current, currentSubtitleStateRef.current) ? stored : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the helpers read refs
   }, [accountId, projectId, job.jobId, opening]);
 
@@ -1564,8 +1604,7 @@ export function usePostPhaseEditor(
     if (hasEditedSubtitlesInSessionRef.current) {
       cancelSubtitleDraftWrite();
       const scope = { accountId, projectId, jobId: activeDraftJobIdRef.current ?? job.jobId };
-      if (clip?.detailed) writeBrowserCopy(scope);
-      else clearCopies(scope);
+      writeBrowserCopy(scope);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the helpers read refs
   }, [accountId, projectId, job.jobId, currentSubtitleState, hasUnsavedSubtitleEdits, restorableSubtitleDraft, applying, savedBaseline]);
@@ -1611,7 +1650,7 @@ export function usePostPhaseEditor(
     ? hasUnsavedSubtitleEdits || (!savesTransition && brollTransitionDraft !== (pendingDraft?.brollTransition ?? null))
     : hasUnsavedChanges;
   useEffect(() => {
-    if (!leavingLosesChanges && !clip?.detailed) return;
+    if (!leavingLosesChanges && !clip?.detailed && !restorableSubtitleDraft) return;
     const warnAboutUnsavedChanges = (event: BeforeUnloadEvent) => {
       // Something the person is still asked about may be held by this page only.
       if (!leavingLosesChanges && !copies.holdsMore(copyScope())) return;
@@ -1628,7 +1667,7 @@ export function usePostPhaseEditor(
       window.removeEventListener("beforeunload", warnAboutUnsavedChanges);
       window.removeEventListener("pagehide", persistOnPageHide);
     };
-  }, [leavingLosesChanges, clip?.detailed]);
+  }, [leavingLosesChanges, clip?.detailed, restorableSubtitleDraft]);
 
   function commitWindowEdits(next: Map<number, WindowEdit>) {
     if (pendingApplyRef.current) return;
@@ -1639,10 +1678,17 @@ export function usePostPhaseEditor(
     setWindowHistory({ undo: windowUndoRef.current.length, redo: 0 });
   }
 
+  /** A movement belongs to the picture it was chosen for. */
+  function withEdit(there: WindowEdit | undefined, edit: WindowEdit): WindowEdit {
+    const next = { ...there, ...edit };
+    if (edit.src && !edit.movement) delete next.movement;
+    return next;
+  }
+
   function setWindowEdit(index: number, edit: WindowEdit) {
     if (pendingApplyRef.current) return;
     const next = new Map(windowEdits);
-    next.set(index, { ...(next.get(index) ?? {}), ...edit });
+    next.set(index, withEdit(next.get(index), edit));
     commitWindowEdits(next);
     if (edit.src) {
       const span = brollTimelineSpans.find((item) => item.index === index);
@@ -1661,7 +1707,7 @@ export function usePostPhaseEditor(
     if (pendingApplyRef.current) return;
     const next = new Map(windowEdits);
     for (const { index, edit } of edits) {
-      next.set(index, { ...(next.get(index) ?? {}), ...edit });
+      next.set(index, withEdit(next.get(index), edit));
     }
     commitWindowEdits(next);
     trackEvent("editor_broll_edit_staged", {
@@ -1676,10 +1722,14 @@ export function usePostPhaseEditor(
     if (pendingApplyRef.current) return false;
     const { pictures: held } = currentSubtitleStateRef.current;
     if (held && picturesDiff(windowsAlone(windowEdits), windowsAlone(held.windows))) return false;
-    const next = new Map(windowEdits);
+    let next = new Map(windowEdits);
     for (const { index, edit } of edits) {
       if (edit && Object.values(edit).some((value) => value !== undefined)) next.set(index, edit);
       else next.delete(index);
+    }
+    if (baseWindows && (hasNewStructure(next) || hasNewStructure(windowEdits))) {
+      next = numberHalves(baseWindows, next);
+      if (!placesNow(baseWindows, next)) return false;
     }
     commitWindowEdits(next);
     trackEvent("editor_broll_edit_staged", {
@@ -1693,9 +1743,14 @@ export function usePostPhaseEditor(
    * removes only the timing fields while preserving any staged asset/visibility edit. */
   function moveBrollBoundary(leftIndex: number, targetMs: number): number | null {
     if (pendingApplyRef.current) return null;
+    const currentLeft = brollTimelineSpans.find((span) => span.index === leftIndex);
+    if (baseWindows && hasNewStructure(windowEdits)) {
+      const moved = moveJointNow(baseWindows, windowEdits, leftIndex, targetMs);
+      if (moved && moved.boundaryMs !== currentLeft?.endMs) commitWindowEdits(moved.edits);
+      return moved?.boundaryMs ?? null;
+    }
     const move = calculateBrollBoundaryMove(brollTimelineSpans, leftIndex, targetMs);
     if (!move) return null;
-    const currentLeft = brollTimelineSpans.find((span) => span.index === leftIndex);
     if (
       currentLeft
       && Math.abs(move.boundaryMs - currentLeft.endMs) <= BROLL_TIMELINE_TOLERANCE_MS
@@ -1737,6 +1792,10 @@ export function usePostPhaseEditor(
     if (pendingApplyRef.current) return;
     if (!windowEdits.has(index)) return;
     const current = windowEdits.get(index);
+    if (baseWindows && hasNewStructure(windowEdits)) {
+      commitWindowEdits(withoutEdit(baseWindows, windowEdits, index));
+      return;
+    }
     const next = new Map(windowEdits);
     next.delete(index);
     const position = baseBrollTimelineSpans.findIndex((span) => span.index === index);
@@ -1758,10 +1817,14 @@ export function usePostPhaseEditor(
     commitWindowEdits(next);
   }
   /** The base window (rendered config) this editor stages edits against. */
-  function baseBrollWindow(index: number): { transition?: unknown; fit?: unknown } | null {
-    const bgVideos = (previewConfig as { bgVideos?: unknown } | null)?.bgVideos;
-    const raw = Array.isArray(bgVideos) ? bgVideos[index] : null;
-    return raw && typeof raw === "object" ? raw as { transition?: unknown; fit?: unknown } : null;
+  function baseBrollWindow(index: number): { transition?: unknown; fit?: unknown; movement?: unknown } | null {
+    const raw = baseWindows?.[inBase(index)];
+    return raw && typeof raw === "object" ? raw as { transition?: unknown; fit?: unknown; movement?: unknown } : null;
+  }
+
+  /** A new half is made of the window it was cut from. */
+  function inBase(index: number): number {
+    return windowEdits.get(index)?.splitFrom ?? index;
   }
 
   /** EP5 #11 / U3: a window's transition/fit after its staged edit — what the next apply renders. */
@@ -1769,15 +1832,20 @@ export function usePostPhaseEditor(
     const staged = windowEdits.get(index);
     const base = baseBrollWindow(index);
     const own = staged?.transition === "default" ? undefined : staged?.transition ?? base?.transition;
+    const fit = effectiveBrollFit(staged?.fit ?? base?.fit);
+    // A new picture does not take over the movement of the one before it.
+    const movement = staged?.movement ?? (staged?.src || staged?.original ? null : base?.movement);
     return {
       transition: effectiveBrollTransition(own, brollTransitionDefault),
       followsDefault: !isBrollTransition(own),
-      fit: effectiveBrollFit(staged?.fit ?? base?.fit),
+      fit,
+      /** Null: nobody has chosen one. */
+      movement: fit !== "contain" && isBrollMovement(movement) ? movement : null,
     };
   }
 
-  /** Stage a window's transition and/or fit. A value equal to the base drops that staged field. */
-  function setBrollWindowStyle(index: number, style: { transition?: BrollTransitionEdit; fit?: BrollFit }) {
+  /** Stage a window's transition, fit and/or movement. A value equal to the base drops that staged field. */
+  function setBrollWindowStyle(index: number, style: { transition?: BrollTransitionEdit; fit?: BrollFit; movement?: BrollMovement }) {
     if (pendingApplyRef.current) return;
     const base = baseBrollWindow(index);
     const edit: WindowEdit = { ...(windowEdits.get(index) ?? {}) };
@@ -1789,6 +1857,12 @@ export function usePostPhaseEditor(
     if (style.fit !== undefined) {
       if (style.fit === effectiveBrollFit(base?.fit)) delete edit.fit;
       else edit.fit = style.fit;
+      // The server refuses the two together.
+      if (style.fit === "contain") delete edit.movement;
+    }
+    if (style.movement !== undefined) {
+      if (!edit.src && !edit.original && style.movement === base?.movement) delete edit.movement;
+      else edit.movement = style.movement;
     }
     const next = new Map(windowEdits);
     if (Object.values(edit).some((value) => value !== undefined)) next.set(index, edit);
@@ -1830,7 +1904,7 @@ export function usePostPhaseEditor(
     if (typeof staged?.enabled === "boolean") return staged.enabled;
     const bgVideos = (previewConfig as { bgVideos?: unknown } | null)?.bgVideos;
     if (!Array.isArray(bgVideos)) return true;
-    const raw = bgVideos[index];
+    const raw = bgVideos[inBase(index)];
     if (!raw || typeof raw !== "object") return true;
     const entry = raw as Record<string, unknown>;
     if (typeof entry.brollEnabled === "boolean") return entry.brollEnabled;
@@ -1876,7 +1950,7 @@ export function usePostPhaseEditor(
           const [here, there] = [held, known].map(({ windows, transition }) => inThisRender(windows, transition));
           holdPictures({ ...there!, overlays: held.overlays }, known);
           // The server never had them.
-          const lost = operation.jobId ? null : picturesDiff(there!, here!);
+          const lost = operation.jobId ? null : keptDiff(keptClip, there!, here!);
           if (lost) offerCopy(withLost(clip?.detailed ? null : restorableSubtitleDraftRef.current, lost));
         } else setWindowEditsState(webPendingWindowEdits(pendingDraft));
         if (!savesTransition) setBrollTransitionDraft(pendingDraft?.brollTransition ?? null);
@@ -1916,6 +1990,7 @@ export function usePostPhaseEditor(
         ...(e.transition ? { transition: e.transition } : {}),
         ...(e.fit ? { fit: e.fit } : {}),
         ...(e.motionTemplate ? { motionTemplate: e.motionTemplate } : {}),
+        ...structureAndMovement(e),
       }));
       operation = {
         version: 1, accountId, projectId, sourceJobId,
@@ -2138,7 +2213,10 @@ export function usePostPhaseEditor(
             ? p.output.preview.compositeBaseUrl ?? null
             : compositeBaseUrl;
           setBaseUrl(newVideoUrl);
-          if (p.output?.preview?.config) setConfigOverride(p.output.preview.config);
+          if (p.output?.preview?.config) {
+            setConfigOverride(p.output.preview.config);
+            setConfigJobId(newJobId);
+          }
           if (p.output?.preview && "compositeBaseUrl" in p.output.preview) {
             setCompositeBaseUrlOverride(nextCompositeBaseUrl);
           }
@@ -2166,52 +2244,8 @@ export function usePostPhaseEditor(
           // (saved on another device): let the resync effect bring them in.
           const knewDraft = pendingRevisionRef.current !== undefined;
           if (knewDraft) brollRebasePendingRef.current = true;
-          const draftStorage = safeSubtitleDraftStorage();
-          const previousDraftJobId = activeDraftJobIdRef.current;
-          const copy = browserCopy();
-          if (clip?.detailed) {
-            for (const from of new Set([previousDraftJobId, operation.sourceJobId])) takeCopiesAlong(from, newJobId);
-          } else if (copy && !restorableSubtitleDraftRef.current) {
-            cancelSubtitleDraftWrite();
-            const preserveKeys = [operation.sourceJobId, previousDraftJobId]
-              .map((id) => subtitleDraftKey({ accountId, projectId, jobId: id }))
-              .filter((k): k is string => Boolean(k));
-            const wroteAdopted = writeSubtitleDraft(
-              draftStorage,
-              { accountId, projectId, jobId: newJobId },
-              copy,
-              Date.now(),
-              preserveKeys.length > 0 ? { preserveKeys } : undefined,
-            );
-            if (wroteAdopted) {
-              if (operation.sourceJobId && operation.sourceJobId !== newJobId) {
-                clearSubtitleDraft(draftStorage, { accountId, projectId, jobId: operation.sourceJobId });
-              }
-              if (
-                previousDraftJobId
-                && previousDraftJobId !== newJobId
-                && previousDraftJobId !== operation.sourceJobId
-              ) {
-                clearSubtitleDraft(draftStorage, { accountId, projectId, jobId: previousDraftJobId });
-              }
-            }
-          } else {
-            const migrated = rekeySubtitleDraft(
-              draftStorage,
-              { accountId, projectId },
-              operation.sourceJobId,
-              newJobId,
-            );
-            if (migrated && !dismissedRestorableDraftRef.current
-              && isWorthOffering(migrated, subtitleBaselineRef.current, currentSubtitleStateRef.current)) offer(migrated);
-          }
-          activeDraftJobIdRef.current = newJobId;
-          if (!clip?.detailed) {
-            for (const from of new Set([operation.sourceJobId, previousDraftJobId])) {
-              rekeySubtitleDraft(draftStorage, { accountId, projectId }, from, newJobId, true);
-            }
-            findDetailedCopy();
-          }
+          for (const from of new Set([activeDraftJobIdRef.current, operation.sourceJobId])) takeCopiesAlong(from, newJobId);
+          findDetailedCopy();
           onAdoptJob({
             id: newJobId,
             projectId: p.projectId ?? job.projectId ?? null,
@@ -2645,6 +2679,7 @@ export function usePostPhaseEditor(
     if (!sameVideo || !known?.overlays) {
       setHeadlineOverrideState(pendingDraft?.headlineHook);
       setMusicOverrideState(pendingDraft?.backgroundMusic);
+      setVoiceOverrideState(pendingDraft?.voiceVolume);
       setLogoOverride(known?.overlays && overlays ? overlays.logoOverlay : undefined);
     }
     setConfigOverride(null);
@@ -2747,6 +2782,7 @@ export function usePostPhaseEditor(
     setHeadlineOverrideState(draft.headlineHook);
     // EP5 U7: same rule — a draft without music falls back to the project's own choice.
     setMusicOverrideState(draft.backgroundMusic);
+    setVoiceOverrideState(draft.voiceVolume);
     // Review B1 (PR #593): this effect is the ONLY place a draft that arrives after the lazy
     // useState initializers (the normal case, and the 409 stale_revision reload) gets applied —
     // tailHoldMs was missing here, so an agent-set hold silently read back as 0 in the web, and
@@ -2762,26 +2798,11 @@ export function usePostPhaseEditor(
       // Undo would bring back text from before the version that is loaded now.
       historyRef.current = { past: [], future: [] };
       syncHistoryCounts(historyRef.current);
-      setRestorableSubtitleDraft((current) => {
-        const kept = own ?? current;
-        const next = kept && !subtitleDraftEquals(kept, nextBaseline) ? kept : null;
-        restorableSubtitleDraftRef.current = next;
-        return next;
-      });
-    } else if (!dismissedRestorableDraftRef.current) {
-      const owner = currentApplyOwnerRef.current;
-      const scope = {
-        accountId: owner.accountId,
-        projectId: owner.projectId,
-        jobId: activeDraftJobIdRef.current ?? owner.jobId,
-      };
-      const stored = readSubtitleDraft(safeSubtitleDraftStorage(), scope);
-      const nextRestorable = stored && !subtitleDraftEquals(stored, nextBaseline) ? stored : null;
-      // The server has this copy: nothing is left to restore.
-      if (stored && !nextRestorable) clearSubtitleDraft(safeSubtitleDraftStorage(), scope);
-      restorableSubtitleDraftRef.current = nextRestorable;
-      setRestorableSubtitleDraft(nextRestorable);
+      if (own) copies.leave(copyScope(), own);
     }
+    releaseSavedCopies();
+    if (!hasUnsavedSubtitleEditsRef.current) copies.clear();
+    askAgain(nextBaseline);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the draft identity drives this
   }, [pendingEdit]);
 
@@ -2877,26 +2898,12 @@ export function usePostPhaseEditor(
     }
     const scope = copyScope();
     const isNews = (one: StoredSubtitleDraft) => isWorthOffering(one, subtitleBaselineRef.current, currentSubtitleStateRef.current);
-    const banner = clip?.detailed ? null : restorableSubtitleDraftRef.current;
-    const ownCopy = !banner && forced && own ? copyOf(own, {}) : null;
-    if (clip?.detailed) {
-      const gaveWay = lost ? withLost(ownCopy, lost) : ownCopy;
-      if (gaveWay && isNews(gaveWay)) offerCopy(gaveWay);
-      releaseSavedCopies();
-      writeBrowserCopy(scope);
-      return;
-    }
-    const stored = forced || dismissedRestorableDraftRef.current ? null : readSubtitleDraft(safeSubtitleDraftStorage(), scope);
-    const kept = banner ?? ownCopy ?? stored;
-    const copy = lost ? withLost(kept, lost) : kept;
-    if (copy && isNews(copy)) {
-      if (lost || ownCopy) offerCopy(copy);
-      else offer(copy);
-      return;
-    }
-    // The server has this copy: nothing is left to restore.
-    if (stored && !isWorthOffering(stored, subtitleBaselineRef.current)) clearSubtitleDraft(safeSubtitleDraftStorage(), scope);
-    offer(null);
+    const ownCopy = forced && own ? copyOf(own, {}) : null;
+    const gaveWay = lost ? withLost(ownCopy, lost) : ownCopy;
+    if (gaveWay && isNews(gaveWay)) offerCopy(gaveWay);
+    releaseSavedCopies();
+    writeBrowserCopy(scope);
+    if (!clip?.detailed) askAgain();
   }
 
   // What waits in this browser for the detailed editor. The other pages say that it does, and leave it alone.
@@ -2905,7 +2912,9 @@ export function usePostPhaseEditor(
     if (!onlyPictures && !subtitleDraftEquals(words, subtitleBaseline)) return true;
     const { transition, ...stored } = draftPictures(pendingDraft);
     const there = withTools({ ...stored, ...subtitleBaseline.pictures, ...(transition ? { transition } : {}) });
-    return Boolean(unsavedPictures && picturesDiff(there, applyPicturesPatch(there, unsavedPictures)));
+    if (!unsavedPictures) return false;
+    const { pictures, missed } = putKeptBack(there, unsavedPictures, keptClip, picturesFit);
+    return missed !== null || picturesDiff(there, pictures) !== null;
   }
   const detailedWaits = detailedCopy !== null && saysMoreThanServer(detailedCopy);
   /** Another tab may have the detailed editor open: what is there now counts, not what this page has read. */
@@ -2950,7 +2959,7 @@ export function usePostPhaseEditor(
   useEffect(() => {
     lookAgainRef.current = () => {
       if (!clip?.detailed) findDetailedCopy();
-      else if (leftOrderRef.current) writeBrowserCopy(copyScope());
+      if (clip?.detailed && leftOrderRef.current) writeBrowserCopy(copyScope());
       else askAgain();
     };
   });
@@ -2976,7 +2985,7 @@ export function usePostPhaseEditor(
     if (!hasUnsavedSubtitleEditsRef.current || restorableSubtitleDraftRef.current
       || subtitleDraftEquals(own, incoming)) return null;
     // Without room in the browser's storage the banner still holds it while this page is open.
-    flushSubtitleDraftNow();
+    cancelSubtitleDraftWrite();
     toast(SUBTITLE_CONFLICT_TEXT, SUBTITLE_NOTICE);
     return {
       ...cloneSubtitleDraftState(own),
@@ -2998,7 +3007,9 @@ export function usePostPhaseEditor(
       const next = swapStyle(now, from.style, snapshot.style);
       // Later words on the former style: the same rules as when they are typed there.
       if (next.title !== now.title && next.title !== snapshot.style.title) {
-        next.title = normalizeHeadlineHookDraft(next.title, styleRef.current.totalDurationMs, next.cfg.verticalPos) ?? undefined;
+        next.title = normalizeHeadlineHookDraft(
+          next.title, headlineClipMs(next.title, styleRef.current.totalDurationMs, styleRef.current.tailHoldMs), next.cfg.verticalPos,
+        ) ?? undefined;
       }
       putStyle(next);
     }
@@ -3011,24 +3022,17 @@ export function usePostPhaseEditor(
     setEditingIdx(null);
   }
 
-  /** The windows of a kept copy, on top of what is here now: as much of them as fits the clip. */
-  function windowsBack({ windows }: PicturesPatch): { windows: DraftPictures["windows"] | null; all: boolean } {
-    const now = currentSubtitleStateRef.current.pictures ?? NO_PICTURES;
-    const known = windows.filter(([index]) => baseBrollTimelineSpans.some((span) => span.index === index));
-    const next = applyPicturesPatch(now, { windows: known, overlays: {} });
-    if (picturesFit(next)) return { windows: known.length > 0 ? next.windows : null, all: known.length === windows.length };
-    const timeless = known.map(([index, { startSec: _startSec, endSec: _endSec, ...parts }]): PicturesPatch["windows"][number] => [index, parts]);
-    return { windows: applyPicturesPatch(now, { windows: timeless, overlays: {} }).windows, all: false };
-  }
-  /** Said in the detailed editor before the person answers: the video has other pictures since, so not all of it fits. */
-  const restoresOnlyPart = Boolean(clip?.detailed && restorableSubtitleDraft?.unsavedPictures
-    && !windowsBack(restorableSubtitleDraft.unsavedPictures).all);
+  /** A kept copy on top of what is here now: as much of it as still has its place, and the rest. */
+  const backFrom = (patch: PicturesPatch) => putKeptBack(withTools(currentSubtitleStateRef.current.pictures), patch, keptClip, picturesFit);
+  /** Said in the detailed editor before the person answers: the clip has other pictures since. */
+  const offered = clip?.detailed ? restorableSubtitleDraft : null;
+  const offeredBack = offered?.unsavedPictures ? backFrom(offered.unsavedPictures) : null;
+  const restores: "all" | "part" | "nothing" = !offeredBack?.missed ? "all"
+    : offered!.onlyPictures && !picturesDiff(withTools(currentSubtitleStateRef.current.pictures), offeredBack.pictures) ? "nothing" : "part";
 
   /** What a kept copy holds beside the words, on top of what is here now. */
-  function putPicturesBack(patch: PicturesPatch) {
-    const { transition, overlays } = patch;
-    const { windows } = windowsBack(patch);
-    if (windows) commitWindowEdits(new Map(windows));
+  function putPicturesBack({ transition, overlays }: PicturesPatch, windows: DraftPictures["windows"]) {
+    if (picturesDiff(windowsAlone(currentSubtitleStateRef.current.pictures?.windows ?? NO_PICTURES.windows), windowsAlone(windows))) commitWindowEdits(new Map(windows));
     if (savesTransition && transition !== undefined) setBrollTransitionDefault(transition ?? baseBrollTransition);
     if (overlays.headlineHook !== undefined) {
       touchTool("headlineHook");
@@ -3042,6 +3046,7 @@ export function usePostPhaseEditor(
       setMusicOverrideState(overlays.backgroundMusic);
       onBackgroundMusicChange(overlays.backgroundMusic);
     }
+    if (overlays.voiceVolume !== undefined) setVoiceVolume(overlays.voiceVolume ?? undefined);
   }
 
   function restoreSubtitleDraft(): boolean {
@@ -3050,12 +3055,16 @@ export function usePostPhaseEditor(
     const kept = savePictures ? draft.unsavedPictures : undefined;
     // While pictures are being put in, none can be changed.
     if (kept && pendingApplyRef.current) return false;
-    if (!takesAnswer(draft)) return false;
+    const back = kept ? backFrom(kept) : null;
+    // What has no place now goes on waiting for it: here in the detailed editor, from the other pages over there.
+    const left: StoredSubtitleDraft | null = back?.missed ? { ...draft, onlyPictures: true, unsavedPictures: back.missed } : null;
+    if (!takesAnswer(draft, clip?.detailed ? left : null)) return false;
     const { pictures = NO_PICTURES, ...wordsHere } = currentSubtitleStateRef.current;
     offer(null);
     // The next question, unless this answer says the same.
-    if (clip?.detailed) askAgain({ ...(draft.onlyPictures ? wordsHere : draft), pictures: kept ? applyPicturesPatch(withTools(pictures), kept) : pictures });
-    if (kept) putPicturesBack(kept);
+    askAgain({ ...(draft.onlyPictures ? wordsHere : draft), pictures: back?.pictures ?? pictures });
+    if (left && !clip?.detailed) leaveForDetailedEditor(left);
+    if (kept) putPicturesBack(kept, back!.pictures.windows);
     if (!draft.onlyPictures) {
       const nextCaptions = cloneCaptions(draft.captions);
       const nextOverrides = cloneOverrides(draft.overrides);
@@ -3072,21 +3081,20 @@ export function usePostPhaseEditor(
       setSelected((current) => Math.max(0, Math.min(current, Math.max(0, nextCaptions.length - 1))));
       setEditingIdx(null);
     }
-    dismissedRestorableDraftRef.current = true;
     hasEditedSubtitlesInSessionRef.current = true;
-    toast.success("กู้คืนการแก้ไขซับแล้ว");
+    if (left) toast(draft.onlyPictures && !picturesDiff(withTools(pictures), back!.pictures) ? NOT_BACK_TEXT : PARTLY_BACK_TEXT, SUBTITLE_NOTICE);
+    else toast.success("กู้คืนการแก้ไขซับแล้ว");
     return true;
   }
 
   function discardSubtitleDraft() {
     const pendingBanner = restorableSubtitleDraftRef.current;
     if (pendingBanner && !takesAnswer(pendingBanner)) return;
-    clearStoredSubtitleDraft([pendingBanner?.jobId, activeDraftJobIdRef.current, job.jobId]);
-    dismissedRestorableDraftRef.current = true;
+    clearStoredSubtitleDraft();
     if (pendingBanner !== null) {
       // What stands here and is not saved yet is kept again, and the next question asked.
       offer(null);
-      if (clip?.detailed) writeBrowserCopy(copyScope());
+      writeBrowserCopy(copyScope());
       if (!hasUnsavedSubtitleEditsRef.current) {
         hasEditedSubtitlesInSessionRef.current = false;
         // The same version may still be waiting to be saved from before this editor opened.
@@ -3294,7 +3302,7 @@ export function usePostPhaseEditor(
       templateId: nextTemplateId,
       currentHeadlineHook: resolvedHeadlineHook,
       headlineSourceText,
-      totalDurationMs,
+      totalDurationMs: headlineClipMs(resolvedHeadlineHook, totalDurationMs, tailHoldMs),
     });
     const matchedFont = subtitleFontOption(resolved.subtitleConfig.fontFamily);
     const nextCfg = numbersStayOff<V2SubConfig>({
@@ -3308,7 +3316,9 @@ export function usePostPhaseEditor(
     chooseStyle({
       cfg: nextCfg,
       title: resolved.headlineHook
-        ? normalizeHeadlineHookDraft(resolved.headlineHook, totalDurationMs, nextCfg.verticalPos) ?? undefined
+        ? normalizeHeadlineHookDraft(
+          resolved.headlineHook, headlineClipMs(resolved.headlineHook, totalDurationMs, tailHoldMs), nextCfg.verticalPos,
+        ) ?? undefined
         : inUse.title,
       templateId: nextTemplateId,
       ...(inUse.transition ? { transition: pendingApplyRef.current ? inUse.transition : resolved.brollTransition } : {}),
@@ -3459,10 +3469,11 @@ export function usePostPhaseEditor(
     templateId: activeTemplateId,
     logo: logoOverlay,
     music: changedMusic && JSON.stringify(changedMusic) !== JSON.stringify(baseMusic.edit) ? changedMusic : undefined,
+    voice: changedVoiceVolume,
     layers: { avatar: avatarIsOn, subtitles: subtitlesAreOn },
   }), [
     captions, overrides, cardLen, cfg, tailHoldMs, windowEdits, brollTransitionDraft, savedTitle, activeTemplateId, logoOverlay,
-    changedMusic, baseMusic, avatarIsOn, subtitlesAreOn,
+    changedMusic, baseMusic, changedVoiceVolume, avatarIsOn, subtitlesAreOn,
   ]);
 
   /** Puts parts back as they were. All of them, or none: false while pictures go in and one of the parts is about pictures. */
@@ -3489,6 +3500,7 @@ export function usePostPhaseEditor(
       setMusicOverrideState(parts.music);
       onBackgroundMusicChange(parts.music);
     } else if ("music" in parts) resetBackgroundMusic();
+    if ("voice" in parts) setVoiceVolume(parts.voice);
     if (parts.layers) {
       if (parts.layers.avatar !== persistedLayerVisibility.avatar) rememberPlaceInFilm();
       onLayerVisibilityChange(parts.layers);
@@ -3505,8 +3517,8 @@ export function usePostPhaseEditor(
   }
 
   // What the person has chosen by the time an export is answered.
-  const projectToolsRef = useRef({ headlineHook, headlineOverride, changedMusic, logoOverlay });
-  useEffect(() => { projectToolsRef.current = { headlineHook, headlineOverride, changedMusic, logoOverlay }; });
+  const projectToolsRef = useRef({ headlineHook, headlineOverride, changedMusic, chosenVoiceVolume, logoOverlay });
+  useEffect(() => { projectToolsRef.current = { headlineHook, headlineOverride, changedMusic, chosenVoiceVolume, logoOverlay }; });
 
   /** Clip pages get an answer for every press, and put waiting pictures in before it (`putPicturesIn`). */
   async function exportVideo(pendingConfirmed = false): Promise<ClipExportResult | undefined> {
@@ -3584,11 +3596,13 @@ export function usePostPhaseEditor(
         return clip && (saved ? refusal("failed") : refusal("stale_revision"));
       }
       const exportMusic = changedMusic && musicVoiceSrc ? changedMusic : undefined;
+      const exportVoice = musicVoiceSrc ? changedVoiceVolume : undefined;
       const baseConfigSfx = (preview?.config as { sfxMode?: unknown } | undefined)?.sfxMode;
       const baseAlreadyHasAudibleSfx =
         baseConfigSfx === "subtle"
         && preview?.avatarMode !== "direct"
-        && !exportMusic;
+        && !exportMusic
+        && exportVoice === undefined;
       const effectiveOverlaySfx =
         cfg.sfxMode === "subtle" && !baseAlreadyHasAudibleSfx ? "subtle" : "none";
       // HERO-214: Enforce the active Card Line Budget at export time so increasing
@@ -3650,6 +3664,7 @@ export function usePostPhaseEditor(
           return own;
         },
         ...(exportMusic ? { backgroundMusic: exportMusic } : {}),
+        ...(exportVoice === undefined ? {} : { voiceVolume: exportVoice }),
       });
       // Without an answer it may have arrived all the same.
       if (result.ok || result.status === 0 || (result.status ?? 0) >= 500) {
@@ -3674,11 +3689,8 @@ export function usePostPhaseEditor(
         }
         throw new Error(result.message ?? "ส่งออกไม่สำเร็จ");
       }
-      // Export accepted by the server (durable editSnapshot persisted): clear any browser-local
-      // subtitle draft and reset the baseline so dirty state + beforeunload clear immediately.
-      // In the detailed editor what was offered and not answered is in no file, so it goes on waiting.
-      const unanswered = clip?.detailed ? restorableSubtitleDraftRef.current : null;
-      clearStoredSubtitleDraft([exportSource.jobId, job.jobId, activeDraftJobIdRef.current]);
+      // The file covers this page's edits. An unanswered offer still belongs to its author.
+      clearStoredSubtitleDraft();
       const exportedBaseline = cloneSubtitleDraftState({
         captions,
         overrides,
@@ -3690,13 +3702,12 @@ export function usePostPhaseEditor(
       subtitleBaselineRef.current = exportedBaseline;
       hasUnsavedSubtitleEditsRef.current = false;
       hasEditedSubtitlesInSessionRef.current = false;
-      restorableSubtitleDraftRef.current = unanswered;
       setSubtitleBaseline(exportedBaseline);
-      setRestorableSubtitleDraft(unanswered);
       const tools = projectToolsRef.current;
       // What is in the file is no newer than what an agent changes from now on.
       if (tools.headlineOverride === headlineOverride) ownToolsRef.current.delete("headlineHook");
       if (tools.changedMusic === changedMusic) ownToolsRef.current.delete("backgroundMusic");
+      if (tools.chosenVoiceVolume === chosenVoiceVolume) ownToolsRef.current.delete("voiceVolume");
       if (tools.logoOverlay === logoOverlay) ownToolsRef.current.delete("logoOverlay");
       if (clip) {
         // The page stays, so words may have been typed while the order was on its way.
@@ -3710,9 +3721,11 @@ export function usePostPhaseEditor(
       // The burned music is the project's music from now on (it may have come from the agent's
       // pending draft, which this export clears without writing the project draft).
       // On a clip page other music may have been chosen since: that one stays.
-      if (!clip || tools.changedMusic === exportMusic) {
+      // On a clip page only what the project does not say yet: the same song set again waits for a save that never comes.
+      if (!clip || (tools.changedMusic === exportMusic && JSON.stringify(exportMusic) !== JSON.stringify(backgroundMusic))) {
         if (exportMusic) onBackgroundMusicChange(exportMusic);
       }
+      if (exportVoice !== undefined && (!clip || tools.chosenVoiceVolume === chosenVoiceVolume)) onVoiceVolumeChange(exportVoice);
       if (headlineOverride === undefined && headlineHook === undefined && resolvedHeadlineHook.enabled) {
         onHeadlineHookChange(resolvedHeadlineHook);
       }
@@ -3779,6 +3792,7 @@ export function usePostPhaseEditor(
       status: "started",
       properties: { surface, jobId: job.jobId },
     });
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- starting this external request is guarded once per job above
     void exportVideo();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoExportOnReady, job.jobId, baseUrl, captions.length, exp.phase, applyingWindows]);
@@ -3865,7 +3879,9 @@ export function usePostPhaseEditor(
       presenter: preview && effectiveLayerVisibility.avatar ? { ...preview, cutawayPersonRanges } : null,
     }),
   }), [cutawayPersonRanges, effectiveLayerVisibility.avatar, preview, nextConfig]);
-  const headlineEndMs = headlineHookEndMs(resolvedHeadlineHook, totalDurationMs);
+  const titleClipMs = headlineClipMs(resolvedHeadlineHook, totalDurationMs, tailHoldMs);
+  const headlineEndMs = headlineHookEndMs(resolvedHeadlineHook, titleClipMs);
+  const headlineStartMs = resolvedHeadlineHook?.startMs;
   // As in the file: subtitles are hidden under the headline only where the two would touch.
   const subtitleSuppressionEndMs = subtitleWaitsForHeadline(cfg.verticalPos, resolvedHeadlineHook) ? headlineEndMs : 0;
   const statCardsPlan = useMemo(
@@ -3874,6 +3890,7 @@ export function usePostPhaseEditor(
       enabled: Boolean(cfg.statCards),
       subtitlesVisible: effectiveLayerVisibility.subtitles,
       headlineHookEndMs: headlineEndMs,
+      ...(headlineStartMs ? { headlineStartMs } : {}),
       totalDurationMs,
       shots: overlayShots,
       motionCards,
@@ -3889,6 +3906,7 @@ export function usePostPhaseEditor(
       cfg.look,
       effectiveLayerVisibility.subtitles,
       headlineEndMs,
+      headlineStartMs,
       totalDurationMs,
       overlayShots,
       motionCards,
@@ -3926,6 +3944,8 @@ export function usePostPhaseEditor(
     onPreviewVideoVolumeChange,
     syncPreviewVideoAudio,
     headlineHook: resolvedHeadlineHook,
+    /** The clip length that title is measured with. */
+    titleClipMs,
     totalDurationMs,
     headlineSourceText,
     subtitleSuppressionEndMs,
@@ -3946,6 +3966,9 @@ export function usePostPhaseEditor(
     },
     setBackgroundMusic,
     resetBackgroundMusic,
+    /** `value`: 0 to 2, 0 is silent. Not `available`: the clip has no voice file of its own. */
+    voiceVolume: { value: changedVoiceVolume ?? madeVoiceVolume, changed: changedVoiceVolume !== undefined, made: madeVoiceVolume, available: !!musicVoiceSrc },
+    setVoiceVolume,
     selectHeadlineSuggestion,
     generateHeadlineSuggestions,
     previewConfig,
@@ -4009,7 +4032,7 @@ export function usePostPhaseEditor(
     deleteSelectedCaption,
     hasUnsavedSubtitleEdits,
     restorableSubtitleDraft,
-    restoresOnlyPart,
+    restores,
     offerChanged,
     restoreSubtitleDraft,
     discardSubtitleDraft,

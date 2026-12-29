@@ -122,6 +122,8 @@ export type SubmitExportInput = {
   newerOwnRevision?: () => Promise<number | "none" | null>;
   /** EP5 U7: music changed in the Post phase — omitted = the base render's own audio. */
   backgroundMusic?: BackgroundMusicEdit;
+  /** How loud the voice is, 0 to 2 — omitted = as the base render has it. */
+  voiceVolume?: number;
 };
 
 export type SubmitResult = {
@@ -486,7 +488,7 @@ export function useV2Job(p: V2Project, clip?: {
       confirmedMeteredMinutes,
       reusableAiImages,
     });
-    const attempt: OwnedSubmitAttempt = existingAttempt ?? {
+    const attempt: OwnedSubmitAttempt = existingAttempt ? { ...existingAttempt } : {
       kind: "create",
       projectId: p.projectId ?? null,
       idempotencyKey,
@@ -498,8 +500,7 @@ export function useV2Job(p: V2Project, clip?: {
       baselineStoredJobId: storedJobId(p.projectId),
       promise: null,
     };
-    let ownedPromise!: Promise<SubmitResult>;
-    ownedPromise = (async () => {
+    const ownedPromise = (async (): Promise<SubmitResult> => {
       setJob((j) => ({ ...j, phase: "submitting", errorMessage: null, errorCode: null, errorProvider: null }));
       let retryAmbiguous = true;
       try {
@@ -587,6 +588,7 @@ export function useV2Job(p: V2Project, clip?: {
       ...(typeof expectedPendingRevision === "number" ? { expectedPendingRevision } : {}),
       ...(typeof input.expectedProjectRevision === "number" ? { expectedProjectRevision: input.expectedProjectRevision } : {}),
       ...(input.backgroundMusic ? { backgroundMusic: input.backgroundMusic } : {}),
+      ...(input.voiceVolume === undefined ? {} : { voiceVolume: input.voiceVolume }),
       ...(forClip ? { reuseUnchanged: true } : {}),
     });
     // An open order is sent again as it was. A clip page does so only while it still says the same:
@@ -598,7 +600,7 @@ export function useV2Job(p: V2Project, clip?: {
     const body = existingAttempt?.body ?? exportBody(idempotencyKey, input.expectedPendingRevision);
     // On a clip page the base stays on screen: the export is not the job of the page.
     const setExportJob: typeof setJob = forClip ? () => {} : setJob;
-    const attempt: OwnedSubmitAttempt = existingAttempt ?? {
+    const attempt: OwnedSubmitAttempt = existingAttempt ? { ...existingAttempt } : {
       kind: "export",
       projectId: p.projectId ?? null,
       idempotencyKey,
@@ -610,8 +612,7 @@ export function useV2Job(p: V2Project, clip?: {
       baselineStoredJobId: storedJobId(p.projectId),
       promise: null,
     };
-    let ownedPromise!: Promise<SubmitResult>;
-    ownedPromise = (async () => {
+    const ownedPromise = (async (): Promise<SubmitResult> => {
       setExportJob((j) => ({ ...j, phase: "submitting", errorMessage: null, errorCode: null, errorProvider: null }));
       let retryAmbiguous = true;
       try {
@@ -872,10 +873,12 @@ export function useV2Job(p: V2Project, clip?: {
         }
         // What was exported from this base is how the clip was left. After that only the draft is newer.
         const left = base?.output && snapshot && (madeFrom ?? base.id) === base.id ? snapshot : null;
+        // Placement replaces the presenter film on the same job. The snapshot still owns the words.
+        const presenterFilm = base?.output?.preview?.avatarVideoUrl ? base.output.videoUrl : null;
         setJob(base ? {
           ...IDLE, phase: "done", jobId: base.id, jobType: base.type ?? null, projectId: base.projectId ?? null,
           contentPreflightId: base.contentPreflightId ?? null, sceneRerollCapability: base.sceneRerollCapability ?? null, progress: 100,
-          output: left ? { ...base.output!, videoUrl: left.videoUrl, preview: left.preview, editSnapshot: left } : base.output ?? null,
+          output: left ? { ...base.output!, videoUrl: presenterFilm || left.videoUrl, preview: left.preview, editSnapshot: left } : base.output ?? null,
           mediaState: mediaStateFromJobPoll(base.mediaState, previewMediaStateRef.current),
         } : IDLE);
         // A clip made without a stop in between is its own file.

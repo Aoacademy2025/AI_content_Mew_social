@@ -7,6 +7,8 @@ export type EditorProjectDraft = Record<string, unknown>;
 export type EditorProjectRecoveryJournalV1 = {
   version: 1;
   projectId: string;
+  /** Older journals have no job identity and still need a choice on divergence. */
+  baseJobId?: string;
   baseRevision: number;
   editedAt: string;
   draft: EditorProjectDraft;
@@ -116,6 +118,7 @@ export function parseEditorProjectRecoveryJournal(
     if (!isPlainObject(value)) return null;
     const version = ownEnumerableDataValue(value, "version");
     const candidateProjectId = ownEnumerableDataValue(value, "projectId");
+    const baseJobId = ownEnumerableDataValue(value, "baseJobId");
     const baseRevision = ownEnumerableDataValue(value, "baseRevision");
     const editedAt = ownEnumerableDataValue(value, "editedAt");
     const draftValue = ownEnumerableDataValue(value, "draft");
@@ -127,6 +130,7 @@ export function parseEditorProjectRecoveryJournal(
     return {
       version: 1,
       projectId: candidateProjectId,
+      ...(typeof baseJobId === "string" && baseJobId.trim() ? { baseJobId } : {}),
       baseRevision,
       editedAt,
       draft,

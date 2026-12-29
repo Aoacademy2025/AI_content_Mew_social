@@ -24,6 +24,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { build, type Plugin } from "esbuild";
 import puppeteer, { type Browser, type Page } from "puppeteer";
+import { verifySubtitleSaveQueue } from "./verify-subtitle-save-queue";
 import { editorClerkStub, editorFontsStub } from "./editor-browser-stubs";
 import type { ClipExportResult, ClipSessionFromHook, WebDraftAdditions } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
 import {
@@ -497,7 +498,8 @@ const AGENT_HEADLINE = normalizeHeadlineHookDraft({ enabled: true, headline: "Ag
 const MUSIC = (track: string) => ({ track, volume: 0.2, ducking: true });
 
 /** A queue with its own clock and a server that answers with `reply`. */
-function queueWith(reply: (body: Json, turn: number) => { status: number; body: Json } | "no net") {
+type Reply = { status: number; body: Json } | "no net";
+function queueWith(reply: (body: Json, turn: number) => Reply | Promise<Reply>) {
   let now = 0;
   let timers: Array<{ at: number; run: () => void }> = [];
   const sent: Array<{ at: number; body: Json; keepalive: boolean }> = [];
@@ -511,7 +513,7 @@ function queueWith(reply: (body: Json, turn: number) => { status: number; body: 
     transport: async (request, { keepalive }) => {
       const body = JSON.parse(subtitleSaveBody(request)) as Json;
       sent.push({ at: now, body, keepalive });
-      const answer = reply(body, sent.length);
+      const answer = await reply(body, sent.length);
       if (answer === "no net") throw new TypeError("Failed to fetch");
       return answer;
     },
@@ -549,6 +551,7 @@ const said = (sent: Array<{ body: Json }>) => sent.map(({ body }) => [
 ].join(" + "));
 
 const PLAIN: Array<{ name: string; run: () => void | Promise<void> }> = [
+  { name: "the latest edit survives retries, late answers and page restores", run: verifySubtitleSaveQueue },
   {
     name: "a save without pictures is byte for byte what it always was, and says that its captions have no look",
     async run() {
@@ -637,6 +640,20 @@ const PLAIN: Array<{ name: string; run: () => void | Promise<void> }> = [
       broken = false;
       await q.wait(60_000);
       assert.deepEqual([said(q.sent).at(-1), q.status()], ["typed + windows", "saved"]);
+    },
+  },
+  {
+    name: "the words alone are still on their way when the pictures may go again: the pictures follow, and it does not stay unsaved",
+    async run() {
+      let arrive = () => {};
+      const slow = new Promise<void>((resolve) => { arrive = resolve; });
+      const q = queueWith((_body, turn) => (turn === 1 ? { status: 500, body: { error: "unknown" } } : turn === 2 ? slow.then(() => yes(turn)) : yes(turn)));
+      q.push("typed", withPicture("new"));
+      await q.wait(40_000);
+      assert.deepEqual(said(q.sent), ["typed + windows", "typed"], "one after the other");
+      arrive();
+      await q.wait(0);
+      assert.deepEqual([said(q.sent).slice(2), q.status()], [["typed + windows"], "saved"]);
     },
   },
   {
@@ -1567,6 +1584,46 @@ const CLIP_PAGE: ClipPageCheck[] = [
       await clip.wait(4_000);
       // The agent's words and picture are gone, the one chosen here is not.
       assert.deepEqual(await clip.on((s) => [s.captions[0]!.text, s.windows.map((w) => w.picture?.src), s.draftRevision]), [FIRST, ["/renders/new.mp4", "/renders/two.mp4"], savePictures ? 5 : null]);
+    },
+  },
+  {
+    name: "another tab leaves unsaved words before a picture save or its late answer",
+    savePictures: true,
+    seed: savingSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      const key = "editor-v2-subtitle-draft:account-1:clip:preview-1";
+      // A version-1 copy, as written by a page already open. No storage event has arrived yet.
+      const leave = (text: string) => clip.on((s, _server, [place, value]: [string, string]) => {
+        localStorage.setItem(place, JSON.stringify({
+          version: 1, jobId: s.baseJobId, savedAt: Date.now(), cfg: s.look, cardLen: s.cardLen,
+          captions: s.captions.with(0, { ...s.captions[0], text: value }), overrides: s.overrides, tailHoldMs: s.tailHoldMs,
+        }));
+      }, [key, text]);
+      const read = () => clip.page.evaluate((place) => JSON.parse(localStorage.getItem(place) ?? "null")?.captions[0].text, key);
+      await leave("ร่างแรก");
+      await clip.pick(1, "new");
+      await clip.wait(600);
+      assert.equal(await read(), "ร่างแรก", "a picture cannot replace the words");
+      await leave("ร่างถัดมา");
+      await clip.wait(3_000);
+      assert.equal(await read(), "ร่างถัดมา", "a late save cannot clear the replacement");
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.ok((await clip.sees()).offered);
+      await leave("แก้ต่อ");
+      await clip.on((s) => s.restore!.discard());
+      await clip.wait(500);
+      assert.equal(await read(), "แก้ต่อ", "discard only applies to the copy shown");
+      await clip.on((s) => s.restore!.restore());
+      await clip.wait(3_000);
+      assert.equal((await clip.stored())?.words[0], "แก้ต่อ");
+      assert.deepEqual(await clip.kept(), []);
+      await leave("แก้ต่อ");
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.equal((await clip.sees()).offered, false);
+      assert.deepEqual(await clip.kept(), [], "a saved legacy copy is retired");
     },
   },
   {
