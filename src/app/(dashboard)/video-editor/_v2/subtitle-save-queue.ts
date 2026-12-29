@@ -138,7 +138,7 @@ export function createSubtitleSaveQueue(options: {
   /** The server takes no pictures. */
   let picturesOff = false;
   /** What the server refused, word for word: it is not sent again as it is. */
-  const refused: { windows?: string; overlays?: string } = {};
+  const refused: { pictures?: string; overlays?: string } = {};
   /** The server broke on a save with pictures. Until this timer ends the words go alone. */
   let wordsAlone: { timer: unknown; tries: number } = { timer: null, tries: 0 };
   /** The words are saved, but something of the pictures was left out. */
@@ -174,35 +174,41 @@ export function createSubtitleSaveQueue(options: {
 
   /** What may go with the words now, and whether something has to stay behind. */
   function additionsOf(item: SubtitleSaveItem): { sent?: WebDraftAdditions; left: boolean } {
-    const { windows, overlays } = item.additions?.() ?? {};
+    const { overlays, ...pictures } = item.additions?.() ?? {};
     const alone = wordsAlone.timer !== null;
-    const noWindows = alone || picturesOff || JSON.stringify(windows) === refused.windows;
+    const noPictures = alone || picturesOff || JSON.stringify(pictures) === refused.pictures;
     const noOverlays = alone || JSON.stringify(overlays) === refused.overlays;
-    const sent = { ...(windows && !noWindows ? { windows } : {}), ...(overlays && !noOverlays ? { overlays } : {}) };
+    const sent = { ...(noPictures ? {} : pictures), ...(overlays && !noOverlays ? { overlays } : {}) };
     return {
       ...(Object.keys(sent).length > 0 ? { sent } : {}),
-      left: Boolean((noWindows && windows?.length) || (noOverlays && overlays)),
+      left: Boolean((noPictures && changesPictures(pictures)) || (noOverlays && overlays)),
     };
   }
 
+  function changesPictures({ windows, brollTransition }: WebDraftAdditions): boolean {
+    return Boolean(windows?.length) || brollTransition !== undefined;
+  }
+
   function forgetRefusals() {
-    delete refused.windows;
+    delete refused.pictures;
     delete refused.overlays;
   }
 
   /** False: it was not the pictures. */
   function leaveOut(sent: WebDraftAdditions | undefined, outcome: Outcome): boolean {
     if (!sent) return false;
+    const { overlays, ...pictures } = sent;
+    const hasPictures = Object.keys(pictures).length > 0;
     if (outcome.kind === "disabled") {
-      if (!sent.windows || picturesOff) return false;
+      if (!hasPictures || picturesOff) return false;
       picturesOff = true;
       return true;
     }
     if (outcome.kind !== "rejected") return false;
-    const onlyOverlays = outcome.error === "invalid_overlays" && sent.overlays;
-    const onlyWindows = (outcome.error === "invalid_windows" || outcome.error === "invalid_window_media") && sent.windows;
-    if (sent.windows && !onlyOverlays) refused.windows = JSON.stringify(sent.windows);
-    if (sent.overlays && !onlyWindows) refused.overlays = JSON.stringify(sent.overlays);
+    const onlyOverlays = outcome.error === "invalid_overlays" && overlays;
+    const onlyPictures = (outcome.error === "invalid_windows" || outcome.error === "invalid_window_media") && hasPictures;
+    if (hasPictures && !onlyOverlays) refused.pictures = JSON.stringify(pictures);
+    if (overlays && !onlyPictures) refused.overlays = JSON.stringify(overlays);
     return true;
   }
 
@@ -304,7 +310,7 @@ export function createSubtitleSaveQueue(options: {
       if (outcome.unsure) unanswered = item;
       else pending ??= item;
       failing = !outcome.waiting;
-      if (outcome.broke && (sent?.windows?.length || sent?.overlays)) sendWordsAlone();
+      if (outcome.broke && sent && (changesPictures(sent) || sent.overlays)) sendWordsAlone();
       if (closed) { pending = null; unanswered = null; }
       else scheduleRetry();
       // An export must not wait for a server that is down.

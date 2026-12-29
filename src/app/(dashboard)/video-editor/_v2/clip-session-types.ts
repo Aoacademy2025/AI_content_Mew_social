@@ -10,6 +10,7 @@
 import type { BackgroundMusicEdit } from "@/lib/background-music";
 import type { WindowEdit as ServerWindowEdit } from "@/lib/broll-rerender";
 import type { BrollRegionPreference } from "@/lib/broll-preferences";
+import type { BrollTransition } from "@/lib/broll-window-style";
 import type { HeadlineHookConfig } from "@/lib/headline-hook";
 import type { LogoOverlayConfig } from "@/lib/logo-overlay";
 import type { Look } from "@/lib/look";
@@ -183,7 +184,12 @@ export type WebDraftOverlays = {
 };
 
 /** What the body of `PUT /api/editor-projects/:id/subtitle-draft` may carry beside the words. */
-export type WebDraftAdditions = { windows?: WebWindowEntry[]; overlays?: WebDraftOverlays };
+export type WebDraftAdditions = {
+  windows?: WebWindowEntry[];
+  /** How one picture gives way to the next in the whole clip. Null: as the clip was made. */
+  brollTransition?: BrollTransition | null;
+  overlays?: WebDraftOverlays;
+};
 
 /** Body of `DELETE /api/editor-projects/:id/pending-edit` ("กลับไปก่อน AI แก้"). */
 export type DiscardPendingEditRequest = { expectedRevision: number };

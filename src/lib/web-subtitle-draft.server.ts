@@ -21,6 +21,7 @@ import {
 } from "@/lib/mcp/pending-edit-draft";
 import { mergeSentWindows, parseSentWindows, type SentWindow } from "@/lib/pending-broll-media.server";
 import { normalizeBackgroundMusicEdit } from "@/lib/background-music";
+import { isBrollTransition, type BrollTransition } from "@/lib/broll-window-style";
 import { normalizeHeadlineHook, titleInLook } from "@/lib/headline-hook";
 import { normalizeLogoOverlayConfig } from "@/lib/logo-overlay";
 import { CURRENT_LOOK, isCurrentLook, lookField } from "@/lib/look";
@@ -33,7 +34,8 @@ import { effectiveSfxMode, isSfxMode } from "@/lib/transition-sfx";
  * The web editor as a second writer of the Pending Edit Draft (ADR 0064 amendment, 2026-12-23).
  *
  * It owns five fields: captions, card colours, subtitle style, card length and tail hold. A save may
- * also bring picture changes (`windows`, by window: the ones not sent stay) and, over an agent's
+ * also bring picture changes (`windows`, by window: the ones not sent stay), how one picture gives way
+ * to the next in the whole clip (`brollTransition`; null: as the clip was made) and, over an agent's
  * draft, headline, logo and music (`overlays`; in the creator's own draft those are the project's).
  * Over an agent's draft it replaces what it brings and nothing else; with no draft for the current
  * base it creates a `webOnly` one. Every write is a compare-and-swap on `pendingEditRevision`,
@@ -76,8 +78,8 @@ export type SaveWebSubtitleDraftError =
   | "stale_revision";
 
 export type SaveWebSubtitleDraftResult =
-  // `agentChanges`: what is left of the agent's after this save, when `windows` or `overlays` were
-  // sent over an agent's draft.
+  // `agentChanges`: what is left of the agent's after this save, when `windows`, `brollTransition` or
+  // `overlays` were sent over an agent's draft.
   | { ok: true; revision: number; webOnly: boolean; agentChanges?: AgentChanges }
   | { ok: false; status: 400 | 404 | 409 | 413 | 503; error: SaveWebSubtitleDraftError };
 
@@ -102,6 +104,8 @@ type ParsedInput = {
   /** The page says which look the captions have (`null` = the one from before the numbers). */
   namesLook: boolean;
   windows: SentWindow[] | undefined;
+  /** Null: taken away. */
+  brollTransition: BrollTransition | null | undefined;
   /** Only the fields that were sent; undefined in one of them = taken away. */
   overlays: Overlays | undefined;
 };
@@ -131,11 +135,13 @@ function parseInput(value: unknown): ParsedInput | "invalid_draft" | "invalid_wi
   const input = value as Record<string, unknown>;
   const windows = input.windows === undefined ? undefined : parseSentWindows(input.windows);
   if (windows === null) return "invalid_windows";
+  const { brollTransition } = input;
+  if (brollTransition !== undefined && brollTransition !== null && !isBrollTransition(brollTransition)) return "invalid_windows";
   const overlays = input.overlays === undefined
     ? undefined
     : parseOverlays(input.overlays, words.fields.subtitleConfig.verticalPos);
   if (overlays === null) return "invalid_overlays";
-  return { ...words, windows, overlays };
+  return { ...words, windows, brollTransition, overlays };
 }
 
 function parseSubtitles(value: unknown): Pick<ParsedInput, "baseJobId" | "expectedRevision" | "fields" | "namesLook"> | null {
@@ -204,9 +210,10 @@ export async function saveWebSubtitleDraft(
   if (process.env.EDITOR_SUBTITLE_SERVER_SAVE === "0") return refuse(503, "disabled");
   const input = parseInput(body);
   if (typeof input === "string") return refuse(400, input);
-  const { baseJobId, expectedRevision, windows, overlays } = input;
+  const { baseJobId, expectedRevision, windows, brollTransition, overlays } = input;
+  const sendsPictures = windows !== undefined || brollTransition !== undefined;
   // Off switch for the pictures alone: the page then keeps those in the browser, the words are saved.
-  if (windows && process.env.EDITOR_PICTURE_SERVER_SAVE === "0") return refuse(503, "disabled");
+  if (sendsPictures && process.env.EDITOR_PICTURE_SERVER_SAVE === "0") return refuse(503, "disabled");
 
   // Twice: a save that lost the compare-and-swap looks again, so it is answered by what is stored
   // now (often its own earlier attempt).
@@ -236,7 +243,7 @@ export async function saveWebSubtitleDraft(
       ok: true,
       revision,
       webOnly: draft.webOnly === true,
-      ...((windows || overlays) && !draft.webOnly ? { agentChanges: await agentChanges(draft) } : {}),
+      ...((sendsPictures || overlays) && !draft.webOnly ? { agentChanges: await agentChanges(draft) } : {}),
     });
 
     let start: PendingEditDraft;
@@ -273,6 +280,7 @@ export async function saveWebSubtitleDraft(
       ...start,
       ...fields,
       ...(merged.ok ? { windowEdits: merged.windowEdits } : {}),
+      ...(brollTransition === undefined ? {} : { brollTransition: brollTransition ?? undefined }),
       ...(start.webOnly ? {} : overlays),
     };
     if (next.headlineHook) next.headlineHook = titleInLook(next.headlineHook, next.subtitleConfig.look);
@@ -280,10 +288,11 @@ export async function saveWebSubtitleDraft(
     // Nothing to write. Over an agent's draft only when this page knows its latest revision:
     // the agent may have changed something other than the subtitles, which the page must load. The
     // same goes for a picture another device saved, which this request does not name.
-    const namesAllPictures = live?.windowEdits.every((edit) => windows?.some((window) => window.index === edit.index));
+    const namesAllPictures = live?.windowEdits.every((edit) => windows?.some((window) => window.index === edit.index))
+      && (live.brollTransition === undefined || brollTransition !== undefined);
     if (live && (upToDate || (live.webOnly && namesAllPictures))
       && merged.ok && sameSubtitleFields(live, fields) && sameJson(live.windowEdits, next.windowEdits)
-      && (["headlineHook", "logoOverlay", "backgroundMusic"] as const).every((name) => sameJson(live[name], next[name]))) {
+      && (["brollTransition", "headlineHook", "logoOverlay", "backgroundMusic"] as const).every((name) => sameJson(live[name], next[name]))) {
       return answer(project.pendingEditRevision, live);
     }
     if (await prisma.videoJob.count({ where: { ...BROLL_RERENDER_IN_FLIGHT, userId, projectId } })) {

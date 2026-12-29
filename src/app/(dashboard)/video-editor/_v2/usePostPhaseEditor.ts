@@ -10,7 +10,7 @@
 
 import { externalWindowStates } from "@/lib/external-media";
 import {
-  applyPicturesPatch, draftAdditions, draftPictures, mergePictures, picturesDiff, refreshPendingWindowMedia, savedPictures,
+  applyPicturesPatch, draftAdditions, draftPictures, mergePictures, patchIsEmpty, picturesDiff, refreshPendingWindowMedia, savedPictures,
   webPendingWindowEdits, NO_PICTURES, type DraftPictures, type PicturesPatch,
 } from "./pending-edit-view";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -226,9 +226,18 @@ const samePictures = (left: DraftPictures, right: DraftPictures) => (
   !picturesDiff(left, right) && Boolean(left.overlays) === Boolean(right.overlays)
 );
 const windowsAlone = (windows: ReadonlyMap<number, WindowEdit>): DraftPictures => ({ windows, overlays: null });
+/** What a re-render puts in. */
+const inOneRender = (windows: ReadonlyMap<number, WindowEdit>, transition: BrollTransition | undefined): DraftPictures => ({
+  ...windowsAlone(windows), ...(transition ? { transition } : {}),
+});
+const sentIn = ({ draftEdits, brollTransition }: PendingBrollApply): DraftPictures => (
+  inOneRender(new Map(draftEdits as [number, WindowEdit][]), brollTransition)
+);
 /** The later one last: it wins where both say something. */
 const joinPatches = (...patches: (PicturesPatch | null | undefined)[]): PicturesPatch | null => patches.reduce<PicturesPatch | null>(
-  (all, patch) => (all && patch ? { windows: [...all.windows, ...patch.windows], overlays: { ...all.overlays, ...patch.overlays } } : all ?? patch ?? null),
+  (all, patch) => (all && patch ? {
+    ...all, ...patch, windows: [...all.windows, ...patch.windows], overlays: { ...all.overlays, ...patch.overlays },
+  } : all ?? patch ?? null),
   null,
 );
 
@@ -506,6 +515,9 @@ export function usePostPhaseEditor(
     savePictures ? new Map(draftPictures(draft).windows) : webPendingWindowEdits(draft)
   );
   const [windowEdits, setWindowEditsState] = useState<Map<number, WindowEdit>>(() => waitingIn(pendingDraft));
+  // EP5 #11: a staged project-default transition (null = keep the base's). Applied with the
+  // window edits through the same free re-render; counts as one pending B-roll change.
+  const [brollTransitionDraft, setBrollTransitionDraft] = useState<BrollTransition | null>(pendingDraft?.brollTransition ?? null);
   const [captions, setCaptions] = useState<V2Caption[]>(() => cloneCaptions(initialSubtitleState.captions));
   const [selected, setSelected] = useState(0);
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
@@ -545,11 +557,11 @@ export function usePostPhaseEditor(
   subtitleBaselineRef.current = subtitleBaseline;
   const overAgentDraft = Boolean(subtitleBaseline.pictures?.overlays);
   const pictures = useMemo<DraftPictures | null>(() => (savePictures ? {
-    windows: windowEdits,
+    ...inOneRender(windowEdits, brollTransitionDraft ?? undefined),
     overlays: overAgentDraft
       ? { headlineHook: headlineOverride ?? null, logoOverlay: logoOverride ?? null, backgroundMusic: musicOverride ?? null }
       : null,
-  } : null), [savePictures, windowEdits, overAgentDraft, headlineOverride, logoOverride, musicOverride]);
+  } : null), [savePictures, windowEdits, brollTransitionDraft, overAgentDraft, headlineOverride, logoOverride, musicOverride]);
   const currentSubtitleState = useMemo<SubtitleDraftState>(
     () => ({ captions, overrides, cfg, cardLen, tailHoldMs, ...(pictures ? { pictures } : {}) }),
     [captions, overrides, cfg, cardLen, tailHoldMs, pictures],
@@ -884,9 +896,6 @@ export function usePostPhaseEditor(
         ? "กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll"
         : applyingWindows ? "กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll" : null;
   const [pendingBrollIntent, setPendingBrollIntent] = useState<PendingBrollIntent | null>(null);
-  // EP5 #11: a staged project-default transition (null = keep the base's). Applied with the
-  // window edits through the same free re-render; counts as one pending B-roll change.
-  const [brollTransitionDraft, setBrollTransitionDraft] = useState<BrollTransition | null>(pendingDraft?.brollTransition ?? null);
   const pendingBrollEditCount = windowEdits.size + (brollTransitionDraft ? 1 : 0);
   const baseBrollTransition = effectiveBrollTransition(
     undefined,
@@ -980,12 +989,11 @@ export function usePostPhaseEditor(
     const { pictures: held = NO_PICTURES, ...words } = currentSubtitleStateRef.current;
     const patch = picturesDiff(subtitleBaselineRef.current.pictures ?? NO_PICTURES, held);
     // While pictures are being put in, the journal keeps them.
-    const windows = pendingApplyRef.current ? [] : patch?.windows ?? [];
-    const overlays = patch?.overlays ?? {};
-    const pictures = windows.length > 0 || Object.keys(overlays).length > 0;
+    const unsavedPictures: PicturesPatch = { windows: [], overlays: {}, ...patch, ...(pendingApplyRef.current ? { windows: [], transition: undefined } : {}) };
+    const nothing = patchIsEmpty(unsavedPictures);
     const onlyPictures = !wordsAreUnsaved();
-    if (onlyPictures && !pictures) return null;
-    return { ...words, ...(pictures ? { unsavedPictures: { windows, overlays } } : {}), ...(onlyPictures ? { onlyPictures } : {}) };
+    if (onlyPictures && nothing) return null;
+    return { ...words, ...(nothing ? {} : { unsavedPictures }), ...(onlyPictures ? { onlyPictures } : {}) };
   }
 
   function writeBrowserCopy(scope: SubtitleDraftScope) {
@@ -1044,6 +1052,7 @@ export function usePostPhaseEditor(
     const { pictures: before = NO_PICTURES } = currentSubtitleStateRef.current;
     const changed = picturesDiff(before, held);
     if (changed?.windows.length) setWindowEditsState(new Map(held.windows));
+    if (changed?.transition !== undefined) setBrollTransitionDraft(changed.transition);
     const tools = held.overlays && before.overlays ? changed?.overlays ?? {}
       : held.overlays ?? (before.overlays ? { headlineHook: null, logoOverlay: undefined, backgroundMusic: null } : {});
     if ("headlineHook" in tools) setHeadlineOverrideState(tools.headlineHook ?? undefined);
@@ -1260,7 +1269,7 @@ export function usePostPhaseEditor(
     }
     const { draft } = found;
     const samePart = savePictures
-      ? pictures.some((own) => samePictures(own, draftPictures(draft))) && draft.brollTransition === pendingDraft?.brollTransition
+      ? pictures.some((own) => samePictures(own, draftPictures(draft)))
       : agentPart(draft) === seen;
     return (found.baseJobId ?? baseJobId) === baseJobId && samePart && subtitleDraftEquals({
       captions: draft.captions, overrides: draft.captionOverrides, cfg: draft.subtitleConfig,
@@ -1434,9 +1443,7 @@ export function usePostPhaseEditor(
   // mobile pagehide so edits made within the debounce window are never lost.
   const hasUnsavedChanges = pendingBrollEditCount > 0 || hasUnsavedSubtitleEdits;
   // With `savePictures` the pictures count among `hasUnsavedSubtitleEdits` until the server has them.
-  const leavingLosesChanges = savePictures
-    ? hasUnsavedSubtitleEdits || brollTransitionDraft !== (pendingDraft?.brollTransition ?? null)
-    : hasUnsavedChanges;
+  const leavingLosesChanges = savePictures ? hasUnsavedSubtitleEdits : hasUnsavedChanges;
   useEffect(() => {
     if (!leavingLosesChanges) return;
     const warnAboutUnsavedChanges = (event: BeforeUnloadEvent) => {
@@ -1693,12 +1700,15 @@ export function usePostPhaseEditor(
         const { pictures: held = NO_PICTURES } = currentSubtitleStateRef.current;
         const { pictures: known = NO_PICTURES } = subtitleBaselineRef.current;
         if (savePictures) {
-          holdPictures({ ...held, windows: known.windows }, known);
+          const [here, there] = [held, known].map(({ windows, transition }) => inOneRender(windows, transition));
+          holdPictures({ ...there!, overlays: held.overlays }, known);
           // The server never had them.
-          const lost = operation.jobId ? null : picturesDiff(windowsAlone(known.windows), windowsAlone(held.windows));
+          const lost = operation.jobId ? null : picturesDiff(there!, here!);
           if (lost) offerCopy(withLost(restorableSubtitleDraftRef.current, lost));
-        } else setWindowEditsState(webPendingWindowEdits(pendingDraft));
-        setBrollTransitionDraft(pendingDraft?.brollTransition ?? null);
+        } else {
+          setWindowEditsState(webPendingWindowEdits(pendingDraft));
+          setBrollTransitionDraft(pendingDraft?.brollTransition ?? null);
+        }
       }
       applyRefusalRef.current = why;
       return null;
@@ -1711,8 +1721,10 @@ export function usePostPhaseEditor(
         return null;
       }
       // With `savePictures` they are held already, merged with what the server has.
-      if (!savePictures) setWindowEditsState(new Map(operation.draftEdits as [number, WindowEdit][]));
-      setBrollTransitionDraft(operation.brollTransition ?? null);
+      if (!savePictures) {
+        setWindowEditsState(new Map(operation.draftEdits as [number, WindowEdit][]));
+        setBrollTransitionDraft(operation.brollTransition ?? null);
+      }
     } else {
       if (pendingBrollEditCount === 0) return null;
       const sourceJobId = job.jobId;
@@ -1811,12 +1823,12 @@ export function usePostPhaseEditor(
               ...(operation.brollTransition ? { brollTransition: operation.brollTransition } : {}) }),
           });
         };
-        const waiting = currentSubtitleStateRef.current.pictures?.windows;
+        const waiting = currentSubtitleStateRef.current.pictures;
+        const changed = waiting ? picturesDiff(sentIn(operation), inOneRender(waiting.windows, waiting.transition)) : null;
         // A change that was found again, and somebody has written since. Both are on screen (or offered) by now: the
         // person looks at it first. The server itself writes that a window with such a picture is on.
-        if (savePictures && waiting && operation.expectedPendingRevision === "unsent"
-          && picturesDiff(windowsAlone(new Map(operation.draftEdits as [number, WindowEdit][])), windowsAlone(waiting))
-            ?.windows.some(([, parts]) => Object.entries(parts).some(([name, part]) => name !== "enabled" || !part?.enabled))) {
+        if (changed && operation.expectedPendingRevision === "unsent" && (changed.transition !== undefined
+          || changed.windows.some(([, parts]) => Object.entries(parts).some(([name, part]) => name !== "enabled" || !part?.enabled)))) {
           toast.error(EDITOR_STALE_REVISION_MESSAGE, SUBTITLE_NOTICE);
           return letGo(refusal("stale_revision"));
         }
@@ -1954,13 +1966,15 @@ export function usePostPhaseEditor(
           if (v) { v.load(); v.currentTime = 0; }
           if (savePictures) {
             // What went in waits no more. The rest does.
-            const sent = windowsAlone(new Map(operation.draftEdits as [number, WindowEdit][]));
-            const rest = ({ windows, overlays }: DraftPictures = NO_PICTURES): DraftPictures => ({
-              windows: applyPicturesPatch(NO_PICTURES, picturesDiff(sent, windowsAlone(windows)) ?? { windows: [], overlays: {} }).windows, overlays,
+            const sent = sentIn(operation);
+            const rest = ({ windows, transition, overlays }: DraftPictures = NO_PICTURES): DraftPictures => ({
+              ...applyPicturesPatch(NO_PICTURES, picturesDiff(sent, inOneRender(windows, transition)) ?? { windows: [], overlays: {} }), overlays,
             });
             holdPictures(rest(currentSubtitleStateRef.current.pictures), rest(subtitleBaselineRef.current.pictures));
-          } else setWindowEditsState(new Map());
-          setBrollTransitionDraft(null);
+          } else {
+            setWindowEditsState(new Map());
+            setBrollTransitionDraft(null);
+          }
           windowUndoRef.current = [];
           windowRedoRef.current = [];
           setWindowHistory({ undo: 0, redo: 0 });
@@ -2183,14 +2197,15 @@ export function usePostPhaseEditor(
       && current.idempotencyKey === saved.operation.idempotencyKey
       ? current : saved.operation;
     pendingApplyRef.current = operation;
-    if (!savePictures) setWindowEditsState(new Map(operation.draftEdits as [number, WindowEdit][]));
-    else if (job.jobId !== operation.jobId) {
+    if (!savePictures) {
+      setWindowEditsState(new Map(operation.draftEdits as [number, WindowEdit][]));
+      setBrollTransitionDraft(operation.brollTransition ?? null);
+    } else if (job.jobId !== operation.jobId) {
       // Until the draft is looked at (the effect that takes it over) they are changes from here, like any other.
       const { pictures: known = NO_PICTURES } = subtitleBaselineRef.current;
       const { overlays } = currentSubtitleStateRef.current.pictures ?? NO_PICTURES;
-      holdPictures({ windows: new Map(operation.draftEdits as [number, WindowEdit][]), overlays }, { ...known, windows: NO_PICTURES.windows });
+      holdPictures({ ...sentIn(operation), overlays }, { ...NO_PICTURES, overlays: known.overlays });
     }
-    setBrollTransitionDraft(operation.brollTransition ?? null);
     if (clip) {
       setThenMakeFile(operation.thenMakeFile === true);
       // With `savePictures` not before that effect: an agent's newer picture must not be written over.
@@ -2425,10 +2440,11 @@ export function usePostPhaseEditor(
     setTailHoldMsState(next.tailHoldMs);
     const sameVideo = opened.jobId === job.jobId;
     const { pictures: known } = subtitleBaseline;
-    const { windows, overlays } = draftPictures(pendingDraft);
+    const loaded = draftPictures(pendingDraft);
+    const { overlays } = loaded;
     // The same video: the effect that takes the draft over merges it with what waits here.
     setSubtitleBaseline(cloneSubtitleDraftState({
-      ...next, ...(known ? { pictures: sameVideo ? known : { windows, overlays: known.overlays && overlays } } : {}),
+      ...next, ...(known ? { pictures: sameVideo ? known : { ...loaded, overlays: known.overlays && overlays } } : {}),
     }));
     setRestorableSubtitleDraft(null);
     setSelected(0);
@@ -2607,7 +2623,6 @@ export function usePostPhaseEditor(
   /** The same with `savePictures`. The words are taken over as ever; of the pictures, and over an agent's draft of
    *  headline, logo and music, each change stands for itself (`takePictures`). */
   function resyncWithPictures() {
-    const previousTransition = appliedPendingTransitionRef.current;
     if (!pendingEdit) {
       pendingRevisionRef.current = undefined;
       appliedPendingRevisionRef.current = null;
@@ -2616,8 +2631,6 @@ export function usePostPhaseEditor(
       // It could not be read, or pictures are on their way into a new video: nobody says that it is gone.
       if (unread || pendingApplyRef.current) return;
       takePictures(null, true);
-      setBrollTransitionDraft((current) => (current === previousTransition ? null : current));
-      appliedPendingTransitionRef.current = null;
       return;
     }
     // Pictures go in with the version they were sent on. Anything newer is looked at when that has ended.
@@ -2652,8 +2665,6 @@ export function usePostPhaseEditor(
     forceApplyNextPendingEditRef.current = false;
     saveConflictRef.current = "none";
     const lost = takePictures(draft);
-    appliedPendingTransitionRef.current = draft.brollTransition ?? null;
-    setBrollTransitionDraft((current) => (current === previousTransition ? draft.brollTransition ?? null : current));
     setTailHoldMsState(clampTailHoldMs(draft.tailHoldMs ?? 0));
     const words = showDraftWords(draft);
     subtitleBaselineRef.current = { ...words, pictures: subtitleBaselineRef.current.pictures };
@@ -2728,7 +2739,7 @@ export function usePostPhaseEditor(
   }
 
   /** What a kept copy holds beside the words, on top of what is here now. */
-  function putPicturesBack({ windows, overlays }: PicturesPatch) {
+  function putPicturesBack({ windows, transition, overlays }: PicturesPatch) {
     const now = currentSubtitleStateRef.current.pictures ?? NO_PICTURES;
     const known = windows.filter(([index]) => baseBrollTimelineSpans.some((span) => span.index === index));
     let next = applyPicturesPatch(now, { windows: known, overlays: {} });
@@ -2737,6 +2748,7 @@ export function usePostPhaseEditor(
       next = applyPicturesPatch(now, { windows: timeless, overlays: {} });
     }
     if (known.length > 0) commitWindowEdits(new Map(next.windows));
+    if (transition !== undefined) setBrollTransitionDefault(transition ?? baseBrollTransition);
     if (overlays.headlineHook !== undefined) {
       touchTool("headlineHook");
       setHeadlineOverrideState(overlays.headlineHook ?? undefined);

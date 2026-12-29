@@ -168,11 +168,14 @@ const OVERLAY_NAMES = ["headlineHook", "logoOverlay", "backgroundMusic"] as cons
  *  (`null` in one of them: none). In the creator's own draft those three are the project's: `overlays` is null. */
 export type DraftPictures = {
   windows: ReadonlyMap<number, HeldEdit>;
+  /** How one picture gives way to the next in the whole clip. Absent: as the clip was made. */
+  transition?: BrollTransition;
   overlays: Required<WebDraftOverlays> | null;
 };
 /** Changes on top of some `DraftPictures`. `null` for a part: taken away. */
 export type PicturesPatch = {
   windows: [index: number, parts: Partial<Record<Part, HeldEdit | null>>][];
+  transition?: BrollTransition | null;
   overlays: WebDraftOverlays;
 };
 export const NO_PICTURES: DraftPictures = { windows: new Map(), overlays: null };
@@ -210,6 +213,7 @@ export function draftPictures(draft: WebPendingEditDraft | null | undefined): Dr
   }
   return {
     windows,
+    ...(draft.brollTransition ? { transition: draft.brollTransition } : {}),
     overlays: draft.webOnly ? null : {
       headlineHook: draft.headlineHook ?? null, logoOverlay: draft.logoOverlay ?? null, backgroundMusic: draft.backgroundMusic ?? null,
     },
@@ -227,12 +231,17 @@ export function picturesDiff(from: DraftPictures, to: DraftPictures): PicturesPa
     }
     if (Object.keys(parts).length > 0) patch.windows.push([index, parts]);
   }
+  if (from.transition !== to.transition) patch.transition = to.transition ?? null;
   if (from.overlays && to.overlays) {
     for (const name of OVERLAY_NAMES) {
       if (plain(from.overlays[name]) !== plain(to.overlays[name])) Object.assign(patch.overlays, { [name]: to.overlays[name] });
     }
   }
-  return patch.windows.length > 0 || Object.keys(patch.overlays).length > 0 ? patch : null;
+  return patchIsEmpty(patch) ? null : patch;
+}
+
+export function patchIsEmpty({ windows, transition, overlays }: PicturesPatch): boolean {
+  return windows.length === 0 && transition === undefined && Object.keys(overlays).length === 0;
 }
 
 export function applyPicturesPatch(to: DraftPictures, patch: PicturesPatch): DraftPictures {
@@ -242,7 +251,8 @@ export function applyPicturesPatch(to: DraftPictures, patch: PicturesPatch): Dra
     if (Object.keys(edit).length > 0) windows.set(index, edit);
     else windows.delete(index);
   }
-  return { windows, overlays: to.overlays && { ...to.overlays, ...patch.overlays } };
+  const transition = patch.transition === undefined ? to.transition : patch.transition;
+  return { windows, ...(transition ? { transition } : {}), overlays: to.overlays && { ...to.overlays, ...patch.overlays } };
 }
 
 /**
@@ -257,7 +267,7 @@ export function mergePictures(
   { fits = () => true, mineWins = false }: { fits?: (merged: DraftPictures) => boolean; mineWins?: boolean } = {},
 ): { merged: DraftPictures; lost: PicturesPatch | null } {
   // An agent's draft has begun or has ended: what the project has is not a change of that draft.
-  const [from, here] = [base, mine].map(({ windows, overlays }) => ({ windows, overlays: theirs.overlays && (overlays ?? theirs.overlays) })) as [DraftPictures, DraftPictures];
+  const [from, here] = [base, mine].map(({ overlays, ...pictures }) => ({ ...pictures, overlays: theirs.overlays && (overlays ?? theirs.overlays) })) as [DraftPictures, DraftPictures];
   const changed = picturesDiff(from, here);
   if (!changed) return { merged: withLabels(theirs, mine), lost: null };
   if (mineWins) return { merged: withLabels(applyPicturesPatch(theirs, changed), mine), lost: null };
@@ -271,6 +281,10 @@ export function mergePictures(
     }
     if (Object.keys(kept).length > 0) keep.windows.push([index, kept]);
     if (Object.keys(gone).length > 0) lost.windows.push([index, gone]);
+  }
+  if (changed.transition !== undefined) {
+    const free = [from.transition, changed.transition ?? undefined].includes(theirs.transition);
+    (free ? keep : lost).transition = changed.transition;
   }
   for (const name of OVERLAY_NAMES) {
     if (!(name in changed.overlays)) continue;
@@ -292,7 +306,7 @@ export function mergePictures(
   }
   return {
     merged: withLabels(merged, mine),
-    lost: lost.windows.length > 0 || Object.keys(lost.overlays).length > 0 ? lost : null,
+    lost: patchIsEmpty(lost) ? null : lost,
   };
 }
 
@@ -342,16 +356,25 @@ export function draftAdditions(onServer: DraftPictures, now: DraftPictures): Web
   };
   if (!onServer.overlays) {
     const windows = windowNumbers(onServer, now).map(entry);
-    return windows.length > 0 ? { windows } : undefined;
+    const namesTransition = Boolean(onServer.transition ?? now.transition);
+    return windows.length > 0 || namesTransition ? {
+      ...(windows.length > 0 ? { windows } : {}), ...(namesTransition ? { brollTransition: now.transition ?? null } : {}),
+    } : undefined;
   }
-  const { windows = [], overlays = {} } = picturesDiff(onServer, now) ?? {};
-  return { windows: windows.map(([index]) => entry(index)), ...(Object.keys(overlays).length > 0 ? { overlays } : {}) };
+  const { windows = [], transition, overlays = {} } = picturesDiff(onServer, now) ?? {};
+  return {
+    windows: windows.map(([index]) => entry(index)),
+    ...(transition === undefined ? {} : { brollTransition: transition }),
+    ...(Object.keys(overlays).length > 0 ? { overlays } : {}),
+  };
 }
 
 /** What the draft holds after such a save. What was not sent (a picture was refused) is as it was `before`. */
 export function savedPictures(before: DraftPictures, sent: DraftPictures, additions: WebDraftAdditions | undefined, webOnly: boolean): DraftPictures {
+  const { transition } = additions?.brollTransition === undefined ? before : sent;
   return {
     windows: additions?.windows ? sent.windows : before.windows,
+    ...(transition ? { transition } : {}),
     overlays: webOnly || !before.overlays ? null : { ...before.overlays, ...additions?.overlays },
   };
 }
@@ -359,7 +382,7 @@ export function savedPictures(before: DraftPictures, sent: DraftPictures, additi
 /** `current` with the pictures of a save in it. Of a file that is still on its way nothing is said in `additions`, so it stays. */
 export function withSavedPictures(
   current: Pick<WebPendingEditDraft, "windowMedia" | "requiredWindows"> | null, pictures: DraftPictures, additions: WebDraftAdditions,
-): Pick<WebPendingEditDraft, "windowEdits" | "windowMedia" | "requiredWindows" | "headlineHook" | "logoOverlay" | "backgroundMusic"> {
+): Pick<WebPendingEditDraft, "windowEdits" | "windowMedia" | "requiredWindows" | "brollTransition" | "headlineHook" | "logoOverlay" | "backgroundMusic"> {
   const settled = new Set((additions.windows ?? []).filter(({ edit }) => !edit || edit.src || edit.replacementKind === "original").map(({ index }) => index));
   const { headlineHook, logoOverlay, backgroundMusic } = pictures.overlays ?? {};
   return {
@@ -370,6 +393,7 @@ export function withSavedPictures(
         .map(([index]) => ({ index, status: "ready" as const, original: true as const })),
     ],
     requiredWindows: current?.requiredWindows ?? [],
+    brollTransition: pictures.transition,
     headlineHook: headlineHook ?? undefined, logoOverlay: logoOverlay ?? undefined, backgroundMusic: backgroundMusic ?? undefined,
   };
 }
@@ -390,12 +414,15 @@ export function readPicturesPatch(value: unknown): PicturesPatch | null {
       if (Object.entries(fields ?? {}).some(([key, field]) => !known.includes(key) || typeof field !== (types[key as keyof HeldEdit] ?? "string"))) return null;
     }
   }
+  const { transition } = value;
+  if (transition !== undefined && transition !== null && !isBrollTransition(transition)) return null;
   const { headlineHook, logoOverlay, backgroundMusic } = value.overlays;
   const music = backgroundMusic ? normalizeBackgroundMusicEdit(backgroundMusic) : null;
   const logo = logoOverlay ? normalizeLogoOverlayConfig(logoOverlay) : null;
   if ((headlineHook && !isPlainObject(headlineHook)) || (backgroundMusic && !music) || (logoOverlay && !logo)) return null;
   return {
     windows: value.windows as PicturesPatch["windows"],
+    ...(transition === undefined ? {} : { transition }),
     overlays: {
       ...(headlineHook === undefined ? {} : { headlineHook: headlineHook as HeadlineHookConfig | null }),
       ...(logoOverlay === undefined ? {} : { logoOverlay: logo }),

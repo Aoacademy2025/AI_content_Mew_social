@@ -298,12 +298,13 @@ function parseAgentChanges(value: unknown): AgentChanges | undefined {
 /**
  * The one way a draft becomes stored text. A `webOnly` draft is stored without the fields that are
  * the project's or the render's. With picture changes it also carries `webPictures`: `webOnly` next
- * to window edits was never written before, and stays unbelieved without that mark.
+ * to window edits, or to a `brollTransition`, was never written before, and stays unbelieved without that mark.
  */
 export function pendingEditDraftJson(draft: PendingEditDraft): string {
   if (!draft.webOnly) return JSON.stringify(draft);
   const { words: _words, fullText: _fullText, headlineHook: _headline, logoOverlay: _logo, backgroundMusic: _music, agentChanges: _changes, ...own } = draft;
-  return JSON.stringify({ ...own, ...(draft.windowEdits.length > 0 ? { webPictures: true } : {}) });
+  const pictures = draft.windowEdits.length > 0 || draft.brollTransition !== undefined;
+  return JSON.stringify({ ...own, ...(pictures ? { webPictures: true } : {}) });
 }
 
 /** Tolerant reader: anything malformed reads as "no stored draft" (the caller reseeds). */
@@ -315,8 +316,8 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
   const editor = normalizeEditorExportDraft({ ...input, version: 1 });
   const windowEdits = parseWindowEdits(input.windowEdits);
   if (!editor || !windowEdits) return null;
-  if (input.webOnly === true && (windowEdits.length === 0 || input.webPictures === true)
-    && input.brollTransition === undefined && input.punchZoom === undefined) {
+  if (input.webOnly === true && ((windowEdits.length === 0 && input.brollTransition === undefined) || input.webPictures === true)
+    && input.punchZoom === undefined) {
     // Whatever else is stored is ignored: the project's own headline, logo and music, and the
     // render's own words and full text, are always newer than a copy of them would be.
     return {
@@ -330,6 +331,7 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
       captionOverrides: editor.captionOverrides,
       tailHoldMs: clampTailHoldMs(editor.tailHoldMs),
       windowEdits,
+      ...(isBrollTransition(input.brollTransition) ? { brollTransition: input.brollTransition } : {}),
       ...(isSfxMode(input.sfxMode) ? { sfxMode: input.sfxMode } : {}),
       webOnly: true,
     };
@@ -485,7 +487,7 @@ export function nextAgentChanges(
  *    the headline and music it applied there, #7 — see `clearPendingEditDraftIfRevision`; the web
  *    autosaves its own values there);
  *  - windowEdits: empty (replacements an export already rendered live in the base itself), or the
- *    pictures the creator chose on the web.
+ *    pictures the creator chose on the web, with the transition between them.
  *
  * `webDraft` (a `webOnly` draft of this base) stands in for the export snapshot in every field it
  * carries: the result is what the web shows, ready for the agent.
@@ -556,6 +558,7 @@ export function seedPendingEditDraft(input: {
     ...(backgroundMusic ? { backgroundMusic } : {}),
     tailHoldMs: clampTailHoldMs(edits?.tailHoldMs),
     windowEdits: input.webDraft?.windowEdits.map((edit) => ({ ...edit })) ?? [],
+    ...(input.webDraft?.brollTransition ? { brollTransition: input.webDraft.brollTransition } : {}),
     ...(input.webDraft?.sfxMode ? { sfxMode: input.webDraft.sfxMode } : {}),
     ...(input.webDraft ? { webOnly: true as const } : {}),
   };
