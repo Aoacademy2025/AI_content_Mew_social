@@ -553,6 +553,8 @@ console.log("3c) A copy belongs to whoever wrote it: two detailed tabs and a cli
     const both = at(waiting)!;
     assert.deepEqual([both.captions[0].text, both.unsavedPictures?.transition, both.unsavedPictures?.windows.length], ["แท็บสอง", "cut", 1]);
     assert.deepEqual(b.waiting(scope).map(({ unsavedPictures }) => unsavedPictures?.transition), ["cut"]);
+    a.keep(scope, only(CUT)); // pagehide, after b combined the two
+    assert.deepEqual(at(waiting), both, "flushing the same work leaves the other tab's write intact");
     b.clear();
     assert.deepEqual([at(waiting)?.onlyPictures, at(waiting)?.unsavedPictures], [true, CUT], "what was its own is saved, the rest is as it was");
     assert.equal(b.keep(scope, only({ ...CUT, transition: null })), false, "each would hide the other");

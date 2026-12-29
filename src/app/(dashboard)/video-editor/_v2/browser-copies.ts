@@ -57,7 +57,6 @@ export function browserCopies(storage: () => StorageLike | null) {
     const known = mine.get(key);
     // Identical words written afresh in another tab are still that tab's copy.
     const own = there !== null && known?.savedAt === there.savedAt && known.content === contentOf(there);
-    if (!own) mine.delete(key);
     return { key, there, own, waits: own ? known!.waits : there };
   }
   const bothPlaces = (scope: SubtitleDraftScope) => [{ ...scope, detailed: true }, { ...scope, detailed: false }];
@@ -65,7 +64,11 @@ export function browserCopies(storage: () => StorageLike | null) {
 
   function put(scope: SubtitleDraftScope, copy: Copy): boolean {
     const place = placeOf(scope, copy);
-    const { key, waits } = look(place);
+    const { key, waits, own } = look(place);
+    // A closing tab can find its work already included in another tab's copy.
+    // Leave that write intact so its author can still retire the part it saves.
+    if (!own && waits && (copy.onlyPictures || (!waits.onlyPictures && subtitleDraftEquals(waits, copy)))
+      && samePatch(joinPatches(waits.unsavedPictures, copy.unsavedPictures), waits.unsavedPictures)) return true;
     const savedAt = Date.now();
     if (!addCopy(storage(), scope, copy, savedAt, waits)) return false;
     const { there } = look(place);
