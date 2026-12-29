@@ -491,17 +491,25 @@
   pointer-events: none;
 }
 
-.te-lk-virtual-center {
+.te-lk-virtual-fit {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 360px;
+  width: max-content;
+  max-width: 360px;
+  padding: 10px 14px;
+  box-sizing: border-box;
   transform-origin: center center;
-  display: flex;
+  display: inline-flex;
   justify-content: center;
   align-items: center;
   text-align: center;
   pointer-events: none;
+}
+
+.te-lk-virtual-head {
+  width: 344px;
+  padding: 14px 16px;
 }
 
 .te-lk-fx-mark {
@@ -648,6 +656,14 @@
   box-shadow: inset 0 0 0 1px var(--pk-ink), 0 0 0 2px var(--pk-paper), 0 0 0 5px var(--pk-ink);
 }
 
+.te-lk-swatch-custom[data-disabled="true"] {
+  cursor: not-allowed;
+}
+
+.te-lk-swatch-custom[data-disabled="true"]::before {
+  opacity: 0.45;
+}
+
 .te-lk-swatch-custom input[type="color"] {
   position: absolute;
   inset: 0;
@@ -757,26 +773,36 @@
   flex: none;
 }
 
-.te-lk-field input {
+.te-lk-field input,
+.te-lk-field textarea {
   flex: 1;
   min-width: 0;
-  height: 40px;
-  padding: 0 4px;
+  min-height: 40px;
+  padding: 8px 4px 6px;
   border: 0;
   border-bottom: 2px solid var(--pk-ink);
   background: transparent;
   font-size: 16px;
   font-weight: 700;
+  line-height: 1.45;
   outline: 0;
+  resize: none;
 }
 
-.te-lk[data-phone="true"] .te-lk-field input {
-  height: 44px;
+.te-lk[data-phone="true"] .te-lk-field input,
+.te-lk[data-phone="true"] .te-lk-field textarea {
+  min-height: 44px;
 }
 
-.te-lk-field input:focus {
+.te-lk-field input:focus,
+.te-lk-field textarea:focus {
   border-bottom-color: var(--te-red-words);
   background: var(--pk-paper-shade);
+}
+
+.te-lk textarea::placeholder {
+  color: var(--te-quiet);
+  opacity: 1;
 }
 
 /* ── Headline Desktop 2-Column Body ── */
@@ -793,6 +819,35 @@
 
 .te-lk-head-body .te-lk-pos-row .te-lk-tile {
   width: 78px;
+}
+
+/* Compact desktop height (1024x768, 1280x720) so headline looks, "ไม่ใส่", and time buttons fit without scrolling */
+@media (max-height: 800px) {
+  .te-lk:not([data-phone="true"]) {
+    gap: 8px;
+    padding: 4px 0 12px;
+  }
+
+  .te-lk:not([data-phone="true"]) .te-lk-grid3 {
+    gap: 8px 10px;
+  }
+
+  .te-lk:not([data-phone="true"]) .te-lk-bx-head {
+    height: 58px;
+  }
+
+  .te-lk:not([data-phone="true"]) .te-lk-tile-lbl {
+    margin-top: 4px;
+  }
+
+  .te-lk:not([data-phone="true"]) .te-lk-head-body .te-lk-pos-row .te-lk-tile {
+    width: 66px;
+  }
+
+  .te-lk:not([data-phone="true"]) .te-lk-plate {
+    padding: 4px 10px;
+    margin-bottom: 2px;
+  }
 }
 
 @container (max-width: 560px) {

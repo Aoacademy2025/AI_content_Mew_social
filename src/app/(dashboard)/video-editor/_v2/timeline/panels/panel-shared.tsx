@@ -4,9 +4,19 @@
  * Shared helpers for the three look panels (StylePanel, SubtitlePanel, HeadlinePanel):
  * - Real clip frame background extraction (1 shared video->canvas frame when the active strip is a video)
  * - Real miniature clip & band preview scaling around `renderSubEl` and `HeadlineHookView`
- * - Accessible toggle switch, slider with drag transactions, and saved-looks shelf
+ *   (measures both tile box and rendered content box so text is never cut off at any width/state)
+ * - Accessible toggle switch, slider and color-picker with drag transactions, and saved-looks shelf
  */
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { KitIcon } from "@/components/create/kit";
 import type { HeadlineHookConfig } from "@/lib/headline-hook";
 import { HeadlineHookView } from "@/remotion/HeadlineHookView";
@@ -137,7 +147,6 @@ export function sampleCaptionText(model: TimelineEditorModel): string {
     if (picked?.text.trim()) {
       const text = picked.text.trim();
       if (text.length >= 6) return text;
-      // Short single-token card (e.g. a number): combine with neighbors so look/rhythm samples stay clear
       const start = Math.max(0, picked.index - 1);
       const joined = captions.slice(start, start + 3).map((cap) => cap.text.trim()).filter(Boolean).join(" ");
       if (joined.length >= 6) return joined;
@@ -172,41 +181,126 @@ export function formatMinSec(ms: number): string {
   return `${Math.floor(totalSec / 60)}:${String(totalSec % 60).padStart(2, "0")}`;
 }
 
-// ── Real Scaled Sample Preview Wrappers ────────────────────────────────────
+// ── Measuring helpers for real scaled previews ─────────────────────────────
 
-function useBoxWidth() {
+function useBoxSize() {
   const ref = useRef<HTMLSpanElement | null>(null);
-  const [width, setWidth] = useState(120);
-  useEffect(() => {
+  const [size, setSize] = useState({ width: 120, height: 80 });
+  useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
     const update = () => {
-      const next = node.clientWidth;
-      if (next > 0) setWidth(next);
+      const width = node.clientWidth;
+      const height = node.clientHeight;
+      if (width > 0 && height > 0) {
+        setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+      }
     };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  return { ref, width };
+  return { ref, size };
 }
 
 /**
- * Full 9:16 miniature clip preview drawn by real `HeadlineHookView` and `renderSubEl`.
- * Marked with `data-te-sample=""` and `aria-hidden="true"` because it renders scaled customer clip content.
+ * Measure the unscaled layout dimensions of a virtual preview block and compute the scale
+ * that fits strictly inside both the tile's width and height (never clipping top/bottom/sides).
  */
-export function MiniClipSample({
-  backdrop,
-  subtitleLook,
-  subtitleText,
-  textColor,
-  accentColor,
-  headline,
-  showHeadline = true,
-  showSubtitle = true,
-  fallbackPalette,
+function useFitScale({
+  boxWidth,
+  boxHeight,
+  padX = 8,
+  padY = 8,
+  maxZoom = 1.24,
+  depKey,
 }: {
+  boxWidth: number;
+  boxHeight: number;
+  padX?: number;
+  padY?: number;
+  maxZoom?: number;
+  depKey: string;
+}) {
+  const contentRef = useRef<HTMLSpanElement | null>(null);
+  const [natural, setNatural] = useState({ width: VIRTUAL_WIDTH, height: 110 });
+
+  useLayoutEffect(() => {
+    const node = contentRef.current;
+    if (!node) return;
+    const measure = () => {
+      // offsetWidth/Height and scrollWidth/Height are pre-transform layout dimensions
+      const width = Math.max(node.offsetWidth, node.scrollWidth);
+      const height = Math.max(node.offsetHeight, node.scrollHeight);
+      if (width > 0 && height > 0) {
+        setNatural((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [depKey]);
+
+  const availW = Math.max(16, boxWidth - padX);
+  const availH = Math.max(16, boxHeight - padY);
+  const fitW = availW / Math.max(1, natural.width);
+  const fitH = availH / Math.max(1, natural.height);
+  const cap = (boxWidth / VIRTUAL_WIDTH) * maxZoom;
+  const scale = Math.max(0.05, Math.min(fitW, fitH, cap));
+
+  return { contentRef, scale };
+}
+
+// ── Equality helpers for React.memo on sample previews ─────────────────────
+
+function sameSubLook(a: V2SubConfig, b: V2SubConfig): boolean {
+  return (
+    a.preset === b.preset
+    && a.effect === b.effect
+    && a.fontFamily === b.fontFamily
+    && a.bold === b.bold
+    && a.fontWeight === b.fontWeight
+    && a.fontSize === b.fontSize
+    && a.textColor === b.textColor
+    && a.accentColor === b.accentColor
+    && a.shadow === b.shadow
+    && a.outline === b.outline
+    && a.outlineSize === b.outlineSize
+    && a.verticalPos === b.verticalPos
+    && a.highlightKeywords === b.highlightKeywords
+    && a.look === b.look
+  );
+}
+
+function sameHeadlineVisual(a: HeadlineHookConfig | null | undefined, b: HeadlineHookConfig | null | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.enabled === b.enabled
+    && a.headline === b.headline
+    && a.subheadline === b.subheadline
+    && a.preset === b.preset
+    && a.artDirection === b.artDirection
+    && a.topPercent === b.topPercent
+    && a.anchor === b.anchor
+    && a.offsetPercent === b.offsetPercent
+    && a.fontFamily === b.fontFamily
+    && a.fontSize === b.fontSize
+    && a.fontWeight === b.fontWeight
+    && a.subheadlineFontSize === b.subheadlineFontSize
+    && a.look === b.look
+    && a.leadText === b.leadText
+    && a.accent === b.accent
+    && a.paperInk === b.paperInk
+    && a.shade === b.shade
+  );
+}
+
+// ── Real Scaled Sample Preview Wrappers (memoized) ─────────────────────────
+
+type MiniClipSampleProps = {
   backdrop: string | null;
   subtitleLook: V2SubConfig;
   subtitleText: string;
@@ -216,102 +310,118 @@ export function MiniClipSample({
   showHeadline?: boolean;
   showSubtitle?: boolean;
   fallbackPalette?: readonly [string, string, string];
-}) {
-  const { ref, width } = useBoxWidth();
-  const scale = width / VIRTUAL_WIDTH;
-  const subTextColor = textColor ?? subtitleLook.textColor;
-  const subAccentColor = accentColor ?? subtitleLook.accentColor;
-
-  return (
-    <span
-      ref={ref}
-      className="te-lk-stage"
-      data-te-sample=""
-      aria-hidden="true"
-      style={
-        !backdrop && fallbackPalette
-          ? { background: `linear-gradient(160deg, ${fallbackPalette[0]}, ${fallbackPalette[1]} 75%)` }
-          : undefined
-      }
-    >
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      {backdrop && <img src={backdrop} alt="" className="te-lk-bg-img" />}
-      <span className="te-lk-bg-scrim" />
-      <span
-        className="te-lk-virtual"
-        style={{
-          height: VIRTUAL_HEIGHT,
-          transform: `translateX(-50%) scale(${scale})`,
-        }}
-      >
-        {showHeadline && headline && headline.headline.trim() && (
-          <span
-            style={{
-              position: "absolute",
-              left: "6%",
-              right: "6%",
-              top: `${headline.topPercent}%`,
-              transform: "translateY(-50%)",
-            }}
-          >
-            <HeadlineHookView hook={headline} frameScale={VIRTUAL_SCALE} />
-          </span>
-        )}
-        {showSubtitle && (
-          <span
-            style={{
-              position: "absolute",
-              left: "4%",
-              right: "4%",
-              top: `${subtitleLook.verticalPos}%`,
-              transform: "translateY(-50%)",
-              display: "flex",
-              justifyContent: "center",
-              alignItems: "center",
-              textAlign: "center",
-            }}
-          >
-            {renderSubEl(
-              subtitleText,
-              subTextColor,
-              subAccentColor,
-              false,
-              subtitleLook.preset as SubPreset,
-              subtitleLook.fontFamily,
-              subtitleLook.fontSize,
-              resolveV2FontWeight(subtitleLook),
-              VIRTUAL_SCALE,
-              subtitleLook.effect as SubTextEffect,
-              15,
-              30,
-              subtitleLook.shadow,
-              subtitleLook.outline,
-              subtitleLook.outlineSize,
-              Boolean(subtitleLook.highlightKeywords),
-              undefined,
-              undefined,
-              subtitleLook.look,
-            )}
-          </span>
-        )}
-      </span>
-    </span>
-  );
-}
+};
 
 /**
- * Cropped band preview for a subtitle look, weight, card length, or effect — drawn by real `renderSubEl`.
+ * Full 9:16 miniature clip preview drawn by real `HeadlineHookView` and `renderSubEl`.
+ * Marked with `data-te-sample=""` and `aria-hidden="true"` because it renders scaled customer clip content.
  */
-export function SubtitleBandSample({
-  backdrop,
-  look,
-  text,
-  textColor,
-  accentColor,
-  frame = 15,
-  zoom = 1.0,
-  iconPath,
-}: {
+export const MiniClipSample = memo(
+  function MiniClipSample({
+    backdrop,
+    subtitleLook,
+    subtitleText,
+    textColor,
+    accentColor,
+    headline,
+    showHeadline = true,
+    showSubtitle = true,
+    fallbackPalette,
+  }: MiniClipSampleProps) {
+    const { ref, size } = useBoxSize();
+    const scale = Math.min(size.width / VIRTUAL_WIDTH, size.height / VIRTUAL_HEIGHT);
+    const subTextColor = textColor ?? subtitleLook.textColor;
+    const subAccentColor = accentColor ?? subtitleLook.accentColor;
+
+    return (
+      <span
+        ref={ref}
+        className="te-lk-stage"
+        data-te-sample=""
+        aria-hidden="true"
+        style={
+          !backdrop && fallbackPalette
+            ? { background: `linear-gradient(160deg, ${fallbackPalette[0]}, ${fallbackPalette[1]} 75%)` }
+            : undefined
+        }
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {backdrop && <img src={backdrop} alt="" className="te-lk-bg-img" />}
+        <span className="te-lk-bg-scrim" />
+        <span
+          className="te-lk-virtual"
+          style={{
+            height: VIRTUAL_HEIGHT,
+            transform: `translateX(-50%) scale(${scale})`,
+          }}
+        >
+          {showHeadline && headline && headline.headline.trim() && (
+            <span
+              style={{
+                position: "absolute",
+                left: "6%",
+                right: "6%",
+                top: `${headline.topPercent}%`,
+                transform: "translateY(-50%)",
+              }}
+            >
+              <HeadlineHookView hook={headline} frameScale={VIRTUAL_SCALE} />
+            </span>
+          )}
+          {showSubtitle && (
+            <span
+              style={{
+                position: "absolute",
+                left: "4%",
+                right: "4%",
+                top: `${subtitleLook.verticalPos}%`,
+                transform: "translateY(-50%)",
+                display: "flex",
+                justifyContent: "center",
+                alignItems: "center",
+                textAlign: "center",
+              }}
+            >
+              {renderSubEl(
+                subtitleText,
+                subTextColor,
+                subAccentColor,
+                false,
+                subtitleLook.preset as SubPreset,
+                subtitleLook.fontFamily,
+                subtitleLook.fontSize,
+                resolveV2FontWeight(subtitleLook),
+                VIRTUAL_SCALE,
+                subtitleLook.effect as SubTextEffect,
+                15,
+                30,
+                subtitleLook.shadow,
+                subtitleLook.outline,
+                subtitleLook.outlineSize,
+                Boolean(subtitleLook.highlightKeywords),
+                undefined,
+                undefined,
+                subtitleLook.look,
+              )}
+            </span>
+          )}
+        </span>
+      </span>
+    );
+  },
+  (prev, next) =>
+    prev.backdrop === next.backdrop
+    && prev.subtitleText === next.subtitleText
+    && prev.textColor === next.textColor
+    && prev.accentColor === next.accentColor
+    && prev.showHeadline === next.showHeadline
+    && prev.showSubtitle === next.showSubtitle
+    && prev.fallbackPalette === next.fallbackPalette
+    && sameSubLook(prev.subtitleLook, next.subtitleLook)
+    && sameHeadlineVisual(prev.headline, next.headline),
+);
+
+type SubtitleBandSampleProps = {
   backdrop: string | null;
   look: V2SubConfig;
   text: string;
@@ -320,99 +430,145 @@ export function SubtitleBandSample({
   frame?: number;
   zoom?: number;
   iconPath?: string;
-}) {
-  const { ref, width } = useBoxWidth();
-  const scale = (width / VIRTUAL_WIDTH) * zoom;
-  const subColor = textColor ?? look.textColor;
-  const subAccent = accentColor ?? look.accentColor;
+};
 
-  return (
-    <span ref={ref} className="te-lk-stage" data-te-sample="" aria-hidden="true">
-      {backdrop && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={backdrop}
-          alt=""
-          className="te-lk-bg-img"
-          style={{ objectPosition: `50% ${Math.max(15, Math.min(85, look.verticalPos))}%` }}
-        />
-      )}
-      <span className="te-lk-bg-scrim" />
-      <span
-        className="te-lk-virtual-center"
-        style={{
-          top: iconPath ? "38%" : "50%",
-          transform: `translate(-50%, -50%) scale(${scale})`,
-        }}
-      >
-        {renderSubEl(
-          text,
-          subColor,
-          subAccent,
-          false,
-          look.preset as SubPreset,
-          look.fontFamily,
-          Math.min(look.fontSize, 84),
-          resolveV2FontWeight(look),
-          VIRTUAL_SCALE,
-          look.effect as SubTextEffect,
-          frame,
-          30,
-          look.shadow,
-          look.outline,
-          look.outlineSize,
-          Boolean(look.highlightKeywords),
-          undefined,
-          undefined,
-          look.look,
+/**
+ * Cropped band preview for a subtitle look, weight, card length, or effect — drawn by real `renderSubEl`.
+ * Scales by the smaller of available width and height so letters never overflow the tile.
+ */
+export const SubtitleBandSample = memo(
+  function SubtitleBandSample({
+    backdrop,
+    look,
+    text,
+    textColor,
+    accentColor,
+    frame = 15,
+    zoom = 1.05,
+    iconPath,
+  }: SubtitleBandSampleProps) {
+    const { ref, size } = useBoxSize();
+    const depKey = `${text}|${look.preset}|${look.effect}|${look.fontFamily}|${look.fontSize}|${look.fontWeight ?? look.bold}|${look.outline}|${look.outlineSize}|${look.look ?? ""}`;
+    const { contentRef, scale } = useFitScale({
+      boxWidth: size.width,
+      boxHeight: size.height,
+      padX: 10,
+      padY: iconPath ? 26 : 10,
+      maxZoom: zoom,
+      depKey,
+    });
+    const subColor = textColor ?? look.textColor;
+    const subAccent = accentColor ?? look.accentColor;
+
+    return (
+      <span ref={ref} className="te-lk-stage" data-te-sample="" aria-hidden="true">
+        {backdrop && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={backdrop}
+            alt=""
+            className="te-lk-bg-img"
+            style={{ objectPosition: `50% ${Math.max(15, Math.min(85, look.verticalPos))}%` }}
+          />
+        )}
+        <span className="te-lk-bg-scrim" />
+        <span
+          ref={contentRef}
+          className="te-lk-virtual-fit"
+          style={{
+            top: iconPath ? "38%" : "50%",
+            transform: `translate(-50%, -50%) scale(${scale})`,
+          }}
+        >
+          {renderSubEl(
+            text,
+            subColor,
+            subAccent,
+            false,
+            look.preset as SubPreset,
+            look.fontFamily,
+            Math.min(look.fontSize, 84),
+            resolveV2FontWeight(look),
+            VIRTUAL_SCALE,
+            look.effect as SubTextEffect,
+            frame,
+            30,
+            look.shadow,
+            look.outline,
+            look.outlineSize,
+            Boolean(look.highlightKeywords),
+            undefined,
+            undefined,
+            look.look,
+          )}
+        </span>
+        {iconPath && (
+          <svg className="te-lk-fx-mark" viewBox="0 0 24 24" aria-hidden="true">
+            <path d={iconPath} stroke="#14110e" strokeWidth="3" paintOrder="stroke" />
+          </svg>
         )}
       </span>
-      {iconPath && (
-        <svg className="te-lk-fx-mark" viewBox="0 0 24 24" aria-hidden="true">
-          <path d={iconPath} stroke="#14110e" strokeWidth="3" paintOrder="stroke" />
-        </svg>
-      )}
-    </span>
-  );
-}
+    );
+  },
+  (prev, next) =>
+    prev.backdrop === next.backdrop
+    && prev.text === next.text
+    && prev.textColor === next.textColor
+    && prev.accentColor === next.accentColor
+    && prev.frame === next.frame
+    && prev.zoom === next.zoom
+    && prev.iconPath === next.iconPath
+    && sameSubLook(prev.look, next.look),
+);
+
+type HeadlineBandSampleProps = {
+  backdrop: string | null;
+  hook: HeadlineHookConfig;
+};
 
 /**
  * Cropped band preview for a headline preset or art direction — drawn by real `HeadlineHookView`.
+ * Scales by the smaller of available width and height so two-line headlines never clip at any viewport.
  */
-export function HeadlineBandSample({
-  backdrop,
-  hook,
-}: {
-  backdrop: string | null;
-  hook: HeadlineHookConfig;
-}) {
-  const { ref, width } = useBoxWidth();
-  const scale = (width / VIRTUAL_WIDTH) * 1.24;
+export const HeadlineBandSample = memo(
+  function HeadlineBandSample({ backdrop, hook }: HeadlineBandSampleProps) {
+    const { ref, size } = useBoxSize();
+    const depKey = `${hook.headline}|${hook.subheadline ?? ""}|${hook.preset}|${hook.artDirection ?? ""}|${hook.fontFamily ?? ""}|${hook.fontSize ?? ""}|${hook.subheadlineFontSize ?? ""}|${hook.fontWeight ?? ""}|${hook.look ?? ""}`;
+    const { contentRef, scale } = useFitScale({
+      boxWidth: size.width,
+      boxHeight: size.height,
+      padX: 10,
+      padY: 10,
+      maxZoom: 1.24,
+      depKey,
+    });
 
-  return (
-    <span ref={ref} className="te-lk-stage" data-te-sample="" aria-hidden="true">
-      {backdrop && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={backdrop}
-          alt=""
-          className="te-lk-bg-img"
-          style={{ objectPosition: "50% 25%" }}
-        />
-      )}
-      <span className="te-lk-bg-scrim" />
-      <span
-        className="te-lk-virtual-center"
-        style={{
-          padding: "0 18px",
-          transform: `translate(-50%, -50%) scale(${scale})`,
-        }}
-      >
-        <HeadlineHookView hook={hook} frameScale={VIRTUAL_SCALE} />
+    return (
+      <span ref={ref} className="te-lk-stage" data-te-sample="" aria-hidden="true">
+        {backdrop && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={backdrop}
+            alt=""
+            className="te-lk-bg-img"
+            style={{ objectPosition: "50% 25%" }}
+          />
+        )}
+        <span className="te-lk-bg-scrim" />
+        <span
+          ref={contentRef}
+          className="te-lk-virtual-fit te-lk-virtual-head"
+          style={{
+            transform: `translate(-50%, -50%) scale(${scale})`,
+          }}
+        >
+          <HeadlineHookView hook={hook} frameScale={VIRTUAL_SCALE} />
+        </span>
       </span>
-    </span>
-  );
-}
+    );
+  },
+  (prev, next) => prev.backdrop === next.backdrop && sameHeadlineVisual(prev.hook, next.hook),
+);
 
 // ── Accessible Switch (reachable even when off-limits, says why) ───────────
 
@@ -456,7 +612,7 @@ export function PanelSwitch({
   );
 }
 
-// ── Slider with drag.start / drag.commit transactions ──────────────────────
+// ── Slider with drag.start / drag.commit transactions (unmount-safe) ───────
 
 export function DragSlider({
   label,
@@ -482,12 +638,26 @@ export function DragSlider({
   testId?: string;
 }) {
   const dragging = useRef(false);
+  const dragRef = useRef(drag);
+  useEffect(() => {
+    dragRef.current = drag;
+  }, [drag]);
+  useEffect(
+    () => () => {
+      if (dragging.current) {
+        dragging.current = false;
+        dragRef.current.commit();
+      }
+    },
+    [],
+  );
+
   const pct = max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0;
 
   const endDrag = () => {
     if (!dragging.current) return;
     dragging.current = false;
-    drag.commit();
+    dragRef.current.commit();
   };
 
   return (
@@ -505,7 +675,7 @@ export function DragSlider({
         style={{ "--v": `${pct}%` } as React.CSSProperties}
         onPointerDown={() => {
           dragging.current = true;
-          drag.start();
+          dragRef.current.start();
         }}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
@@ -514,6 +684,93 @@ export function DragSlider({
       />
       {rightMark}
     </div>
+  );
+}
+
+// ── Custom Color Picker with single-step drag transaction (unmount-safe) ───
+
+export function ColorPickerSwatch({
+  value,
+  active,
+  locked,
+  lockedReason,
+  label,
+  testId,
+  drag,
+  onSelect,
+  say,
+}: {
+  value: string;
+  active: boolean;
+  locked: boolean;
+  lockedReason: string;
+  label: string;
+  testId: string;
+  drag: TimelineEditorModel["drag"];
+  onSelect: (hex: string) => void;
+  say: (words: string) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const dragging = useRef(false);
+  const dragRef = useRef(drag);
+  useEffect(() => {
+    dragRef.current = drag;
+  }, [drag]);
+
+  const commit = () => {
+    if (!dragging.current) return;
+    dragging.current = false;
+    dragRef.current.commit();
+  };
+
+  useEffect(() => {
+    const node = inputRef.current;
+    if (!node) return;
+    const onNativeChange = () => commit();
+    node.addEventListener("change", onNativeChange);
+    return () => {
+      node.removeEventListener("change", onNativeChange);
+      if (dragging.current) {
+        dragging.current = false;
+        dragRef.current.commit();
+      }
+    };
+  }, []);
+
+  return (
+    <label
+      className="te-lk-swatch-custom"
+      data-active={active ? "true" : undefined}
+      data-disabled={locked ? "true" : undefined}
+      title={label}
+    >
+      <input
+        ref={inputRef}
+        type="color"
+        aria-label={label}
+        aria-disabled={locked || undefined}
+        data-te-control={testId}
+        value={value}
+        onClick={(event) => {
+          if (locked) {
+            event.preventDefault();
+            say(lockedReason);
+          }
+        }}
+        onBlur={commit}
+        onChange={(event) => {
+          if (locked) {
+            say(lockedReason);
+            return;
+          }
+          if (!dragging.current) {
+            dragging.current = true;
+            dragRef.current.start();
+          }
+          onSelect(event.target.value);
+        }}
+      />
+    </label>
   );
 }
 
@@ -531,8 +788,19 @@ export function SavedLooksSection<Look extends { id: string; name: string }>({
   const inputId = useId();
   const [name, setName] = useState("");
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!confirmId) return;
+    const frame = requestAnimationFrame(() => {
+      confirmBtnRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [confirmId]);
 
   async function handleSave() {
+    if (saved.busy) return;
     if (!saved.save.available) {
       say(saved.save.reason);
       return;
@@ -551,6 +819,7 @@ export function SavedLooksSection<Look extends { id: string; name: string }>({
       <h3>ชุดที่บันทึกไว้</h3>
       <div className="te-lk-row">
         <input
+          ref={nameInputRef}
           id={inputId}
           type="text"
           className="te-lk-input"
@@ -563,7 +832,7 @@ export function SavedLooksSection<Look extends { id: string; name: string }>({
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
-              void handleSave();
+              if (!saved.busy) void handleSave();
             }
           }}
         />
@@ -604,12 +873,14 @@ export function SavedLooksSection<Look extends { id: string; name: string }>({
               {confirmId === look.id ? (
                 <div className="te-lk-row">
                   <button
+                    ref={confirmBtnRef}
                     type="button"
                     className="te-lk-btn te-lk-btn-danger"
                     data-te-control={`saved-confirm-delete-${look.id}`}
                     onClick={() => {
                       setConfirmId(null);
                       void saved.remove(look);
+                      nameInputRef.current?.focus();
                     }}
                   >
                     ยืนยันลบ
