@@ -336,7 +336,10 @@ for (const size of sizes) {
     assert.equal(ask(h).length, 2);
     assert.equal((ask(h)[1].body as { requestId: string }).requestId, requestId);
     await last(h, "picture.setAiLeft", { balance: 12, allowanceLeft: null });
-    await last(h, "picture.choose", { id: slot.index, index: slot.index }, { kind: "ai", src: ai.src, imageJobId: ai.imageJobId, clipDuration: (slot.endMs - slot.startMs) / 1000 });
+    const order = (await h.calls("picture.choose")).at(-1)?.[3] as { requestId: string; home: { startMs: number; endMs: number } };
+    assert.equal(order.requestId, requestId);
+    assert.deepEqual([order.home.startMs, order.home.endMs], [slot.startMs, slot.endMs]);
+    await last(h, "picture.choose", { id: slot.index, index: slot.index }, { kind: "ai", src: ai.src, imageJobId: ai.imageJobId, clipDuration: (slot.endMs - slot.startMs) / 1000 }, order);
     await press(page, label("กลับไปคลังภาพ"));
     await h.change({ model: { picture: { ai: { allowanceLeft: 2 } } } });
     await press(page, label("ภาพ AI"), true);

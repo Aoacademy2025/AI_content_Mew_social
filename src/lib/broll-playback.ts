@@ -60,3 +60,30 @@ export function resolveBrollPlaybackPlan(input: {
     loopDurationInFrames: mustLoop ? usableFrames : null,
   };
 }
+
+export const CROSSFADE_FRAMES = 8;
+
+export function brollOverlap(
+  current: { startFrame: number; endFrame: number; brollEnabled: boolean },
+  next: typeof current | undefined,
+  cut: boolean,
+) {
+  if (cut || !current.brollEnabled || !next?.brollEnabled || next.startFrame > current.endFrame) return 0;
+  return Math.min(CROSSFADE_FRAMES, Math.floor(Math.min(current.endFrame - current.startFrame, next.endFrame - next.startFrame) / 3));
+}
+
+export function brollSourceFrames(clipOffset: number, clipDuration: number | null, fps: number) {
+  const clipDurFrames = clipDuration ? Math.max(1, Math.round(clipDuration * fps)) : null;
+  const offset = Math.round(clipOffset * fps);
+  const startFromFrame = clipDurFrames
+    ? ((offset % clipDurFrames) + clipDurFrames) % clipDurFrames
+    : Math.max(0, offset);
+  return { clipDurFrames, startFromFrame };
+}
+
+export const KB_DRIFT_VECTORS: readonly [number, number][] = [
+  [-12, -8],
+  [12, -6],
+  [-10, 8],
+  [10, 8],
+];

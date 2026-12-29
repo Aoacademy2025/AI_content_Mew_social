@@ -1,116 +1,167 @@
-/** Which staged B-roll asset covers the playhead. Pure: no render job and no file. */
-import { isStillBroll, resolveBrollPlaybackPlan } from "./broll-playback";
-import { movementClock, type MovementClock } from "./broll-window-style";
+import type { BrollVideo, ShortVideoConfig } from "../remotion/types";
+import { coverProbedBrollTimeline, type BrollCoverageAsset } from "./broll-coverage";
+import { brollOverlap, brollSourceFrames, CROSSFADE_FRAMES, isStillBroll, resolveBrollPlaybackPlan } from "./broll-playback";
+import { effectiveBrollTransition, movementClock } from "./broll-window-style";
+import { applyDissolveLeadIn } from "./cutaway-composite";
+import { planCutawayRecomposite, type CutawayRangeSec } from "./cutaway-plan";
 import { isMotionBrollUri, type MotionTemplateConfig } from "./motion-broll-catalog";
+import { clipEnding, pictureCutAfter } from "./motion-visible-copy";
+import { backgroundGradientCss } from "./render-background";
 
 export type StagedBrollSpan = {
   index: number;
   startMs: number;
   endMs: number;
-  /** The window of the present base it is made of, and how the next file has it (`windowsNow`). */
   baseIndex?: number;
-  /** Only while splits or deletes wait. */
   place?: number;
   window?: Record<string, unknown>;
 };
 
-export type StagedBrollEdit = {
-  src?: string;
-  enabled?: boolean;
-  motionTemplate?: MotionTemplateConfig;
-  movement?: unknown;
-  splitFrom?: number;
-  removed?: true;
-};
+type Edit = { src?: string; enabled?: boolean; motionTemplate?: MotionTemplateConfig; clipDuration?: number };
+export type StagedPresenter = { src: string; ranges: CutawayRangeSec[] };
+type Film = Partial<ShortVideoConfig> & { fps?: number };
+const imageFile = /\.(png|jpe?g|webp)(?:[?#]|$)/i;
 
-export type StagedBrollOverlay = {
-  src: string;
-  /** Where in the file it is. Of a scene drawn by code: how long it has been on screen. */
-  offsetSec: number;
-  durationSec: number;
-  motionTemplate?: MotionTemplateConfig;
-  /** The camera over a picture that stands still, and the second of the clip at which its window begins. */
-  moving?: { clock: MovementClock; startSec: number; fps: number };
-  /** Drawn from the window of the next file. `held`: the first frame is the whole picture. */
-  next?: { held: boolean; contain: boolean };
-};
+function coverage(rows: BrollCoverageAsset[], duration: number, fps: number) {
+  // Use the same repair and loop decisions as the worker, with the stored lengths in place of a disk probe.
+  const result = coverProbedBrollTimeline(rows.map(asset => ({
+    asset, probeRequired: true, actualDurationSec: asset.clipDuration || duration + 1 + (asset.clipOffset ?? 0),
+  })), duration, fps);
+  return result.complete && !result.droppedAssetCount ? result.segments : rows;
+}
 
-type FilmWindow = Record<string, unknown> & { start: number; end: number; stillImage?: boolean; provider?: string };
-const isWindow = (window: unknown): window is FilmWindow =>
-  typeof (window as FilmWindow | undefined)?.start === "number" && typeof (window as FilmWindow).end === "number";
-const isScene = (window: Record<string, unknown>) => Boolean(window.motionTemplate) || isMotionBrollUri(window.src as string);
-
-/** The second of the file that is on screen, as the renderer reads it. */
-function fileSecond(window: FilmWindow, timeSec: number, fps: number): number {
-  const frames = Math.max(1, Math.round(window.end * fps) - Math.round(window.start * fps));
-  const length = Number(window.clipDuration) > 0 ? Math.max(1, Math.round(Number(window.clipDuration) * fps)) : null;
-  const plan = resolveBrollPlaybackPlan({
-    startFrom: length ? Math.round(Number(window.clipOffset ?? 0) * fps) % length : 0, totalFrames: frames, clipDurFrames: length,
+function prepare(rows: BrollCoverageAsset[], film: Film, transition: unknown, fps: number, length: number) {
+  const palette = film.backgroundColors;
+  // A fill-yourself clip repairs only inside each filled window. The gaps keep the brand background.
+  const segments = palette?.length ? rows.flatMap(row => {
+    if (!row.src || row.brollEnabled === false) return [];
+    const duration = row.end - row.start;
+    return coverage([{ ...row, start: 0, end: duration }], duration, fps)
+      .map(segment => ({ ...segment, start: row.start + segment.start, end: row.start + segment.end }));
+  }) : coverage(rows, length / fps, fps);
+  const shots = segments.map(row => ({
+    ...row, startFrame: Math.round(row.start * fps), endFrame: Math.round(row.end * fps),
+    brollEnabled: row.brollEnabled !== false && !!row.src, clock: movementClock(row, fps),
+  }));
+  const cuts = pictureCutAfter(shots, transition, film.look);
+  const ending = clipEnding({ bgVideos: shots, brollTransition: transition, look: film.look });
+  const prepared = shots.map((shot, index) => {
+    const tail = brollOverlap(shot, shots[index + 1], cuts[index]);
+    const frames = shot.endFrame - shot.startFrame + tail;
+    const { clipDurFrames, startFromFrame } = brollSourceFrames(shot.clipOffset ?? 0, shot.clipDuration ?? null, fps);
+    const playback = resolveBrollPlaybackPlan({ startFrom: startFromFrame, totalFrames: frames, clipDurFrames });
+    const image = imageFile.test(shot.src);
+    const scene = !!shot.motionTemplate || isMotionBrollUri(shot.src);
+    const auto = !scene && !shot.clock && !shot.timelineAligned && shot.fit !== "contain" &&
+      (image || (film.kenBurns && !isStillBroll(shot) && shot.provider !== "upload"));
+    return { ...shot, tail, frames, playback, image, scene, drift: auto ? index % 4 : undefined };
   });
-  const played = Math.max(0, timeSec - window.start) * fps;
-  return (plan.safeStart + (plan.loopDurationInFrames ? played % plan.loopDurationInFrames : played)) / fps;
+  return { shots: prepared, fade: ending.cut ? 0 : ending.fadeFrames };
 }
 
-/** The film of the clip shows something else at this time than the next file will. */
-function filmDiffers(base: readonly unknown[], span: StagedBrollSpan, window: FilmWindow, timeSec: number, fps: number): boolean {
-  const at = base.findIndex((item) => isWindow(item) && timeSec >= item.start - 0.0005 && timeSec < item.end - 0.0005);
-  if (at !== (span.baseIndex ?? span.index)) return true;
-  const shown = base[at] as FilmWindow;
-  const [was, will] = [movementClock(shown, fps), movementClock(window, fps)];
-  if (was || will) {
-    const place = (clock: MovementClock, { start }: FilmWindow) => clock.offset - Math.round(start * fps);
-    return !was || !will || was.movement !== will.movement || was.frames !== will.frames || place(was, shown) !== place(will, window);
+type Shot = ReturnType<typeof prepare>["shots"][number];
+function samePicture(a: Shot, b?: Shot) {
+  return b && a.src === b.src && a.startFrame === b.startFrame && a.endFrame === b.endFrame &&
+    a.fit === b.fit && a.brollEnabled === b.brollEnabled && a.tail === b.tail && a.drift === b.drift &&
+    a.playback.safeStart === b.playback.safeStart && a.playback.loopDurationInFrames === b.playback.loopDurationInFrames &&
+    a.clock?.movement === b.clock?.movement && a.clock?.offset === b.clock?.offset && a.clock?.frames === b.clock?.frames &&
+    a.motionTemplate === b.motionTemplate;
+}
+
+export function stagedBrollPlan(
+  config: unknown, spans: readonly StagedBrollSpan[], edits: ReadonlyMap<number, Edit>, transition: string,
+  presenter?: StagedPresenter,
+) {
+  const film = (config ?? {}) as Film;
+  const base = Array.isArray(film.bgVideos) ? film.bgVideos : [];
+  const structural = spans.some(span => span.place !== undefined);
+  if (!spans.length || (!structural && !edits.size && transition === effectiveBrollTransition(undefined, film.brollTransition))) return null;
+  const fps = film.fps && film.fps > 0 ? film.fps : 30;
+  const length = film.durationInFrames || Math.round(spans.at(-1)!.endMs * fps / 1000);
+  const sources = spans.map(span => base[span.baseIndex ?? span.index]);
+  const rows = spans.map((span, i): BrollVideo => {
+    const edit = edits.get(span.index);
+    const row = (span.window ?? sources[i]) as BrollVideo | undefined;
+    if (row && span.window) return edit?.motionTemplate ? { ...row, motionTemplate: edit.motionTemplate } : row;
+    if (row && !edit) return row;
+    return {
+      ...row, start: span.startMs / 1000, end: span.endMs / 1000, src: edit?.src ?? row?.src ?? "",
+      ...(edit?.src && { clipDuration: edit.clipDuration, clipOffset: 0, motionTemplate: edit.motionTemplate }),
+      brollEnabled: edit?.enabled ?? row?.brollEnabled,
+    };
+  });
+  const before = prepare(base.filter(Boolean), film, film.brollTransition, fps, length);
+  const after = prepare(rows, film, transition, fps, length);
+  const old = new Map(before.shots.map((shot, i) => [shot.startFrame, { shot, previous: before.shots[i - 1] }]));
+  const changed = after.shots.map(shot => !samePicture(shot, old.get(shot.startFrame)?.shot)
+    || (shot.endFrame === length && before.fade !== after.fade));
+  const shots = after.shots.map((shot, i) => {
+    const was = old.get(shot.startFrame);
+    const previous = after.shots[i - 1];
+    const head = previous?.tail ?? 0;
+    // Keep the outgoing decoder through the overlap, including when only the incoming picture changed.
+    const draw = changed[i] || (shot.tail && changed[i + 1]);
+    const repairHead = !previous || !samePicture(previous, was?.previous);
+    const seam = repairHead ? Math.max(head, was?.previous?.tail ?? 0) : 0;
+    return { ...shot, head, drawUntil: draw ? shot.endFrame : shot.startFrame + seam };
+  });
+  const ranges = presenter && planCutawayRecomposite(rows, presenter.ranges, sources).personRanges;
+  const lead = transition === "cut" ? 0 : CROSSFADE_FRAMES / fps;
+  return {
+    shots, fps, length, fade: after.fade, presenter,
+    people: ranges ? applyDissolveLeadIn(ranges, lead) : [],
+    background: film.backgroundColors?.length ? backgroundGradientCss(film.backgroundColors) : "black",
+  };
+}
+
+type Plan = NonNullable<ReturnType<typeof stagedBrollPlan>>;
+export type StagedLayer = {
+  key: string; src: string; offsetSec: number; durationSec: number; opacity: number; frame: number;
+  shot?: Shot; warm?: boolean;
+};
+
+function layer(shot: Shot, frame: number, fps: number, opacity: number): StagedLayer {
+  const local = Math.max(0, frame - shot.startFrame);
+  const { safeStart, loopDurationInFrames } = shot.playback;
+  const played = loopDurationInFrames ? local % loopDurationInFrames : local;
+  return {
+    key: shot.startFrame + "-" + shot.src, src: shot.src, shot, frame: local, opacity,
+    offsetSec: shot.clock || shot.image ? 0 : (shot.scene ? local : safeStart + played) / fps,
+    durationSec: shot.frames / fps,
+  };
+}
+
+export function stagedFrameAt(plan: Plan, timeMs: number, playing: boolean) {
+  const { fps, length, shots, people, presenter } = plan;
+  const frame = Math.min(length - 1, Math.max(0, Math.floor(timeMs * fps / 1000 + .001)));
+  const second = frame / fps;
+  const layers: StagedLayer[] = [];
+  const upcoming = people.find(range => second <= range.end);
+  const person = upcoming && second >= upcoming.start;
+  const uncover = presenter?.ranges.some(range => second >= range.start && second <= range.end);
+  const at = shots.findIndex(shot => frame < shot.endFrame);
+  const current = shots[at];
+  const visible = current && frame >= current.startFrame;
+  const next = visible ? shots[at + 1] : current;
+  let draw = false;
+  if (presenter && person) {
+    draw = true;
+    layers.push({ key: presenter.src, src: presenter.src, offsetSec: second, durationSec: length / fps, opacity: 1, frame });
+  } else if (uncover || !visible || frame < current.drawUntil) {
+    draw = true;
+    if (visible && current.brollEnabled) {
+      const progress = current.head ? Math.min(1, (frame - current.startFrame) / current.head) : 1;
+      if (progress < 1) layers.push(layer(shots[at - 1], frame, fps, 1));
+      layers.push(layer(current, frame, fps, progress));
+    }
   }
-  if (isScene(window)) return Math.max(Math.abs(shown.start - window.start), Math.abs(shown.end - window.end)) * fps > 1;
-  return !isStillBroll(window) && Math.abs(fileSecond(shown, timeSec, fps) - fileSecond(window, timeSec, fps)) * fps > 1.5;
-}
-
-export function stagedBrollOverlayAt(
-  timeMs: number,
-  spans: readonly StagedBrollSpan[],
-  edits: ReadonlyMap<number, StagedBrollEdit>,
-  /** The base the film was made of. Without it a waiting split, delete or movement is not drawn. */
-  film?: { bgVideos?: unknown; fps?: unknown } | null,
-): StagedBrollOverlay | null {
-  if (!Number.isFinite(timeMs)) return null;
-  const span = spans.find((item) => timeMs >= item.startMs && timeMs < item.endMs);
-  if (!span) return null;
-  const edit = edits.get(span.index);
-  if (edit?.enabled === false) return null;
-  const next = film && nextPictureAt(timeMs / 1_000, span, edit, film);
-  if (next) return next;
-  const src = edit?.src?.trim();
-  if (!src) return null;
-  const durationSec = Math.max(0.2, (span.endMs - span.startMs) / 1000);
-  return {
-    src,
-    offsetSec: Math.max(0, (timeMs - span.startMs) / 1000),
-    durationSec,
-    ...(edit?.motionTemplate ? { motionTemplate: edit.motionTemplate } : {}),
-  };
-}
-
-/** Only a waiting movement, split or delete is drawn from the window of the next file. */
-function nextPictureAt(
-  timeSec: number, span: StagedBrollSpan, edit: StagedBrollEdit | undefined,
-  film: { bgVideos?: unknown; fps?: unknown },
-): StagedBrollOverlay | null {
-  const { window, place } = span;
-  if ((place === undefined && !edit?.movement) || !isWindow(window) || !Array.isArray(film.bgVideos)) return null;
-  const scene = isScene(window);
-  const src = scene && !isMotionBrollUri(window.src as string)
-    ? `motion://${(window.motionTemplate as MotionTemplateConfig).templateId}` : window.src;
-  if (window.brollEnabled === false || typeof src !== "string" || !src) return null;
-  const fps = typeof film.fps === "number" && film.fps > 0 ? film.fps : 30;
-  if (!edit?.src && !edit?.movement && !filmDiffers(film.bgVideos, span, window, timeSec, fps)) return null;
-  const clock = movementClock(window, fps);
-  const held = Boolean(clock) || (!scene && isStillBroll(window));
-  return {
-    src,
-    offsetSec: scene ? Math.max(0, timeSec - window.start) : held ? 0 : fileSecond(window, timeSec, fps),
-    durationSec: Math.max(0.2, window.end - window.start),
-    ...(window.motionTemplate ? { motionTemplate: window.motionTemplate as MotionTemplateConfig } : {}),
-    ...(clock ? { moving: { clock, startSec: window.start, fps } } : {}),
-    next: { held, contain: window.fit === "contain" },
-  };
+  if (playing && layers.length < 2) {
+    if (presenter && !person && upcoming && upcoming.start - second <= .5) {
+      layers.push({ key: presenter.src, src: presenter.src, offsetSec: upcoming.start, durationSec: length / fps, opacity: 0, frame, warm: true });
+    } else if (next?.brollEnabled && next.startFrame < next.drawUntil && next.startFrame - frame <= fps / 2) {
+      layers.push({ ...layer(next, next.startFrame, fps, 0), warm: true });
+    }
+  }
+  const fade = plan.fade && !person ? Math.max(0, 1 - (length - frame) / plan.fade) : 0;
+  return { layers, draw, fade };
 }

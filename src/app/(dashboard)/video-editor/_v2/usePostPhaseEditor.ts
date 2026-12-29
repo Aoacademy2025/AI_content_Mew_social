@@ -2473,6 +2473,9 @@ export function usePostPhaseEditor(
     ...persistedLayerVisibility,
     avatar: canToggleAvatar ? persistedLayerVisibility.avatar : true,
   };
+  const stagedPresenter = useMemo(() => isUploadedPresenter && effectiveLayerVisibility.avatar && preview?.avatarVideoUrl
+    ? { src: preview.avatarVideoUrl, ranges: cutawayPersonRanges ?? legacyCutawayBaseRanges } : undefined,
+  [isUploadedPresenter, effectiveLayerVisibility.avatar, preview?.avatarVideoUrl, cutawayPersonRanges, legacyCutawayBaseRanges]);
   const logoConfig = normalizeLogoOverlayConfig(logoOverlay);
   const editorLayerVisibility: Record<EditableEditorLayer, boolean> = {
     avatar: effectiveLayerVisibility.avatar,
@@ -3523,8 +3526,8 @@ export function usePostPhaseEditor(
   }
 
   // What the person has chosen by the time an export is answered.
-  const projectToolsRef = useRef({ headlineHook, headlineOverride, changedMusic, chosenVoiceVolume, logoOverlay });
-  useEffect(() => { projectToolsRef.current = { headlineHook, headlineOverride, changedMusic, chosenVoiceVolume, logoOverlay }; });
+  const projectToolsRef = useRef({ headlineHook, headlineOverride, changedMusic, chosenVoiceVolume, voiceVolume, logoOverlay });
+  useEffect(() => { projectToolsRef.current = { headlineHook, headlineOverride, changedMusic, chosenVoiceVolume, voiceVolume, logoOverlay }; });
 
   /** Clip pages get an answer for every press, and put waiting pictures in before it (`putPicturesIn`). */
   async function exportVideo(pendingConfirmed = false): Promise<ClipExportResult | undefined> {
@@ -3731,7 +3734,9 @@ export function usePostPhaseEditor(
       if (!clip || (tools.changedMusic === exportMusic && JSON.stringify(exportMusic) !== JSON.stringify(backgroundMusic))) {
         if (exportMusic) onBackgroundMusicChange(exportMusic);
       }
-      if (exportVoice !== undefined && (!clip || tools.chosenVoiceVolume === chosenVoiceVolume)) onVoiceVolumeChange(exportVoice);
+      if (exportVoice !== undefined && tools.voiceVolume !== exportVoice && (!clip || tools.chosenVoiceVolume === chosenVoiceVolume)) {
+        onVoiceVolumeChange(exportVoice);
+      }
       if (headlineOverride === undefined && headlineHook === undefined && resolvedHeadlineHook.enabled) {
         onHeadlineHookChange(resolvedHeadlineHook);
       }
@@ -4049,6 +4054,10 @@ export function usePostPhaseEditor(
     // For `useClipSession` on a clip page.
     effectiveWords,
     effectiveFullText,
+    stagedBroll: {
+      config: previewConfig, presenter: stagedPresenter, transition: brollTransitionDefault,
+      timeMs, playing, spans: brollTimelineSpans, edits: windowEdits, videoRef,
+    },
     presenterRanges: cutawayPersonRanges ?? legacyCutawayBaseRanges,
     madeLook,
     firstEmptyCaption,

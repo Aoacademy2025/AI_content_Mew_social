@@ -1,5 +1,6 @@
 "use client";
 
+import { useKeyDrag } from "../use-key-drag";
 /**
  * Shared helpers for the three look panels (StylePanel, SubtitlePanel, HeadlinePanel):
  * - Real clip frame background extraction (1 shared video->canvas frame when the active strip is a video)
@@ -640,6 +641,7 @@ export function DragSlider({
   rightMark?: ReactNode;
   testId?: string;
 }) {
+  const startKey = useKeyDrag(drag);
   const dragging = useRef(false);
   const dragRef = useRef(drag);
   useEffect(() => {
@@ -680,6 +682,7 @@ export function DragSlider({
           dragging.current = true;
           dragRef.current.start();
         }}
+        onKeyDown={startKey}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
         onBlur={endDrag}

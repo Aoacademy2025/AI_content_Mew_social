@@ -39,12 +39,13 @@
 }
 .tr-names { grid-column: 1; grid-row: 1; }
 .tr-name { display: flex; align-items: center; justify-content: space-between; padding-left: 28px; font-size: 14px; }
+@media (max-width: 1400px) { .tr-name { padding-left: 16px; } }
 .tr-name button { width: 40px; height: 100%; display: grid; place-content: center; margin-right: 0; }
 .tr-name button[aria-checked=false] { color: #b9ad9b; background: #302a23; }
 [data-phone] .tr-name { position: relative; flex-direction: column-reverse; padding: 0; justify-content: center; line-height: 19px; }
 [data-phone] .tr-name button { position: absolute; inset: 0; width: 100%; padding-bottom: 19px; margin: 0; }
 [data-phone] .tr-name:has(button) { padding-top: 19px; }
-.tr-name span { z-index: 1; pointer-events: none; }
+.tr-name span { white-space: nowrap; z-index: 1; pointer-events: none; }
 .tr-pages { display: flex; gap: 4px; justify-content: end; padding-right: 4px; position: relative; z-index: 2; }
 .tr-pages button { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 3px; background: #302a23; }
 .tr-pages button:disabled { opacity: .45; cursor: default; }

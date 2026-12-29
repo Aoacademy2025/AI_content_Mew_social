@@ -226,7 +226,7 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
 
       {effective.status !== "file_only" && previewVideoUrl ? (
         <div className="te-stage-layers" data-te-clip-layers="" aria-hidden="true" inert={showPresenterTool}>
-          <StagedBrollPreview
+          <StagedBrollPreview presenter={player.stagedPresenter}
             config={player.previewConfig}
             transition={player.brollTransitionDefault}
             timeMs={timeMs}

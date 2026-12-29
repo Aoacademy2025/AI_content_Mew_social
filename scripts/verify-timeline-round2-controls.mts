@@ -18,6 +18,58 @@ const edge = (part: string) => `.tr-edge[data-row="headline"][data-edge="${part}
 const voice = '[data-te-switch][aria-label="เสียงพูด"]';
 const slider = '.te-voice input[type="range"]';
 
+check("Voice row fits and all Kanit weights load", async () => {
+  const { page, close } = await visit(await studio.clip(CLIP));
+  try {
+    for (const [width, height] of [[1024, 768], [1280, 720]]) {
+      await page.setViewport({ width, height });
+      await land(page);
+      const fits = await page.$eval(voice, button => {
+        const label = button.previousElementSibling!;
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        return range.getClientRects().length === 1 && range.getBoundingClientRect().right <= button.getBoundingClientRect().left;
+      });
+      assert.ok(fits, "เสียงพูด on one line at " + width);
+    }
+    const weights = await page.evaluate(() => [...document.fonts].filter(face => face.family.includes("Kanit")).map(face => face.weight));
+    for (const weight of ["600", "700", "800"]) assert.ok(weights.includes(weight), "Kanit " + weight);
+  } finally { await close(); }
+});
+
+for (const target of ["headline", "slider"]) {
+  check("One undo for a held key on the " + target, async () => {
+    const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: true, headline: "แมว", durationMs: 4000, timeChosen: true } } });
+    const { page, close } = await visit(clip);
+    try {
+      const read = () => page.evaluate((which) => which === "slider" ? window.model.music.voiceVolume!.value : window.model.rows.headline.cards[0].endMs, target);
+      if (target === "slider") await page.click('[data-te-tab="music"]');
+      else await page.click(title);
+      await land(page);
+      await page.focus(target === "slider" ? slider : edge("end"));
+      const before = await read();
+      for (let i = 0; i < 22; i++) await page.keyboard.down("ArrowLeft");
+      await page.keyboard.up("ArrowLeft");
+      await land(page);
+      assert.ok(await read() < before, "the key moved it");
+      await page.click('[aria-label="ย้อนกลับ"]');
+      await land(page);
+      assert.equal(await read(), before);
+    } finally { await close(); }
+  });
+}
+
+check("Initial movement follows the encoded photo", async () => {
+  const { page, close } = await visit(await studio.clip({ ...CLIP, windows: CLIP.lines.map(() => ({ src: "/api/" + still, stillImage: true })) }));
+  try {
+    await page.click('.tr-card[data-card-id="picture-0"]');
+    await page.waitForSelector("[data-movement-tab]");
+    await page.click("[data-movement-tab]");
+    await land(page);
+    assert.equal(await page.$eval('[data-path-choice="in"]', button => button.getAttribute("aria-pressed")), "true");
+  } finally { await close(); }
+});
+
 for (const size of [COMPUTER, PHONE, [360, 640] as const]) {
   check("Round two controls at " + size.join("x"), async () => {
     const clip = await studio.clip({ ...CLIP, windows: CLIP.lines.map(() => ({ src: "/api/" + still, stillImage: true })),
@@ -220,6 +272,7 @@ for (const size of [COMPUTER, PHONE, [360, 640] as const]) {
       await press(phone ? ".te-ph-go" : ".te-go");
       await press("เริ่มส่งออก");
       await until(page, () => window.clip.latestFile?.state === "ready");
+      await saved(page);
       const burn = clip.burns().at(-1) as { headlineHook: { startMs: number }; audioMix: { voiceVolume: number } };
       assert.equal(burn.headlineHook.startMs, 7000);
       assert.equal(burn.audioMix.voiceVolume, .5);

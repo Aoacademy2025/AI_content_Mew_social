@@ -54,7 +54,7 @@ make(...COLOURS.flatMap((colour) => ["-f", "lavfi", "-t", "3", "-i", `color=${co
   "-filter_complex", "[0][1][2][3][4][5]concat=n=6:v=1:a=0[v]", "-map", "[v]", "-map", "6:a", "-pix_fmt", "yuv420p", "-g", "15", "-c:a", "aac", "-b:a", "192k", "film.mp4");
 
 async function clipOf(options: Partial<Parameters<typeof studio.clip>[0]> = {}): Promise<StudioClip> {
-  const clip = await studio.clip({ ...CLIP, windows: STILLS.map((src) => ({ src, stillImage: true })), ...options });
+  const clip = await studio.clip({ ...CLIP, config: { brollTransition: "cut" }, windows: STILLS.map((src) => ({ src, stillImage: true })), ...options });
   const { videoUrl } = JSON.parse(clip.root.outputJson!) as { videoUrl: string };
   cpSync("film.mp4", `public/renders/${videoUrl.split("/").at(-1)}`);
   return clip;
@@ -76,8 +76,10 @@ async function colourAt(page: Page, ms: number): Promise<string> {
   // A picture that comes in is there a few frames later.
   for (let look = 0; look < 12; look += 1) {
     const data = await sharp(await page.screenshot({ clip: { x: x + width / 3, y: y + height * .52, width: width / 3, height: height * .06 } })).resize(1, 1).removeAlpha().raw().toBuffer();
-    const near = [...COLOURS, NEW].map((colour) => [colour, [1, 3, 5].reduce((sum, from, channel) => sum + Math.abs(parseInt(colour.slice(from, from + 2), 16) - data[channel]!), 0)] as const).sort((left, right) => left[1] - right[1])[0]!;
-    const found = near[1] < 60 ? near[0] : `none of them (${[...data]})`;
+    // The staged layer has the export grade. The solid-colour reference film has none.
+    const near = [...COLOURS, NEW].map((colour) => [colour, Math.max(...[1, 3, 5].map((from, channel) =>
+      Math.abs(parseInt(colour.slice(from, from + 2), 16) - data[channel]!)))] as const).sort((left, right) => left[1] - right[1])[0]!;
+    const found = near[1] < 42 ? near[0] : `none of them (${[...data]})`;
     if (found === last) return found;
     last = found;
   }

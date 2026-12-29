@@ -1,3 +1,4 @@
+import { useKeyDrag } from "./use-key-drag";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { MIN_BROLL_TIMELINE_WINDOW_MS, moveBrollBoundary } from "@/lib/broll-timeline-boundary";
 import { moveHeadlineTime } from "@/lib/headline-hook";
@@ -131,6 +132,7 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
     };
   }, []);
 
+  const startKey = useKeyDrag(model.drag);
   const key = useCallback((event: KeyboardEvent, row: TimelineRowId, card: TimelineCard, part: Part) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" || event.ctrlKey || event.metaKey) return;
     const able = movement(model.rows, row, card, part);
@@ -140,11 +142,10 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
     if (active.current) return;
     if (model.selection?.id !== card.id) model.select({ row, id: card.id });
     const delta = (event.key === "ArrowLeft" ? -1 : 1) * (event.shiftKey ? TIMELINE.keyLongStepMs : TIMELINE.keyStepMs);
-    model.drag.start();
+    startKey(event);
     const result = prepare(model, { row, card, part }, axis, true)(delta, false);
     if (result && result.at !== result.from) model.drag.change(result.change);
-    model.drag.commit();
-  }, [model, axis]);
+  }, [model, axis, startKey]);
 
   function down(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || !(event.target instanceof Element) || event.target.closest(".tr-add,.tr-away")) return;

@@ -633,6 +633,9 @@ check("pictures and joints: in the clip at once, saved, in a second browser, and
 
   await pictures(page, 1);
   await another(page, 1, () => page.click("[aria-label='stock news']"));
+  // Row selection lands on the first frame of the dissolve. Read the incoming picture once it stands alone.
+  await page.$eval(".cl-film > video", video => { (video as HTMLVideoElement).currentTime = 3.5; });
+  await until(page, () => document.querySelectorAll(".cl-layers [data-staged-broll-preview]").length === 1);
   assert.equal((await film(page)).picture, await pictureOf(page, 1), "the film shows it");
   await pictures(page, 2);
   await another(page, 2, async () => give(page, ".pic-more input[type=file]"));

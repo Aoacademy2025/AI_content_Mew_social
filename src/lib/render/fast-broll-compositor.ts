@@ -6,7 +6,7 @@ import path from "node:path";
 import type { CancelSignal } from "@remotion/renderer";
 import sharp from "sharp";
 import { bgmEnvelopeGainAt, speechSegments } from "@/lib/background-music";
-import { isStillBroll, resolveBrollPlaybackPlan } from "@/lib/broll-playback";
+import { brollOverlap, brollSourceFrames, CROSSFADE_FRAMES, isStillBroll, KB_DRIFT_VECTORS, resolveBrollPlaybackPlan } from "@/lib/broll-playback";
 import { brollCutAfter, effectiveBrollFit, movementClock, movementPose, type MovementClock, type BrollFit } from "@/lib/broll-window-style";
 import { resolveContainedFile, resolveLocalMediaFile } from "@/lib/contained-path";
 import { getFfmpegPath } from "@/lib/ffmpeg-path";
@@ -31,7 +31,6 @@ import type { ShortVideoConfig } from "@/remotion/types";
 
 const SAMPLE_RATE = 48_000;
 const CHANNELS = 2;
-const CROSSFADE_FRAMES = 8;
 const HEARTBEAT_INTERVAL_MS = 10_000;
 const DEFAULT_CACHE_DIR = "/tmp/heroai-broll-seg-cache";
 const MAX_CACHE_BYTES = Math.round(1.5 * 1024 * 1024 * 1024); // 1.5 GB
@@ -41,13 +40,6 @@ const MAX_XFADE_BATCH = 16;
 export const MAX_HYBRID_MOTION_WINDOWS = 16;
 export const MAX_HYBRID_MOTION_FRAME_SHARE = 0.65;
 const MOTION_CACHE_BASENAME_RE = /^motion-[a-f0-9]{16,64}\.mp4$/;
-
-const KB_DRIFT_VECTORS: readonly [number, number][] = [
-  [-12, -8],
-  [12, -6],
-  [-10, 8],
-  [10, 8],
-];
 
 const DEFAULT_ENCODE_CONCURRENCY = 2;
 const MAX_ENCODE_CONCURRENCY = 4;
@@ -467,9 +459,6 @@ export function planFastBrollMotionHybrid(
     cfg.look,
   );
   const dips = cardDips(indexedSegs.map((item) => item.seg), indexedSegs.map((item) => item.endFrame - item.startFrame), cfg.look);
-  const cfAt = (a: number, b: number) =>
-    Math.min(CROSSFADE_FRAMES, Math.floor(Math.min(a, b) / 3));
-
   const cacheDir = getFastBrollCacheDir(env);
   const windows: HybridMotionWindowPlan[] = [];
   let nonMotionWindowCount = 0;
@@ -482,19 +471,8 @@ export function planFastBrollMotionHybrid(
       nonMotionWindowCount += 1;
       continue;
     }
-    const isLast = i === indexedSegs.length - 1;
     const segDurFrames = item.endFrame - item.startFrame;
-    const nextItem = isLast ? null : indexedSegs[i + 1]!;
-    const nextDur = nextItem ? nextItem.endFrame - nextItem.startFrame : 0;
-    const hasGapAfter = Boolean(nextItem && nextItem.startFrame > item.endFrame);
-    const tailFrames =
-      isLast ||
-      cutAfter[i] ||
-      !nextItem ||
-      !nextItem.brollEnabled ||
-      hasGapAfter
-        ? 0
-        : cfAt(segDurFrames, nextDur);
+    const tailFrames = brollOverlap(item, indexedSegs[i + 1], cutAfter[i]);
     const totalWindowFrames = segDurFrames + tailFrames;
     const durationSec = totalWindowFrames / fps;
     const fallbackTemplateId = parseMotionTemplateIdFromUri(item.seg.src) ?? "doodle.hook-character";
@@ -1773,9 +1751,6 @@ export async function renderFastBrollComposition(opts: {
     const cutAfter = brollCutAfter(segs, cfg.brollTransition);
     const { cut: endsOnCut, fadeFrames } = clipEnding(cfg);
 
-    const cfAt = (a: number, b: number) =>
-      Math.min(CROSSFADE_FRAMES, Math.floor(Math.min(a, b) / 3));
-
     const stitchItems: StitchSegmentItem[] = [];
     const activeCachedPaths = new Set<string>();
     let cachedWindows = 0;
@@ -1820,22 +1795,8 @@ export async function renderFastBrollComposition(opts: {
           stitchPlan.push({ kind: "backdrop", frames: gapFrames, overlapWithNext: 0 });
         }
 
-        const isLast = i === segs.length - 1;
         const segDurFrames = v.endFrame - v.startFrame;
-        const nextSeg = isLast ? null : segs[i + 1]!;
-        const nextDur = nextSeg ? nextSeg.endFrame - nextSeg.startFrame : 0;
-        const hasGapAfter = Boolean(nextSeg && nextSeg.startFrame > v.endFrame);
-
-        const tailFrames =
-          isLast ||
-          cutAfter[i] ||
-          !v.brollEnabled ||
-          !nextSeg ||
-          !nextSeg.brollEnabled ||
-          hasGapAfter
-            ? 0
-            : cfAt(segDurFrames, nextDur);
-
+        const tailFrames = brollOverlap(v, segs[i + 1], cutAfter[i]);
         const totalWindowFrames = segDurFrames + tailFrames;
 
         if (!v.brollEnabled || !v.media) {
@@ -1845,11 +1806,7 @@ export async function renderFastBrollComposition(opts: {
           continue;
         }
 
-        const clipDurFrames = v.clipDuration ? Math.max(1, Math.round(v.clipDuration * fps)) : null;
-        const clipOffsetFrames = Math.round(v.clipOffset * fps);
-        const startFromFrame = clipDurFrames
-          ? ((clipOffsetFrames % clipDurFrames) + clipDurFrames) % clipDurFrames
-          : Math.max(0, clipOffsetFrames);
+        const { clipDurFrames, startFromFrame } = brollSourceFrames(v.clipOffset, v.clipDuration, fps);
 
         const isStillFile = isImageDemuxer(v.media.demuxer);
         const activeKb = Boolean(

@@ -161,7 +161,7 @@ async function realFonts(userAgent: string) {
 }
 
 /** Reading, the headline, the main button. */
-const FACES = ["400 16px Anuphan", "700 16px Anuphan", "700 16px Mitr", "800 16px Kanit"];
+const FACES = ["400 16px Anuphan", "700 16px Anuphan", "700 16px Mitr", "600 16px Kanit", "700 16px Kanit", "800 16px Kanit"];
 
 /** A second of silence: the music of the samples is no file. */
 const SILENCE = (() => {

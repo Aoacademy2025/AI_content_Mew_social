@@ -90,6 +90,7 @@ function timeline(lines: Line[]): Timeline {
   return {
     rows, windows, ...words, shown: words, durationMs: at, presenterSpans,
     previewConfig: {
+      brollTransition: "cut",
       bgVideos: windows.map(({ picture, startMs, endMs, keyword }) => ({
         src: picture?.src, start: startMs / 1_000, end: endMs / 1_000, keyword,
       })),

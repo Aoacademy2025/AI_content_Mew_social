@@ -79,7 +79,7 @@ export function ClipPlayer({ session, autoPlay, children }: ClipPlayerProps) {
       {/* The last file has all of it in its picture already. */}
       {session.status !== "file_only" && previewVideoUrl && (
         <div className="cl-layers" aria-hidden="true">
-          <StagedBrollPreview
+          <StagedBrollPreview presenter={player.stagedPresenter}
             config={player.previewConfig} transition={player.brollTransitionDefault}
             timeMs={timeMs} playing={playing} spans={windows} edits={edits} videoRef={videoRef}
           />
