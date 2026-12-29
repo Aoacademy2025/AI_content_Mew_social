@@ -5,9 +5,10 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { mergeWindowEdits, validateWindowEdits, type WindowEdit } from "../src/lib/broll-rerender";
 import { changePictureStructure, MAX_BROLL_WINDOW_EDITS, pictureLayout } from "../src/lib/broll-window-structure";
-import { coverBrollTimeline, type BrollCoverageAsset } from "../src/lib/broll-coverage";
+import { buildBrollRenderCoverage, coverBrollTimeline, type BrollCoverageAsset } from "../src/lib/broll-coverage";
 import { planCutawayRecomposite, sceneRerollBeatTarget, cutawayTimelineSourceFromJob } from "../src/lib/cutaway-plan";
 import { externalWindowStates, authorExternalMediaPlan } from "../src/lib/external-media";
+import { firstCardWindow, presenterWindows } from "../src/lib/restyled-cards";
 import { DEFAULT_V2_SUB } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
 import { openStudio, type StudioClip } from "./clip-studio-server";
 
@@ -56,6 +57,20 @@ function rules() {
   }
   assert("error" in changePictureStructure(base.slice(0, 1), [], { index: 0 }, { remove: true }));
   assert("error" in changePictureStructure(base, [split], { index: 3 }, { splitAtMs: 2500 }));
+  const spans = [
+    { index: 0, baseIndex: 0, startMs: 0, endMs: 1500 },
+    { index: 3, baseIndex: 0, startMs: 1500, endMs: 3000 },
+    { index: 1, baseIndex: 1, startMs: 3000, endMs: 9000 },
+  ];
+  const bookend = { config: { bgVideos: base }, avatarMode: "bookend", avatarIntroSecs: 1.5 };
+  assert.deepEqual([...presenterWindows(bookend, spans, 9000)], [0]);
+  const speaker = { config: { bgVideos: [{ ...base[0], brollEnabled: false }, base[1]] }, avatarModel: "upload-cutaway" };
+  assert.deepEqual([...presenterWindows(speaker, spans, 9000)], [0, 3]);
+  assert.equal(firstCardWindow(speaker, spans, 9000), 1);
+  const old = [{ ...base[0], end: 2.8 }, ...base.slice(1)];
+  assert.equal(merge(old, [{ index: 1, src: base[2].src }]).bgVideos[1].src, base[2].src);
+  assert("error" in mergeWindowEdits(old, [{ index: 1, end: 5 }, { index: 2, start: 5 }]));
+  assert("error" in mergeWindowEdits(old, [split]));
   console.log("PASS atomic validation, provenance, ownership and cutaway positions");
 }
 
@@ -99,6 +114,84 @@ function randomModel() {
   console.log("PASS 500 seeded comparisons with an independent splice model");
 }
 
+// Compare *rendered* source frames. The target list alone cannot show a short
+// file borrowing footage from the next window and advancing its playback.
+function deletionFrames() {
+  const frame = (time: number) => Math.ceil(time * 30 - 1e-6);
+  function film(rows: BrollCoverageAsset[], seconds: number) {
+    const { coverage } = buildBrollRenderCoverage(rows.map(asset => ({
+      asset, actualDurationSec: asset.clipDuration!, probeRequired: true,
+    })), seconds, 30);
+    assert(coverage.complete);
+    const clock = Array<string>(seconds * 30);
+    for (const segment of coverage.segments) {
+      const start = frame(segment.start);
+      const offset = Math.round(segment.clipOffset! * 30);
+      for (let i = start; i < frame(segment.end); i++) clock[i] = segment.src + "@" + (offset + i - start);
+    }
+    return clock;
+  }
+
+  const repeated = [base[0], base[1], { ...base[2], src: base[0].src, clipOffset: 0 }];
+  const original = film(repeated, 9);
+  const withoutFirst = film(merge(repeated, [{ index: 0, removed: true }]).bgVideos as BrollCoverageAsset[], 9);
+  assert.deepEqual(withoutFirst.slice(90), original.slice(90), "keep the next picture on its old clock");
+  const withoutMiddle = film(merge(repeated, [remove]).bgVideos as BrollCoverageAsset[], 9);
+  assert.deepEqual(withoutMiddle.slice(180), original.slice(180), "same file in two separate windows");
+
+  let seed = 10180;
+  const random = (n: number) => Math.floor(((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296) * n);
+  let borrowed = 0;
+  for (let trial = 0; trial < 10180; trial++) {
+    const seconds = 6 + random(21);
+    const count = 2 + random(Math.min(6, Math.floor(seconds / 2) - 1));
+    const bounds = Array.from({ length: count + 1 }, (_, i) => Math.round(i * seconds * 1000 / count) / 1000);
+    const windows = bounds.slice(0, -1).map((start, i) => {
+      const kind = random(5);
+      return {
+        src: "film" + i, sourceIndex: i, start, end: bounds[i + 1], clipOffset: 0,
+        clipDuration: kind === 0 ? seconds : 6 + random(21),
+        ...(kind === 0 ? { timelineAligned: true } : kind === 1 ? { stillImage: true } : {}),
+      };
+    });
+    const model = windows.map((w, index) => ({ start: w.start, end: w.end, index }));
+    const edits: WindowEdit[] = [];
+    const available = windows.map((_, i) => i);
+    const splits = random(Math.min(3, count) + 1);
+    for (let j = 0; j < splits; j++) {
+      const [id] = available.splice(random(available.length), 1);
+      const pos = model.findIndex(w => w.index === id);
+      const w = model[pos];
+      const cut = (Math.round(w.start * 1000) + 1000 + random(Math.round((w.end - w.start) * 1000) - 1999)) / 1000;
+      edits.push({ index: count + j, splitFrom: id, start: cut });
+      model.splice(pos + 1, 0, { index: count + j, start: cut, end: w.end });
+      w.end = cut;
+    }
+    const before = merge(windows, edits).bgVideos as BrollCoverageAsset[];
+    const after = merge(before, [remove]).bgVideos as BrollCoverageAsset[];
+    const [gone] = model.splice(1, 1);
+    model[0].end = gone.end;
+    assert.deepEqual(after.map(w => [w.start, w.end]), model.map(w => [w.start, w.end]));
+    const a = film(before, seconds);
+    const b = film(after, seconds);
+    let replacedFiller = false;
+    for (let i = 0; i < seconds * 30; i++) {
+      assert(a[i] && b[i]);
+      if ((i >= frame(gone.start) && i < frame(gone.end)) || a[i] === b[i]) continue;
+      // Before deletion, even the preceding window could show the deleted
+      // picture as filler. That source must go away with its window.
+      if (i < frame(gone.start) && before[1].src !== before[0].src && a[i].startsWith(before[1].src + "@")) {
+        assert(b[i].startsWith(before[0].src + "@"));
+        replacedFiller = true;
+      } else {
+        assert.fail(JSON.stringify({ trial, i, before: a[i], after: b[i] }));
+      }
+    }
+    if (replacedFiller) borrowed++;
+  }
+  console.log("PASS 10180 source-frame comparisons, deleted picture previously used as filler in", borrowed);
+}
+
 function render() {
   // Run the render route's coverage pass, then cut two lossless segments from a numbered frame clock.
   const result = merge(base.slice(0, 2), [{ ...split, index: 2, start: 1.48, fit: "contain" }, remove]);
@@ -138,6 +231,7 @@ async function server() {
       cardLen: "sentence", tailHoldMs: 0, freeOnly: true, brollTransition: "cut",
     } });
     assert.equal(reply?.status, status, JSON.stringify(reply));
+    return reply?.body as { message?: string };
   };
   const apply = async (c: StudioClip, windowEdits: WindowEdit[], status = 200) => {
     const row = await c.row();
@@ -146,7 +240,7 @@ async function server() {
       idempotencyKey: `apply-structure-${++turn}`, windowEdits,
     } });
     assert.equal(reply?.status, status, JSON.stringify(reply));
-    if (status !== 200) return;
+    if (status !== 200) return reply?.body as { message?: string };
     const id = (reply!.body as { jobId: string }).jobId;
     await c.answer({ method: "GET", path: `/api/videos/jobs/${id}`, body: null, query: "" });
     await studio.worked();
@@ -178,6 +272,10 @@ async function server() {
   assert(pending.stillFreeOnly(draft.freeOnly, { windowEdits: [remove] }));
   assert(!pending.stillFreeOnly(draft.freeOnly, { windowEdits: [{ index: 1, fit: "cover" }] }));
   process.env.EDITOR_WINDOW_STRUCTURE = "0";
+  const moved = { ...split, start: 1.7 };
+  await save(clip, [moved], 503);
+  await apply(clip, [moved, remove], 400);
+  assert.deepEqual(await clip.draft(), draft);
   await apply(clip, [remove], 409);
   await apply(clip, [split, remove]);
   delete process.env.EDITOR_WINDOW_STRUCTURE;
@@ -190,6 +288,30 @@ async function server() {
   assert.equal((await clip.draft())?.freeOnly?.windowEdits[0].index, 1);
   assert.equal((await firstPicturesForWeb(clip.userId, clip.id))?.firstPictures[1]?.src, initial[2].src);
   console.log("PASS web save, foreign file refusal, free-only subset, rollback switch, two applies and rebase");
+
+  const legacyGap = await studio.clip({ lines: ["หนึ่ง", "สอง", "สาม"], durationMs: 9000,
+    windows: [{ end: 89 / 30 }] });
+  assert.match((await save(legacyGap, [split], 400)).message ?? "", /1 เฟรม.*เปลี่ยนภาพ/);
+  assert.match((await apply(legacyGap, [split], 400))?.message ?? "", /1 เฟรม.*เปลี่ยนภาพ/);
+  const gapOwner = await prisma.user.findUniqueOrThrow({ where: { id: legacyGap.userId } });
+  const refused = await tools.replaceBrollWindowTool(gapOwner, { jobId: legacyGap.root.id, windowIndex: 0, splitAtMs: 1500 });
+  assert("message" in refused && /one-frame gap.*replace a picture/.test(refused.message), JSON.stringify(refused));
+  await save(legacyGap, [{ index: 1, fit: "contain" }]);
+  const off = await make();
+  await save(off, [split]);
+  process.env.EDITOR_WINDOW_STRUCTURE = "0";
+  await save(off, [{ ...split, src: off.stock("news"), clipDuration: 7 }]);
+  assert.equal((await off.draft())?.windowEdits[0].start, 1.5);
+  const rev = await off.row();
+  const discard = await off.answer({ method: "PUT", path: `/api/editor-projects/${off.id}/subtitle-draft`, query: "", body: {
+    baseJobId: rev.activeJobId, expectedRevision: rev.pendingEditRevision, windows: [{ index: 3, edit: null }],
+    captions: [{ text: "หนึ่ง สอง สาม", startMs: 0, endMs: 9000, tag: "body" }], captionOverrides: {}, subtitleConfig: DEFAULT_V2_SUB,
+    cardLen: "sentence", tailHoldMs: 0, freeOnly: true,
+  } });
+  assert.equal(discard?.status, 200);
+  assert.deepEqual((await off.draft())?.windowEdits, []);
+  delete process.env.EDITOR_WINDOW_STRUCTURE;
+  console.log("PASS legacy gap guidance in both languages, frozen cuts, replacement and discard");
 
   const agentClip = await make();
   const user = await prisma.user.findUniqueOrThrow({ where: { id: agentClip.userId } });
@@ -218,6 +340,53 @@ async function server() {
   await agentClip.goAnd(async () => {});
   assert.equal((await agentClip.jobs("export")).at(-1)?.status, "done");
   console.log("PASS MCP replace, remove, style, restore, effective numbers, agent marks and chained export");
+
+  // An applied customer pick and an upload presenter are both protected during a restyle.
+  const themeCase = async (presenter: boolean, phase: "none" | "pending" | "applied", template = false) => {
+    const c = await make();
+    const jobId = c.root.id;
+    const owner = await prisma.user.findUniqueOrThrow({ where: { id: c.userId } });
+    const src = presenter ? (await c.windowsInClip())[1].src : c.stock("news");
+    if (presenter) {
+      const output = JSON.parse(c.root.outputJson!);
+      output.preview.avatarModel = "upload-cutaway";
+      output.preview.cutawayPersonRanges = [{ start: 3, end: 6 }];
+      output.preview.config.bgVideos[1].brollEnabled = false;
+      await prisma.videoJob.update({ where: { id: jobId }, data: { outputJson: JSON.stringify(output) } });
+    } else {
+      await apply(c, [{ index: 1, src, clipDuration: 7 }]);
+    }
+    if (phase !== "none") {
+      const splitReply = await tools.replaceBrollWindowTool(owner, { jobId, windowIndex: 1, splitAtMs: 4500 });
+      assert("newWindowIndex" in splitReply, JSON.stringify(splitReply));
+      if (phase === "applied") await apply(c, [{ index: 3, splitFrom: 1, start: 4.5 }]);
+      if (template) assert("ok" in await tools.setBrollStyleTool(owner, { jobId, windowIndex: 3, fit: "contain" }));
+    }
+    const theme = { jobId, motionThemeId: "doodle-explainer" };
+    const reply = template ? await tools.applyVideoTemplateTool(owner, { ...theme, templateId: "listicle-fast" } as never)
+      : await tools.batchEditVideoTool(owner, theme as never);
+    assert("ok" in reply, JSON.stringify(reply));
+    const edits = (await c.draft())!.windowEdits;
+    const protectedIds = phase === "none" ? [1] : [1, phase === "pending" ? 3 : 2];
+    assert(edits.some(e => e.replacementKind === "motion"), "theme reached the other windows");
+    const replaced = edits.filter(e => protectedIds.includes(e.index) && e.replacementKind === "motion").map(e => e.index);
+    if (phase === "pending") assert.equal(edits.find(e => e.index === 3)?.splitFrom, 1);
+    if (!presenter && phase === "pending") {
+      const result = await tools.exportVideoTool(owner, jobId);
+      assert("status" in result && result.status === "rerendering", JSON.stringify(result));
+      await c.goAnd(async () => {});
+      const film = await c.windowsInClip();
+      await c.goAnd(async () => {});
+      assert.equal((await c.jobs("export")).at(-1)?.status, "done");
+      assert.deepEqual(film.slice(1, 3).map(w => w.src), [src, src]);
+    }
+    assert.deepEqual(replaced, [], JSON.stringify({ presenter, phase, template }));
+  };
+  for (const presenter of [false, true]) {
+    for (const phase of ["none", "applied", "pending"] as const) await themeCase(presenter, phase);
+  }
+  await themeCase(false, "pending", true);
+  console.log("PASS motion themes preserve chosen pictures and presenter windows before, during and after split, including template and export");
 
   const waiting = await make();
   const imported = await prisma.mediaImport.create({ data: { userId: waiting.userId, purpose: "broll_video",
@@ -277,5 +446,6 @@ async function server() {
 
 rules();
 randomModel();
+deletionFrames();
 render();
 server().catch(error => { console.error(error); process.exitCode = 1; });

@@ -34,15 +34,16 @@ import {
   type MotionTemplateConfig,
 } from "./motion-broll-catalog";
 
-import { MAX_BROLL_WINDOW_EDITS, hasStructure, pictureLayout, type PicturePosition } from "./broll-window-structure";
+import { renderedWindowSpansMs } from "./broll-coverage";
+import { MAX_BROLL_WINDOW_EDITS, hasStructure, legacyFrameGap, pictureLayout, type PicturePosition } from "./broll-window-structure";
 export { MAX_BROLL_WINDOW_EDITS } from "./broll-window-structure";
 
 // The finished-clip renderer uses RENDER_FPS = 30. Coverage ends each window
 // at the first frame on or after its boundary (makeTargets in broll-coverage).
 // Carry the frames actually shown, including when a cut falls between frames.
+const renderFrame = (time: number) => Math.ceil(time * 30 - 1e-6);
 function playedSeconds(start: number, end: number): number {
-  const frame = (time: number) => Math.ceil(time * 30 - 1e-6);
-  return (frame(end) - frame(start)) / 30;
+  return (renderFrame(end) - renderFrame(start)) / 30;
 }
 
 export type WindowEdit = {
@@ -331,6 +332,10 @@ export function mergeWindowEdits(
   // multiple consecutive windows, avoiding jarring 0.0s jump-cut loops on every window.
   const nextOffsetBySrc = new Map<string, number>();
 
+  // The renderer may already have started the next shot early to cover a
+  // short file. Keep that shot at the same frame after the short file goes.
+  const previousSpans = layout && edits.some(e => e.removed)
+    ? renderedWindowSpansMs(bgVideos, layout[layout.length - 1].end, 30) : undefined;
   const merged: Record<string, unknown>[] = [];
   for (let position = 0; position < (layout?.length ?? bgVideos.length); position++) {
     const row = layout?.[position];
@@ -346,11 +351,30 @@ export function mergeWindowEdits(
     const base = { ...(v as Record<string, unknown>) };
     const e = byIndex.get(i);
     if (row) {
+      // Only the picture that gained time or was split needs local playback.
+      // Leave unrelated clips on their original repair policy.
+      if (row.index !== row.baseIndex || layout![position + 1]?.baseIndex === row.baseIndex
+        || row.start < Number(base.start) || row.end > Number(base.end)) {
+        base.loopWindowEnd ??= Number(base.end);
+      }
+      if (row.baseIndex === layout![0].baseIndex && row.baseIndex > 0 && !base.timelineAligned) {
+        base.resumeAt ??= Number(base.start);
+      }
+      if (previousSpans && byIndex.get(row.baseIndex - 1)?.removed && !base.timelineAligned
+        && !base.clipOffset && base.brollEnabled !== false) {
+        const prior = previousSpans.get(row.baseIndex);
+        const start = renderFrame(Number(base.start));
+        if (prior && Math.round(prior.startMs * 30 / 1000) < start && Math.round(prior.endMs * 30 / 1000) > start) {
+          base.clipOffset = (start - Math.round(prior.startMs * 30 / 1000)) / 30;
+        }
+      }
       Object.assign(base, { start: row.start, end: row.end, originalIndex: row.originalIndex });
       if (row.index !== row.baseIndex) {
         const left = layout![position - 1];
-        base.originalOffset = Number(base.originalOffset ?? 0) + playedSeconds(left.start, row.start);
-        base.clipOffset = base.timelineAligned ? row.start : Number(base.clipOffset ?? 0) + playedSeconds(left.start, row.start);
+        const from = typeof base.resumeAt === "number" && base.resumeAt <= row.start
+          ? Math.max(left.start, base.resumeAt) : left.start;
+        base.originalOffset = Number(base.originalOffset ?? 0) + playedSeconds(from, row.start);
+        base.clipOffset = base.timelineAligned ? row.start : Number(base.clipOffset ?? 0) + playedSeconds(from, row.start);
       }
     }
     if (!e) { merged.push(base); continue; }
@@ -373,6 +397,7 @@ export function mergeWindowEdits(
       // 5 s clip in a window at 6 s to play from its 6th second, so coverage drops it and
       // silently puts the presenter back.
       delete base.timelineAligned;
+      delete base.resumeAt;
       delete base.stillImage;
       delete base.motionTemplate;
       // HERO-173: the shot count describes how the OLD clip was rendered.
@@ -439,7 +464,7 @@ export function mergeWindowEdits(
 
   if (layout) return { bgVideos: merged, layout };
   const timingEdits = edits.filter((edit) => edit.start !== undefined || edit.end !== undefined);
-  if (timingEdits.length > 0 || merged.some(window => window?.start !== undefined || window?.end !== undefined)) {
+  if (timingEdits.length > 0) {
     const sourceFirst = bgVideos[0] as Record<string, unknown> | null;
     const sourceLast = bgVideos[bgVideos.length - 1] as Record<string, unknown> | null;
     const sourceStart = Number(sourceFirst?.start);
@@ -478,13 +503,8 @@ export function mergeWindowEdits(
           // never permit a client to introduce, shift, or resize a gap. Both
           // edges must lie on consecutive frame ticks, not an arbitrary offset.
           // New coverage fills this hole; the shared-boundary policy stays exact.
-          const previousFrame = previousEnd * 30;
-          const startFrame = start * 30;
           const unchangedLegacyFrameGap = previousEnd === sourcePrevious?.end
-            && start === sourceCurrent?.start
-            && Math.abs(previousFrame - Math.round(previousFrame)) < 1e-6
-            && Math.abs(startFrame - Math.round(startFrame)) < 1e-6
-            && Math.round(startFrame) - Math.round(previousFrame) === 1;
+            && start === sourceCurrent?.start && legacyFrameGap(previousEnd, start);
           if (!unchangedLegacyFrameGap) {
             return { error: "เส้นแบ่ง B-roll ต้องต่อเนื่องและห้ามซ้อนกัน" };
           }

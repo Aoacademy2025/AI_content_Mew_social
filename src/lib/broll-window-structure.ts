@@ -30,14 +30,22 @@ export function originalWindowIndex(window: unknown, index: number): number {
   return typeof original === "number" && Number.isSafeInteger(original) && original >= 0 ? original : index;
 }
 
-export function addsStructure(before: PictureChange[], after: PictureChange[]): boolean {
+export function addsStructure(before: PictureChange[], after: PictureChange[], checkCut = true): boolean {
   const previous = new Map(before.map(e => [e.index, e]));
   return after.some(e => hasStructure(e) && (e.splitFrom !== previous.get(e.index)?.splitFrom
-    || e.removed !== previous.get(e.index)?.removed));
+    || e.removed !== previous.get(e.index)?.removed
+    || (checkCut && e.splitFrom !== undefined && e.start !== previous.get(e.index)?.start)));
 }
 
 const invalid = { error: "แยกหรือลบช่วงภาพไม่ได้ กรุณาตรวจสอบช่วงภาพอีกครั้ง" };
 const short = { error: "แต่ละช่วงภาพต้องยาวอย่างน้อย 1 วินาที" };
+export const LEGACY_PICTURE_GAP = "คลิปนี้มีช่วงภาพขาดไป 1 เฟรม จึงแยกหรือลบภาพไม่ได้ ลองเปลี่ยนภาพในช่วงเดิมโดยไม่ขยับเส้นแบ่ง";
+export function legacyFrameGap(end: number, start: number): boolean {
+  const last = end * 30;
+  const next = start * 30;
+  return Math.abs(last - Math.round(last)) < 1e-6 && Math.abs(next - Math.round(next)) < 1e-6
+    && Math.round(next) - Math.round(last) === 1;
+}
 const joint = { error: "เส้นแบ่ง B-roll ต้องต่อเนื่องและห้ามซ้อนกัน" };
 const validIndex = (value: number) => Number.isSafeInteger(value) && value >= 0;
 const seconds = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 86400;
@@ -73,7 +81,13 @@ export function pictureLayout(base: unknown[], edits: PictureChange[]): PictureP
     const start = edit?.start ?? source.start;
     const end = child?.end ?? (edit?.end === child?.start ? undefined : edit?.end) ?? source.end;
     if (child && edit?.end !== undefined && edit.end !== child.start && edit.end !== end) return joint;
-    if (boundaryMs(start) !== boundaryMs(cursor) || boundaryMs(end) <= boundaryMs(start)) return joint;
+    if (boundaryMs(start) !== boundaryMs(cursor)) {
+      if (i > 0 && source.start === start && (base[i - 1] as Window).end === cursor && legacyFrameGap(cursor, start)) {
+        return { error: LEGACY_PICTURE_GAP };
+      }
+      return joint;
+    }
+    if (boundaryMs(end) <= boundaryMs(start)) return joint;
     const previous = survivors.at(-1);
     if (edit?.removed) {
       if (child) return invalid;

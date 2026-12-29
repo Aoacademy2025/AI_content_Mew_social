@@ -19,7 +19,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ id: string }> }
       // Not JSON: refused as invalid_draft below.
     }
     const result = await saveWebSubtitleDraft(user.id, id, body);
-    if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+    if (!result.ok) return NextResponse.json({ error: result.error, ...(result.message ? { message: result.message } : {}) }, { status: result.status });
     return NextResponse.json(result);
   } catch (error) {
     console.error("[api/editor-projects/:id/subtitle-draft] put error:", error);

@@ -111,7 +111,7 @@ async function ownFiles(userId: string, baseJobId: string, sources: string[]) {
 
 type Merged =
   | { ok: true; windowEdits: PendingEditWindowEdit[] }
-  | { ok: false; error: "invalid_windows" | "invalid_window_media" };
+  | { ok: false; error: "invalid_windows" | "invalid_window_media"; message?: string };
 
 /** Puts the sent windows into the draft's list, or refuses all of them. Windows not sent stay. */
 export async function mergeSentWindows(input: {
@@ -255,7 +255,10 @@ export async function mergeSentWindows(input: {
   const windowEdits = [...entries.values()].sort((left, right) => left.index - right.index);
   if (windowEdits.length > MAX_BROLL_WINDOW_EDITS) return { ok: false, error: "invalid_windows" };
 
-  if (windowEdits.some(hasStructure) && "error" in pictureLayout(baseWindows, windowEdits)) return { ok: false, error: "invalid_windows" };
+  if (windowEdits.some(hasStructure)) {
+    const layout = pictureLayout(baseWindows, windowEdits);
+    if ("error" in layout) return { ok: false, error: "invalid_windows", message: layout.error };
+  }
   const sentIndices = new Set(sent.flatMap((window) => (window.edit ? [window.index] : [])));
   const resolved = resolvePendingWindowMedia(firstPreview, windowEdits, imports, basePreview.config);
   // An import that failed did so before this request: only what stands beside it was sent.

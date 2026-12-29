@@ -2,7 +2,7 @@ import { timeMotionCard } from "@/lib/motion-insert-copy";
 import { firstCardWindow, fontName, ownStyleCards, presenterWindows } from "@/lib/restyled-cards";
 import { motionWindowCopy, pickedMotionInsert } from "@/lib/picked-motion-insert";
 import { clipDirection, directionForInsert } from "@/lib/motion-direction";
-import { changePictureStructure, hasStructure, originalWindowIndex, pictureLayout } from "@/lib/broll-window-structure";
+import { LEGACY_PICTURE_GAP, changePictureStructure, hasStructure, originalWindowIndex, pictureLayout } from "@/lib/broll-window-structure";
 import { mediaWindows, externalWindowStates, externalMediaPlan, previewWindowOwner, isPresenterHookWindow, firstUnlockedCutawayWindowIndex } from "@/lib/external-media";
 import { validateExternalMediaExport, ownedDraftImports, type ExternalMediaRefusal } from "@/lib/external-media.server";
 import { resolvePendingWindowMedia } from "@/lib/pending-broll-media";
@@ -649,13 +649,13 @@ function previewDurationMs(preview: VideoJobPreviewData): number {
 /** The B-roll windows the agent sees (and may address) on `preview`. */
 function previewWindowSpans(preview: VideoJobPreviewData, edits: PendingEditWindowEdit[] = []) {
   const base = brollWindowSpans(preview.config, previewDurationMs(preview));
-  if (!edits.some(hasStructure)) return base;
+  if (!edits.some(hasStructure)) return base.map(span => ({ ...span, baseIndex: span.index }));
   const layout = pictureLayout(mediaWindows(preview.config), edits);
   if ("error" in layout) return [];
   const byIndex = new Map(base.map(span => [span.index, span]));
   return layout.flatMap(({ index, baseIndex, start, end }) => {
     const span = byIndex.get(baseIndex);
-    return span ? [{ ...span, index, startMs: Math.round(start * 1000), endMs: Math.round(end * 1000) }] : [];
+    return span ? [{ ...span, index, baseIndex, startMs: Math.round(start * 1000), endMs: Math.round(end * 1000) }] : [];
   });
 }
 
@@ -715,8 +715,9 @@ export function reportableWindowEdits(
 }
 
 /** EP5 #11 / U3: the style half of a pending window edit, as `WindowEdit` fields. */
-function windowEditStyle(edit: PendingEditWindowEdit): Pick<WindowEdit, "transition" | "fit"> {
+function windowEditStyle(edit: PendingEditWindowEdit): Pick<WindowEdit, "transition" | "fit" | "splitFrom" | "start" | "end"> {
   return {
+    ...(edit.splitFrom !== undefined ? { splitFrom: edit.splitFrom, start: edit.start, end: edit.end } : {}),
     ...(isBrollTransitionEdit(edit.transition) ? { transition: edit.transition } : {}),
     ...(isBrollFit(edit.fit) ? { fit: edit.fit } : {}),
   };
@@ -793,7 +794,7 @@ function editWindows(
     Array.isArray(layout) ? layout : undefined);
   return previewWindowSpans(preview, draft.windowEdits).map((span, position) => {
     const edit = draft.windowEdits.find((candidate) => candidate.index === span.index);
-    const baseIndex = edit?.splitFrom ?? span.index;
+    const { baseIndex } = span;
     const baseWindow = bgVideoAt(preview.config, baseIndex);
     const view = importViewOf(edit, imports);
     const renderedSpan = rendered.get(layout ? position : span.index) ?? null;
@@ -1577,7 +1578,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
     select: { projectId: true, contentPreflightId: true, projectVisualContextJson: true },
   });
   if (!baseRow || !brollWindowEditEnabled(user, baseRow)) return WINDOW_EDIT_NOT_ENABLED;
-  const baseIndex = loaded.state.draft.windowEdits.find(e => e.index === index)?.splitFrom ?? index;
+  const { baseIndex } = targetSpan;
   if (presenterHookLocked(root, base.preview, baseIndex)) return windowLockedFailure(root, base.preview);
 
   if (args.splitAtMs !== undefined || args.remove) {
@@ -1588,7 +1589,9 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       if (state.revision !== loaded.state.revision || state.base.id !== base.id) return { ok: false, ...STALE_REVISION };
       const next = changePictureStructure(mediaWindows(base.preview.config), draft.windowEdits,
         { index, src: null, replacementKind: STYLE_ONLY_REPLACEMENT_KIND }, action);
-      if ("error" in next) return { ok: false, code: "invalid_input", message: next.error };
+      if ("error" in next) return { ok: false, code: "invalid_input", message: next.error === LEGACY_PICTURE_GAP
+        ? "This clip has a one-frame gap. You can replace a picture in its existing window, but cannot split or remove windows."
+        : next.error };
       draft.windowEdits = next;
       return { ok: true, draft };
     });
@@ -1623,7 +1626,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       .filter((c) => c.endMs > targetSpan.startMs && c.startMs < targetSpan.endMs)
       .map((c) => c.text)
       .join(" ")
-      .trim() || loaded.state.draft.captions[index]?.text || `B-roll scene ${index + 1}`;
+      .trim() || loaded.state.draft.captions[baseIndex]?.text || `B-roll scene ${baseIndex + 1}`;
     const genResult = await generateMcpBrollWindowHeroClip({
       user,
       sourceVideoJobId: base.id,
@@ -2014,8 +2017,8 @@ function applyMotionThemeAcrossDraftWindows(
   for (let posIdx = 0; posIdx < spans.length; posIdx += 1) {
     const span = spans[posIdx];
     const prev = byIndex.get(span.index);
-    if (presenterHookLocked(root, preview, prev?.splitFrom ?? span.index)) continue;
-    const kept = presenter.has(span.index) ? "presenter" : chosen.has(span.index) ? "chosen" : own[posIdx];
+    if (presenterHookLocked(root, preview, span.baseIndex)) continue;
+    const kept = presenter.has(span.index) ? "presenter" : chosen.has(span.baseIndex) ? "chosen" : own[posIdx];
     if (kept === "stays" || kept === "chosen" || kept === "presenter") {
       // Only a card from an earlier pass goes, never one picked by hand.
       if (prev?.appliedMotionStyle) {
@@ -2035,7 +2038,7 @@ function applyMotionThemeAcrossDraftWindows(
       .trim();
     if (!sceneText) continue;
     if (prev && prev.replacementKind !== STYLE_ONLY_REPLACEMENT_KIND && (style || prev.replacementKind !== "motion")) continue;
-    const baseWindow = bgVideoAt(preview.config, span.index);
+    const baseWindow = bgVideoAt(preview.config, span.baseIndex);
     const planned = kept ?? inClipLook(preview, () => planMotionSceneForWindow({
       themeId,
       windowIndex: posIdx,
@@ -2156,13 +2159,13 @@ export async function applyVideoTemplateTool(user: User, args: ShapeArgs<typeof 
       // Reset per-window transition overrides so the template's transition applies across all windows,
       // while preserving any media replacements and per-window fit.
       draft.windowEdits = draft.windowEdits.flatMap((edit) => {
-        const baseWindow = bgVideoAt(state.base.preview.config, edit.index);
+        const baseWindow = bgVideoAt(state.base.preview.config, edit.splitFrom ?? edit.index);
         const baseHasOwnTransition = isBrollTransition(baseWindow?.transition);
         const nextEdit: PendingEditWindowEdit = { ...edit };
         if (baseHasOwnTransition) nextEdit.transition = BROLL_TRANSITION_FOLLOW_DEFAULT;
         else delete nextEdit.transition;
         if (
-          nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
+          !hasStructure(nextEdit) && nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
           && nextEdit.transition === undefined
           && nextEdit.fit === undefined
         ) {
@@ -2326,7 +2329,7 @@ export async function applyStyleCommunityItemTool(
         }
         targetWindowIndex = args.windowIndex;
       } else {
-        const open = spans.filter((span) => !presenterHookLocked(root, base.preview, loaded.state.draft.windowEdits.find(e => e.index === span.index)?.splitFrom ?? span.index));
+        const open = spans.filter((span) => !presenterHookLocked(root, base.preview, span.baseIndex));
         if (!open.length) return windowLockedFailure(root, base.preview);
         const free = firstCardWindow(base.preview, open, previewDurationMs(base.preview));
         // A bookend presenter covers the card. In an uploaded clip the card takes the speaker's place.
@@ -2548,7 +2551,7 @@ export async function applyStyleCommunityItemTool(
         draft.punchZoom = resolvedDefaults.punchZoom;
       }
       draft.windowEdits = draft.windowEdits.flatMap((edit) => {
-        const baseWindow = bgVideoAt(state.base.preview.config, edit.index);
+        const baseWindow = bgVideoAt(state.base.preview.config, edit.splitFrom ?? edit.index);
         const baseHasOwnTransition = isBrollTransition(baseWindow?.transition);
         // Returning to a footage style restores the underlying preview. Only
         // release generated cards from a previous pass, never hand-picked media.
@@ -2558,7 +2561,7 @@ export async function applyStyleCommunityItemTool(
         if (baseHasOwnTransition) nextEdit.transition = BROLL_TRANSITION_FOLLOW_DEFAULT;
         else delete nextEdit.transition;
         if (
-          nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
+          !hasStructure(nextEdit) && nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
           && nextEdit.transition === undefined
           && nextEdit.fit === undefined
         ) {
@@ -3119,13 +3122,13 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
           nextDraft.punchZoom = pack.punchZoom;
         }
         nextDraft.windowEdits = nextDraft.windowEdits.flatMap((edit) => {
-          const baseWindow = bgVideoAt(state.base.preview.config, edit.index);
+          const baseWindow = bgVideoAt(state.base.preview.config, edit.splitFrom ?? edit.index);
           const baseHasOwnTransition = isBrollTransition(baseWindow?.transition);
           const nextEdit: PendingEditWindowEdit = { ...edit };
           if (baseHasOwnTransition) nextEdit.transition = BROLL_TRANSITION_FOLLOW_DEFAULT;
           else delete nextEdit.transition;
           if (
-            nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
+            !hasStructure(nextEdit) && nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
             && nextEdit.transition === undefined
             && nextEdit.fit === undefined
           ) {

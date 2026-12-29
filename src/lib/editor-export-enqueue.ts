@@ -509,7 +509,7 @@ export async function enqueueBrollRerender(input: {
       const { addsStructure } = await import("@/lib/broll-window-structure");
       const saved = pending?.baseJobId === sourceJobId ? pending.windowEdits : [];
       // Older clients must never apply just the fields they understand over a waiting split.
-      if (addsStructure(requestRes.windowEdits, saved)) return refuse(409, "stale_revision", EDITOR_STALE_REVISION_MESSAGE);
+      if (addsStructure(requestRes.windowEdits, saved, false)) return refuse(409, "stale_revision", EDITOR_STALE_REVISION_MESSAGE);
       if (process.env.EDITOR_WINDOW_STRUCTURE === "0" && addsStructure(saved, requestRes.windowEdits)) return refuse(400, "invalid_edits");
     }
     if ((pending?.windowEdits.length || input.expectedPendingRevision !== undefined)

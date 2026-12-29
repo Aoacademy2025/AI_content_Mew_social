@@ -83,7 +83,7 @@ export type SaveWebSubtitleDraftResult =
   // `agentChanges`: what is left of the agent's after this save, when `windows`, `brollTransition` or
   // `overlays` were sent over an agent's draft.
   | { ok: true; revision: number; webOnly: boolean; agentChanges?: AgentChanges }
-  | { ok: false; status: 400 | 404 | 409 | 413 | 503; error: SaveWebSubtitleDraftError };
+  | { ok: false; status: 400 | 404 | 409 | 413 | 503; error: SaveWebSubtitleDraftError; message?: string };
 
 function refuse(
   status: 400 | 404 | 409 | 413 | 503,
@@ -305,7 +305,7 @@ export async function saveWebSubtitleDraft(
     }
     if (stored && !live && !stored.webOnly) return refuse(409, "draft_elsewhere");
     if (live && !upToDate) return refuse(409, "stale_revision");
-    if (!merged.ok) return refuse(400, merged.error);
+    if (!merged.ok) return { ...merged, status: 400 };
     if (process.env.EDITOR_WINDOW_STRUCTURE === "0" && addsStructure(start.windowEdits, next.windowEdits)) {
       return refuse(503, "disabled");
     }
