@@ -13,6 +13,7 @@
  * uploads remain unchanged unless the creator explicitly chooses another tab.
  */
 
+import { pictureFileError, useBrollWindowTools, type SearchCandidate } from "./use-broll-window-tools";
 import { directionForInsert } from "@/lib/motion-direction";
 import { timeMotionCard } from "@/lib/motion-insert-copy";
 import { withLookText } from "@/lib/look";
@@ -156,19 +157,8 @@ function editableInternalSrc(raw: unknown): string | null {
   return /^\/api\/(renders|stocks)\/[\w.-]+\.mp4$/.test(src) ? src : null;
 }
 
-const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp"]);
-const VIDEO_EXTS = new Set(["mp4", "mov", "webm"]);
-const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
-
-function fileExt(name: string): string {
-  return name.split(".").pop()?.toLowerCase() ?? "";
-}
-
 export type BrollInspectorTab = "search" | "motion" | "upload" | "ai";
 type Tab = BrollInspectorTab;
-type SearchCandidate = { id: string; provider: "pexels" | "pixabay"; thumb: string; videoUrl: string; duration: number; title: string };
-
 function MotionInspectorThumbnail({
   config,
   look,
@@ -404,6 +394,10 @@ export function BrollWindowInspector({
   initialMotionRequestKey?: number;
 }) {
   const isMobile = useIsMobile();
+  const tools = useBrollWindowTools({
+    brollRegionPreference,
+    ...(projectStylePack ? { stockMood: projectStylePack.stockMood } : {}),
+  });
   const index = ed.selectedWindow;
 
   const spans = ed.brollTimelineSpans;
@@ -906,21 +900,7 @@ export function BrollWindowInspector({
     setSearchErrorNeedsKeys(false);
     setSearchCandidates(null);
     try {
-      const res = await fetch("/api/videos/broll-window/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // The project's Step-2 choices qualify this search exactly as they do
-        // the render pipeline's — otherwise a swapped window silently ignores them.
-        // The pinned Style Pack's Stock Mood is the SAME snapshot Step 2 shows
-        // read-only, so a swapped window is searched with the style the creator
-        // was promised; no pack = the pre-wave-1 body, unchanged.
-        body: JSON.stringify({
-          keyword: kw,
-          brollRegionPreference,
-          ...(projectStylePack ? { stockMood: projectStylePack.stockMood } : {}),
-        }),
-      });
-      const d = await res.json().catch(() => null);
+      const { data: d, ...res } = await tools.search(kw);
       if (!res.ok) {
         setSearchError(brollWindowSearchErrorMessage(res.status, d));
         setSearchErrorNeedsKeys(brollWindowSearchErrorNeedsApiKeys(d));
@@ -937,12 +917,7 @@ export function BrollWindowInspector({
   async function handleSelectCandidate(c: SearchCandidate) {
     setSelectingId(c.id);
     try {
-      const res = await fetch("/api/videos/broll-window/select", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ videoUrl: c.videoUrl, provider: c.provider, keyword: searchKeyword.trim() }),
-      });
-      const d = await res.json().catch(() => null);
+      const { data: d, ...res } = await tools.select(c, searchKeyword.trim());
       if (!res.ok || !d?.src) {
         toast.error(brollWindowSelectErrorMessage(res.status, d));
         return;
@@ -960,24 +935,11 @@ export function BrollWindowInspector({
     e.target.value = "";
     if (!file) return;
     setUploadError(null);
-    const ext = fileExt(file.name);
-    const isImage = IMAGE_EXTS.has(ext);
-    const isVideo = VIDEO_EXTS.has(ext);
-    if (!isImage && !isVideo) {
-      setUploadError("รองรับเฉพาะรูป (jpg/png/webp) หรือวิดีโอ (mp4/mov/webm)");
-      return;
-    }
-    const maxBytes = isImage ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES;
-    if (file.size > maxBytes) {
-      setUploadError(isImage ? "รูปใหญ่เกิน 20 MB" : "วิดีโอใหญ่เกิน 200 MB");
-      return;
-    }
+    const error = pictureFileError(file);
+    if (error) { setUploadError(error); return; }
     setUploadBusy(true);
     try {
-      const form = new FormData();
-      form.append("file", file);
-      const res = await fetch("/api/videos/broll-window/upload", { method: "POST", body: form });
-      const d = await res.json().catch(() => null);
+      const { data: d, ...res } = await tools.upload(file);
       if (!res.ok || !d?.src) { setUploadError(d?.message ?? `อัปโหลดไม่สำเร็จ (${res.status})`); return; }
       markEdited("upload", d.src, undefined, "อัปโหลด", d.clipDuration, undefined, d.stillImage === true);
     } catch {
@@ -1023,19 +985,10 @@ export function BrollWindowInspector({
       setPendingRerollRequestId(requestId);
     }
     try {
-      const res = await fetch("/api/videos/broll-window/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          requestId,
-          videoJobId,
-          sceneIndex: index!,
-          durationSec: windowDurationSec,
-          ...(selectedTreatment ? { treatment: selectedTreatment } : {}),
-          ...(customPrompt.trim() ? { prompt: customPrompt.trim() } : {}),
-        }),
+      const { data: d, ...res } = await tools.fetch("/api/videos/broll-window/generate", {
+        requestId, videoJobId, sceneIndex: index!, durationSec: windowDurationSec,
+        treatment: selectedTreatment || undefined, prompt: customPrompt,
       });
-      const d = await res.json().catch(() => null);
       // A definite HTTP response closes this attempt. Only an ambiguous network
       // failure or an unconfirmed refund keeps the same id so retry cannot
       // reserve credits twice.
