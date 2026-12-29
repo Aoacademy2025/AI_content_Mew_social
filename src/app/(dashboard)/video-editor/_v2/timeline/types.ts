@@ -458,6 +458,8 @@ export type SubtitleTool = {
   colors: { textColor: string; accentColor: string };
   /** Text or accent colour, `#rrggbb`, for the scope. */
   setColor: (which: "textColor" | "accentColor", color: string) => void;
+  /** Takes the chosen caption's own colours away, so it follows the colours of all again. */
+  clearColor?: () => void;
   /** "จังหวะคำ": cuts all cards anew, one step. */
   cardLen: V2CardLen;
   setCardLen: (cardLen: V2CardLen) => void;
@@ -554,6 +556,9 @@ export type PictureSettings = {
 
 /** One picture of "ใช้ซ้ำจากคลิปนี้". */
 export type PictureInClip = {
+  /** Metadata of the source for a single change across multiple windows. Duration in seconds, absent for stills. */
+  clipDuration?: number;
+  keyword?: string | null;
   /** Its file. No other in the list has it. */
   src: string;
   picture: ClipPicture;
