@@ -9,6 +9,7 @@ import {
 } from "@/lib/mcp/video-job";
 import { assertCurrentEditorExportSource } from "@/lib/editor-projects";
 import { validateBrollRerenderRequest } from "@/lib/broll-rerender";
+import { assertMcpRenderFree, McpRenderNotFreeError, webRerenderNotFree } from "@/lib/mcp/render-free";
 import { UNKNOWN_WINDOW_FILE_MESSAGE, windowWithUnknownFile } from "@/lib/own-broll-files.server";
 import { createDurableExportWithStagedLogo } from "@/lib/logo-export.server";
 import {
@@ -443,6 +444,11 @@ export async function enqueueBrollRerender(input: {
    */
   mcpExportAfter?: { appliedDraftWindowEdits: unknown[] };
   expectedPendingRevision?: number;
+  /**
+   * The web's detailed editor: refuse rather than charge. Asked here, before a job is made, and once more by the render
+   * route, because the free budget may be used up in between.
+   */
+  mustBeFree?: boolean;
 }): Promise<EditorEnqueueResult> {
   const { user, sourceJobId } = input;
   if (!sourceJobId) return refuse(400, "invalid_source", SOURCE_NOT_FOUND_MESSAGE);
@@ -458,6 +464,7 @@ export async function enqueueBrollRerender(input: {
       contentPreflightId: true,
       projectVisualContextJson: true,
       brandVisualAcceptanceJson: true,
+      ...(input.mustBeFree ? { outputJson: true } : {}),
     },
   });
   if (!srcJob || srcJob.userId !== user.id) return refuse(404, "source_not_found", SOURCE_NOT_FOUND_MESSAGE);
@@ -485,6 +492,17 @@ export async function enqueueBrollRerender(input: {
   }
   if (await inflightCapReached(user.id)) return refuse(429, "too_many_jobs", TOO_MANY_JOBS_MESSAGE);
 
+  if (input.mustBeFree) {
+    const { videoUrl, preview } = parseVideoJobOutput(srcJob.outputJson) ?? {};
+    try {
+      await assertMcpRenderFree({ userId: user.id, baseVideoUrl: videoUrl, rerender: { sourceConfig: preview?.config as Record<string, unknown> | undefined } });
+    } catch (error) {
+      if (!(error instanceof McpRenderNotFreeError)) throw error;
+      const { code, message } = webRerenderNotFree(error.reason === "rerender_budget_exhausted");
+      return refuse(409, code, message);
+    }
+  }
+
   // Inherit the SOURCE job's projectId (server-trusted — never a body projectId) so the
   // new job re-links the EditorProject on finish (finishJob sets activeJobId only when
   // job.projectId is set); otherwise reopening the project reverts to the pre-edit video.
@@ -500,6 +518,7 @@ export async function enqueueBrollRerender(input: {
       ...(requestRes.brollTransition ? { brollTransition: requestRes.brollTransition } : {}),
       ...(typeof requestRes.punchZoom === "boolean" ? { punchZoom: requestRes.punchZoom } : {}),
       ...rootLinkInput(input.rootJobId),
+      ...(input.mustBeFree ? { mcpMustBeFree: true } : {}),
       ...(input.rootJobId && input.mcpExportAfter
         ? {
             mcpExportAfterRerender: true,

@@ -11,6 +11,13 @@
 export const RERENDER_SKIP_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 export const RERENDER_SKIP_RATE_PER_HOUR = 10;
 
+/** The web's detailed editor never pays for putting pictures in: over the budget its job is refused with this. */
+export const FREE_RERENDERS_USED_CODE = "free_rerenders_used";
+export const FREE_RERENDERS_USED_MESSAGE = "ใส่ภาพใหม่ครบ 10 ครั้งในชั่วโมงนี้แล้ว ลองใหม่อีกครั้งภายหลัง ภาพที่เลือกไว้ยังอยู่";
+/** And with this when the clip itself has no free re-render: its own render was never paid for, or its sound is another. */
+export const RERENDER_NOT_FREE_CODE = "rerender_not_free";
+export const RERENDER_NOT_FREE_MESSAGE = "ใส่ภาพใหม่ในคลิปนี้แบบไม่เสียนาทีไม่ได้ เลยยังไม่ได้ใส่ให้ และไม่ได้ตัดนาที";
+
 const globalForRerenderBudget = globalThis as unknown as {
   __heroRerenderSkipHits?: Map<string, number[]>;
 };

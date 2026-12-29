@@ -1,7 +1,9 @@
 import { prisma } from "@/lib/prisma";
 import { isBurnAlreadyPaid } from "@/lib/clip-charge";
 import { rerenderSkipEligible } from "@/lib/broll-rerender";
-import { rerenderSkipBudgetAvailable } from "@/lib/rerender-skip-budget";
+import {
+  FREE_RERENDERS_USED_CODE, FREE_RERENDERS_USED_MESSAGE, RERENDER_NOT_FREE_CODE, RERENDER_NOT_FREE_MESSAGE, rerenderSkipBudgetAvailable,
+} from "@/lib/rerender-skip-budget";
 
 /**
  * T5 (ADR 0064, G4): MCP edit-and-export never creates a charge. The only paid render of an
@@ -16,6 +18,9 @@ import { rerenderSkipBudgetAvailable } from "@/lib/rerender-skip-budget";
  *  - `videoJobMustBeFree` — defence in depth inside /api/videos/render: a job the MCP path
  *    enqueued carries `inputJson.mcpMustBeFree = true`, and the render route FAILS such a job
  *    instead of charging it whenever neither free path applied at render time.
+ *
+ * The web's detailed editor asks for the same with `mustBeFree` on its B-roll re-render. Its job carries the flag
+ * without `mcpRootJobId`, and it gets codes and words of its own (`webRerenderNotFree`).
  */
 export const MCP_EXPORT_NOT_FREE_CODE = "export_not_free";
 
@@ -83,21 +88,26 @@ export async function assertMcpRenderFree(input: {
   }
 }
 
+/** The web's answer to a re-render that must be free and is not. `hourIsFull`: only because the budget is used up. */
+export const webRerenderNotFree = (hourIsFull: boolean): { code: string; message: string } => hourIsFull
+  ? { code: FREE_RERENDERS_USED_CODE, message: FREE_RERENDERS_USED_MESSAGE }
+  : { code: RERENDER_NOT_FREE_CODE, message: RERENDER_NOT_FREE_MESSAGE };
+
 /**
- * Does this (owner-scoped) VideoJob carry the MCP must-be-free flag? Read only when the render
+ * Does this (owner-scoped) VideoJob carry the must-be-free flag, and from whom? Read only when the render
  * route is about to CHARGE a service-actor render. Errors propagate: the route's outer catch
  * then fails the request before any reservation, which is the no-charge direction.
  */
-export async function videoJobMustBeFree(userId: string, videoJobId: string): Promise<boolean> {
+export async function videoJobMustBeFree(userId: string, videoJobId: string): Promise<false | "agent" | "web"> {
   const job = await prisma.videoJob.findFirst({
     where: { id: videoJobId, userId },
     select: { inputJson: true },
   });
   if (!job) return false;
   try {
-    const input = JSON.parse(job.inputJson) as unknown;
-    return !!input && typeof input === "object" && !Array.isArray(input)
-      && (input as Record<string, unknown>).mcpMustBeFree === true;
+    const input = JSON.parse(job.inputJson) as Record<string, unknown> | null;
+    if (input?.mcpMustBeFree !== true) return false;
+    return input.mcpRootJobId ? "agent" : "web";
   } catch {
     return false;
   }

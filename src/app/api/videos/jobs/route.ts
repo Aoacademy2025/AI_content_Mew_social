@@ -159,6 +159,8 @@ type Body = {
   startedFrom?: unknown;
   // Phase 2 free per-window re-render (mode: "broll-rerender")
   sourceJobId?: unknown; windowEdits?: unknown; brollTransition?: unknown;
+  // Only exactly `true` counts, sent by the detailed editor alone: refuse the re-render rather than take minutes for it.
+  mustBeFree?: unknown;
   // Wave 1 backlog: TTS pace / length target, presenter tighten, presenter punch-in zoom
   ttsSpeed?: unknown; targetDurationSec?: unknown;
   tighten?: unknown; tightenMaxGapMs?: unknown; tightenSpeed?: unknown;
@@ -376,6 +378,7 @@ export async function POST(req: Request) {
           brollTransition: body.brollTransition,
           punchZoom: body.punchZoom,
           expectedPendingRevision: num(body.expectedPendingRevision, 0, MAX_PENDING_EDIT_REVISION),
+          mustBeFree: body.mustBeFree === true,
           idempotencyKey,
           idempotencyFingerprint,
         });
