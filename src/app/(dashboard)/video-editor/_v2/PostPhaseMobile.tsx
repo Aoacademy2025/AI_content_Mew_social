@@ -519,15 +519,7 @@ export function PostPhaseMobile({
             onError={onPreviewError}
             className="h-full w-full object-cover"
           />
-          <StagedBrollPreview
-            config={ed.previewConfig}
-            transition={ed.brollTransitionDefault}
-            timeMs={ed.timeMs}
-            playing={ed.playing}
-            spans={ed.brollTimelineSpans}
-            edits={ed.windowEdits}
-            videoRef={ed.videoRef}
-          />
+          <StagedBrollPreview {...ed.stagedBroll} />
           <LogoOverlayPreview
             value={logoOverlay}
             asset={ed.logo.asset}

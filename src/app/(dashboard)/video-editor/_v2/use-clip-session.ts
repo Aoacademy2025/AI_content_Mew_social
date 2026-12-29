@@ -824,6 +824,7 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
       onPreviewVideoVolumeChange: editor.onPreviewVideoVolumeChange,
       syncPreviewVideoAudio: editor.syncPreviewVideoAudio,
       brollTransitionDefault: editor.brollTransitionDefault,
+      stagedPresenter: editor.stagedBroll.presenter,
       layerVisibility: editor.layerVisibility,
       plannedStatCards: editor.plannedStatCards,
       subtitleSuppressionEndMs: editor.subtitleSuppressionEndMs,

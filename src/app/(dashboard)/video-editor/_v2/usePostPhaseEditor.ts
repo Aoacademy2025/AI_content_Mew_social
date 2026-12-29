@@ -2473,6 +2473,9 @@ export function usePostPhaseEditor(
     ...persistedLayerVisibility,
     avatar: canToggleAvatar ? persistedLayerVisibility.avatar : true,
   };
+  const stagedPresenter = useMemo(() => isUploadedPresenter && effectiveLayerVisibility.avatar && preview?.avatarVideoUrl
+    ? { src: preview.avatarVideoUrl, ranges: cutawayPersonRanges ?? legacyCutawayBaseRanges } : undefined,
+  [isUploadedPresenter, effectiveLayerVisibility.avatar, preview?.avatarVideoUrl, cutawayPersonRanges, legacyCutawayBaseRanges]);
   const logoConfig = normalizeLogoOverlayConfig(logoOverlay);
   const editorLayerVisibility: Record<EditableEditorLayer, boolean> = {
     avatar: effectiveLayerVisibility.avatar,
@@ -4051,6 +4054,10 @@ export function usePostPhaseEditor(
     // For `useClipSession` on a clip page.
     effectiveWords,
     effectiveFullText,
+    stagedBroll: {
+      config: previewConfig, presenter: stagedPresenter, transition: brollTransitionDefault,
+      timeMs, playing, spans: brollTimelineSpans, edits: windowEdits, videoRef,
+    },
     presenterRanges: cutawayPersonRanges ?? legacyCutawayBaseRanges,
     madeLook,
     firstEmptyCaption,

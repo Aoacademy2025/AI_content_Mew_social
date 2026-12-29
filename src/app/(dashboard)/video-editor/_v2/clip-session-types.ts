@@ -256,6 +256,7 @@ export type ClipPlayback = Pick<
   /** What the motion cards in the picture say, so the subtitles do not say it twice. */
   | "motionCards"
 > & {
+  stagedPresenter?: PostPhaseEditor["stagedBroll"]["presenter"];
   /** The file of the clip did not load. */
   onVideoError: () => void;
   /** When each word is said. A caption that lights word by word follows it. */

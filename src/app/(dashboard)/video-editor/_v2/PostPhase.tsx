@@ -555,15 +555,7 @@ export function PostPhase({
                 className="h-full w-full object-cover"
                 style={{ borderRadius: radius.cardLg, border: `1px solid ${color.cardBorder}` }}
               />
-              <StagedBrollPreview
-                config={ed.previewConfig}
-                transition={ed.brollTransitionDefault}
-                timeMs={ed.timeMs}
-                playing={ed.playing}
-                spans={ed.brollTimelineSpans}
-                edits={ed.windowEdits}
-                videoRef={ed.videoRef}
-              />
+              <StagedBrollPreview {...ed.stagedBroll} />
               <LogoOverlayPreview
                 value={logoOverlay}
                 asset={ed.logo.asset}
