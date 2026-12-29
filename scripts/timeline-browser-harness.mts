@@ -23,6 +23,8 @@
  *   `pointsAt` brings it after `TIMELINE.previewAfterMs`; `calls("commandPreview.point")` has what the button told.
  * - Ruler and row names may be 14 px: mark them with `data-te-small`. Cards in a row may be narrow and as low as their
  *   row: `data-te-card`. The switch at the start of a row may be as low as its row: `data-te-switch`.
+ * - Words that a box cuts off are a fault, also in a card (`cutOff`). Where they end in "…" on purpose, mark the box that
+ *   draws the dots (`text-overflow: ellipsis`, `line-clamp`) with `data-te-dots`, and say the whole words another way.
  * - For the rest see `clip-browser-harness.mts`, on which this stands: `land`, `wind`, `shoot`, `focusOrder`, `contrast`.
  *
  * Run: node --conditions=react-server --import tsx scripts/verify-….mts, on Windows, macOS and Linux.
@@ -31,9 +33,11 @@
  */
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
+import type { Video } from "@prisma/client";
 import type { Page } from "puppeteer";
-import type { TimelineEditorModel, TimelineLeaving } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
-import { commandPointer, TIMELINE } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
+import type { TimelineEditorModel, TimelineLayout, TimelineLeaving } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
+import { commandPointer, hasMusic, press, TIMELINE } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
+import { LOOK_AVAILABLE_KEY } from "../src/lib/studio-look";
 import { NEW_EDITOR_KEY } from "../src/lib/use-studio-look";
 import { fingerprintVideoJobRequest } from "../src/lib/video-job-idempotency";
 import {
@@ -215,6 +219,72 @@ export async function letters(page: Page, skip = ""): Promise<string[]> {
   return [...new Set(small), ...await lettering(page, both(skip, SMALL))];
 }
 
+/**
+ * Every letter can be seen, or scrolled to: no box round it cuts it off, at a side or in its height. A strip that is
+ * pushed sideways (`mayScroll`) may leave its cards at the edges, but a card may not cut its own words. Words that end in
+ * "…" on purpose are marked with `data-te-dots`, on the box that draws the dots. Without the dots the mark counts nothing.
+ */
+export const cutOff = (page: Page, skip = "", mayScroll = "") => page.evaluate(([not, strips, dots]) => {
+  const { roots, texts } = window.__look;
+  const pen = document.createElement("canvas").getContext("2d")!;
+  const letters = new Intl.Segmenter("th", { granularity: "grapheme" });
+  const styles = new Map<Element, CSSStyleDeclaration>();
+  const styleOf = (node: Element) => styles.get(node) ?? styles.set(node, getComputedStyle(node)).get(node)!;
+  /** The next box that can cut it. What is laid over the page is not cut by the boxes it was written in. */
+  const outside = (node: Element) => /absolute|fixed/.test(styleOf(node).position) ? (node as HTMLElement).offsetParent : node.parentElement;
+  const inner = (box: Element) => {
+    const { left, top, width, height } = box.getBoundingClientRect();
+    const { offsetWidth, offsetHeight, clientLeft, clientTop, clientWidth, clientHeight } = box as HTMLElement;
+    const [x, y] = [width / offsetWidth || 1, height / offsetHeight || 1];
+    return { left: left + clientLeft * x, top: top + clientTop * y, right: left + (clientLeft + clientWidth) * x, bottom: top + (clientTop + clientHeight) * y };
+  };
+  const range = document.createRange();
+  /** The letters as they are drawn: a line is higher than what stands in it. */
+  const drawn = (text: Text, parent: Element) => {
+    const { fontStyle, fontWeight, fontSize, fontFamily } = styleOf(parent);
+    pen.font = `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`;
+    return [...letters.segment(text.data)].filter(({ segment }) => segment.trim()).flatMap(({ index, segment }) => {
+      range.setStart(text, index);
+      range.setEnd(text, index + segment.length);
+      const { left, right, top, height, width } = range.getBoundingClientRect();
+      const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down, actualBoundingBoxAscent, actualBoundingBoxDescent } = pen.measureText(segment);
+      const size = height / (up + down);
+      return width || height ? [{ left, right, top: top + (up - actualBoundingBoxAscent) * size, bottom: top + (up + actualBoundingBoxDescent) * size }] : [];
+    });
+  };
+  const wrong: string[] = [];
+  for (const { text, parent, content } of texts(not)) {
+    const strip = strips ? parent.closest(strips) : null;
+    let [across, down] = [true, true];
+    let seen: ReturnType<typeof drawn> | null = null;
+    for (let box: Element | null = parent; box && roots()[0].contains(box) && (across || down); box = outside(box)) {
+      const { display, overflowX, overflowY, textOverflow, webkitLineClamp } = styleOf(box);
+      if (/^(inline|contents)$/.test(display)) continue;
+      if (strip && box.contains(strip)) across = false;
+      if (/auto|scroll/.test(overflowX)) across = false;
+      if (/auto|scroll/.test(overflowY)) down = false;
+      const [atSides, inHeight] = [across && /hidden|clip/.test(overflowX), down && /hidden|clip/.test(overflowY)];
+      if (!atSides && !inHeight) continue;
+      seen ??= drawn(text, parent);
+      const edge = inner(box);
+      if (box.matches(dots)) {
+        // What the dots stand for is not looked for further out either.
+        if (webkitLineClamp !== "none") seen = seen.filter(({ top }) => top < edge.bottom - 1);
+        else if (textOverflow === "ellipsis") seen = seen.filter(({ left }) => left < edge.right - 1).map((one) => ({ ...one, right: Math.min(one.right, edge.right) }));
+      }
+      const most = (over: (one: (typeof seen & object)[number]) => number) => Math.max(0, ...seen!.map(over));
+      const [side, px] = ([
+        ["left", atSides ? most(({ left }) => edge.left - left) : 0], ["right", atSides ? most(({ right }) => right - edge.right) : 0],
+        ["top", inHeight ? most(({ top }) => edge.top - top) : 0], ["bottom", inHeight ? most(({ bottom }) => bottom - edge.bottom) : 0],
+      ] as const).reduce((one, other) => other[1] > one[1] ? other : one);
+      if (px <= 1) continue;
+      wrong.push(`"${content}" is cut off at its ${side}: ${Math.round(px)}px, by <${box.tagName.toLowerCase()} class="${box.getAttribute("class") ?? ""}">`);
+      break;
+    }
+  }
+  return [...new Set(wrong)];
+}, [skip, mayScroll, "[data-te-dots]"] as const);
+
 export type TimelineMeasures = {
   /** This state has its one main button, or none. Left out: not looked at (a part without one). */
   main?: boolean;
@@ -232,6 +302,7 @@ export async function measureTimeline(page: Page, { main, skip, mayScroll }: Tim
     sideways: await sidewaysScroll(page, mayScroll),
     targets: await pressable(page, skip),
     lettering: await letters(page, skip),
+    cut: await cutOff(page, skip, mayScroll),
     contrast: await contrast(page, skip),
     focus: (await focusOrder(page, skip)).problems,
   };
@@ -257,6 +328,7 @@ import { MoreSettings } from "${TIMELINE_FOLDER}/MoreSettings";
 import { pointsAt, press, useTime } from "${TIMELINE_FOLDER}/types";
 let fault = "";
 window.__fault = (name) => { fault = name; window.__timeline.change({}); };
+const cut = { narrow: { width: 24, overflow: "hidden", whiteSpace: "nowrap" }, flat: { height: 8, overflow: "hidden" } };
 const plain = { display: "inline-grid", placeItems: "center", minWidth: 40, minHeight: 40, padding: "0 12px", background: "#fff", border: "2px solid" };
 const Do = ({ model, command, mark = "command" }) => <button type="button" {...{ ["data-" + mark]: command.id }} {...pointsAt(model, command.id)} data-will={model.commandPreview.shown?.done && model.commandPreview.shown.id === command.id || undefined} aria-disabled={!command.available} style={{ ...plain, minHeight: fault === "low" ? 34 : fault === "phone" ? 41 : 44 }} onClick={() => press(command, model.say)}>{command.name}</button>;
 const Said = ({ model }) => <p role="status" style={{ position: "absolute", top: 70, left: 24, background: "var(--pk-paper)" }}>{model.said?.words}</p>;
@@ -296,7 +368,7 @@ const parts = {
   Notices: Said,
   CaptionList: ({ model, layout }) => <p style={{ padding: "8px 24px" }}>{layout.list ? <button type="button" style={plain} onClick={() => layout.list.setOpen(true)}>ซับทั้งหมด</button> : model.words.captions[0]?.text}</p>,
   ClipStage: ({ session }) => <video ref={session.player.videoRef} src={session.player.previewVideoUrl} muted playsInline style={{ height: "100%", aspectRatio: "9 / 16" }} />,
-  MiddleBar: ({ model, layout }) => (
+  MiddleBar: ({ model, layout }) => (window.__sizes = layout.sizes) && (
     <div style={{ display: "flex", gap: 12, alignItems: "center", height: "100%", padding: "0 24px" }}>
       {model.chosen?.commands.map((command) => <Do key={command.id} model={model} command={command} />)}
       <button type="button" data-play style={plain} onClick={model.transport.toggle}>เล่น</button><Clock model={model} />
@@ -308,7 +380,7 @@ const parts = {
       <><div style={{ display: "flex", gap: 12 }}>{model.picture.chosen && [model.picture.chosen.shorter, model.picture.chosen.longer].map((command) => <Do key={command.id} model={model} command={command} mark="len" />)}</div>
         {model.picture.reuse.list.map(({ src, numbers, inUse }) => <button key={src} type="button" data-reuse={src} aria-pressed={inUse} style={plain} onClick={() => model.picture.reuse.use(model.picture.chosen.window.index, src)}>{"ภาพ " + numbers.join(", ")}</button>)}</>),
     music: ({ model }) => (
-      <><p style={{ color: fault === "pale" ? "#a89f92" : undefined }}>เพลงประกอบ</p>{fault === "wide" && <p style={{ marginLeft: 900 }}>กว้าง</p>}
+      <><p style={{ color: fault === "pale" ? "#a89f92" : undefined, ...cut[fault] }}>เพลงประกอบ</p>{fault === "wide" && <p style={{ marginLeft: 900 }}>กว้าง</p>}
         {fault === "notab" && <button type="button" tabIndex={-1} style={plain}>แก้</button>}
         {fault === "second" && <GoButton style={{ marginBottom: 40 }}>อีกปุ่ม</GoButton>}
         <MoreSettings tab="music" wanted={!!model.panel.wish}><button type="button" data-inside style={plain} onClick={model.panel.done}>เสียงดนตรี</button></MoreSettings></>),
@@ -316,7 +388,7 @@ const parts = {
 };`;
 
 declare global {
-  interface Window { __fault: (name: string) => void }
+  interface Window { __fault: (name: string) => void; __sizes: TimelineLayout["sizes"] }
 }
 
 /** What is true of every sample, whoever draws it. */
@@ -329,6 +401,16 @@ function checkSample(name: TimelineSampleName) {
   if (model.selection) assert.ok(model.rows[model.selection.row]?.cards.some(({ id }) => id === model.selection!.id), "what is chosen is there");
   assert.equal(model.chosen === null, model.selection === null, "what is chosen has its commands");
   assert.equal(session.captions, model.words.captions, "the clip shows the same words");
+  const [cards, making] = [model.rows.captions.cards, model.exporting.state];
+  if (making.step === "empty-caption") assert.equal(cards.find(({ id }) => id === making.cardId)?.empty, true, "the caption that stops the file is empty");
+
+  // Row, panel and file go by one rule.
+  const { rows: { music: song }, music, exporting } = model;
+  const isOn = hasMusic(session.music);
+  assert.deepEqual([song.shown?.on ?? false, music.isOn, exporting.hasMusic, exporting.withoutMusicToo !== null], [isOn, isOn, isOn, isOn], "is there music");
+  assert.equal(song.cards.length, song.shown ? 1 : 0, "a song to switch on or off has its card");
+  assert.deepEqual([music.value, music.isFirst, music.backToFirst !== null], [session.music.value, !session.music.changed, session.music.baseHasMusic]);
+  assert.ok(!music.level.available || music.value.track, "only a song of the library can be made louder");
 
   // "ใช้ซ้ำจากคลิปนี้"
   const { windows, chosen, reuse } = model.picture;
@@ -385,6 +467,71 @@ async function checkItself() {
       try { checkSample(name); } catch (error) { throw new Error(`${name}: ${(error as Error).message}`); }
     }
   });
+  check("music goes quiet and comes back as it was, by the switch of the row, the panel and the command", async () => {
+    const quietly = {
+      "the switch": ({ rows }: TimelineEditorModel) => rows.music.shown!.set(false),
+      "the panel": ({ music }: TimelineEditorModel) => music.set({ track: null }),
+      "the command": ({ chosen }: TimelineEditorModel) => press(chosen!.commands.find(({ id }) => id === "music-remove")!, assert.fail),
+    };
+    const other = { track: "/music/other.mp3", volume: .6, ducking: true };
+    const changes = { "its first song": () => {}, "another song": ({ music }: TimelineEditorModel) => { music.set({ track: other.track }); music.set({ volume: other.volume }); } };
+    for (const [how, quiet] of Object.entries(quietly)) for (const sample of ["normal", "musicOnlyInFilm", "noMusic"] as const) for (const [what, change] of Object.entries(changes)) {
+      const timeline = openTimeline(sample);
+      const now = () => timeline.now().model;
+      change(now());
+      const [{ music: before, rows }, { music: played }] = [now(), timeline.now().session];
+      if (sample === "noMusic" && what === "its first song") {
+        assert.deepEqual([before.isOn, before.backToFirst, rows.music, now().exporting.hasMusic], [false, null, { shown: null, cards: [] }, false]);
+        continue;
+      }
+      const title = `${sample}, ${what}, ${how}`;
+      if (what === "another song") assert.deepEqual(before.value, other, title);
+      assert.equal(before.isOn, true, title);
+      now().select({ row: "music", id: "music-0" });
+      quiet(now());
+      assert.deepEqual([now().music.isOn, now().rows.music.shown!.on, now().exporting.hasMusic, now().exporting.withoutMusicToo], [false, false, false, null], title);
+      assert.deepEqual(now().rows.music.cards, rows.music.cards, `${title}: its card stays`);
+      now().rows.music.shown!.set(true);
+      assert.deepEqual([timeline.now().session.music, now().music.isFirst], [played, before.isFirst], title);
+      now().history.undo.run();
+      assert.equal(now().music.isOn, false, `${title}: one step`);
+    }
+  });
+  check("a caption never becomes too short nor lies over another one, and what is chosen is there after undo", async () => {
+    const timeline = openTimeline("normal");
+    const now = () => timeline.now().model;
+    const { captions } = now().words;
+    /** How long each is seen: until the next one begins. */
+    const lengths = () => now().words.captions.map(({ startMs, endMs }, at, all) => Math.min(endMs, all[at + 1]?.startMs ?? now().transport.durationMs) - startMs);
+    // A clip may bring one that is shorter. It is left as it is.
+    const least = lengths().map((ms) => Math.min(ms, TIMELINE.captionMinMs));
+    const moves = [[2, 0, 0], [2, 99_999, 99_999], [2, captions[2].startMs, 99_999], [2, captions[2].endMs - 50, captions[2].endMs], [captions.length - 1, 99_999, 99_999]] as const;
+    for (const [index, startMs, endMs] of moves) {
+      now().drag.start();
+      now().drag.change({ row: "captions", cards: [{ index, startMs, endMs }] });
+      assert.ok(lengths().every((ms, at) => ms >= least[at]), `${index} to ${startMs}, ${endMs}: ${lengths()}`);
+      now().drag.cancel();
+      assert.equal(now().words.captions, captions);
+    }
+
+    // The last one goes, and a new one may stand in its place, but not in the last moment of the clip.
+    const last = now().words.captions.at(-1)!;
+    now().select({ row: "captions", id: now().rows.captions.cards.at(-1)!.id });
+    now().chosen!.commands.find(({ id }) => id === "caption-delete")!.run();
+    timeline.change({ timeMs: last.endMs - 200 });
+    assert.equal(now().words.add.available, false);
+    timeline.change({ timeMs: last.startMs + 10 });
+    now().words.add.run();
+    const added = now().selection!;
+    assert.ok(added.id.startsWith("new-") && lengths().at(-1)! >= TIMELINE.captionMinMs);
+    now().history.undo.run();
+    assert.deepEqual([now().selection, now().chosen], [null, null], "the new one is gone");
+    now().history.redo.run();
+    assert.ok(now().rows.captions.cards.some(({ id }) => id === added.id));
+    now().select({ row: "captions", id: "caption-1" });
+    now().history.undo.run();
+    assert.equal(now().selection!.id, "caption-1", "what is still there stays chosen");
+  });
   for (const [half, sizes] of [["wide", TIMELINE_SIZES.slice(0, 4)], ["narrow", TIMELINE_SIZES.slice(4)]] as const) {
     check(`parts that are right: nothing is found at the ${half} widths`, async () => {
       const { page, close } = await open("chosenCaption", { size: sizes[0], desk: { tab: "music" } });
@@ -393,20 +540,60 @@ async function checkItself() {
     });
   }
 
-  const faults: Record<string, [measure: string, says: RegExp, size?: readonly [number, number]]> = {
+  const faults: Record<string, [measures: string, says: RegExp]> = {
     low: ["targets", /^"[^"]+" is \d+ x 34, not 40$/], switch: ["targets", /^"แสดง [a-z]+" is 30 x 30, not 40$/],
     unmarked: ["lettering", /^"0:00" is 14px$/], tiny: ["lettering", /^"0:00" is 13px$/],
-    pale: ["contrast", /"เพลงประกอบ" has a contrast of 2\./], wide: ["sideways", /^"กว้าง" leaves the window$/],
+    pale: ["contrast", /"เพลงประกอบ" has a contrast of 2\./], wide: ["sideways, cut", /^"กว้าง" leaves the window$/],
     notab: ["focus", /"แก้" is never reached with Tab/], second: ["first", /2 main buttons/],
+    narrow: ["cut", /^"เพลงประกอบ" is cut off at its right: \d\dpx, by <p /], flat: ["cut", /^"เพลงประกอบ" is cut off at its bottom: \d+px, by <p /],
   };
-  check(`each fault is found by its own measure and by no other: ${Object.keys(faults).join(", ")}`, async () => {
+  check(`each fault is found by its own measures and by no other: ${Object.keys(faults).join(", ")}`, async () => {
     const { page, close } = await open("chosenCaption", { desk: { tab: "music" } });
-    for (const [name, [where, says]] of Object.entries(faults)) {
+    for (const [name, [measures, says]] of Object.entries(faults)) {
       await page.evaluate((one) => window.__fault(one), name);
       const found = await measureTimeline(page, { main: true, ...lines });
-      assert.deepEqual(Object.keys(found), [where], `${name}: ${JSON.stringify(found)}`);
-      assert.match(found[where][0], says);
+      assert.equal(Object.keys(found).join(", "), measures, `${name}: ${JSON.stringify(found)}`);
+      assert.match(Object.values(found)[0][0], says);
     }
+    await close();
+  });
+  check("words that are cut off: what cuts, what scrolls, and dots that are meant", async () => {
+    const { page, close } = await open("normal");
+    const LONG = "แมวส้มนอนหลับอยู่ริมหน้าต่างทั้งวัน";
+    const cases: [html: string, cutAt: string | null][] = [
+      [`<div style="width:90px;overflow:hidden"><p style="white-space:nowrap">${LONG}</p></div>`, "right"],
+      [`<div style="width:90px;overflow:clip"><p style="white-space:nowrap;direction:rtl">${LONG}</p></div>`, "left"],
+      [`<div style="width:90px;height:40px;overflow:hidden"><p>${LONG}</p></div>`, "bottom"],
+      [`<div style="height:30px;overflow:hidden"><p style="margin-top:-12px">${LONG}</p></div>`, "top"],
+      // Every line fits, the letters stand higher than it.
+      [`<p style="line-height:.5;overflow:hidden">ปี่ นี้ ญฐ</p>`, "top"],
+      [`<p style="line-height:1.45;overflow:hidden">ปี่ นี้ ญฐ</p>`, null],
+      [`<div style="width:90px;height:40px;overflow:auto"><p style="white-space:nowrap">${LONG}</p><p>${LONG}</p></div>`, null],
+      // Scrolls down only, and is cut at the side.
+      [`<div style="width:90px;height:40px;overflow:hidden auto"><p style="white-space:nowrap">${LONG}</p></div>`, "right"],
+      // Over the page, although it is written in a small box.
+      [`<div style="width:20px;height:20px;overflow:hidden"><p style="position:absolute;white-space:nowrap">${LONG}</p></div>`, null],
+      [`<div style="position:relative;width:20px;height:20px;overflow:hidden"><p style="position:absolute;white-space:nowrap">${LONG}</p></div>`, "right"],
+      // The time line moves its row; the card moves with it.
+      [`<div style="width:90px;overflow:hidden"><div data-row style="display:flex;translate:-60px"><div data-te-card style="flex:none">${LONG}</div></div></div>`, null],
+      [`<div style="width:90px;overflow:hidden"><div data-row style="display:flex"><div data-te-card style="flex:none;width:60px;overflow:hidden;white-space:nowrap">${LONG}</div></div></div>`, "right"],
+      [`<div data-te-dots style="width:90px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${LONG}</div>`, null],
+      [`<div style="width:90px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${LONG}</div>`, "right"],
+      [`<div data-te-dots style="width:90px;overflow:hidden;white-space:nowrap">${LONG}</div>`, "right"],
+      [`<div data-te-dots style="width:90px;height:9px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">${LONG}</div>`, "bottom"],
+      [`<div data-te-dots style="width:120px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2">${LONG}</div>`, null],
+    ];
+    const found = await page.evaluate(() => { document.querySelector("#part")!.innerHTML = '<div class="pk te" id="case"></div>'; }).then(async () => {
+      const all: (string | null)[] = [];
+      for (const [html] of cases) {
+        await page.evaluate((inside) => { document.querySelector("#case")!.innerHTML = inside; }, html);
+        const [first = null, ...more] = await cutOff(page, "", "[data-row]");
+        assert.deepEqual(more, []);
+        all.push(first && /at its (\w+)/.exec(first)![1]);
+      }
+      return all;
+    });
+    assert.deepEqual(cases.map(([html], at) => [html, found[at]]), cases);
     await close();
   });
   check("41 px is enough on a computer and too little on a phone, where a row is no excuse either", async () => {
@@ -677,6 +864,38 @@ async function checkItself() {
     await close();
   });
 
+  for (const [width, height] of [...TIMELINE_SIZES.filter(([width]) => width >= TIMELINE.computerFromPx), [1920, 1080]] as const) {
+    check(`one side alone as wide as it goes, at ${width}x${height}: the clip keeps its place, also after a reload`, async () => {
+      const { page, close } = await open("normal", { size: [width, height] });
+      const seen = () => page.evaluate(() => {
+        const [list, clip, panel] = ["list", "clip", "side"].map((place) => Math.round(document.querySelector(`.te-${place}`)!.getBoundingClientRect().width));
+        const { list: { max: ofList }, panel: { max: ofPanel } } = window.__sizes;
+        return { clip, list, panel, most: { list: ofList, panel: ofPanel }, sum: list + clip + panel };
+      });
+      const designed = await seen();
+      const sides = width >= TIMELINE.wideFromPx ? ["list", "panel"] as const : ["panel"] as const;
+      // The list was dragged in a wider window, and is behind its button now.
+      if (sides.length === 1) {
+        await page.evaluate(() => window.__sizes.list.set(500));
+        await land(page);
+        assert.deepEqual(await seen(), designed);
+      }
+      for (const side of sides) {
+        await page.evaluate((which) => window.__sizes[which].set(window.__sizes[which].max), side);
+        for (const how of ["dragged", "after a reload"]) {
+          await land(page);
+          const now = await seen();
+          const says = `${side} ${how}: ${JSON.stringify(now)}`;
+          assert.ok(now.clip >= Math.min(designed.clip, 250) - 1, says);
+          assert.ok(Math.abs(now[side] - now.most[side]) <= 1, `as wide as it says, ${says}`);
+          assert.ok(now.panel >= 460 && (sides.length === 1 || now.list >= 320) && now.sum === width, says);
+          if (how === "dragged") { await page.reload(); await page.waitForSelector(".te-clip"); }
+        }
+        await page.evaluate((which) => window.__sizes[which].set(null), side);
+      }
+      await close();
+    });
+  }
   check("ปรับเพิ่ม: closed at first, remembered for its tab, and opened by a wish that lives in it", async () => {
     const { page, change, now, close } = await open("chosenMusic");
     const isOpen = () => page.$eval(".te-more-by", (by) => [by.getAttribute("aria-expanded"), !!document.querySelector("[data-inside]")]);
@@ -724,11 +943,12 @@ const Address = () => {
 const isLoad = location.pathname === "/video-editor";
 if (isLoad) {
   new Function(LOOK_BEFORE_PAINT_SCRIPT)();
-  const memory = { ...localStorage };
-  localStorage.clear();
+  // A server has no storage at all, which is something else than an empty one.
+  const storage = Object.getOwnPropertyDescriptor(window, "localStorage");
+  Object.defineProperty(window, "localStorage", { configurable: true, value: null });
   const page = document.createElement("div");
   page.innerHTML = onTheServer(<DashboardLayout><Address /></DashboardLayout>);
-  for (const [key, value] of Object.entries(memory)) localStorage.setItem(key, value);
+  Object.defineProperty(window, "localStorage", storage);
   document.getElementById("root").hidden = true;
   document.body.append(page);
   window.__mounted = [];
@@ -749,7 +969,7 @@ const ENTRY_STUBS = {
   "@/lib/studio-look": `export * from "./src/lib/studio-look";`,
   // Beside the real one: the page as it was before there was an entry, to compare with.
   "./_v2/timeline/EditorEntry": `import { EditorEntry as Real } from "${TIMELINE_FOLDER}/EditorEntry";
-export const EditorEntry = ({ children }) => localStorage.getItem("without-entry") ? children : <Real>{children}</Real>;`,
+export const EditorEntry = ({ children }) => localStorage?.getItem("without-entry") ? children : <Real>{children}</Real>;`,
   "./_v2/EditorV2Shell": `${MOUNTED}
 import { EditorV2Shell as Real } from "./src/app/(dashboard)/video-editor/_v2/EditorV2Shell";
 export const EditorV2Shell = (props) => { useMounted("old"); return <Real {...props} />; };`,
@@ -785,10 +1005,12 @@ const View = ({ props }) => { window.__status = props.status; return <TimelineEd
   const newClip = (more = {}) => studio.clip({ lines: LINES, durationMs: 9_000, draft: { mode: "script", script: LINES.join(" ") }, ...more });
 
   type Visit = {
-    /** What the account answers. "never": nothing comes. Default: the new editor. */
-    account?: boolean | "never" | (() => Promise<boolean>);
-    /** What this browser knows of it. Null: it has not been told yet. */
+    /** What the account answers. "never": nothing comes. "fails": the server is down. Default: the new editor. */
+    account?: boolean | "never" | "fails" | (() => Promise<boolean>);
+    /** What this browser remembers of it. Null: it has not been told yet. */
     known?: "1" | "0" | null;
+    /** Null: this browser does not know either whether the person has the new look. */
+    look?: null;
     search?: string;
     /** Changes an answer of the studio. */
     changed?: (request: Request, body: Record<string, unknown>) => Record<string, unknown>;
@@ -797,7 +1019,7 @@ const View = ({ props }) => { window.__status = props.status; return <TimelineEd
     before?: (page: Page) => Promise<unknown>;
   };
   /** A new page load at the editor's address, or, without `load`, a change of page inside the app. */
-  async function visit(clip: Clip, { account = true, known = "1", search = `?projectId=${clip.id}&detail=1`, changed, instead, before }: Visit = {}, load = true) {
+  async function visit(clip: Clip, { account = true, known = "1", look, search = `?projectId=${clip.id}&detail=1`, changed, instead, before }: Visit = {}, load = true) {
     let settled = false;
     const opened = await open("ready", {
       netErrors: true,
@@ -807,6 +1029,7 @@ const View = ({ props }) => { window.__status = props.status; return <TimelineEd
         const answer = await clip.answer(request);
         if (request.path === "/api/user/me" && answer) {
           if (account === "never" && settled) return "never";
+          if (account === "fails" && settled) return { status: 500, body: { error: "down" } };
           const mayUse = typeof account === "function" ? settled && await account() : account === true;
           return { ...answer, body: { ...answer.body as object, newEditorAvailable: mayUse } };
         }
@@ -816,6 +1039,8 @@ const View = ({ props }) => { window.__status = props.status; return <TimelineEd
     const { page, requests } = opened;
     await studio.serveMedia(page);
     await page.evaluate((key, value) => { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); }, NEW_EDITOR_KEY, known);
+    // The harness gives every new document the new look, before this.
+    if (look === null) await page.evaluateOnNewDocument((key) => localStorage.removeItem(key), LOOK_AVAILABLE_KEY);
     settled = true;
     await before?.(page);
     requests.length = 0;
@@ -845,6 +1070,17 @@ const View = ({ props }) => { window.__status = props.status; return <TimelineEd
       /\/videos\/jobs\/[^/]+$/.test(path) && !work.done ? { ...body, status: "processing", progress: 40, output: undefined, mediaState: undefined } : body;
     return { work, changed };
   };
+  /** The first `count` questions about this project get no answer. */
+  const deaf = (clip: Clip, count = 1): Answerer => ({ method, path }) =>
+    method === "GET" && path === `/api/editor-projects/${clip.id}` && count-- > 0 ? "never" : null;
+  /** The shell has opened the clip itself. */
+  const inShell = (page: Page) => page.waitForFunction(() => window.__mounted.at(-1) === "old" && document.querySelectorAll("video").length > 0, { timeout: 20_000 });
+  const later = (ms: number, may: boolean) => async () => { await wait(ms); return may; };
+  /** The questions about clips that were given up. */
+  const givenUp = (page: Page, ended: string[]) => page.on("requestfailed", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/api/editor-projects/")) ended.push(pathname);
+  });
   const expired = ({ path }: Request, body: Record<string, unknown>) =>
     /\/videos\/jobs\/[^/]+$/.test(path) && body.status === "done" ? { ...body, mediaState: { status: "expired", expiredAt: "2026-12-01T00:00:00.000Z", canRerender: true } } : body;
 
@@ -888,6 +1124,96 @@ const View = ({ props }) => { window.__status = props.status; return <TimelineEd
     await close();
   });
 
+  // What this browser remembers prepares the page. Only an answer of this visit opens it.
+  for (const [says, account] of [["a slow no", later(1_200, false)], ["no answer", "never"], ["an error", "fails"]] as const) {
+    check(`a remembered yes, and now ${says}: the shell opens the clip`, async () => {
+      const clip = await newClip();
+      const { page, close } = await visit(clip, { account });
+      await inShell(page);
+      await stood(page, ["old"], 9);
+      await close();
+    });
+    check(`a remembered yes, and now ${says}: a clip that was just made stays with the shell`, async () => {
+      const clip = await newClip();
+      const { work, changed } = making();
+      const { page, close } = await visit(clip, { search: `?projectId=${clip.id}`, changed, account });
+      await stood(page, ["old"], 9);
+      work.done = true;
+      await inShell(page);
+      await stood(page, ["old"], 9);
+      assert.equal(await address(page), `/video-editor?projectId=${clip.id}`);
+      await close();
+    });
+  }
+  check("a browser that knows nothing of this person, and the account says yes: the new page", async () => {
+    const clip = await newClip();
+    const { page, close } = await visit(clip, { known: null, look: null, account: later(650, true) });
+    await stood(page, ["new"]);
+    assert.deepEqual(await page.evaluate((...keys) => keys.map((key) => localStorage.getItem(key)), LOOK_AVAILABLE_KEY, NEW_EDITOR_KEY), ["1", "1"]);
+    await close();
+  });
+  check("a browser that knows nothing of this person, and the account says no: the shell, and nothing was hidden", async () => {
+    const clip = await newClip();
+    const { page, close } = await visit(clip, {
+      known: null, look: null, account: later(650, false),
+      before: (page) => page.evaluateOnNewDocument(() => new MutationObserver(() => {
+        if (document.documentElement.hasAttribute("data-editor-held")) Object.assign(window, { __held: true });
+      }).observe(document, { attributes: true, subtree: true, attributeFilter: ["data-editor-held"] })),
+    });
+    await inShell(page);
+    await stood(page, ["old"]);
+    assert.equal(await page.evaluate(() => "__held" in window), false);
+    await close();
+  });
+  for (const known of [null, "1"] as const) {
+    check(`both answers are slow${known ? ", and a yes is remembered" : ""}: the shell, also when the yes comes later, and what was asked for the page has ended`, async () => {
+      const clip = await newClip();
+      const ended: string[] = [];
+      let asked = 0;
+      const { page, close } = await visit(clip, {
+        known, account: later(4_400, true), instead: deaf(clip),
+        before: async (page) => {
+          givenUp(page, ended);
+          page.on("request", (request) => { asked ||= request.url().endsWith("/api/user/me") ? Date.now() : 0; });
+        },
+      });
+      await page.waitForFunction(() => window.__mounted?.length > 0);
+      const waited = Date.now() - asked;
+      assert.ok(waited > 2_500 && waited < 4_300, `one deadline for both: ${waited} ms`);
+      await inShell(page);
+      await stood(page, ["old"], 1);
+      await page.waitForFunction((key) => localStorage.getItem(key) === "1" && performance.now() > 6_000, {}, NEW_EDITOR_KEY);
+      await stood(page, ["old"]);
+      assert.deepEqual(ended, [`/api/editor-projects/${clip.id}`]);
+      await close();
+    });
+  }
+  check("a no counts at once: nobody waits for the clip, whose question has ended", async () => {
+    const clip = await newClip();
+    const ended: string[] = [];
+    const { page, close } = await visit(clip, {
+      known: null, account: later(200, false), instead: deaf(clip),
+      before: async (page) => { givenUp(page, ended); },
+    });
+    await page.waitForFunction(() => window.__mounted?.length > 0);
+    const waited = await page.evaluate(() => {
+      const said = performance.getEntriesByType("resource").find(({ name }) => name.endsWith("/api/user/me")) as PerformanceResourceTiming;
+      return performance.now() - said.responseEnd;
+    });
+    assert.ok(waited < 1_500, `${Math.round(waited)} ms after the no`);
+    await inShell(page);
+    await stood(page, ["old"]);
+    assert.deepEqual(ended, [`/api/editor-projects/${clip.id}`]);
+    await close();
+  });
+  check("a yes in time and a slow clip: the shell, which finds the clip itself and hands it over", async () => {
+    const clip = await newClip();
+    const { page, close } = await visit(clip, { instead: deaf(clip) });
+    await stood(page, ["old", "new"]);
+    assert.equal(await address(page), detail(clip));
+    await close();
+  });
+
   check("a clip that was just made: the shell waits with it and hands it over", async () => {
     const clip = await newClip();
     const { work, changed } = making();
@@ -923,13 +1249,119 @@ const View = ({ props }) => { window.__status = props.status; return <TimelineEd
     assert.equal(await page.title(), title);
     await close();
   });
-  check("?resume=: the shell opens the clip this browser remembers and hands it over", async () => {
-    const clip = await newClip();
-    const { page, close } = await visit(clip, {
-      search: `?resume=${clip.root.id}`, before: (page) => page.evaluate((id) => localStorage.setItem("editor-v2-project-id", id), clip.id),
+  // "?resume=" names a video. What this browser remembers may be another clip.
+  const REMEMBERED = "editor-v2-project-id";
+  const remember = (clip: Clip) => (page: Page) => page.evaluate((key, id) => localStorage.setItem(key, id), REMEMBERED, clip.id);
+  /** What `GET /api/videos/[id]` answers of the video: its whole row. */
+  const resumed = (projectId: string | null, of?: Clip): Answerer => (request) => request.path === "/api/videos/video-b"
+    ? { body: { id: "video-b", projectId, status: "PENDING" } satisfies Partial<Video> }
+    : of && [of.id, of.root.id].some((id) => request.path.includes(id)) ? of.answer(request) : null;
+  for (const load of [true, false]) for (const isEmpty of [false, true]) {
+    check(`?resume=, by ${load ? "a page load" : "a change of page"}, ${isEmpty ? "in an empty browser" : "with another clip remembered"}: the clip of that video`, async () => {
+      const [other, clip] = [await newClip(), await newClip()];
+      const { page, requests, close } = await visit(other, { search: "?resume=video-b", instead: resumed(clip.id, clip), before: isEmpty ? undefined : remember(other) }, load);
+      await stood(page, ["new"]);
+      assert.equal(await address(page), detail(clip));
+      assert.deepEqual(requests.filter(({ path }) => path.includes(other.id)), [], "nobody asked for the other one");
+      await close();
     });
+  }
+  check("?resume= of a clip that is being made: the shell with that one, which hands it over", async () => {
+    const [other, clip] = [await newClip(), await newClip()];
+    const { work, changed } = making();
+    const answers = resumed(clip.id, clip);
+    const { page, close } = await visit(other, {
+      search: "?resume=video-b", before: remember(other),
+      instead: async (request) => {
+        const answer = await answers(request);
+        return answer && typeof answer === "object" ? { ...answer, body: changed(request, answer.body as Record<string, unknown>) } : answer;
+      },
+    });
+    await stood(page, ["old"]);
+    assert.equal(await address(page), detail(clip));
+    work.done = true;
     await stood(page, ["old", "new"]);
     assert.equal(await address(page), detail(clip));
+    await close();
+  });
+  for (const [why, answers] of [
+    ["has no project", resumed(null)],
+    ["is not there", ({ path }) => path === "/api/videos/video-b" ? { status: 404, body: { error: "Video not found" } } : null],
+    ["is not answered for", ({ path }) => path === "/api/videos/video-b" ? "never" : null],
+  ] as [string, Answerer][]) {
+    check(`?resume= of a video that ${why}: the shell as today, and what it opens is not handed over`, async () => {
+      const other = await newClip();
+      const { page, close } = await visit(other, { search: "?resume=video-b", instead: answers, before: remember(other) });
+      await inShell(page);
+      await stood(page, ["old"]);
+      assert.equal(await address(page), "/video-editor?resume=video-b");
+      await close();
+    });
+  }
+
+  // A clip leaves the shell only when what was changed there is on the server.
+  for (const hangs of [false, true]) for (const hasRoom of [true, false]) {
+    check(`a change that ${hangs ? "gets no answer" : "is refused"}, ${hasRoom ? "and" : "with no room"} in the browser's storage: the clip stays with the shell, and nothing is lost`, async () => {
+      const clip = await newClip();
+      const { work, changed } = making();
+      let isDown = true;
+      const { page, close } = await visit(clip, {
+        search: `?projectId=${clip.id}`, changed,
+        instead: ({ method, path }) => isDown && method === "PATCH" && path === `/api/editor-projects/${clip.id}` ? hangs ? "never" : { status: 500, body: { error: "down" } } : null,
+        before: async (page) => {
+          if (hasRoom) return;
+          await page.evaluateOnNewDocument(() => {
+            const write = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (key, value) {
+              if (key.startsWith("editor-v2-recovery:")) throw new DOMException("full", "QuotaExceededError");
+              write.call(this, key, value);
+            };
+          });
+        },
+      });
+      await stood(page, ["old"]);
+      const NAME = "[aria-label='ชื่อโปรเจกต์']";
+      const named = () => page.$eval(NAME, (field) => (field as HTMLInputElement).value);
+      await page.click(NAME, { count: 3 });
+      await page.keyboard.type("แมวตัวใหม่");
+      // Out of the field: left later, by a press on the shell's "again", it takes that button away before the press lands.
+      await page.keyboard.press("Tab");
+      work.done = true;
+      await inShell(page);
+      assert.deepEqual(await mounted(page), ["old"]);
+      assert.equal(await named(), "แมวตัวใหม่");
+      assert.equal(await page.evaluate((key) => localStorage.getItem(key) !== null, `editor-v2-recovery:${clip.id}`), hasRoom);
+      if (!hangs) {
+        // The shell says so itself. Its button writes, and the clip still stays: nothing goes on behind the person's back.
+        const again = await page.waitForSelector("button ::-p-text(ลองใหม่)");
+        isDown = false;
+        await again!.click();
+        await page.waitForSelector("::-p-text(บันทึกแล้ว)");
+        assert.equal((await clip.row()).title, "แมวตัวใหม่");
+      }
+      await stood(page, ["old"], hangs ? 1 : 0);
+      assert.equal(await address(page), `/video-editor?projectId=${clip.id}`);
+      await close();
+    });
+  }
+  check("a change that is written slowly: the clip is handed over after it, with the change", async () => {
+    const clip = await newClip();
+    const { work, changed } = making();
+    const written = Promise.withResolvers<void>();
+    const { page, close } = await visit(clip, {
+      search: `?projectId=${clip.id}`, changed,
+      instead: async ({ method, path }) => { if (method === "PATCH" && path === `/api/editor-projects/${clip.id}`) await written.promise; return null; },
+    });
+    await stood(page, ["old"]);
+    await page.click("[aria-label='ชื่อโปรเจกต์']", { count: 3 });
+    await page.keyboard.type("แมวตัวใหม่");
+    work.done = true;
+    await page.waitForSelector("main[aria-busy=true]");
+    await wait(1_000);
+    assert.deepEqual(await mounted(page), ["old"]);
+    written.resolve();
+    await stood(page, ["old", "new"]);
+    assert.equal((await clip.row()).title, "แมวตัวใหม่");
     await close();
   });
 
@@ -993,18 +1425,23 @@ const View = ({ props }) => { window.__status = props.status; return <TimelineEd
     });
   }
 
-  for (const [name, known, look] of [["the switch is closed", "0", null], ["the old look, whatever the switch says", "1", "classic"]] as const) {
+  for (const [name, known, look, search] of [
+    ["the switch is closed", "0", null], ["the old look, whatever the switch says", "1", "classic"], ["the switch is closed, at ?resume=", "0", null, "?resume=video-b"],
+  ] as const) {
     check(`${name}: the shell as before, the same requests as without the entry, also when its clip is done`, async () => {
       const clip = await newClip();
       const asked: string[][] = [];
       for (const without of ["", "yes"]) {
         const { page, requests, close } = await visit(clip, {
-          known, account: false,
-          before: (page) => page.evaluate((values) => { for (const [key, value] of values) if (value) localStorage.setItem(key, value); }, [["studio-look-preference", look], ["without-entry", without]] as const),
+          known, account: false, search,
+          before: (page) => page.evaluate((values) => { for (const [key, value] of values) if (value) localStorage.setItem(key, value); }, [
+            ["studio-look-preference", look], ["without-entry", without], [REMEMBERED, search ? clip.id : null],
+          ] as const),
         });
         await stood(page, ["old"]);
         await page.waitForFunction(() => document.querySelectorAll("video").length > 0, { timeout: 20_000 });
         assert.deepEqual(await mounted(page), ["old"]);
+        assert.equal(await address(page), `/video-editor${search ?? `?projectId=${clip.id}&detail=1`}`);
         asked.push(requests.map(({ method, path }) => `${method} ${path}`).sort());
         await close();
       }
