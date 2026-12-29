@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useClerk } from "@clerk/nextjs";
 import { forgetStarted } from "@/components/create/started-toast";
 import { noteTarget, timeAgo, type Notification } from "@/components/layout/notification-bell";
 import { allowanceText, planText } from "@/components/layout/poster/poster-account";
 import { SupportModal } from "@/components/ui/support-modal";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
+import { createClientPoller, type ClientPoller } from "@/lib/client-polling";
 import { fetchMe, type MeData } from "@/lib/use-me";
 import {
   PROJECT_STATUS_FILTER_LABEL,
@@ -19,6 +20,7 @@ import {
 import { useProjectMenu } from "../use-project-menu";
 import { TeIcon } from "./icons";
 import { press, type MoreMenuProps } from "./types";
+import { useModalDialog } from "./use-modal-dialog";
 import "./frame.css";
 
 type MenuView = "main" | "projects" | "notifications";
@@ -31,21 +33,78 @@ export function MoreMenu({ model, phone }: MoreMenuProps) {
   const [me, setMe] = useState<MeData | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [notesLoading, setNotesLoading] = useState(false);
+  const [notesError, setNotesError] = useState<string | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const pollerRef = useRef<ClientPoller | null>(null);
+  const openRef = useRef(open);
   const titleId = useId();
 
-  const openMenu = () => {
-    setView("main");
-    setNotesLoading(true);
-    setOpen(true);
-  };
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
 
-  const closeMenu = () => {
+  const openMenu = useCallback(() => {
+    setView("main");
+    setOpen(true);
+    pollerRef.current?.wake();
+  }, []);
+
+  const closeMenu = useCallback(() => {
     setOpen(false);
     setView("main");
-    requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
-  };
+  }, []);
+
+  // Poll notifications with the same cadence and backoff as NotificationBell so the
+  // unread dot on "อื่น ๆ" can show before the menu is opened, and no more often.
+  useEffect(() => {
+    let alive = true;
+    const poller = createClientPoller({
+      task: async (signal) => {
+        if (alive) {
+          setNotesLoading(true);
+          setNotesError(null);
+        }
+        try {
+          const res = await authenticatedFetch("/api/notifications", { signal });
+          if (!res.ok) throw new Error(`notifications_poll_${res.status}`);
+          const next = await res.json();
+          if (!Array.isArray(next)) throw new Error("notifications_invalid_payload");
+          if (alive && !signal.aborted) {
+            setNotifications(next as Notification[]);
+            setNotesError(null);
+          }
+        } catch (err) {
+          if (alive && !signal.aborted) {
+            setNotesError("โหลดการแจ้งเตือนไม่สำเร็จ กรุณาลองใหม่");
+          }
+          throw err;
+        } finally {
+          if (alive && !signal.aborted) setNotesLoading(false);
+        }
+      },
+      isActive: () => alive,
+      isVisible: () => document.visibilityState === "visible",
+      nextDelayMs: ({ isVisible, failures }) => {
+        if (!isVisible) return null;
+        return failures >= 3 ? 300_000 : openRef.current ? 15_000 : 60_000;
+      },
+    });
+    pollerRef.current = poller;
+    const wake = () => {
+      if (document.visibilityState === "visible") poller.wake();
+    };
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", wake);
+    poller.start();
+    return () => {
+      alive = false;
+      poller.stop();
+      if (pollerRef.current === poller) pollerRef.current = null;
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", wake);
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -53,28 +112,8 @@ export function MoreMenu({ model, phone }: MoreMenuProps) {
     fetchMe()
       .then((data) => { if (alive) setMe(data); })
       .catch(() => {});
-    authenticatedFetch("/api/notifications")
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data) => { if (alive && Array.isArray(data)) setNotifications(data as Notification[]); })
-      .catch(() => {})
-      .finally(() => { if (alive) setNotesLoading(false); });
     return () => { alive = false; };
   }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    dialogRef.current?.focus({ preventScroll: true });
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        if (view !== "main") setView("main");
-        else closeMenu();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, view]);
 
   const {
     projectTotal,
@@ -99,6 +138,22 @@ export function MoreMenu({ model, phone }: MoreMenuProps) {
       else model.links.go("/videos");
       return true;
     },
+  });
+
+  const handleEscape = useCallback(() => {
+    if (view !== "main") {
+      setDeleteProject(null);
+      setView("main");
+    } else {
+      closeMenu();
+    }
+  }, [view, closeMenu, setDeleteProject]);
+
+  useModalDialog({
+    open,
+    dialogRef,
+    onEscape: handleEscape,
+    fallbackFocus: () => triggerRef.current,
   });
 
   const unread = notifications.filter((n) => !n.read).length;
@@ -267,17 +322,38 @@ export function MoreMenu({ model, phone }: MoreMenuProps) {
                   <span>คลังสไตล์</span>
                 </button>
 
-                <button
-                  type="button"
+                <a
+                  href="/docs"
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="te-mp-row"
-                  onClick={() => {
-                    closeMenu();
-                    model.links.go("/docs");
-                  }}
+                  onClick={closeMenu}
                 >
                   <TeIcon name="help" />
                   <span>วิธีใช้งาน</span>
-                </button>
+                </a>
+
+                <a
+                  href="/dashboard?tour=menu"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="te-mp-row"
+                  onClick={closeMenu}
+                >
+                  <TeIcon name="help" />
+                  <span>พาชมเมนูใหม่</span>
+                </a>
+
+                <a
+                  href="/dashboard?tour=first"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="te-mp-row"
+                  onClick={closeMenu}
+                >
+                  <TeIcon name="clips" />
+                  <span>สอนทำคลิปแรก</span>
+                </a>
 
                 <button
                   type="button"
@@ -471,10 +547,25 @@ export function MoreMenu({ model, phone }: MoreMenuProps) {
               <div className="te-mp-body">
                 {notesLoading && notifications.length === 0 ? (
                   <p role="status">กำลังโหลด…</p>
+                ) : notesError && notifications.length === 0 ? (
+                  <div role="alert" className="te-mp-confirm">
+                    <p>{notesError}</p>
+                    <button type="button" className="te-lk" onClick={() => pollerRef.current?.wake()}>
+                      ลองอีกครั้ง
+                    </button>
+                  </div>
                 ) : notifications.length === 0 ? (
                   <p role="status">ไม่มีการแจ้งเตือน</p>
                 ) : (
                   <>
+                    {notesError ? (
+                      <div role="alert" className="te-mp-confirm">
+                        <p>{notesError}</p>
+                        <button type="button" className="te-lk" onClick={() => pollerRef.current?.wake()}>
+                          ลองอีกครั้ง
+                        </button>
+                      </div>
+                    ) : null}
                     <div>
                       {notifications.map((n) => (
                         <div key={n.id} className="te-mp-note-item" data-new={!n.read ? "true" : undefined}>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SubtitleFonts } from "@/components/subtitle-fonts";
 import { AvatarAdjustOverlay } from "../AvatarAdjustOverlay";
 import { HeadlineHookPreview } from "../HeadlineHookPreview";
@@ -12,11 +12,14 @@ import { V2CaptionOverlay } from "../V2CaptionOverlay";
 import type { ClipStageProps } from "./types";
 import "./frame.css";
 
+/** The air around subtitle words in their box does not shrink with the clip: draw at this width and scale down. */
+const WORDS_DRAWN_AT_PX = 340;
 const NO_WORDS: V2Caption[] = [];
 const noop = () => {};
 
 export function ClipStage({ model, session, phone }: ClipStageProps) {
   const previewDone = !phone ? (model.commandPreview.shown?.done ?? null) : null;
+  const locked = Boolean(phone || previewDone);
 
   const effective = useMemo(() => {
     if (!previewDone) return session;
@@ -35,6 +38,19 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
     [windows],
   );
 
+  // Scale the subtitle box on small clips, matching `clip-player.tsx`
+  const screenRef = useRef<HTMLDivElement>(null);
+  const [small, setSmall] = useState(1);
+  useLayoutEffect(() => {
+    const box = screenRef.current;
+    if (!box) return;
+    const measure = () => setSmall(Math.min(1, box.clientWidth / WORDS_DRAWN_AT_PX || 1));
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, []);
+
   // Sync mute & volume from model.transport onto the video element
   useEffect(() => {
     const video = videoRef.current;
@@ -43,28 +59,52 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
     video.volume = Math.max(0, Math.min(1, model.transport.volume));
   }, [videoRef, model.transport.muted, model.transport.volume]);
 
-  // Wrap subtitle drag in one undo step (`drag.start` / `drag.commit`)
-  const draggingSubRef = useRef(false);
+  // Wrap subtitle & headline drags lazily in one undo step (`drag.start` on first move, `drag.commit` on release)
+  // so a plain press creates zero undo steps.
+  const subDownRef = useRef(false);
+  const subDraggedRef = useRef(false);
+  const headDownRef = useRef(false);
+  const headDraggedRef = useRef(false);
+
+  useEffect(() => {
+    if (!locked) return;
+    if (subDraggedRef.current || headDraggedRef.current) {
+      subDownRef.current = false;
+      subDraggedRef.current = false;
+      headDownRef.current = false;
+      headDraggedRef.current = false;
+      model.drag.cancel();
+    }
+  }, [locked, model.drag]);
+
   const handleVerticalPos = useCallback(
     (pos: number) => {
-      if (phone || previewDone) return;
+      if (locked) return;
+      if (subDownRef.current && !subDraggedRef.current) {
+        subDraggedRef.current = true;
+        model.drag.start();
+      }
       model.subtitle.set({ verticalPos: pos });
     },
-    [model.subtitle, phone, previewDone],
+    [model.drag, model.subtitle, locked],
   );
 
   const handleHeadlineTop = useCallback(
     (topPercent: number) => {
-      if (phone || previewDone) return;
+      if (locked) return;
+      if (headDownRef.current && !headDraggedRef.current) {
+        headDraggedRef.current = true;
+        model.drag.start();
+      }
       model.headline.set({ topPercent });
     },
-    [model.headline, phone, previewDone],
+    [model.drag, model.headline, locked],
   );
 
-  const showPresenterTool = !phone && !previewDone && Boolean(model.presenter?.open) && Boolean(model.presenter?.given);
+  const showPresenterTool = !locked && Boolean(model.presenter?.open) && Boolean(model.presenter?.given);
 
   const screen = (
-    <div className="te-stage-screen" data-phone={phone ? "true" : undefined}>
+    <div ref={screenRef} className="te-stage-screen" data-phone={phone ? "true" : undefined}>
       <SubtitleFonts />
       <video
         ref={videoRef}
@@ -96,13 +136,35 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
             asset={effective.logoFile.asset}
             visible={player.layerVisibility.logo}
           />
-          <HeadlineHookPreview
-            hook={effective.headline}
-            totalDurationMs={effective.durationMs}
-            videoRef={videoRef}
-            playing={playing}
-            onTopPercent={phone || previewDone ? noop : handleHeadlineTop}
-          />
+          <div
+            className="te-stage-head-drag"
+            data-locked={locked ? "true" : undefined}
+            onPointerDownCapture={() => {
+              if (locked) return;
+              headDownRef.current = true;
+              headDraggedRef.current = false;
+            }}
+            onPointerUpCapture={() => {
+              const committed = headDraggedRef.current;
+              headDownRef.current = false;
+              headDraggedRef.current = false;
+              if (committed) model.drag.commit();
+            }}
+            onPointerCancelCapture={() => {
+              const cancelled = headDraggedRef.current;
+              headDownRef.current = false;
+              headDraggedRef.current = false;
+              if (cancelled) model.drag.cancel();
+            }}
+          >
+            <HeadlineHookPreview
+              hook={effective.headline}
+              totalDurationMs={effective.durationMs}
+              videoRef={videoRef}
+              playing={playing}
+              onTopPercent={locked ? noop : handleHeadlineTop}
+            />
+          </div>
           <StatCardPreview
             cards={player.plannedStatCards}
             videoRef={videoRef}
@@ -110,25 +172,33 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
             playing={playing}
             fontFamily={look.fontFamily}
           />
-          {!phone && !previewDone && player.layerVisibility.subtitles ? (
+          {!locked && player.layerVisibility.subtitles ? (
             <div className="te-stage-sub-guide" style={{ top: `${look.verticalPos}%` }} />
           ) : null}
           <div
             className="te-stage-sub-drag"
+            data-locked={locked ? "true" : undefined}
+            style={
+              small < 1
+                ? { width: `${100 / small}%`, height: `${100 / small}%`, transform: `scale(${small})` }
+                : undefined
+            }
             onPointerDownCapture={() => {
-              if (phone || previewDone) return;
-              draggingSubRef.current = true;
-              model.drag.start();
+              if (locked) return;
+              subDownRef.current = true;
+              subDraggedRef.current = false;
             }}
             onPointerUpCapture={() => {
-              if (!draggingSubRef.current) return;
-              draggingSubRef.current = false;
-              model.drag.commit();
+              const committed = subDraggedRef.current;
+              subDownRef.current = false;
+              subDraggedRef.current = false;
+              if (committed) model.drag.commit();
             }}
             onPointerCancelCapture={() => {
-              if (!draggingSubRef.current) return;
-              draggingSubRef.current = false;
-              model.drag.cancel();
+              const cancelled = subDraggedRef.current;
+              subDownRef.current = false;
+              subDraggedRef.current = false;
+              if (cancelled) model.drag.cancel();
             }}
           >
             <V2CaptionOverlay
@@ -137,7 +207,7 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
               cfg={look}
               videoRef={videoRef}
               playing={playing}
-              onVerticalPos={phone || previewDone ? noop : handleVerticalPos}
+              onVerticalPos={locked ? noop : handleVerticalPos}
               suppressUntilMs={player.subtitleSuppressionEndMs}
               statCards={player.plannedStatCards}
               headlineHook={effective.headline}
