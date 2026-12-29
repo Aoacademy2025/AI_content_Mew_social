@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BROLL_MOVEMENTS, movementPose } from "@/lib/broll-window-style";
 import { KitIcon } from "@/components/create/kit";
-import { changeAiOrder, clipOf, endAiOrder, openAiOrder, putAiOrder, requestOf, type AiPictureOrder } from "@/lib/ai-picture-orders";
+import { aiPictureFits, changeAiOrder, clipOf, endAiOrder, openAiOrder, putAiOrder, requestOf, type AiPictureOrder } from "@/lib/ai-picture-orders";
 import { TREATMENT_PRESETS, type TreatmentPresetId } from "@/lib/brand-treatment-catalog";
 import { MAX_HERO_BROLL_CUSTOM_PROMPT_LENGTH } from "@/lib/brand-visual-system";
 import { brollWindowSearchErrorNeedsApiKeys } from "@/lib/broll-window-search";
@@ -34,7 +34,7 @@ const ownPlan = "ใช้ไฟล์ของตัวเองได้ใน
 type AiChoice = Extract<Parameters<PictureTool["choose"]>[1], { kind: "ai" }>;
 type Work = {
   /** Made since the page was opened. */
-  orders: { choice: AiChoice; words: string }[];
+  orders: { choice: AiChoice; order: AiPictureOrder }[];
   busy: string;
   notice: string;
   /** The person's own words and way of telling: they wait here while another tool is open. */
@@ -237,7 +237,8 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
   const [keys, setKeys] = useState(false);
   const panelNode = useRef<HTMLElement>(null);
   const work = workOf(place);
-  const { busy, notice, picked, orders, prompt, style } = useSyncExternalStore(work.subscribe, work.get, work.get);
+  const { busy, notice, picked, orders: madeHere, prompt, style } = useSyncExternalStore(work.subscribe, work.get, work.get);
+  const orders = madeHere.filter(({ order }) => aiPictureFits(order, layout, index));
   // Asked for, and neither shown here nor refused: a press brings it and is not paid again.
   const pending = openOrder();
   const setNotice = (notice: string) => work.update({ notice });
@@ -343,8 +344,8 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
         picture.setAiLeft({ balance: data.balanceAfter ?? null, allowanceLeft: data.allowanceRemaining ?? null });
         const choice: AiChoice = { kind: "ai", ...made };
         // The order ends when the server has the picture in the clip (`use-clip-session.ts`).
-        if (picture.choose(place, choice)) {
-          work.update({ orders: [{ choice, words: order.prompt ?? "" }, ...work.get().orders.filter((item) => item.choice.imageJobId !== choice.imageJobId)] });
+        if (picture.choose(place, choice, order)) {
+          work.update({ orders: [{ choice, order }, ...work.get().orders.filter((item) => item.choice.imageJobId !== choice.imageJobId)] });
           say("ใส่ภาพ AI แล้ว");
         }
         return;
@@ -467,12 +468,13 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
         <div className="te-order-head"><h3>ภาพ AI ที่ขอไว้</h3><span className="te-left">{left}</span></div>
         <div className="te-pictures te-orders">
           {making && <div className="te-tile te-making" role="status"><span className="te-art" /><span>กำลังสร้าง</span></div>}
-          {orders.map(({ choice, words }, i) => {
+          {orders.map(({ choice, order }, i) => {
+            const words = order.prompt ?? "";
             const inUse = choice.src === slot.picture?.src;
             const action = inUse ? "ใช้อยู่" : "ใช้ภาพนี้";
             return <button key={choice.imageJobId} className="te-tile" type="button" aria-pressed={inUse}
               aria-label={action + " " + (words || "ภาพ AI " + (i + 1))} title={words} aria-disabled={!!busy}
-              onClick={() => busy ? say(busy) : picture.choose(index, choice)}>
+              onClick={() => busy ? say(busy) : picture.choose(index, choice, order)}>
               <span className="te-art"><Thumb picture={{ src: choice.src, still: !/\.mp4($|[?#])/i.test(choice.src) }} />{!inUse && <b>ใหม่</b>}</span>
               <span>{action}</span>
             </button>;

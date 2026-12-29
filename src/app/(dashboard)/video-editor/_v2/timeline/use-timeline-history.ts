@@ -5,6 +5,7 @@
  * nothing else: so a step goes back without touching what an AI agent or another window has changed meanwhile. A part
  * that somebody else has changed cannot go back at all, and takes the steps with it that hold it.
  */
+import type { PictureDeletion } from "@/lib/picture-home";
 import type { ClipWork, ClipWorkParts, WindowEdit } from "../usePostPhaseEditor";
 
 export type PartName =
@@ -69,7 +70,7 @@ export function changedParts(before: WorkPart, after: WorkPart): WorkPart {
 }
 
 /** `was`: the parts it changed, as they were before. `same`: goes on with the step before it when that has the same (typing). */
-type Step = { was: WorkPart; same: string | null };
+type Step = { was: WorkPart; same: string | null; deletion?: PictureDeletion };
 
 /**
  * `now` is always the clip as it is at that moment. `put` puts parts into it and says whether it did; `putSoon` too, and it
@@ -77,7 +78,7 @@ type Step = { was: WorkPart; same: string | null };
  */
 export function createTimelineHistory({ now, put, putSoon, tell }: {
   now: () => WorkPart;
-  put: (parts: WorkPart) => boolean;
+  put: (parts: WorkPart, deletion?: PictureDeletion) => boolean;
   putSoon: (parts: WorkPart) => boolean;
   tell: () => void;
 }) {
@@ -90,9 +91,9 @@ export function createTimelineHistory({ now, put, putSoon, tell }: {
   let owed: Hand | null = null;
   let typing: string | null = null;
 
-  const push = (was: WorkPart, same: string | null = null) => {
+  const push = (was: WorkPart, same: string | null = null, deletion?: PictureDeletion) => {
     if (!was.size) return;
-    past = [...past, { was, same }];
+    past = [...past, { was, same, deletion }];
     future = [];
   };
   /** The parts of the hand that are not again what they were. */
@@ -136,8 +137,8 @@ export function createTimelineHistory({ now, put, putSoon, tell }: {
     if (held) hand = new Map();
     if (!step) return false;
     const parts = now();
-    const other: Step = { was: new Map([...step.was.keys()].map((name) => [name, parts.get(name)])), same: null };
-    if (!put(step.was)) return false;
+    const other: Step = { deletion: step.deletion, was: new Map([...step.was.keys()].map((name) => [name, parts.get(name)])), same: null };
+    if (!put(step.was, step.deletion)) return false;
     typing = null;
     if (back) [past, future] = [past.slice(0, -1), [...future, other]];
     else [past, future] = [[...past, other], future.slice(0, -1)];
@@ -153,7 +154,7 @@ export function createTimelineHistory({ now, put, putSoon, tell }: {
     undo: () => go(true),
     redo: () => go(false),
     /** Something was changed. `was`: the changed parts as they were (`changedParts`). */
-    add: (was: WorkPart, same: string | null = null) => {
+    add: (was: WorkPart, same: string | null = null, deletion?: PictureDeletion) => {
       if (!was.size) return;
       const parts = now();
       if (hand) {
@@ -169,7 +170,7 @@ export function createTimelineHistory({ now, put, putSoon, tell }: {
         if (isBack) typing = null;
         future = [];
       } else {
-        push(was, same);
+        push(was, same, deletion);
         typing = same;
       }
       tell();

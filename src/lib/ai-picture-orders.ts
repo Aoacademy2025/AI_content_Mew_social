@@ -22,6 +22,8 @@ export type AiPictureOrder = AiPictureRequest & {
   made?: MadeAiPicture;
   /** Another picture was chosen for the row since. The order can still be asked for, but the row does not speak of it. */
   aside?: boolean;
+  /** Hide only the download notice. A compatible row may still return. */
+  dismissed?: boolean;
 };
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -81,12 +83,32 @@ export function aiOrders(clip: string): AiPictureOrder[] {
   return [...orders.values()].sort((one, two) => one.at - two.at);
 }
 
-export const putAiOrder = (clip: string, order: AiPictureOrder) => write(keyOf(clip, order.requestId), order);
-export function changeAiOrder(clip: string, requestId: string, change: Partial<Pick<AiPictureOrder, "home" | "made" | "aside">>) {
+// A reply may arrive after the picker was closed. The keeper can also move orders during a render.
+let version = 0;
+const listeners = new Set<() => void>();
+const changed = () => {
+  version++;
+  queueMicrotask(() => listeners.forEach((tell) => tell()));
+};
+export const aiOrderVersion = () => version;
+export function watchAiOrders(tell: () => void) {
+  const other = (event: StorageEvent) => { if (event.key?.startsWith(PREFIX)) changed(); };
+  listeners.add(tell);
+  window.addEventListener("storage", other);
+  return () => { listeners.delete(tell); window.removeEventListener("storage", other); };
+}
+export function putAiOrder(clip: string, order: AiPictureOrder) {
+  write(keyOf(clip, order.requestId), order);
+  changed();
+}
+export function changeAiOrder(clip: string, requestId: string, change: Partial<Pick<AiPictureOrder, "home" | "made" | "aside" | "dismissed">>) {
   const order = aiOrders(clip).find((one) => one.requestId === requestId);
   if (order) putAiOrder(clip, { ...order, ...change });
 }
-export const endAiOrder = (clip: string, requestId: string) => remove(keyOf(clip, requestId));
+export function endAiOrder(clip: string, requestId: string) {
+  remove(keyOf(clip, requestId));
+  changed();
+}
 export const requestOf = ({ requestId, videoJobId, sceneIndex, durationSec, prompt, treatment }: AiPictureOrder): AiPictureRequest =>
   ({ requestId, videoJobId, sceneIndex, durationSec, ...(prompt === undefined ? {} : { prompt }), ...(treatment === undefined ? {} : { treatment }) });
 
@@ -102,12 +124,18 @@ export function aiPictureFits(order: Pick<AiPictureOrder, "videoJobId" | "sceneI
   return order.videoJobId === jobId ? order.sceneIndex === (window.baseIndex ?? index) : order.origin === (window.originalIndex ?? index);
 }
 
+/** Even a perfect time match can belong to the wrong scene. */
+export function aiOrderTarget(order: AiPictureOrder, layout: PictureLayout): number | null {
+  const home = findHome(layout, order.home);
+  if (home !== null && aiPictureFits(order, layout, home)) return home;
+  return layout.windows.find(({ index }) => aiPictureFits(order, layout, index))?.index ?? null;
+}
+
 /** The order that waits for this window: its own, or one whose own window is gone and that fits here first. */
 export function openAiOrder(clip: string, layout: PictureLayout, index: number): AiPictureOrder | null {
   return aiOrders(clip).find((order) => {
     if (order.made && placed.has(order.made.imageJobId)) return false;
-    const at = findHome(layout, order.home) ?? layout.windows.find((window) => aiPictureFits(order, layout, window.index))?.index;
-    return at === index;
+    return aiOrderTarget(order, layout) === index;
   }) ?? null;
 }
 

@@ -1346,6 +1346,28 @@ for (const kind of ["stock", "upload", "ai"] as const) {
   });
 }
 
+check("a paid picture loses its entire scene in another browser: offer the file on arrival and reload", async () => {
+  const { clip, page, arrive, again, close } = await askedForLater("ai", { netErrors: true });
+  const errors: number[] = [];
+  page.on("response", (reply) => { if (reply.status() >= 400) errors.push(reply.status()); });
+  await clip.elsewhere((draft) => { draft.windowEdits = [{ index: 1, src: null, replacementKind: "style", removed: true }]; });
+  await pictures(page, 5);
+  await another(page, 5, () => page.click("[aria-label='stock compare']"));
+  await until(page, () => document.querySelectorAll("[data-row]").length === 5);
+  await saved(page);
+  await arrive();
+  const offered = () => until(page, () => document.querySelector(".ed-lost")?.textContent?.includes("ภาพ AI ที่สั่งไว้ไม่มีช่วงให้วางแล้ว") === true);
+  await offered();
+  await again();
+  await offered();
+  assert.equal(await page.$eval(".ed-lost .pk-b2", (button) => button.textContent), "บันทึกภาพลงเครื่อง");
+  await press(page, ".ed-lost .pk-lk");
+  await again();
+  assert.deepEqual([await page.$(".ed-lost"), await openOrders(page), clip.paid.length], [null, 1, 1]);
+  assert.deepEqual(errors, [409], "only the other browser's revision conflict");
+  await close();
+});
+
 check("the server refuses an AI picture that is there: its order stays, and brings the same picture later, paid once", async () => {
   let refuse = false;
   const { clip, before, made, arrive, orders, page, close, again } = await askedForLater("ai", { netErrors: true, answer: (one) => async (request) => {

@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { baseBackgroundMusicEdit, previewSrcForTrack, speechSegments } from "@/lib/background-music";
+import { useUnplacedAiPicture } from "@/components/clip/use-unplaced-ai-picture";
 import { isStillBroll } from "@/lib/broll-playback";
 import { trackEvent } from "@/lib/client-telemetry";
 import { avatarLayerUnavailableReason } from "@/lib/editor-layer-visibility";
@@ -95,7 +96,7 @@ function useSaveFailed(session: DetailedClipSession): boolean {
   return next;
 }
 
-function noticesOf(session: DetailedClipSession, engine: TimelineEngine, saveFailed: boolean): TimelineNotice[] {
+function noticesOf(session: DetailedClipSession, engine: TimelineEngine, saveFailed: boolean, picture: ReturnType<typeof useUnplacedAiPicture>): TimelineNotice[] {
   const { closed, agreed, unplaced, goingBack } = engine.desk();
   const { editor, project, restore, agentChanges } = session;
   const all: TimelineNotice[] = [];
@@ -121,6 +122,10 @@ function noticesOf(session: DetailedClipSession, engine: TimelineEngine, saveFai
       buttons: [...(editor.restores === "nothing" ? [] : [{ name: "กู้คืน", ...command(null, engine.restoreWords) }]), { name: "ไม่ใช้", ...command(null, engine.discardWords) }], dismiss: null,
     });
   }
+  if (picture) all.push({
+    id: "unplaced-ai", tone: "news", words: picture.words, dismiss: null,
+    buttons: [{ name: "บันทึกภาพลงเครื่อง", ...command(null, picture.save) }, { name: "ไม่ใช้", ...command(null, picture.dismiss) }],
+  });
   if (agentChanges && !saidYesTo(agentChanges, agreed)) {
     all.push({
       id: "agent", tone: "news", words: "AI แก้คลิปนี้ไว้",
@@ -181,6 +186,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
   const config = previewConfig as Record<string, unknown> | null;
   const isReady = session.status === "ready";
   const saveFailed = useSaveFailed(session);
+  const unplacedAi = useUnplacedAiPicture(given);
   const { playing } = given.player;
   const brand = useBrandOffer({ projectId: session.projectId, jobId: isReady ? session.baseJobId : null, allowed: project.brandLibraryAllowed });
 
@@ -386,7 +392,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
       } : null,
     },
 
-    say: engine.say, said: desk.said, notices: noticesOf(session, engine, saveFailed), question: desk.question,
+    say: engine.say, said: desk.said, notices: noticesOf(session, engine, saveFailed, unplacedAi), question: desk.question,
     conflict: session.conflict && {
       mine: { name: "ฉบับในเครื่องนี้", changedAt: session.conflict.mineChangedAt },
       newest: { name: "ฉบับล่าสุดในสตูดิโอ", changedAt: session.conflict.newestChangedAt },

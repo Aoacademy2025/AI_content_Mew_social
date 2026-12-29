@@ -136,6 +136,7 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
   const render = charges ? route("videos/render").POST! : null;
   const { decodePipelineResponse } = fromSrc("lib/mcp/pipeline-client") as typeof import("../src/lib/mcp/pipeline-client");
   const routes: [RegExp, Record<string, Handler>][] = [
+    [/^\/api\/videos\/broll-window\/generate$/, { GET: route("videos/broll-window/generate").GET! }],
     [/^\/api\/editor-projects\/([^/]+)$/, route("editor-projects/[id]")],
     [/^\/api\/editor-projects\/([^/]+)\/subtitle-draft$/, route("editor-projects/[id]/subtitle-draft")],
     [/^\/api\/editor-projects\/([^/]+)\/pending-edit$/, route("editor-projects/[id]/pending-edit")],
@@ -315,10 +316,11 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
       const order = String(body.requestId);
       if (!ordered.has(order)) {
         const src = newStock(`broll-ai-${userId}-${files += 1}.mp4`, "rainy-chat");
+        cpSync(join(PUBLIC, "logo.png"), join(PUBLIC, "renders", `ai-image-${files}.png`));
         const job = await prisma.aiGenerationJob.create({
           data: {
             userId, kind: "image", provider: "runpod", model: "z-image", productSurface: "scene_reroll", status: "completed", chargeState: "settled",
-            inputJson: JSON.stringify({ videoJobId: body.videoJobId, sceneIndex: body.sceneIndex }), outputUrl: `/api/renders/ai-${files}.png`,
+            inputJson: JSON.stringify({ videoJobId: body.videoJobId, sceneIndex: body.sceneIndex }), outputUrl: `/api/renders/ai-image-${files}.png`,
           },
         });
         await prisma.sceneRerollDerivative.create({
@@ -360,7 +362,7 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
     /** The answer of the studio to this person. Null: nobody here knows this address. */
     async function answer({ method, path, query, body }: StudioRequest): Promise<StudioAnswer | null> {
       const what = /^\/api\/videos\/broll-window\/(search|select|upload|generate)$/.exec(path)?.[1];
-      if (what) return picture(what, (typeof body === "object" && body ? body : {}) as Json);
+      if (what && method === "POST") return picture(what, (typeof body === "object" && body ? body : {}) as Json);
       if (path in plain && method === "GET") return { status: 200, body: plain[path]!() };
       const moved = presenter(method, path, (body ?? {}) as Json);
       if (moved) return { status: 200, body: moved };
@@ -382,6 +384,7 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
         if (path.startsWith("/api/videos/jobs/")) await afterwards;
         const response = await actor.run(userId, () => handler(new Request(`https://example.test${path}${query}`, init), { params: Promise.resolve({ id: decodeURIComponent(found[1] ?? "") }) }));
         if (path.startsWith("/api/videos/jobs/")) nudge();
+        if (response.headers.get("content-type") === "image/png") return { status: response.status, body: Buffer.from(await response.arrayBuffer()) };
         return { status: response.status, body: await response.json() };
       }
       return null;
