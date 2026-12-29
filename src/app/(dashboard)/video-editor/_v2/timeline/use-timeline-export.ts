@@ -37,6 +37,7 @@ function schedulePost(post: TimelineExportInput["socialPost"], videoUrl: string,
   window.open(buildHeroSocialHandoffUrl(clip), "_blank", "noopener,noreferrer");
 }
 
+const PLACING = "รอย้ายพิธีกรเสร็จก่อนส่งออก";
 const FAILED = "ทำไฟล์ไม่ได้ ลองอีกครั้งนะ";
 const OFFLINE = "ไม่มีเน็ต ลองอีกครั้งเมื่อเน็ตกลับมา";
 const CHANGED: TimelineExportState = { step: "ask", note: "มีการแก้คลิป เริ่มส่งออกใหม่ได้เลย" };
@@ -123,7 +124,13 @@ export const useTimelineExport: UseTimelineExport = (input) => {
   const [handedOver, setHandedOver] = useState(false);
   const pressing = useRef(false);
   const waits = picturesWait(session);
-  const open = useCallback(() => setOpen(true), []);
+  const placing = !!model.presenter?.placing;
+  const open = useCallback(() => {
+    const { model } = now.current;
+    if (model.presenter?.placing) return model.say(PLACING);
+    if (model.presenter?.open) model.presenter.close();
+    setOpen(true);
+  }, []);
   const close = useCallback(() => setOpen(false), []);
 
   // After a reload there is no live press to receive pictures_stopped. An edit cancels the stored wish too.
@@ -143,7 +150,8 @@ export const useTimelineExport: UseTimelineExport = (input) => {
 
   const start = useCallback(async (resume = false) => {
     const { session, byItself, model } = now.current;
-    if (pressing.current || session.latestFile?.state === "making" || (session.puttingPicturesIn && !resume)) return;
+    if (model.presenter?.placing || pressing.current || session.latestFile?.state === "making" || (session.puttingPicturesIn && !resume)) return;
+    if (model.presenter?.open) model.presenter.close();
     pressing.current = true;
     if (!resume) setOpen(true);
     setAnswer(null);
@@ -190,7 +198,7 @@ export const useTimelineExport: UseTimelineExport = (input) => {
   useEffect(() => {
     const { byItself, session, model } = now.current;
     const { baseJobId, editor, captions } = session;
-    if (!byItself.wanted || status !== "ready" || !baseJobId || tried.current === baseJobId
+    if (placing || !byItself.wanted || status !== "ready" || !baseJobId || tried.current === baseJobId
       || model.conflict || session.puttingPicturesIn || session.thenMakeFile || !captions.length) return;
     tried.current = baseJobId;
     // pendingEditBanner also covers drafts with no individual change marks and unfilled external windows.
@@ -198,7 +206,7 @@ export const useTimelineExport: UseTimelineExport = (input) => {
       || session.changes || captions.some(({ text }) => !text.trim()) || editor?.firstEmptyCaption?.() != null) return;
     trackEvent("editor_auto_export_triggered", { status: "started", properties: { surface: surface(), jobId: baseJobId } });
     void start();
-  }, [input.byItself.wanted, status, session.baseJobId, session.captions.length, model.conflict, puttingPicturesIn, session.thenMakeFile, start]);
+  }, [placing, input.byItself.wanted, status, session.baseJobId, session.captions.length, model.conflict, puttingPicturesIn, session.thenMakeFile, start]);
 
   // Follow an order from this visit or one the browser still has outstanding after a reload.
   const given = answer?.given;
@@ -304,9 +312,9 @@ export const useTimelineExport: UseTimelineExport = (input) => {
   const { isOn } = model.music;
   return useMemo(() => ({
     isOpen, open, close, state, hasMusic: isOn, withoutMusicToo,
-    start: { ...(isMaking ? { available: false, reason: "กำลังทำไฟล์อยู่" } : CAN), run: () => { void start(); } },
+    start: { ...(placing ? { available: false, reason: PLACING } : isMaking ? { available: false, reason: "กำลังทำไฟล์อยู่" } : CAN), run: () => { void start(); } },
     handedOver, expiringGrant,
-  }), [close, expiringGrant, handedOver, isMaking, isOn, isOpen, open, start, state, withoutMusicToo]);
+  }), [close, expiringGrant, handedOver, isMaking, isOn, isOpen, open, placing, start, state, withoutMusicToo]);
 };
 
 const OVER_IT = ["save-failed", "offline"];
