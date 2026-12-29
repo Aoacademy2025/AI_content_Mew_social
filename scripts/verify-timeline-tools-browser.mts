@@ -1,7 +1,7 @@
 /** node --conditions=react-server --import tsx scripts/verify-timeline-tools-browser.mts */
 import assert from "node:assert/strict";
 import type { Page } from "puppeteer";
-import { land, shoot, type Answerer } from "./clip-browser-harness.mts";
+import { land, shoot, type Answer, type Answerer } from "./clip-browser-harness.mts";
 import { measureTimeline, openTimelineHarness, TIMELINE_SIZES, type OpenTimeline } from "./timeline-browser-harness.mts";
 
 const folder = "./src/app/(dashboard)/video-editor/_v2/timeline/panels";
@@ -83,9 +83,7 @@ for (const size of sizes) {
 
 async function replaceText(page: Page, selector: string, value: string) {
   await page.focus(selector);
-  await page.keyboard.down("Control");
-  await page.keyboard.press("a");
-  await page.keyboard.up("Control");
+  await page.$eval(selector, (el) => (el as HTMLInputElement | HTMLTextAreaElement).select());
   await page.keyboard.sendCharacter(value);
 }
 async function range(page: Page, name: string, key: "Home" | "End" | "ArrowRight") {
@@ -576,5 +574,125 @@ harness.check("a long library, search, long title, upload limit and no song over
   assert.equal(await h.page.evaluate(() => document.body.dataset.playing), "");
   await h.close();
 });
+
+function delayed(endpoint: string) {
+  let release!: (value: Answer) => void;
+  const reply = new Promise<Answer>((resolve) => { release = resolve; });
+  let first = true;
+  const respond: Answerer = (r) => {
+    if (!first || !r.path.endsWith(endpoint)) return answer(r);
+    first = false;
+    return reply;
+  };
+  return {
+    respond,
+    async finish(page: Page, result: Answer) {
+      const received = page.waitForResponse((r) => r.url().endsWith(endpoint), { timeout: 5000 });
+      release(result);
+      await (await received).buffer();
+      await land(page);
+    },
+  };
+}
+
+const paid = { picture: { ai: { price: 7, balance: 19 } } };
+const selectWindow = (h: OpenTimeline, index: number) =>
+  h.change({ desk: { selection: { row: "pictures", id: "picture-" + index } } });
+async function order(page: Page) {
+  await press(page, label("ภาพ AI"));
+  await press(page, byText("สร้าง 7 เครดิต"));
+  await press(page, byText("สร้างเลย"), true);
+}
+
+for (const leave of ["remove editor", "change path"]) {
+  harness.check(`AI order survives navigation by ${leave}`, async () => {
+    const slow = delayed("/generate");
+    const h = await harness.open("chosenPicture", { model: paid, answer: slow.respond });
+    const { page } = h;
+    await order(page);
+    const { requestId } = ask(h)[0].body as { requestId: string };
+    const before = page.url();
+    if (leave === "remove editor") await page.$eval("[data-timeline-editor]", (root) => root.remove());
+    else await page.evaluate(() => history.pushState(null, "", "/elsewhere"));
+    await slow.finish(page, { body: ai });
+    assert.equal((await h.calls("picture.choose")).length, 0);
+    assert.equal((await h.calls("picture.setAiLeft")).length, 0);
+    const stored = await page.evaluate(() => Object.entries(localStorage).find(([k]) => k.startsWith("timeline-picture:"))?.[1]);
+    assert.equal(JSON.parse(stored).request.requestId, requestId);
+    if (leave === "change path") {
+      await page.evaluate((url) => history.replaceState(null, "", url), before);
+      await selectWindow(h, 0);
+      await selectWindow(h, 1);
+      await press(page, byText("ภาพที่สั่งไว้รออยู่"));
+      await press(page, byText("ใส่ภาพนี้"));
+      assert.deepEqual(ask(h)[1].body, ask(h)[0].body);
+      assert.equal((await h.calls("picture.choose")).length, 1);
+    }
+    await h.close();
+  });
+}
+
+for (const [endpoint, words, result] of [
+  ["/select", "กำลังเปลี่ยนภาพ", { ...stock, src: "/create/news/small.mp4" }],
+  ["/generate", "กำลังสร้างภาพ", ai],
+  ["/upload", "กำลังอัปโหลด", upload],
+] as const) {
+  harness.check(`window lock and final choice ${endpoint}`, async () => {
+    const slow = delayed(endpoint);
+    const h = await harness.open("chosenPicture", { answer: slow.respond, model: paid });
+    const { page } = h;
+    if (endpoint === "/select") await press(page, label("ตัวเลือก 1"));
+    else if (endpoint === "/upload") await sendFile(page, "own.png");
+    else await order(page);
+    await selectWindow(h, 0);
+    assert.equal(await page.$eval(label("ตัวเลือก 2"), (node) => node.getAttribute("aria-disabled")), "false");
+    await selectWindow(h, 1);
+    await text(page, words);
+    assert.equal(await page.$eval(label("ตัวเลือก 2"), (node) => node.getAttribute("aria-disabled")), "true");
+    await press(page, label("ตัวเลือก 2"), true);
+    await said(h, words);
+    assert.equal((await h.calls("picture.choose")).length, 0);
+    await slow.finish(page, { body: result });
+    assert.equal((await h.now()).model.picture.chosen?.window.picture?.src, result.src);
+    await press(page, label("ตัวเลือก 2"));
+    assert.equal((await h.now()).model.picture.chosen?.window.picture?.src, stock.src);
+    assert.equal((await h.calls("picture.choose")).length, 2);
+    await h.close();
+  });
+}
+
+harness.check("window keeps an AI refusal while away", async () => {
+  const slow = delayed("/generate");
+  const h = await harness.open("chosenPicture", { netErrors: true, answer: slow.respond, model: paid });
+  await order(h.page);
+  await selectWindow(h, 0);
+  await slow.finish(h.page, { status: 402, body: { error: "insufficient_credits", need: 7, balance: 2 } });
+  assert.equal(await h.page.$(".te-picture [role=alert]"), null);
+  await selectWindow(h, 1);
+  await text(h.page, "เครดิตไม่พอ ต้องใช้ 7 เหลือ 2");
+  await press(h.page, label("ตัวเลือก 2"));
+  assert.equal((await h.now()).model.picture.chosen?.window.picture?.src, stock.src);
+  await h.close();
+});
+
+for (const fallback of ["session", "memory"]) {
+  harness.check(`AI retry when storage is blocked uses ${fallback}`, async () => {
+    const slow = delayed("/generate");
+    const h = await harness.open("chosenPicture", { netErrors: true, answer: slow.respond, model: paid });
+    const { page } = h;
+    await page.evaluate((all) => {
+      const blocked = { get() { throw new Error("blocked"); } };
+      Object.defineProperty(window, "localStorage", blocked);
+      if (all) Object.defineProperty(window, "sessionStorage", blocked);
+    }, fallback === "memory");
+    await order(page);
+    await slow.finish(page, { status: 502, body: null });
+    if (fallback === "session") assert.ok(await page.evaluate(() => Object.keys(sessionStorage).some((k) => k.startsWith("timeline-picture:"))));
+    await press(page, byText("ใส่ภาพนี้"));
+    assert.deepEqual(ask(h)[1].body, ask(h)[0].body);
+    assert.equal((await h.calls("picture.choose")).length, 1);
+    await h.close();
+  });
+}
 
 await harness.finish();

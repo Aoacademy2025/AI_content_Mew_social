@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { KitIcon } from "@/components/create/kit";
 import { TREATMENT_PRESETS, type TreatmentPresetId } from "@/lib/brand-treatment-catalog";
 import { MAX_HERO_BROLL_CUSTOM_PROMPT_LENGTH } from "@/lib/brand-visual-system";
@@ -25,13 +25,82 @@ const ownPlan = "ใช้ไฟล์ของตัวเองได้ใน
 
 // An uncertain answer must never mint another charge, including after a tab
 // change or a reload. A pending order belongs to this account, project and slot.
-const underway = new Set<string>();
+const memory = new Map<string, string>();
+const stores = [
+  () => window.localStorage,
+  () => window.sessionStorage,
+  () => ({
+    getItem: (key: string) => memory.get(key),
+    setItem: (key: string, value: string) => memory.set(key, value),
+    removeItem: (key: string) => memory.delete(key),
+  }),
+];
+
 function readOrder(key: string): Generation | null {
-  try {
-    const order = JSON.parse(localStorage.getItem(key) ?? "null");
-    if (order?.request?.requestId && Date.now() - order.at < 86_400_000) return order.request;
-  } catch { /* A new order will check that it can be saved before sending. */ }
+  for (const store of stores) {
+    try {
+      const order = JSON.parse(store().getItem(key) ?? "null");
+      if (order?.request?.requestId && Date.now() - order.at < 86_400_000) return order.request;
+    } catch { /* Storage blocked or unreadable. */ }
+  }
   return null;
+}
+
+function keepOrder(key: string, request: Generation | null) {
+  for (const store of stores) {
+    try {
+      if (!request) store().removeItem(key);
+      else {
+        store().setItem(key, JSON.stringify({ request, at: Date.now() }));
+        if (store().getItem(key)) break;
+      }
+    } catch { /* Try session storage, then memory. */ }
+  }
+}
+
+// A panel is replaced on every switch. The editor owns each window's work,
+// so a new editor never inherits a lock or a late reply from the old one.
+type Work = {
+  busy: string;
+  notice: string;
+  pending: Generation | null;
+  picked?: { src: string; id: string };
+};
+function windowWork(root: Element | null, key: string) {
+  let state: Work = { busy: "", notice: "", pending: root && readOrder(key) };
+  const listeners = new Set<() => void>();
+  return {
+    get: () => state,
+    subscribe(tell: () => void) {
+      listeners.add(tell);
+      return () => { listeners.delete(tell); };
+    },
+    update(change: Partial<Work>) {
+      state = { ...state, ...change };
+      listeners.forEach((tell) => tell());
+    },
+    start(busy: string) {
+      const pathname = window.location.pathname;
+      this.update({ busy, notice: "" });
+      return () => root?.isConnected && window.location.pathname === pathname;
+    },
+  };
+}
+const editors = new WeakMap<Element, Map<string, ReturnType<typeof windowWork>>>();
+
+function useWindowWork(key: string) {
+  const [work, setWork] = useState(() => windowWork(null, key));
+  const attach = useCallback((panel: HTMLElement | null) => {
+    const root = panel?.closest("[data-timeline-editor]");
+    if (!root) return;
+    const windows = editors.get(root) ?? new Map<string, ReturnType<typeof windowWork>>();
+    editors.set(root, windows);
+    const current = windows.get(key) ?? windowWork(root, key);
+    windows.set(key, current);
+    setWork(current);
+  }, [key]);
+  const state = useSyncExternalStore(work.subscribe, work.get, work.get);
+  return { work, attach, state };
 }
 
 function Thumb({ picture }: { picture: Slot["picture"] }) {
@@ -146,13 +215,11 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
   const [searching, setSearching] = useState(!!seed);
   const [problem, setProblem] = useState("");
   const [keys, setKeys] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState("");
+  const { attach, work, state: { busy, notice, pending, picked } } = useWindowWork(key);
+  const setNotice = (notice: string) => work.update({ notice });
   const [prompt, setPrompt] = useState("");
   const [style, setStyle] = useState<TreatmentPresetId | "">("");
   const [asking, setAsking] = useState(false);
-  const [pending, setPending] = useState(() => readOrder(key));
-  const [picked, setPicked] = useState<{ src: string; id: string }>();
   const wantsMotion = panel.wish?.tab === "picture" && panel.wish.part === "motion";
   const shown = mode === "reuse" && !reuse.list.length ? "library" : mode;
   const aiBlock = !ai ? picture.aiReason ?? "คลิปนี้สร้างภาพด้วย AI ไม่ได้"
@@ -191,17 +258,17 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
   }, [query, tools]);
 
   async function replace(source: SearchCandidate | File) {
-    if (busy) return say(busy);
+    if (work.get().busy) return say(work.get().busy);
     const upload = source instanceof File;
     if (upload) {
       if (!picture.ownFile.available) return setNotice(ownPlan);
       const error = pictureFileError(source, true);
       if (error) return setNotice(error);
     }
-    setNotice("");
-    setBusy(upload ? "กำลังอัปโหลด" : "กำลังเปลี่ยนภาพ");
+    const isThere = work.start(upload ? "กำลังอัปโหลด" : "กำลังเปลี่ยนภาพ");
     try {
       const { data, ok, status } = await (upload ? tools.upload(source) : tools.select(source, query.words));
+      if (!isThere()) return;
       if (!ok || !data?.src) {
         if (status === 413) return setNotice("รูปไม่เกิน 20 MB วิดีโอไม่เกิน 200 MB");
         if (data?.error === "plan_required") return setNotice(ownPlan);
@@ -212,29 +279,28 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
       const stillImage = data.stillImage === true;
       const clipDuration = stillImage || !(data.clipDuration > 0) ? seconds(slot) : data.clipDuration;
       if (upload) picture.choose(index, { kind: "upload", src, clipDuration, stillImage });
-      else if (picture.choose(index, { kind: "stock", src, clipDuration, keyword: query.words })) setPicked({ src, id: source.id });
-    } catch { setNotice(noAnswer); }
-    finally { setBusy(""); }
+      else if (picture.choose(index, { kind: "stock", src, clipDuration, keyword: query.words })) work.update({ picked: { src, id: source.id } });
+    } catch { if (isThere()) setNotice(noAnswer); }
+    finally { work.update({ busy: "" }); }
   }
 
   async function generate() {
     setAsking(false);
-    if (underway.has(key)) return say("กำลังสร้างภาพ");
+    if (work.get().busy) return say(work.get().busy);
     const before = readOrder(key);
     if (!before && (aiBlock || stop)) return setNotice(aiBlock || stop || "");
-    if (!before && pending) { setPending(null); return; }
+    if (!before && pending) return work.update({ pending: null });
     const order = before ?? {
       requestId: crypto.randomUUID(), videoJobId, sceneIndex: index, durationSec: seconds(slot),
       prompt, treatment: style || undefined,
     };
-    const finish = () => { localStorage.removeItem(key); setPending(null); };
-    underway.add(key);
-    setBusy("กำลังสร้างภาพ");
-    setNotice("");
+    const finish = () => { keepOrder(key, null); work.update({ pending: null }); };
+    const isThere = work.start("กำลังสร้างภาพ");
     try {
-      if (!before) localStorage.setItem(key, JSON.stringify({ request: order, at: Date.now() }));
-      setPending(order);
+      if (!before) keepOrder(key, order);
+      work.update({ pending: order });
       const { data, ok, status } = await tools.fetch("/api/videos/broll-window/generate", order);
+      if (!isThere()) return;
       if (ok && data?.src && data.imageJobId) {
         picture.setAiLeft({ balance: data.balanceAfter ?? null, allowanceLeft: data.allowanceRemaining ?? null });
         if (picture.choose(index, { kind: "ai", src: data.src, imageJobId: data.imageJobId, clipDuration: data.clipDuration || seconds(slot) })) {
@@ -247,8 +313,8 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
       if (typeof data?.error === "string" && !data.retrySameRequest && status !== 401 && (status < 500 || status === 503)) finish();
       if (data?.error === "insufficient_credits") return setNotice(`เครดิตไม่พอ ต้องใช้ ${data.need} เหลือ ${data.balance}`);
       setNotice(customerApiErrorMessage(data, data?.error === "allowance_exhausted" ? trialUsed : noAnswer));
-    } catch { setNotice(noAnswer); }
-    finally { underway.delete(key); setBusy(""); }
+    } catch { if (isThere()) setNotice(noAnswer); }
+    finally { work.update({ busy: "" }); }
   }
 
   function lengthButton(command: TimelineCommand) {
@@ -263,7 +329,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
     {!!reuse.list.length && <button type="button" aria-pressed={shown === "reuse"} onClick={() => setMode("reuse")}>ใช้ซ้ำจากคลิปนี้</button>}
   </div>;
   const original = first.state === "there" ? first.picture : slot.picture;
-  return <section className="te-tools te-picture" data-phone={phone || undefined} aria-label="ภาพ">
+  return <section ref={attach} className="te-tools te-picture" data-phone={phone || undefined} aria-label="ภาพ">
     {phone && shown !== "ai" && <div className="te-tools-head">{tabs}</div>}
     {(!phone || shown === "ai") && <div className="te-tools-head">
       <h2>ภาพที่ {chosen.number}</h2>
@@ -311,7 +377,8 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
             event.target.value = "";
             if (selected) void replace(selected);
           }} />
-        <button type="button" className="te-action" aria-label="ภาพ AI" aria-disabled={!!aiBlock && !pending} onClick={() => {
+        <button type="button" className="te-action" aria-label="ภาพ AI" aria-disabled={!!busy || (!!aiBlock && !pending)} onClick={() => {
+          if (busy) return say(busy);
           if (aiBlock && !pending) { setNotice(aiBlock); say(aiBlock); return; }
           setNotice("");
           setMode("ai");
