@@ -214,6 +214,7 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
               motionCards={player.motionCards}
               words={player.words}
               clipMs={effective.durationMs}
+              dragScale={small}
             />
           </div>
         </div>
