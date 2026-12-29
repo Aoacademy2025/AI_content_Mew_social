@@ -14,7 +14,7 @@ import { COMPUTER, PHONE, hands, type Hands } from "./timeline-hands.mts";
 import { CLIP, openTimelineStudio } from "./timeline-studio-harness.mts";
 
 const all = await openTimelineStudio({ whole: true, charges: true });
-const { studio, harness, until, visit, saved, seen, steps } = all;
+const { studio, harness, until, ready, visit, saved, seen, steps, act } = all;
 /** In the studio's own folder. */
 const LOGO_FILE = join(process.cwd(), "public/logo.png");
 const checks: [string, () => Promise<void>][] = [];
@@ -230,8 +230,7 @@ check("By keyboard alone: each kind of edit, undo and the file", async () => {
     await go("ไม่ใส่เพลง", "Enter");
     await changed("the song is out");
     await tool("picture");
-    // A caption is chosen: first the picture, then what comes in its place.
-    await go("ภาพ 2", "Enter");
+    // The picture under the red line is chosen with its tool.
     await go("[aria-label^='stock ']", "Enter");
     await until(page, () => window.model.picture.windows.some(({ edit }) => edit?.src != null));
     await changed("another picture");
@@ -345,6 +344,16 @@ check("The design's own presses: list, clip and timeline say the same, each comm
       assert.equal(new Set(names).size, names.length, `${id}: ${names}`);
     }
 
+    // The commands are for what the open tool is about. What is chosen already stays, and the red line stands still.
+    await now.card("caption-2");
+    const line = () => page.evaluate(() => window.model.transport.clock.now());
+    const stood = await line();
+    for (const [tab, chosen] of [["subtitle", "captions caption-2"], ["picture", "pictures picture-0"], ["headline", "headline headline-0"], ["music", "music music-0"], ["logo", null], ["subtitle", "captions caption-2"], ["style", null]] as const) {
+      await now.tap(`[data-te-tab=${tab}]`);
+      assert.deepEqual(await page.evaluate(() => { const it = window.model.selection; return [window.model.panel.tab, it && it.row + " " + it.id]; }), [tab, chosen]);
+      assert.equal(await line(), stood, tab);
+    }
+
     // The words are pulled up in the clip: another place, one step back, and nothing of the old editor's violet over them.
     const place = () => page.evaluate(() => window.model.subtitle.look.verticalPos);
     const low = await place();
@@ -455,6 +464,66 @@ for (const [where, size] of [["a computer", COMPUTER], ["a phone", PHONE]] as co
   await opened.close();
 });
 const done = new Set<string>();
+
+// ── Two versions of the project ────────────────────────────────────────────
+
+// The answer to the choice is slow, or fails first. Until it is there nothing can be changed, or the chosen version stands there already.
+for (const [device, size] of [["computer", COMPUTER], ["phone", PHONE]] as const) for (const choice of ["mine", "newest"] as const) for (const how of ["slow", "fails"] as const) {
+  check(`two versions, "${choice}", and the server is ${how === "slow" ? "slow" : "failing at first"}: what is typed next goes onto the chosen one (${device})`, async () => {
+    const clip = await studio.clip(CLIP);
+    const words = { mine: "ของหน้าต่างนี้", newest: "ของอีกหน้าต่าง" }[choice];
+    let trouble = false;
+    const { page, close } = await visit(clip, {
+      size, netErrors: true,
+      answer: async (request) => {
+        const hit = trouble && (choice === "mine" ? request.method === "PATCH" && request.path === "/api/editor-projects/" + clip.id : request.path.startsWith("/api/videos/jobs/"));
+        if (hit && how === "fails") return { status: 500, body: {} };
+        if (hit) await new Promise((done) => setTimeout(done, 1_900));
+        return clip.answer(request);
+      },
+    });
+    const theirs = { ...JSON.parse((await clip.row()).draftJson!), headlineHook: { enabled: true, headline: "ของอีกหน้าต่าง" } };
+    await studio.prisma.editorProject.update({ where: { id: clip.id }, data: { draftJson: JSON.stringify(theirs), draftRevision: { increment: 1 } } });
+    await act(page, (model) => { model.headline.set({ headline: "ของหน้าต่างนี้", enabled: true }); });
+    await until(page, () => window.model.conflict !== null);
+    trouble = true;
+    /** A person types at once, whatever the page shows: one letter more in what stands there. */
+    const typed = () => act(page, (model) => {
+      const [before, asks] = [model.headline.value.headline, model.conflict !== null];
+      model.headline.set({ headline: before + "!" });
+      return { asks, before, after: model.headline.value.headline, save: model.save.state };
+    });
+    await act(page, ({ conflict }, mine) => (mine ? conflict!.keepMine() : conflict!.takeNewest()), choice === "mine");
+    if (choice === "mine") {
+      const at = await typed();
+      assert.deepEqual([at.asks, at.after], [true, at.before], "nothing is changed before the server has the answer");
+      assert.notEqual(at.save, "saved");
+      if (how === "fails") {
+        await until(page, () => window.model.conflict?.busy === null);
+        assert.ok(await act(page, ({ conflict }) => conflict!.error || conflict!.refresh), "it is said, and there is a way to try again");
+        trouble = false;
+        if (await act(page, ({ conflict }) => conflict!.refresh !== null)) {
+          await act(page, ({ conflict }) => conflict!.refresh!());
+          await until(page, () => window.model.conflict !== null && window.model.conflict.refresh === null && window.model.conflict.busy === null);
+        }
+        await act(page, ({ conflict }) => conflict!.keepMine());
+      }
+    }
+    await until(page, () => window.model.conflict === null);
+    assert.equal((await typed()).before, words);
+    await act(page, (model) => { model.words.setText(0, "แมวของฉัน"); });
+    await new Promise((done) => setTimeout(done, 2_500));
+    trouble = false;
+    await saved(page);
+    const shown = () => act(page, (model) => [model.headline.value.headline, model.words.captions[0]!.text]);
+    assert.deepEqual(await shown(), [words + "!", "แมวของฉัน"]);
+    assert.equal(JSON.parse((await clip.row()).draftJson!).headlineHook.headline, words + "!");
+    await page.reload();
+    await ready(page);
+    assert.deepEqual(await shown(), [words + "!", "แมวของฉัน"]);
+    await close();
+  });
+}
 
 // ── 5. A slow line ─────────────────────────────────────────────────────────
 
