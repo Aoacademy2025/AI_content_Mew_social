@@ -303,9 +303,9 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     (line: 1 | 2) => {
       rememberOpener("write", `[data-phone-opener="write-headline-${line}"], [data-phone-command="headline-write"]`);
       model.transport.pause();
-      const endMs = Math.min(model.headline.value.durationMs, model.transport.durationMs);
+      const { startMs, endMs } = model.rows.headline.cards[0] ?? { startMs: 0, endMs: Math.min(model.headline.value.durationMs, model.transport.durationMs) };
       const now = model.transport.clock.now();
-      if (now >= endMs) model.transport.seek(Math.min(300, Math.floor(endMs / 2)));
+      if (now < startMs || now >= endMs) model.transport.seek(startMs + Math.min(300, Math.floor((endMs - startMs) / 2)));
       setWriteState({ kind: "headline", line });
     },
     [model, rememberOpener],

@@ -28,6 +28,7 @@ import {
   headlineHookEndMs,
   headlineHookFontSizes,
   headlineHookOffsetPercent,
+  isTimedHeadline,
   isTitleDirection,
   resolvedTitleFont,
   type HeadlineHookAnchor,
@@ -104,7 +105,10 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
   }, [wishTurn, panel]);
 
   const baseDurationMs = Math.max(1_000, transport.durationMs - picture.tailHoldMs);
-  const shownMs = hook.enabled ? headlineHookEndMs(hook, baseDurationMs) : hook.durationMs;
+  // One that starts later, or stays for the whole clip, is told by its card. `shownMs` is its length.
+  const timed = isTimedHeadline(hook) ? model.rows.headline.cards[0] ?? null : null;
+  const startMs = timed?.startMs ?? 0;
+  const shownMs = timed ? timed.endMs - startMs : hook.enabled ? headlineHookEndMs(hook, baseDurationMs) : hook.durationMs;
   const maxDurationMs = Math.min(MAX_HEADLINE_HOOK_DURATION_MS, baseDurationMs);
   const minDurationMs = Math.min(MIN_HEADLINE_HOOK_DURATION_MS, maxDurationMs);
 
@@ -140,7 +144,7 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
     { key: "5s", label: "5 วิแรก", ms: Math.min(5_000, baseDurationMs) },
     { key: "long", label: thirdTimeLabel, ms: thirdTimeMs },
   ];
-  const matchesTimeOption = (ms: number) => hook.enabled && Math.abs(shownMs - ms) < 150;
+  const matchesTimeOption = (ms: number) => hook.enabled && !timed && Math.abs(shownMs - ms) < 150;
   const matchesAnyTimePreset = timeOptions.some((opt) => matchesTimeOption(opt.ms));
 
   const switchAnchor = (nextAnchor: HeadlineHookAnchor) => {
@@ -320,7 +324,7 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
               type="button"
               data-te-control={`head-time-${opt.key}`}
               aria-pressed={matchesTimeOption(opt.ms)}
-              onClick={() => headline.set({ durationMs: opt.ms, timeChosen: true })}
+              onClick={() => headline.set({ ...(timed ? { startMs: 0 } : {}), durationMs: opt.ms, timeChosen: true })}
             >
               {opt.label}
             </button>
@@ -356,7 +360,7 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
         ) : (
           <div className="te-lk-ph-title">
             <h2>พาดหัว</h2>
-            {hook.enabled && <small>{formatMinSec(0)}–{formatMinSec(shownMs)}</small>}
+            {hook.enabled && <small>{formatMinSec(startMs)}–{formatMinSec(startMs + shownMs)}</small>}
           </div>
         )}
       </div>

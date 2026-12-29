@@ -103,6 +103,7 @@ import { hasNewStructure, mergedWindows, moveJointNow, numberHalves, placesNow, 
 import {
   effectiveBrollFit,
   effectiveBrollTransition,
+  isBrollMovement,
   isBrollTransition,
   type BrollFit,
   type BrollMovement,
@@ -1843,9 +1844,9 @@ export function usePostPhaseEditor(
     commitWindowEdits(next);
   }
   /** The base window (rendered config) this editor stages edits against. */
-  function baseBrollWindow(index: number): { transition?: unknown; fit?: unknown } | null {
+  function baseBrollWindow(index: number): { transition?: unknown; fit?: unknown; movement?: unknown } | null {
     const raw = baseWindows?.[inBase(index)];
-    return raw && typeof raw === "object" ? raw as { transition?: unknown; fit?: unknown } : null;
+    return raw && typeof raw === "object" ? raw as { transition?: unknown; fit?: unknown; movement?: unknown } : null;
   }
 
   /** A new half is made of the window it was cut from. */
@@ -1858,15 +1859,20 @@ export function usePostPhaseEditor(
     const staged = windowEdits.get(index);
     const base = baseBrollWindow(index);
     const own = staged?.transition === "default" ? undefined : staged?.transition ?? base?.transition;
+    const fit = effectiveBrollFit(staged?.fit ?? base?.fit);
+    // A new picture does not take over the movement of the one before it.
+    const movement = staged?.movement ?? (staged?.src || staged?.original ? null : base?.movement);
     return {
       transition: effectiveBrollTransition(own, brollTransitionDefault),
       followsDefault: !isBrollTransition(own),
-      fit: effectiveBrollFit(staged?.fit ?? base?.fit),
+      fit,
+      /** Null: nobody has chosen one. */
+      movement: fit !== "contain" && isBrollMovement(movement) ? movement : null,
     };
   }
 
-  /** Stage a window's transition and/or fit. A value equal to the base drops that staged field. */
-  function setBrollWindowStyle(index: number, style: { transition?: BrollTransitionEdit; fit?: BrollFit }) {
+  /** Stage a window's transition, fit and/or movement. A value equal to the base drops that staged field. */
+  function setBrollWindowStyle(index: number, style: { transition?: BrollTransitionEdit; fit?: BrollFit; movement?: BrollMovement }) {
     if (pendingApplyRef.current) return;
     const base = baseBrollWindow(index);
     const edit: WindowEdit = { ...(windowEdits.get(index) ?? {}) };
@@ -1880,6 +1886,10 @@ export function usePostPhaseEditor(
       else edit.fit = style.fit;
       // The server refuses the two together.
       if (style.fit === "contain") delete edit.movement;
+    }
+    if (style.movement !== undefined) {
+      if (!edit.src && !edit.original && style.movement === base?.movement) delete edit.movement;
+      else edit.movement = style.movement;
     }
     const next = new Map(windowEdits);
     if (Object.values(edit).some((value) => value !== undefined)) next.set(index, edit);

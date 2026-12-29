@@ -151,6 +151,8 @@ export type FilmStrip = { src: string; still: boolean; startSec: number };
 export type PictureCard = TimelineCard & {
   /** `ClipWindow.index`: the number the functions of `picture` want. */
   windowIndex: number;
+  /** `ClipWindow.place`: only while splits or deletes wait. */
+  place?: number;
   /** The "4" of "ภาพ 4". */
   number: number;
   /** Where its small frames come from. A waiting picture has its own file. Null: plain colour. */

@@ -10,7 +10,8 @@ import { isStillBroll } from "@/lib/broll-playback";
 import { trackEvent } from "@/lib/client-telemetry";
 import { avatarLayerUnavailableReason } from "@/lib/editor-layer-visibility";
 import { MAX_EDITOR_STYLE_PRESETS_PER_KIND, type EditorStylePreset } from "@/lib/editor-style-preset-contract";
-import { automaticTitleTime } from "@/lib/headline-hook";
+import { structureProblem } from "@/lib/broll-windows-now";
+import { automaticTitleTime, isTimedHeadline } from "@/lib/headline-hook";
 import { withLookText, type Look } from "@/lib/look";
 import { normalizeMotionTemplateConfig, parseMotionTemplateIdFromUri, type MotionTemplateConfig } from "@/lib/motion-broll-catalog";
 import { directionForInsert } from "@/lib/motion-direction";
@@ -21,7 +22,7 @@ import type { AgentChanges, ClipSpan, DetailedClipSession } from "../clip-sessio
 import { PENDING_EDIT_BANNER_TEXT } from "../pending-edit-view";
 import { captionCutPlaces, enforceV2ExportCardLineBudget } from "../subtitle-style";
 import {
-  able, addReason, CAN, chosenCaption, chosenPicture, commandsOf, GOING_IN, previewOf, rowsOf, cardOf, reusable, splitReason,
+  able, addReason, CAN, chosenCaption, chosenPicture, commandsOf, GOING_IN, headlineHereReason, pictureSplitReason, previewOf, rowsOf, cardOf, reusable, splitReason,
   type ClipFacts, type ClipNow, type ClipView, type PictureFile,
 } from "./timeline-commands";
 import { bringsPicture, createTimelineEngine, NO_LOGO_RIGHT, withKept, type TimelineEngine, type Ways } from "./timeline-engine";
@@ -182,18 +183,22 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
   const song = isOn ? session.music.value : engine.lastMusic()?.value ?? (session.music.baseHasMusic ? madeMusic.edit : null);
   const clip = engine.same<ClipNow>("clip", {
     captions, captionIds: engine.idsOf(captions), overrides, windows, headline: session.headline, music: session.music, song,
-    layers: session.player.layerVisibility,
+    voice: ed.voiceVolume.value, layers: session.player.layerVisibility,
   });
   const picturesOff = rights.pictures ? null : "คลิปนี้เปลี่ยนภาพไม่ได้";
   const settingsOff = picturesOff ?? (goingIn ? GOING_IN : null);
+  const { windowEdits } = ed;
+  const base = useMemo(() => ({ windows: filmOf(config) as readonly unknown[], edits: windowEdits }), [config, windowEdits]);
+  const cutsOff = useMemo(() => (session.structureOff ? "ตอนนี้ยังแยกหรือลบภาพไม่ได้" : structureProblem(base.windows, base.edits)), [base, session.structureOff]);
+  const voiceOff = ed.voiceVolume.available && session.voiceAvailable !== false ? null : "เสียงพูดรวมอยู่ในวิดีโอ ปรับแยกไม่ได้";
   const musicOff = rights.music ? null : "คลิปนี้เปลี่ยนเพลงไม่ได้";
   const spans: readonly ClipSpan[] = uploaded ? [{ startMs: 0, endMs: durationMs }] : session.presenterSpans;
   const spoken = useMemo(() => speechSegments({ words: preview?.words, captions: preview?.captions }), [preview]);
   const facts = engine.same<ClipFacts>("facts", {
-    durationMs, uploaded, presenterSpans: spans.length ? spans : null,
+    durationMs, tailHoldMs: session.tailHoldMs, uploaded, presenterSpans: spans.length ? spans : null,
     canHidePresenter: ed.layerAvailability.avatar ? null : avatarLayerUnavailableReason({ isUploadedPresenter: uploaded }),
     canMovePresenter: ed.canAdjustAvatar ? null : uploaded ? "พิธีกรอยู่ในวิดีโอที่อัปโหลด ย้ายไม่ได้" : "คลิปนี้ย้ายพิธีกรไม่ได้",
-    canChangePictures: picturesOff, canSetPictures: settingsOff, canChangeMusic: musicOff,
+    canChangePictures: picturesOff, canSetPictures: settingsOff, canCutPictures: cutsOff, base, canChangeMusic: musicOff, canChangeVoice: voiceOff,
     voice: { src: preview?.voiceUrl ?? null, spoken },
     songTitle, songFile: previewSrcForTrack, byAgent: session.agentChanges, shownWords, canCut, subtitleTop: cfg.verticalPos,
   });
@@ -202,7 +207,11 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
   const view = useMemo<ClipView>(() => ({ clip, facts, rows, selection }), [clip, facts, rows, selection]);
 
   // ── What depends on where the red line is, and only that much of it ──
-  useSyncExternalStore(clock.subscribe, () => `${addReason(clip, clock.now(), durationMs)}|${splitReason(view, clock.now())}`, () => "");
+  useSyncExternalStore(clock.subscribe, () => {
+    const now = clock.now();
+    const ofCard = selection?.row === "pictures" ? pictureSplitReason(view, now) : selection?.row === "headline" ? headlineHereReason(view, now) : splitReason(view, now);
+    return `${addReason(clip, now, durationMs)}|${ofCard}`;
+  }, () => "");
   const chosen = commandsOf(view, clock.now(), engine.run);
   const shown = useMemo(
     () => (desk.pointed ? previewOf(desk.pointed, view, engine.clock.now(), engine.switches) : null), [desk.pointed, engine, view],
@@ -212,8 +221,8 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
   const place = chosenPicture(view);
   const window = place < 0 ? null : windows[place];
   const film = filmOf(config);
-  const files = engine.same<(PictureFile | null)[]>("film", windows.map(({ index, picture, edit }) => {
-    const raw = film[index];
+  const files = engine.same<(PictureFile | null)[]>("film", windows.map(({ index, baseIndex = index, picture, edit }) => {
+    const raw = film[baseIndex];
     if (!raw || typeof raw.src !== "string" || !raw.src || raw.motionTemplate || parseMotionTemplateIdFromUri(raw.src)) return null;
     // A moment of a longer film: the person's own, under the clip.
     if (!(edit && bringsPicture(edit)) && picture?.atSec !== undefined) return null;
@@ -252,8 +261,8 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
   const brandCi = useMemo(() => directionForInsert(config, activeTemplateId, captions.map(({ text }) => text).join(" "), cfg)
     ?? { primaryColor: cfg.accentColor, accentColor: cfg.textColor, fontFamily: cfg.fontFamily }, [activeTemplateId, captions, cfg, config]);
   const sceneOf = useCallback((index: number): MotionTemplateConfig | null => {
-    const edit = windows.find((one) => one.index === index)?.edit;
-    const from = edit && bringsPicture(edit) && !edit.original ? edit : film[index];
+    const { edit = null, baseIndex = index } = windows.find((one) => one.index === index) ?? {};
+    const from = edit && bringsPicture(edit) && !edit.original ? edit : film[baseIndex];
     return normalizeMotionTemplateConfig(from?.motionTemplate, parseMotionTemplateIdFromUri(from?.src) ?? undefined);
   }, [film, windows]);
   const scene = window ? sceneOf(window.index) : null;
@@ -308,6 +317,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
       ai: rights.aiPicture, aiReason: rights.aiPicture ? null : session.aiPictureReason ?? "คลิปนี้สร้างภาพด้วย AI ไม่ได้", setAiLeft: session.setAiPictureLeft,
       motion: { now: scene, sceneOf, wordsOf, brandCi, look: drawLook },
       tailHoldMs: session.tailHoldMs, setTailHoldMs: engine.setTailHold,
+      movement: window?.canMove && setting ? { value: setting.movement, set: engine.setMovement } : null,
     },
     subtitle: {
       look: cfg, madeLook: session.madeLook, set: engine.setLook,
@@ -322,12 +332,13 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
     },
     headline: {
       value: hook, set: engine.setHeadline, shownAtPercent: hook.enabled ? hook.topPercent : null,
-      automaticTime: { on: !hook.timeChosen && hook.durationMs === automatic.durationMs, use: engine.automaticHeadlineTime },
+      automaticTime: { on: !hook.timeChosen && !isTimedHeadline(hook) && hook.durationMs === automatic.durationMs, use: engine.automaticHeadlineTime },
       ideas: {
         state: ed.headlineSuggestionState, words: ed.headlineSuggestionError, list: ed.headlineSuggestions,
         ask: command(ed.headlineSuggestionState === "loading" ? "กำลังคิดให้อยู่" : null, engine.askIdeas), use: engine.useIdea,
       },
       saved: savedLooks(ed, ed.stylePresets.headline, "headline", engine),
+      wholeClip: { ...able(hook.enabled ? null : "เปิดพาดหัวก่อน"), on: !!hook.wholeClip, set: engine.setWholeClip },
     },
     logo: {
       right: { state: logoEntitlement, retry: logoEntitlement === "resolving" && project.logoEntitlementStalled ? engine.retryLogoRight : null },
@@ -344,6 +355,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
       isOn, value: session.music.value, isFirst: !session.music.changed, set: engine.setMusic,
       level: able(musicOff ?? (!isOn ? "ยังไม่มีเพลง" : session.music.value.track === null ? "เพลงนี้ปรับความดังไม่ได้" : null)),
       backToFirst: session.music.baseHasMusic ? command(musicOff ?? (session.music.changed ? null : "ใช้เพลงแรกอยู่แล้ว"), engine.firstMusic) : null,
+      voiceVolume: { ...able(voiceOff), value: ed.voiceVolume.value, set: engine.setVoice },
       sceneSound: { ...CAN, on: cfg.sfxMode !== "none", set: engine.setSceneSound },
     },
     presenter: facts.presenterSpans && {

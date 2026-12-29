@@ -3,11 +3,13 @@
  * holds the clip and changes it.
  */
 import type { BackgroundMusicEdit } from "@/lib/background-music";
-import { moveBrollBoundary } from "@/lib/broll-timeline-boundary";
+import { MIN_BROLL_TIMELINE_WINDOW_MS, moveBrollBoundary } from "@/lib/broll-timeline-boundary";
 import { shiftCaptionOverrides } from "@/lib/caption-card-editing";
+import { deleteWindow, splitWindow, windowsNow } from "@/lib/broll-windows-now";
 import { subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
-import type { HeadlineHookConfig } from "@/lib/headline-hook";
+import { headlineClipMs, headlineTiming, isTimedHeadline, moveHeadlineTime, type HeadlineHookConfig } from "@/lib/headline-hook";
 import type { AgentChanges, ClipPicture, ClipSession, ClipSpan, ClipWindow, ClipWords } from "../clip-session-types";
+import type { WindowEdit } from "../usePostPhaseEditor";
 import { mergeCaptionWithNext, splitTimeReason, type V2Caption, type V2CardOverrides } from "../subtitle-style";
 import {
   hasMusic, TIMELINE, type Able, type CommandPreview, type FilmStrip, type PictureInClip, type TimelineCommand, type TimelineCommandId,
@@ -36,6 +38,8 @@ export type ClipNow = {
   music: ClipSession["music"];
   /** What plays, or would when it is switched on again. Null: there is nothing. */
   song: BackgroundMusicEdit | null;
+  /** Loudness of the voice, 0 to 2. */
+  voice: number;
   layers: { avatar: boolean; subtitles: boolean; logo: boolean };
 };
 
@@ -43,6 +47,7 @@ export type ClipNow = {
 export type ClipFacts = {
   /** Without `tailHoldMs`. */
   durationMs: number;
+  tailHoldMs: number;
   uploaded: boolean;
   /** Null: the clip has no presenter. */
   presenterSpans: readonly ClipSpan[] | null;
@@ -51,7 +56,12 @@ export type ClipFacts = {
   canChangePictures: string | null;
   /** Edges and settings, also while pictures are being put in. */
   canSetPictures: string | null;
+  /** Splits and deletes, beside what `canSetPictures` says. */
+  canCutPictures: string | null;
+  /** The windows of the present base, and what waits for them. Splits and deletes are made of the two. */
+  base: { windows: readonly unknown[]; edits: ReadonlyMap<number, WindowEdit> };
   canChangeMusic: string | null;
+  canChangeVoice: string | null;
   voice: { src: string | null; spoken: ClipSpan[] };
   songTitle: (track: string | null) => string;
   songFile: (track: string | null) => string | null;
@@ -65,11 +75,21 @@ export type ClipFacts = {
 };
 
 /** The switches beside the names of the rows. They live as long as the page. */
-export type RowSwitches = Record<"captions" | "headline" | "presenter" | "music", (on: boolean) => void>;
+export type RowSwitches = Record<"captions" | "headline" | "presenter" | "voice" | "music", (on: boolean) => void>;
 
 export type ClipView = { clip: ClipNow; facts: ClipFacts; rows: TimelineRows; selection: TimelineSelection | null };
 
-export const headlineEnd = ({ headline }: Pick<ClipNow, "headline">, durationMs: number) => Math.min(headline.leaveAtMs ?? headline.durationMs, durationMs);
+/** Where the title stands. One with a time of its own may stand over the held end too. */
+export function headlineSpan({ headline }: Pick<ClipNow, "headline">, { durationMs, tailHoldMs }: Pick<ClipFacts, "durationMs" | "tailHoldMs">): ClipSpan {
+  if (!isTimedHeadline(headline)) return { startMs: 0, endMs: Math.min(headline.leaveAtMs ?? headline.durationMs, durationMs) };
+  const time = headlineTiming(headline, headlineClipMs(headline, durationMs, tailHoldMs));
+  return { startMs: time.startMs, endMs: time.startMs + time.durationMs };
+}
+export const WHOLE_CLIP_TITLE = "พาดหัวอยู่ทั้งคลิป ปิดทั้งคลิปก่อนแล้วค่อยย้าย";
+
+/** Stays the same when an earlier split is taken away: a new half is known by the window it was cut from. */
+export const pictureId = ({ index, baseIndex = index }: Pick<ClipWindow, "index" | "baseIndex">) =>
+  (baseIndex === index ? `picture-${index}` : `picture-${baseIndex}-2`);
 
 // ── Keeping what did not change ────────────────────────────────────────────
 
@@ -120,6 +140,7 @@ export function rowsOf(clip: ClipNow, facts: ClipFacts, set: RowSwitches): Timel
   const { windows, headline, music, song, layers } = clip;
   const { durationMs, presenterSpans, byAgent } = facts;
   const wholeClip = { startMs: 0, endMs: durationMs };
+  const titleMoves = able(headline.wholeClip ? WHOLE_CLIP_TITLE : null);
   const joint = (other: ClipWindow | undefined, touches: boolean) => (other && touches ? able(facts.canSetPictures) : null);
   return {
     pictures: {
@@ -127,7 +148,7 @@ export function rowsOf(clip: ClipNow, facts: ClipFacts, set: RowSwitches): Timel
       cards: windows.map((window, place) => {
         const [before, after] = [windows[place - 1], windows[place + 1]];
         return {
-          id: `picture-${window.index}`, startMs: window.startMs, endMs: window.endMs, windowIndex: window.index, number: place + 1,
+          id: pictureId(window), ...(window.place === undefined ? {} : { place: window.place }), startMs: window.startMs, endMs: window.endMs, windowIndex: window.index, number: place + 1,
           strip: stripOf(window.picture), waits: window.edit !== null, enabled: window.enabled,
           byAgent: byAgent?.windows.includes(window.index) ?? false,
           moves: { start: joint(before, before?.endMs === window.startMs), end: joint(after, after?.startMs === window.endMs), whole: null },
@@ -146,7 +167,8 @@ export function rowsOf(clip: ClipNow, facts: ClipFacts, set: RowSwitches): Timel
     headline: {
       shown: headline.headline.trim() ? { ...CAN, on: headline.enabled, set: set.headline } : null,
       cards: headline.headline.trim() ? [{
-        id: "headline-0", startMs: 0, endMs: headlineEnd(clip, durationMs), text: headline.headline, moves: { start: null, end: CAN, whole: null },
+        id: "headline-0", ...headlineSpan(clip, facts), text: headline.headline,
+        moves: { start: titleMoves, end: titleMoves, whole: titleMoves },
         byAgent: byAgent?.other.includes("headline") ?? false,
       }] : [],
     },
@@ -154,7 +176,8 @@ export function rowsOf(clip: ClipNow, facts: ClipFacts, set: RowSwitches): Timel
       shown: { ...able(facts.canHidePresenter), on: layers.avatar, set: set.presenter },
       cards: presenterSpans.map((span, place) => ({ ...span, id: `presenter-${place}`, moves: FIXED, byAgent: false })),
     },
-    voice: { shown: null, cards: [{ ...wholeClip, ...facts.voice, id: "voice-0", moves: FIXED, byAgent: false }] },
+    // A voice that is only inside the film has no switch.
+    voice: { shown: facts.canChangeVoice === null ? { ...CAN, on: clip.voice > 0, set: set.voice } : null, cards: [{ ...wholeClip, ...facts.voice, id: "voice-0", moves: FIXED, byAgent: false }] },
     music: {
       shown: song && { ...able(facts.canChangeMusic), on: hasMusic(music), set: set.music },
       cards: song ? [{
@@ -171,7 +194,7 @@ export const chosenCaption = ({ clip, selection }: Pick<ClipView, "clip" | "sele
   selection?.row === "captions" ? clip.captionIds.indexOf(selection.id) : -1;
 /** Its place in `windows`, not its `index`. */
 export const chosenPicture = ({ clip, selection }: Pick<ClipView, "clip" | "selection">) =>
-  selection?.row === "pictures" ? clip.windows.findIndex(({ index }) => `picture-${index}` === selection.id) : -1;
+  selection?.row === "pictures" ? clip.windows.findIndex((window) => pictureId(window) === selection.id) : -1;
 
 // ── Words ──────────────────────────────────────────────────────────────────
 
@@ -242,16 +265,66 @@ export function jointBy(windows: readonly ClipWindow[], place: number, ms: numbe
   return moved && moved.boundaryMs !== left.endMs ? { left, right, fromMs: left.endMs, toMs: moved.boundaryMs } : null;
 }
 
+const SHORTEST_PICTURE_MS = MIN_BROLL_TIMELINE_WINDOW_MS;
+/** Why the chosen picture cannot be cut at this time. */
+export function pictureSplitReason({ clip, facts, selection }: Pick<ClipView, "clip" | "facts" | "selection">, timeMs: number): string | null {
+  const window = clip.windows[chosenPicture({ clip, selection })];
+  if (!window) return null;
+  const off = facts.canSetPictures ?? facts.canCutPictures;
+  if (off) return off;
+  const { index, baseIndex = index } = window;
+  if (baseIndex !== index || clip.windows.some((one) => one !== window && one.baseIndex === index)) return "ใส่ภาพที่แยกไว้ลงคลิปก่อน แล้วแยกต่อได้";
+  const cutMs = Math.round(timeMs);
+  if (cutMs < window.startMs || cutMs > window.endMs) return "เลื่อนเส้นแดงมาที่ภาพนี้ก่อน";
+  if (window.endMs - window.startMs < 2 * SHORTEST_PICTURE_MS) return "ภาพนี้สั้นเกินจะแยก";
+  if (cutMs - window.startMs < SHORTEST_PICTURE_MS || window.endMs - cutMs < SHORTEST_PICTURE_MS) return "เส้นแดงใกล้ขอบภาพเกินไป";
+  return splitWindow(facts.base.windows, facts.base.edits, index, cutMs) ? null : "แยกภาพตรงนี้ไม่ได้";
+}
+/** Why the chosen picture cannot go. */
+function pictureDeleteReason({ clip, facts, selection }: Pick<ClipView, "clip" | "facts" | "selection">): string | null {
+  const off = facts.canSetPictures ?? facts.canCutPictures;
+  if (off) return off;
+  if (clip.windows.length < 2) return "คลิปต้องมีภาพอย่างน้อยหนึ่งภาพ";
+  const window = clip.windows[chosenPicture({ clip, selection })];
+  return window && deleteWindow(facts.base.windows, facts.base.edits, window.index) ? null : "ลบภาพนี้ไม่ได้";
+}
+/** The title with its start at this time, or as near as its length allows. */
+export const headlineAt = (view: Pick<ClipView, "clip" | "facts">, timeMs: number) =>
+  moveHeadlineTime(headlineSpan(view.clip, view.facts), "whole", timeMs, view.facts);
+/** Why the title cannot start at this time. */
+export function headlineHereReason(view: Pick<ClipView, "clip" | "facts">, timeMs: number): string | null {
+  const { headline } = view.clip;
+  if (!headline.enabled) return "เปิดพาดหัวก่อน";
+  if (headline.wholeClip) return WHOLE_CLIP_TITLE;
+  return headlineAt(view, timeMs).startMs === headlineSpan(view.clip, view.facts).startMs ? "พาดหัวอยู่ตรงนี้แล้ว" : null;
+}
+
+/** The pictures without this one. The one before it plays on; of the first, the next one begins sooner. */
+function withoutWindow({ windows }: ClipNow, { base }: ClipFacts, place: number): ClipWindow[] {
+  const edits = deleteWindow(base.windows, base.edits, windows[place].index);
+  const rows = edits && windowsNow(base.windows, edits, windows);
+  const left = windows.filter((_, at) => at !== place);
+  // They keep their numbers here, so their cards stay the same cards.
+  return rows?.length === left.length
+    ? left.map((one, at) => ({ ...one, startMs: rows[at].startMs, endMs: rows[at].endMs, place: at, window: rows[at].window })) : left;
+}
+
 /** Without its music. The song is remembered (`song`). */
 const silent = (clip: ClipNow): ClipNow => ({ ...clip, music: { ...clip.music, value: { ...clip.music.value, track: null, ducking: false }, changed: true } });
 
 /** The clip with a command done. Null: it opens something, or needs more than that. */
-function madeBy(id: TimelineCommandId, { clip, selection }: ClipView): ClipNow | null {
+function madeBy(id: TimelineCommandId, view: ClipView, timeMs: number): ClipNow | null {
+  const { clip, selection } = view;
   const index = chosenCaption({ clip, selection });
   switch (id) {
     case "caption-merge": return { ...clip, ...mergeWords(clip, index) };
     case "caption-delete": return { ...clip, ...deleteWords(clip, index) };
     case "headline-remove": return { ...clip, headline: { ...clip.headline, enabled: false } };
+    case "headline-here": {
+      const { startMs, endMs } = headlineAt(view, timeMs);
+      return { ...clip, headline: { ...clip.headline, startMs: startMs || undefined, durationMs: endMs - startMs, leaveAtMs: undefined } };
+    }
+    case "picture-delete": return { ...clip, windows: withoutWindow(clip, view.facts, chosenPicture(view)) };
     case "presenter-shown": return clip.layers.avatar ? { ...clip, layers: { ...clip.layers, avatar: false } } : null;
     case "music-remove": return silent(clip);
     default: return null;
@@ -289,8 +362,10 @@ export function commandsOf(view: ClipView, timeMs: number, run: (id: TimelineCom
         name: `ภาพ ${place + 1}`,
         commands: [
           command("picture-change", "เปลี่ยนภาพ", facts.canChangePictures),
+          command("picture-split", "แยกตรงเส้นแดง", pictureSplitReason(view, timeMs)),
           command("picture-shorter", "สั้นลง", by(-TIMELINE.pictureStepMs)),
           command("picture-longer", "ยาวขึ้น", by(TIMELINE.pictureStepMs)),
+          command("picture-delete", "ลบ", pictureDeleteReason(view)),
         ],
       };
     }
@@ -298,6 +373,7 @@ export function commandsOf(view: ClipView, timeMs: number, run: (id: TimelineCom
       name: "พาดหัว",
       commands: [
         command("headline-write", "แก้คำ", null),
+        command("headline-here", "ย้ายมาตรงเส้นแดง", headlineHereReason(view, timeMs)),
         command("headline-remove", "เอาออก", clip.headline.enabled ? null : "คลิปนี้ไม่มีพาดหัวแล้ว"),
       ],
     };
@@ -309,7 +385,9 @@ export function commandsOf(view: ClipView, timeMs: number, run: (id: TimelineCom
         command("presenter-shown", clip.layers.avatar ? "ซ่อน" : "แสดง", facts.canHidePresenter),
       ],
     };
-    case "voice": return { name: "เสียงพูด", commands: [] };
+    case "voice": return {
+      name: "เสียงพูด", commands: [command("voice-muted", clip.voice > 0 ? "ปิดเสียง" : "เปิดเสียง", facts.canChangeVoice)],
+    };
     case "music": return {
       name: "เพลง",
       commands: [
@@ -335,31 +413,40 @@ export function previewOf(id: TimelineCommandId, view: ClipView, timeMs: number,
     if (strip && toMs > fromMs) strip.startSec += (startMs - left.startMs) / 1_000;
     return { id, done: null, mark: { row: "pictures", startMs, endMs: Math.max(fromMs, toMs), words: id === "picture-longer" ? "+" : "−", strip } };
   }
-  const copy = madeBy(id, view);
+  const copy = madeBy(id, view, timeMs);
   if (!copy) return null;
   const { cards } = rows.captions;
   const next = rowsOf(copy, facts, set);
-  const numbers = new Map(cards.map((card) => [card.id, card.number]));
+  const numbers = new Map([...cards, ...rows.pictures.cards].map((card) => [card.id, card.number]));
+  const numbered = <Card extends { id: string; number: number }>(some: Card[]) => some.map((one) => ({ ...one, number: numbers.get(one.id) ?? one.number }));
   const [card, after] = cards.slice(Math.max(0, chosenCaption(view)));
   const { headline } = copy;
   return {
     id,
     done: {
       words: `ถ้ากด${pressed.name}`,
-      rows: { ...next, captions: { ...next.captions, cards: next.captions.cards.map((one) => ({ ...one, number: numbers.get(one.id) ?? one.number })) } },
+      rows: {
+        ...next, captions: { ...next.captions, cards: numbered(next.captions.cards) }, pictures: { ...next.pictures, cards: numbered(next.pictures.cards) },
+      },
       selection: cardOf(next, selection) ? selection : null,
       clip: {
         shown: facts.shownWords(copy), windows: copy.windows, headline,
         player: {
           layerVisibility: copy.layers,
-          subtitleSuppressionEndMs: headline.enabled && subtitleWaitsForHeadline(facts.subtitleTop, headline) ? headlineEnd(copy, facts.durationMs) : 0,
+          subtitleSuppressionEndMs: headline.enabled && subtitleWaitsForHeadline(facts.subtitleTop, headline) ? headlineSpan(copy, facts).endMs : 0,
         },
       },
     },
     mark: id === "caption-delete" ? { row: "captions", startMs: card.startMs, endMs: card.endMs, words: "ไม่มีซับ", strip: null }
-      : id === "caption-merge" ? { row: "captions", startMs: card.startMs, endMs: after.endMs, words: null, strip: null } : null,
+      : id === "caption-merge" ? { row: "captions", startMs: card.startMs, endMs: after.endMs, words: null, strip: null }
+      : id === "headline-here" ? { row: "headline", ...headlineSpan(copy, facts), words: null, strip: null }
+      : id === "picture-delete" ? deleted(rows, chosenPicture(view)) : null,
   };
 }
+const deleted = ({ pictures: { cards } }: TimelineRows, place: number): CommandPreview["mark"] => {
+  const { startMs, endMs } = cards[place];
+  return { row: "pictures", startMs, endMs, words: place ? `ภาพ ${place} เล่นต่อ` : "ภาพ 2 เริ่มแทน", strip: null };
+};
 
 // ── "ใช้ซ้ำจากคลิปนี้" ───────────────────────────────────────────────────────
 

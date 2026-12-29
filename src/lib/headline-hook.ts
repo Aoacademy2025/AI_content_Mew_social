@@ -477,6 +477,24 @@ export function headlineClipMs(
   return Math.round((Math.round(durationMs * 30 / 1000) + Math.round(clampTailHoldMs(tailHoldMs) * 30 / 1000)) * 1000 / 30);
 }
 
+/**
+ * Where a hand puts the title: its start, its end, or all of it. `clip`: its length without the held end. One that starts
+ * with the clip ends inside the film, a later one may stand over the held end too.
+ */
+export function moveHeadlineTime(
+  { startMs, endMs }: { startMs: number; endMs: number }, part: "start" | "end" | "whole", toMs: number,
+  clip: { durationMs: number; tailHoldMs: number },
+): { startMs: number; endMs: number } {
+  if (part === "end" && !startMs) return { startMs, endMs: clampHeadlineHookDurationMs(toMs, clip.durationMs) };
+  const total = headlineClipMs({ startMs: 1 }, clip.durationMs, clip.tailHoldMs);
+  const length = (ms: number) => clampHeadlineHookDurationMs(ms, total);
+  if (part === "end") return { startMs, endMs: startMs + Math.min(length(toMs - startMs), total - startMs) };
+  if (part === "start") return { startMs: clamp(Math.round(toMs), Math.max(0, endMs - length(total)), Math.max(0, endMs - length(0))), endMs };
+  const own = length(endMs - startMs);
+  const from = clamp(Math.round(toMs), 0, total - own);
+  return { startMs: from, endMs: from + own };
+}
+
 export type HeadlineTime = Pick<HeadlineHookConfig, "startMs" | "durationMs" | "timeChosen">;
 
 /**

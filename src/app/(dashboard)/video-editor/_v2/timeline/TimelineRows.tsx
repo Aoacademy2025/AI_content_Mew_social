@@ -127,10 +127,10 @@ function moving(rows: TimelineRows, change: TimelineMove): TimelineCard[] {
     }
     return cards;
   }
-  if (change.row === "headline") return rows.headline.cards.map(c => ({ ...c, endMs: change.endMs }));
-  return rows.pictures.cards.map(c => {
+  if (change.row === "headline") return rows.headline.cards.map(c => ({ ...c, startMs: change.startMs ?? c.startMs, endMs: change.endMs }));
+  return rows.pictures.cards.map((c, i, cards) => {
     if (c.windowIndex === change.leftIndex) return { ...c, endMs: change.timeMs };
-    if (c.windowIndex === change.leftIndex + 1) return { ...c, startMs: change.timeMs };
+    if (cards[i - 1]?.windowIndex === change.leftIndex) return { ...c, startMs: change.timeMs };
     return c;
   });
 }

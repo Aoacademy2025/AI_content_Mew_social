@@ -8,7 +8,7 @@
 import type { ClipWork, ClipWorkParts, WindowEdit } from "../usePostPhaseEditor";
 
 export type PartName =
-  | "words" | "cfg" | "tailHoldMs" | "transition" | "title" | "templateId" | "logo" | "music" | "layers"
+  | "words" | "cfg" | "tailHoldMs" | "transition" | "title" | "templateId" | "logo" | "music" | "voice" | "layers"
   /** What waits at one place, by `ClipWindow.index`. Missing: nothing waits there. */
   | `window:${number}`;
 export type WorkPart = Map<PartName, unknown>;
@@ -50,6 +50,17 @@ function sameWindow(one: WindowEdit | undefined, other: WindowEdit | undefined):
 }
 const samePart = (name: PartName, one: unknown, other: unknown) =>
   isWindow(name) ? sameWindow(one as WindowEdit | undefined, other as WindowEdit | undefined) : alike(one, other);
+
+const placeOf = (parts: WorkPart, name: PartName) => {
+  const { splitFrom, removed, startSec, endSec } = (parts.get(name) as WindowEdit | undefined) ?? {};
+  return { splitFrom, removed, startSec, endSec };
+};
+/** Splits or deletes wait, and between these two somebody has changed where pictures begin and end. */
+export const movesPlaces = (before: WorkPart, after: WorkPart): boolean => {
+  const names = [...new Set([...before.keys(), ...after.keys()])].filter(isWindow);
+  return [before, after].some((parts) => names.some((name) => { const { splitFrom, removed } = placeOf(parts, name); return splitFrom !== undefined || removed; }))
+    && names.some((name) => !alike(placeOf(before, name), placeOf(after, name)));
+};
 
 /** The parts that are different, and what they were in `before`. */
 export function changedParts(before: WorkPart, after: WorkPart): WorkPart {
@@ -180,10 +191,18 @@ export function createTimelineHistory({ now, put, putSoon, tell }: {
       commit,
       cancel: () => { if (hand) { letGo(); tell(); } },
     },
-    /** Somebody else changed these parts: an AI agent, another window, or the answer to a question about two versions. */
-    foreign: (names: Iterable<PartName>) => {
+    /**
+     * Somebody else changed these parts: an AI agent, another window, or the answer to a question about two versions.
+     * `places`: also where pictures begin and end (`movesPlaces`). Windows only fit together, so no step with one can go back.
+     */
+    foreign: (names: Iterable<PartName>, places = false) => {
       const all = [...names];
       if (!all.length) return;
+      if (places) {
+        for (const from of [hand, owed, ...[...past, ...future].map(({ was }) => was)]) {
+          for (const name of from?.keys() ?? []) if (isWindow(name) && !all.includes(name)) all.push(name);
+        }
+      }
       all.forEach((name) => { hand?.delete(name); owed?.delete(name); });
       const [before, after] = [past.length, future.length];
       past = without(past, all);
