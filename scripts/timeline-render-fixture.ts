@@ -16,10 +16,11 @@ export const audioBytes = (file: string) => media("-i", file, "-map", "0:a", "-c
 
 export async function withMovie(run: (fixture: {
   url: string;
+  dir: string;
   render: (props: SubtitleOverlayConfig, fast: boolean) => Promise<{ video: string; companion?: string }>;
 }) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "timeline-media-"));
-  const names = ["base.mp4", "voice.wav", "music.wav", "loud.wav", "normal.wav", "hot.wav"];
+  const names = ["base.mp4", "quiet.wav", "music.wav", "loud.wav", "normal.wav", "hot.wav"];
   const server = createServer((req, res) => {
     const name = basename(req.url ?? "");
     if (!names.includes(name)) return res.writeHead(404).end();
@@ -32,12 +33,17 @@ export async function withMovie(run: (fixture: {
   try {
     media("-f", "lavfi", "-i", "color=black:s=540x960:r=30:d=5", "-f", "lavfi", "-i", "sine=f=997:r=48000:d=5",
       "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", join(dir, names[0]));
-    // The last source has a brief high peak so the peak ceiling is exercised.
-    for (const [file, freq, gain] of [
-      ["voice.wav", 440, 1], ["music.wav", 880, 1], ["loud.wav", 440, 3.125], ["normal.wav", 440, 1.78],
-      ["hot.wav", 440, "'if(lt(t,0.022),7,0.55)':eval=frame"],
+    media("-f", "lavfi", "-i", "sine=f=880:r=48000:d=5", "-ac", "2", join(dir, "music.wav"));
+    media("-f", "lavfi", "-i", "sine=f=440:r=48000:d=5", "-af", "volume='if(lt(t,0.022),7,0.55)':eval=frame", "-ac", "2", join(dir, "hot.wav"));
+    // Four syllables per second with a brief strong onset twice in the clip.
+    // The second harmonic (440 Hz) is distinct from the bed (880 Hz).
+    const vowel = "(sin(2*PI*220*t)+0.5*sin(2*PI*440*t)+0.35*sin(2*PI*660*t))";
+    for (const [name, body, burst] of [
+      ["quiet", 0.164, 0.46], ["normal", 0.30, 0.44], ["loud", 0.61, 0.08],
     ] as const) {
-      media("-f", "lavfi", "-i", `sine=f=${freq}:r=48000:d=5`, "-af", `volume=${gain}`, "-ac", "2", join(dir, file));
+      const syllables = `${body}*pow(sin(4*PI*t),2)`;
+      const peaks = `${burst}*exp(-pow((mod(t,2)-1.625)/0.006,2))`;
+      media("-f", "lavfi", "-i", `aevalsrc='${vowel}*(${syllables}+${peaks})':s=48000:d=5`, "-ac", "2", join(dir, name + ".wav"));
     }
     await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
     const address = server.address();
@@ -63,7 +69,7 @@ export async function withMovie(run: (fixture: {
       return { video: join(dir, basename(output.videoUrl)),
         companion: output.tiktokSoundVideoUrl ? join(dir, basename(output.tiktokSoundVideoUrl)) : undefined };
     };
-    await run({ render, url });
+    await run({ render, url, dir });
   } finally {
     server.close();
     if (location) rmSync(location, { recursive: true, force: true });

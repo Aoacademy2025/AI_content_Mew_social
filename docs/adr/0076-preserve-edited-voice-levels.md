@@ -12,9 +12,14 @@ gain restores the original export path and cache inputs.
 For a change, each file compares two floating point mixes that differ only
 in voice gain. Keep the same music, ducking and effects within each pair.
 Add the difference in integrated loudness (edited minus starting) to −14
-LUFS, bounded to −70 through −5. Apply constant gain before AAC encoding,
-limited by −1.5 dBTP. Peaks can restrict an increase. Skip silence. If the
-starting mix alone is silent, use −14 LUFS.
+LUFS, bounded to −70 through −5. Skip silence. If the starting mix alone
+is silent, use −14 LUFS.
+
+Constant gain limited by peaks can make a small increase quieter than
+the original speech. Use the same two-pass loudnorm filter as the original
+export at the adjusted target, including its measured offset, LRA 11 and
+−1.5 dBTP ceiling. Request linear gain and allow FFmpeg to switch to
+dynamic mode as needed. Encode at 48 kHz after this pass.
 
 Muting turns off ducking in both mixes. This keeps the bed near its
 previous unducked level instead of raising it to speech loudness.

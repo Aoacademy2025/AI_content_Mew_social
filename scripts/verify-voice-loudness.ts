@@ -170,23 +170,34 @@ async function audio() {
     }
     return Math.hypot(x, y) * 4 / pcm.length;
   }
-  await withMovie(async ({ url, render }) => {
-    for (const name of ["voice", "normal", "loud"]) for (const music of [false, true]) {
+  await withMovie(async ({ url, dir, render }) => {
+    const sources = [["quiet", -22, 15], ["normal", -17, 12], ["loud", -11, 6]] as const;
+    for (const [name, target, minimumCrest] of sources) {
+      const { level, peak } = measure(resolve(dir, name + ".wav"));
+      console.log("SOURCE", name, level, peak, "crest", (peak - level).toFixed(2));
+      assert(Math.abs(level - target) < 0.5 && peak - level >= minimumCrest, JSON.stringify({ name, level, peak }));
+    }
+    for (const [name] of sources) for (const music of [false, true]) {
       const voiceFile = url + "/" + name + ".wav";
       const bgmFile = "/music/calm.mp3";
       const preview = { config: { voiceFile, bgmFile, voiceVolume: 1 }, voiceUrl: voiceFile,
-        captions: [{ text: "test", startMs: 0, endMs: 2000 }] };
+        captions: [{ text: "test", startMs: 0, endMs: 5000 }] };
       const rows = [];
       for (const level of [undefined, 0.5, 1, 1.05, 1.5, 2, 0]) {
         // Keep a fixed music choice (including an explicit "none") while editing only voice.
         const mix = await buildBackgroundMusicAudioMix("", { track: music ? bgmFile : null, volume: 0.4, ducking: false }, preview, level);
         assert(mix.ok);
         const audioMix = { ...mix.audioMix, ...(music ? { bgmFile: url + "/music.wav" } : {}) };
-        const props = { videoUrl: url + "/base.mp4", keywordPopups: [], durationInFrames: 60, dualTikTokExport: true, audioMix };
+        const props = { videoUrl: url + "/base.mp4", keywordPopups: [], durationInFrames: 150, dualTikTokExport: true, audioMix };
         const { video, companion } = await render(props, true);
         assert(companion);
         const files = [video, companion];
         const readings = files.map(measure);
+        for (const file of files) {
+          const rate = execFileSync("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries",
+            "stream=sample_rate", "-of", "csv=p=0", file], { encoding: "utf8" });
+          assert.equal(rate.trim(), "48000");
+        }
         console.log("LUFS", name, music ? "music" : "dry", level ?? "original", ...readings.flatMap(r => [r.level, r.peak]));
         const voice = tone(video, 440), bed = tone(video, 880);
         rows.push({ readings, files, audioMix, voice, bed });
@@ -205,13 +216,13 @@ async function audio() {
         const baseline = original.readings[i].level;
         assert(half.readings[i].level < baseline - 2, JSON.stringify({ name, music, i, baseline, half: half.readings[i] }));
         assert(Math.abs(baseline + 14) < 0.6);
-        let last = baseline;
+        let last = -Infinity;
         for (const row of [small, medium, double]) {
           const level = row.readings[i].level;
           assert(level >= baseline - 0.6 && level >= last - 0.1, JSON.stringify({ name, music, i, level, baseline, last }));
           last = level;
         }
-        for (const row of rows) assert(row.readings[i].peak <= -1);
+        for (const row of rows) assert(row.readings[i].peak <= -1, JSON.stringify({ name, music, i, reading: row.readings[i] }));
         if (i || !music) assert.equal(mute.readings[i].level, -Infinity);
       }
       assert(mute.voice < 0.0001);

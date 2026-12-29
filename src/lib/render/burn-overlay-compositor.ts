@@ -1602,7 +1602,7 @@ export async function muxEditedVoice(
     if (audio.mode !== "wav_file") throw new Error("Voice audio unavailable");
     await runTrackedExecFile(getFfmpegPath(), [
       "-v", "error", "-y", "-i", video, ...audio.input, "-map", "0:v:0", "-map", "1:a:0", ...audio.gain,
-      "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output,
+      "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", String(SAMPLE_RATE), "-movflags", "+faststart", output,
     ], context);
     fs.renameSync(output, video);
   } finally {
