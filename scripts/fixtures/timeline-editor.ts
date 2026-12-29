@@ -12,11 +12,12 @@
  * The rules of the real page are the work of task 3 and are checked there. Do not copy them from here.
  */
 import type {
-  PanelWish, PictureSettings, TimelineCommand, TimelineCommandId, TimelineEditorModel, TimelineExportState, TimelineMove,
+  CommandPreview, PanelWish, PictureInClip, PictureSettings, TimelineCommand, TimelineCommandId, TimelineEditorModel, TimelineExportState, TimelineMove,
   TimelineNotice, TimelineRowId, TimelineRows, TimelineSelection, TimelineTab,
 } from "../../src/app/(dashboard)/video-editor/_v2/timeline/types";
-import { TIMELINE } from "../../src/app/(dashboard)/video-editor/_v2/timeline/types";
-import type { ClipSession, ClipSpan, ClipWindow } from "../../src/app/(dashboard)/video-editor/_v2/clip-session-types";
+import { commandPointer, TIMELINE } from "../../src/app/(dashboard)/video-editor/_v2/timeline/types";
+import { PICTURE_KEYS } from "../../src/app/(dashboard)/video-editor/_v2/pending-edit-view";
+import type { ClipPicture, ClipSession, ClipSpan, ClipWindow } from "../../src/app/(dashboard)/video-editor/_v2/clip-session-types";
 import {
   mergeCaptionWithNext, splitCaption, type V2Caption, type V2CardLen, type V2CardOverrides, type V2SubConfig,
 } from "../../src/app/(dashboard)/video-editor/_v2/subtitle-style";
@@ -78,6 +79,8 @@ type Desk = {
   exportOpen: boolean;
   exporting: TimelineExportState;
   withoutMusicToo: boolean;
+  /** Pointer or focus is on this command of the chosen thing, long enough for its preview. */
+  pointed: TimelineCommandId | null;
 };
 
 /** What the person cannot change. */
@@ -110,6 +113,8 @@ const TILE_LOGO = {
   id: "sample-logo", displayName: "logo", mimeType: "image/webp" as const, sizeBytes: 4_000, width: 400, height: 400, imageUrl: "/logo.svg",
 };
 const DAY = "2026-12-29T05:00:00.000Z";
+/** The film of the clip, where a scene drawn by code is seen. */
+const SCENES = CLIP_SAMPLES.ready().session.player.previewVideoUrl;
 const TAB_OF: Partial<Record<TimelineRowId, TimelineTab>> = { pictures: "picture", captions: "subtitle", headline: "headline", music: "music" };
 
 // ── The samples ────────────────────────────────────────────────────────────
@@ -137,6 +142,24 @@ const waits = (place: number) => (clip: SampleClip): Partial<SampleClip> => ({
     edit: { src: "/create/coffee-comic/small.mp4", kind: "stock", keyword: "กาแฟ", clipDuration: 6.9 },
   }),
 });
+/** The picture of one place is chosen for another one too. */
+const usedAgain = (from: number, at: number) => (clip: SampleClip): Partial<SampleClip> => ({
+  windows: clip.windows.map((window, place) => place !== at ? window : {
+    ...window, picture: clip.windows[from].picture, keyword: clip.windows[from].keyword, first: { state: "there", picture: window.picture! },
+    edit: { src: clip.windows[from].picture!.src, clipDuration: 6.9 },
+  }),
+});
+/** Scenes drawn by code, and one AI picture that waits. */
+const nothingToReuse = ({ windows }: SampleClip): Partial<SampleClip> => ({
+  windows: windows.map((window, place) => {
+    const picture: ClipPicture = { src: SCENES, still: false, atSec: (window.startMs + window.endMs) / 2_000 };
+    if (place !== 1) return { ...window, picture, keyword: null };
+    const { src } = window.picture!;
+    return { ...window, picture: { src, still: true }, keyword: null, first: { state: "there", picture }, edit: { src, kind: "ai", clipDuration: 6.9, imageJobId: "sample-image" } };
+  }),
+});
+/** The pointer is on a command of the chosen thing. */
+const points = (row: TimelineRowId, place: number, pointed: TimelineCommandId): TimelineSample["desk"] => (clip) => ({ ...choose(row, place)!(clip), pointed });
 /** Every card is cut into short ones of one or two words, some of them next to one another. */
 const cutShort = ({ captions }: SampleClip): Partial<SampleClip> => {
   const short = captions.flatMap(({ text, startMs, endMs }) => {
@@ -177,6 +200,10 @@ export const TIMELINE_SAMPLES = {
   /** One picture was changed and waits. */
   picturesWait: { clip: waits(2), desk: choose("pictures", 2) },
   puttingPicturesIn: { facts: { puttingPicturesIn: true }, clip: waits(2), desk: choose("pictures", 1) },
+  /** Pictures 2 and 5 are the same one, 5 is chosen. The one it had before is at no place now. */
+  pictureUsedTwice: { clip: usedAgain(1, 4), desk: choose("pictures", 4) },
+  /** "ใช้ซ้ำจากคลิปนี้" has nothing to offer. */
+  picturesNotReusable: { clip: nothingToReuse, desk: choose("pictures", 1) },
   agentDraft: {
     facts: { agent: true },
     clip: (clip) => ({ byAgent: [`picture-${clip.windows[1].index}`, clip.captionIds[4], "headline-0"] }),
@@ -198,6 +225,18 @@ export const TIMELINE_SAMPLES = {
   chosenHeadline: { desk: choose("headline") },
   chosenVoice: { desk: choose("voice") },
   chosenMusic: { desk: choose("music") },
+
+  // Pointer or focus is on a command
+  previewDelete: { desk: points("captions", 1, "caption-delete") },
+  previewMerge: { desk: points("captions", 1, "caption-merge") },
+  previewShorter: { desk: points("pictures", 1, "picture-shorter") },
+  previewLonger: { desk: points("pictures", 1, "picture-longer") },
+  /** The last one changes at its start. */
+  previewLastShorter: { desk: points("pictures", 5, "picture-shorter") },
+  previewLastLonger: { desk: points("pictures", 5, "picture-longer") },
+  previewNoHeadline: { desk: points("headline", 0, "headline-remove") },
+  previewNoPresenter: { facts: { base: "presenter", presenter: { canHide: true } }, desk: points("presenter", 0, "presenter-shown") },
+  previewNoMusic: { desk: points("music", 0, "music-remove") },
 
   // What is said over the page
   saving: { desk: () => ({ save: "saving" }) },
@@ -293,7 +332,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
   let desk: Desk = {
     name: base.name, save: "saved", selection: null, tab: "style", toolOpen: false, wish: null, zoom: 0, snap: true, scope: "all",
     playing: false, muted: true, volume: .8, opening: false, advice: false, presenterTool: null, said: null, notices: [], question: null, conflict: null,
-    exportOpen: false, exporting: { step: "ask", note: null }, withoutMusicToo: false, ...sample.desk?.(clip),
+    exportOpen: false, exporting: { step: "ask", note: null }, withoutMusicToo: false, pointed: null, ...sample.desk?.(clip),
   };
   const first = clip;
   let past: SampleClip[] = [];
@@ -301,6 +340,8 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
   /** The clip as it was before the movement that is under way. */
   let held: SampleClip | null = null;
   let typing: string | null = null;
+  /** Stock and own files that were chosen, wherever they are now. */
+  let chosenFiles: Pick<ClipWindow, "picture" | "keyword">[] = [];
   let turns = 0;
   let over: Pick<TimelineChange, "model" | "session"> = {};
 
@@ -318,11 +359,16 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     if (film?.seeking) film.addEventListener("seeked", windFilm, { once: true });
     else if (film && film.currentTime !== timeMs / 1_000) film.currentTime = timeMs / 1_000;
   };
-  const goTo = (ms: number, wind = true) => {
+  const stand = (ms: number, wind: boolean) => {
     timeMs = Math.round(Math.max(0, Math.min(endMs(), ms)));
     if (wind) windFilm();
     listeners.forEach((listener) => listener());
     draw();
+  };
+  const goTo = (ms: number, wind = true) => {
+    // A film that only says where it stands already is no jump.
+    if (Math.abs(ms - timeMs) >= 1) pointer.end();
+    stand(ms, wind);
   };
   const play = (on: boolean) => {
     if (on === desk.playing) return;
@@ -345,9 +391,10 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
 
   // ── Changing ──
   const say = (words: string) => set({ said: { turn: turns += 1, words } });
-  const set = (next: Partial<Desk>) => { desk = { ...desk, ...next }; draw(); };
+  const set = (next: Partial<Desk>) => { pointer.end(); desk = { ...desk, ...next }; draw(); };
   /** `same`: goes on with the step before it, when that was the same thing (typing in one card). */
   const edit = (next: Partial<SampleClip>, same: string | null = null) => {
+    pointer.end();
     if (!held && !(same && same === typing)) past = [...past, clip];
     typing = same;
     future = [];
@@ -370,20 +417,22 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
 
   // ── Rows ──
   const wholeClip = () => ({ startMs: 0, endMs: durationMs });
-  const byAgent = (id: string) => clip.byAgent.includes(id);
-  const headlineEnd = () => Math.min(clip.headline.durationMs, durationMs);
+  const headlineEnd = (of = clip) => Math.min(of.headline.durationMs, durationMs);
   const pictureReason = () => facts.picturesOff ?? (facts.puttingPicturesIn ? "กำลังใส่ภาพใหม่ รอสักครู่" : null);
   const musicReason = () => base.rights.music ? null : "คลิปนี้เปลี่ยนเพลงไม่ได้";
   const still = { start: null, end: null, whole: null };
   const memo = kept();
-  const rowsNow = (): TimelineRows => memo("rows", [clip.captions, clip.captionIds, clip.windows, clip.headline, clip.music, clip.hidden, clip.byAgent, clip.settings], () => {
-    const pictures = clip.windows.map((window, place) => {
+  const rowsNow = () => memo("rows", [clip.captions, clip.captionIds, clip.windows, clip.headline, clip.music, clip.hidden, clip.byAgent, clip.settings], () => rowsOf(clip));
+  /** `of`: the clip, or a copy of it with a command done. */
+  const rowsOf = (of: SampleClip): TimelineRows => {
+    const byAgent = (id: string) => of.byAgent.includes(id);
+    const pictures = of.windows.map((window, place) => {
       const id = `picture-${window.index}`;
       const joint = (other: ClipWindow | undefined, touches: boolean) => other && touches ? able(pictureReason()) : null;
-      const [before, after] = [clip.windows[place - 1], clip.windows[place + 1]];
+      const [before, after] = [of.windows[place - 1], of.windows[place + 1]];
       return {
         id, startMs: window.startMs, endMs: window.endMs, windowIndex: window.index, number: place + 1, waits: window.edit !== null, byAgent: byAgent(id),
-        enabled: clip.settings[window.index]?.enabled !== false,
+        enabled: of.settings[window.index]?.enabled !== false,
         strip: window.picture && { src: window.picture.src, still: window.picture.still, startSec: window.picture.atSec ?? 0 },
         moves: { start: joint(before, before?.endMs === window.startMs), end: joint(after, after?.startMs === window.endMs), whole: null },
       };
@@ -392,21 +441,21 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     return {
       pictures: { shown: null, cards: pictures },
       captions: {
-        shown: { ...CAN, on: !clip.hidden.captions, set: (on) => edit({ hidden: { ...clip.hidden, captions: !on } }) },
-        cards: clip.captions.map((one, index) => ({
-          id: clip.captionIds[index], startMs: one.startMs, endMs: one.endMs, index, number: index + 1, text: one.text, empty: !one.text.trim(),
-          picture: clip.windows.find((window) => window.startMs <= one.startMs && one.startMs < window.endMs)?.picture ?? null,
-          moves: { start: CAN, end: CAN, whole: CAN }, byAgent: byAgent(clip.captionIds[index]),
+        shown: { ...CAN, on: !of.hidden.captions, set: (on) => edit({ hidden: { ...clip.hidden, captions: !on } }) },
+        cards: of.captions.map((one, index) => ({
+          id: of.captionIds[index], startMs: one.startMs, endMs: one.endMs, index, number: index + 1, text: one.text, empty: !one.text.trim(),
+          picture: of.windows.find((window) => window.startMs <= one.startMs && one.startMs < window.endMs)?.picture ?? null,
+          moves: { start: CAN, end: CAN, whole: CAN }, byAgent: byAgent(of.captionIds[index]),
         })),
       },
       headline: {
-        shown: clip.headline.headline ? { ...CAN, on: clip.headline.enabled, set: (on) => edit({ headline: { ...clip.headline, enabled: on } }) } : null,
-        cards: clip.headline.headline ? [{ id: "headline-0", startMs: 0, endMs: headlineEnd(), text: clip.headline.headline, moves: { start: null, end: CAN, whole: null }, byAgent: byAgent("headline-0") }] : [],
+        shown: of.headline.headline ? { ...CAN, on: of.headline.enabled, set: (on) => edit({ headline: { ...clip.headline, enabled: on } }) } : null,
+        cards: of.headline.headline ? [{ id: "headline-0", startMs: 0, endMs: headlineEnd(of), text: of.headline.headline, moves: { start: null, end: CAN, whole: null }, byAgent: byAgent("headline-0") }] : [],
       },
       presenter: facts.presenter && {
         shown: {
           ...able(facts.presenter.canHide ? null : avatarLayerUnavailableReason({ isUploadedPresenter: facts.uploaded })),
-          on: !clip.hidden.presenter, set: (on) => { if (facts.presenter?.canHide) edit({ hidden: { ...clip.hidden, presenter: !on } }); },
+          on: !of.hidden.presenter, set: (on) => { if (facts.presenter?.canHide) edit({ hidden: { ...clip.hidden, presenter: !on } }); },
         },
         cards: spans.map((span, place) => ({ ...span, id: `presenter-${place}`, moves: still, byAgent: false })),
       },
@@ -416,13 +465,13 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
       },
       music: {
         shown: base.music.value.track ? {
-          ...able(musicReason()), on: clip.music.track !== null,
+          ...able(musicReason()), on: of.music.track !== null,
           set: (on) => { if (!musicReason()) edit({ music: { ...clip.music, track: on ? first.music.track ?? base.music.value.track : null } }); },
         } : null,
-        cards: clip.music.track ? [{ ...wholeClip(), id: "music-0", title: "เพลงสบาย ๆ", src: clip.music.track, moves: still, byAgent: false }] : [],
+        cards: of.music.track ? [{ ...wholeClip(), id: "music-0", title: "เพลงสบาย ๆ", src: of.music.track, moves: still, byAgent: false }] : [],
       },
     };
-  });
+  };
   const cardsOf = (row: TimelineRowId) => rowsNow()[row]?.cards ?? [];
 
   const move = (what: TimelineMove): number | null => {
@@ -458,8 +507,33 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     .flatMap(([at, colours]) => Number(at) < index ? [[at, colours]] : Number(at) + by > index ? [[Number(at) + by, colours]] : []));
 
   // ── Commands of the chosen thing ──
+  const chosenCaption = () => desk.selection?.row === "captions" ? clip.captionIds.indexOf(desk.selection.id) : -1;
+  const chosenPicture = () => desk.selection?.row === "pictures" ? clip.windows.findIndex(({ index }) => `picture-${index}` === desk.selection!.id) : -1;
+  /** What a command makes of the clip, for the press and for its preview. Null: it opens something, or needs more than that. */
+  const madeBy = (id: TimelineCommandId): Partial<SampleClip> | null => {
+    const index = chosenCaption();
+    if (id === "caption-merge") return {
+      captions: mergeCaptionWithNext(clip.captions, index), captionIds: clip.captionIds.filter((_, at) => at !== index + 1), overrides: withoutColoursFrom(index + 1, -1),
+    };
+    if (id === "caption-delete") return {
+      captions: clip.captions.filter((_, at) => at !== index), captionIds: clip.captionIds.filter((_, at) => at !== index), overrides: withoutColoursFrom(index, -1),
+    };
+    if (id === "headline-remove") return { headline: { ...clip.headline, enabled: false } };
+    if (id === "presenter-shown") return clip.hidden.presenter ? null : { hidden: { ...clip.hidden, presenter: true } };
+    if (id === "music-remove") return { music: { ...clip.music, track: null } };
+    return null;
+  };
   const command = (id: TimelineCommandId, name: string, reason: string | null, run: () => void): TimelineCommand =>
     ({ id, name, ...able(reason), run: () => { if (reason === null) run(); } });
+  /** The joint that makes a picture longer by this much, and where it lands. Null: it cannot move. */
+  const jointBy = (place: number, ms: number) => {
+    // The last one has no joint at its end: it gets shorter and longer at its start.
+    const last = place === clip.windows.length - 1;
+    const [left, right] = last ? [clip.windows[place - 1], clip.windows[place]] : [clip.windows[place], clip.windows[place + 1]];
+    if (!left || !right || left.endMs !== right.startMs) return null;
+    const moved = moveBrollBoundary(clip.windows, left.index, left.endMs + (last ? -ms : ms));
+    return moved && moved.boundaryMs !== left.endMs ? { left, right, fromMs: left.endMs, toMs: moved.boundaryMs } : null;
+  };
   const wish = (next: { tab: "picture"; part: "choices" } | { tab: "headline"; part: "words" } | { tab: "music"; part: "songs" }) =>
     set({ tab: next.tab, toolOpen: true, wish: { ...next, turn: turns += 1 } });
   const commandsNow = (): TimelineEditorModel["chosen"] => {
@@ -483,28 +557,22 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
               overrides: withoutColoursFrom(index + 1, 1),
             });
           }),
-          command("caption-merge", "รวมกับถัดไป", index === clip.captions.length - 1 ? "นี่คือซับสุดท้าย" : null, () => edit({
-            captions: mergeCaptionWithNext(clip.captions, index), captionIds: clip.captionIds.filter((_, at) => at !== index + 1), overrides: withoutColoursFrom(index + 1, -1),
-          })),
+          command("caption-merge", "รวมกับถัดไป", index === clip.captions.length - 1 ? "นี่คือซับสุดท้าย" : null, () => edit(madeBy("caption-merge")!)),
           command("caption-delete", "ลบ", clip.captions.length === 1 ? "คลิปต้องมีซับอย่างน้อยหนึ่งแผ่น" : null, () => {
-            const captionIds = clip.captionIds.filter((_, at) => at !== index);
-            edit({ captions: clip.captions.filter((_, at) => at !== index), captionIds, overrides: withoutColoursFrom(index, -1) });
-            set({ selection: { row: "captions", id: captionIds[Math.min(index, captionIds.length - 1)] } });
+            edit(madeBy("caption-delete")!);
+            set({ selection: { row: "captions", id: clip.captionIds[Math.min(index, clip.captionIds.length - 1)] } });
           }),
         ],
       };
     }
     if (selection.row === "pictures") {
       const place = clip.windows.findIndex(({ index }) => `picture-${index}` === card.id);
-      const last = place === clip.windows.length - 1;
-      // The last one has no joint at its end: it gets shorter and longer at its start.
-      const [left, right] = last ? [clip.windows[place - 1], clip.windows[place]] : [clip.windows[place], clip.windows[place + 1]];
       const by = (ms: number): [string | null, () => void] => {
-        const reason = pictureReason();
-        const to = left && left.endMs + (last ? -ms : ms);
-        const moved = left && right && left.endMs === right.startMs ? moveBrollBoundary(clip.windows, left.index, to) : null;
-        const landed = moved && moved.boundaryMs !== left.endMs ? moved.boundaryMs : null;
-        return [reason ?? (landed === null ? ms < 0 ? "ภาพนี้สั้นสุดแล้ว" : "ภาพนี้ยาวสุดแล้ว" : null), () => { move({ row: "pictures", leftIndex: left.index, timeMs: landed! }); }];
+        const joint = jointBy(place, ms);
+        return [
+          pictureReason() ?? (joint ? null : ms < 0 ? "ภาพนี้สั้นสุดแล้ว" : "ภาพนี้ยาวสุดแล้ว"),
+          () => { move({ row: "pictures", leftIndex: joint!.left.index, timeMs: joint!.toMs }); },
+        ];
       };
       return {
         name: `ภาพ ${place + 1}`,
@@ -519,7 +587,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
       name: "พาดหัว",
       commands: [
         command("headline-write", "แก้คำ", null, () => wish({ tab: "headline", part: "words" })),
-        command("headline-remove", "เอาออก", clip.headline.enabled ? null : "คลิปนี้ไม่มีพาดหัวแล้ว", () => edit({ headline: { ...clip.headline, enabled: false } })),
+        command("headline-remove", "เอาออก", clip.headline.enabled ? null : "คลิปนี้ไม่มีพาดหัวแล้ว", () => edit(madeBy("headline-remove")!)),
       ],
     };
     if (selection.row === "presenter") {
@@ -539,9 +607,70 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
       name: "เพลง",
       commands: [
         command("music-change", "เปลี่ยนเพลง", musicReason(), () => wish({ tab: "music", part: "songs" })),
-        command("music-remove", "เอาออก", musicReason(), () => edit({ music: { ...clip.music, track: null } })),
+        command("music-remove", "เอาออก", musicReason(), () => edit(madeBy("music-remove")!)),
       ],
     };
+  };
+
+  // ── What the command under pointer or focus would do ──
+  const shownBy = (of: SampleClip) => ({
+    layerVisibility: { avatar: !of.hidden.presenter, subtitles: !of.hidden.captions, logo: !of.hidden.logo },
+    subtitleSuppressionEndMs: of.headline.enabled ? headlineEnd(of) : 0,
+  });
+  const previewOf = (id: TimelineCommandId): CommandPreview | null => {
+    const pressed = commandsNow()?.commands.find((one) => one.id === id);
+    if (!pressed?.available) return null;
+    if (id === "picture-shorter" || id === "picture-longer") {
+      const { left, right, fromMs, toMs } = jointBy(chosenPicture(), id === "picture-longer" ? TIMELINE.pictureStepMs : -TIMELINE.pictureStepMs)!;
+      const startMs = Math.min(fromMs, toMs);
+      // Whoever wins the stretch: the left one goes on, the right one begins sooner.
+      const wins = toMs > fromMs ? left : right;
+      const { picture } = wins;
+      return {
+        id, done: null,
+        mark: {
+          row: "pictures", startMs, endMs: Math.max(fromMs, toMs), words: id === "picture-longer" ? "+" : "−",
+          strip: picture && { src: picture.src, still: picture.still, startSec: (picture.atSec ?? 0) + (wins === left ? (startMs - left.startMs) / 1_000 : 0) },
+        },
+      };
+    }
+    const next = madeBy(id);
+    if (!next) return null;
+    const copy = { ...clip, ...next };
+    const cards = rowsNow().captions.cards;
+    const rows = rowsOf(copy);
+    const numbered = { ...rows, captions: { ...rows.captions, cards: rows.captions.cards.map((card) => ({ ...card, number: cards.find((one) => one.id === card.id)!.number })) } };
+    const [card, after] = cards.slice(Math.max(0, chosenCaption()));
+    return {
+      id,
+      done: {
+        words: `ถ้ากด${pressed.name}`, rows: numbered,
+        selection: rows[desk.selection!.row]?.cards.some((one) => one.id === desk.selection!.id) ? desk.selection : null,
+        clip: { shown: { captions: copy.captions, overrides: copy.overrides }, windows: copy.windows, headline: copy.headline, player: shownBy(copy) },
+      },
+      mark: id === "caption-delete" ? { row: "captions", startMs: card.startMs, endMs: card.endMs, words: "ไม่มีซับ", strip: null }
+        : id === "caption-merge" ? { row: "captions", startMs: card.startMs, endMs: after.endMs, words: null, strip: null } : null,
+    };
+  };
+  const pointer = commandPointer({
+    may: (id) => !desk.playing && !held && previewOf(id) !== null,
+    show: (pointed) => { if (pointed !== desk.pointed) { desk = { ...desk, pointed }; draw(); } },
+  });
+
+  // ── "ใช้ซ้ำจากคลิปนี้" ──
+  /** Not an AI picture that waits, and not a scene drawn by code. */
+  const reusable = (): PictureInClip[] => {
+    const at = chosenPicture();
+    const all = new Map<string, PictureInClip>();
+    const put = (picture: ClipPicture | null, number?: number) => {
+      if (!picture || picture.atSec !== undefined) return;
+      const one = all.get(picture.src) ?? { src: picture.src, picture, numbers: [], inUse: false };
+      all.set(picture.src, number ? { ...one, numbers: [...one.numbers, number], inUse: one.inUse || number === at + 1 } : one);
+    };
+    clip.windows.forEach(({ picture, edit: waiting }, place) => { if (waiting?.kind !== "ai") put(picture, place + 1); });
+    [...clip.windows, ...first.windows].forEach((window) => { if (window.first.state === "there") put(window.first.picture); });
+    [...first.windows.filter(({ edit: waiting }) => waiting?.kind !== "ai"), ...chosenFiles].forEach(({ picture }) => put(picture));
+    return [...all.values()];
   };
 
   // ── The model ──
@@ -550,10 +679,9 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     ({ loading: false, busy: false, list: facts.saved ? list : [], use, save: { ...CAN, run: async () => true }, remove: async () => {} });
   const make = (): TimelineEditorModel => {
     const rows = rowsNow();
-    const chosenPicture = desk.selection?.row === "pictures" ? clip.windows.findIndex(({ index }) => `picture-${index}` === desk.selection!.id) : -1;
-    const chosenCaption = desk.selection?.row === "captions" ? clip.captionIds.indexOf(desk.selection.id) : -1;
-    const one = desk.scope === "one" && chosenCaption >= 0;
-    const colours = { textColor: clip.look.textColor, accentColor: clip.look.accentColor, ...(one ? clip.overrides[chosenCaption] : {}) };
+    const [pictureAt, captionAt, chosen] = [chosenPicture(), chosenCaption(), commandsNow()];
+    const one = desk.scope === "one" && captionAt >= 0;
+    const colours = { textColor: clip.look.textColor, accentColor: clip.look.accentColor, ...(one ? clip.overrides[captionAt] : {}) };
     const [undo, redo] = [past.length ? null : "ยังไม่มีอะไรให้ย้อน", future.length ? null : "ไม่มีอะไรให้ทำซ้ำ"];
     const settings = (index: number, patch: Partial<PictureSettings>) => ({ ...clip.settings, [index]: { ...clip.settings[index], ...patch } });
     const { rights } = base;
@@ -594,12 +722,13 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
           advice: desk.advice ? { words: "ภาพเปิดค่อนข้างมืด", keep: () => set({ advice: false }), fix: () => { set({ advice: false }); select({ row: "pictures", id: `picture-${clip.windows[0]?.index}` }); } } : null,
         },
       },
-      rows, selection: desk.selection, select, chosen: commandsNow(),
+      rows, selection: desk.selection, select, chosen,
+      commandPreview: { shown: memo("preview", [clip, desk.selection, desk.pointed], () => desk.pointed && previewOf(desk.pointed)), point: pointer.point },
       drag: {
-        start: () => { if (held && held !== clip) past = [...past, held]; held = clip; typing = null; },
+        start: () => { pointer.end(); if (held && held !== clip) past = [...past, held]; held = clip; typing = null; },
         change: move,
         commit: () => { if (held && held !== clip) past = [...past, held]; held = null; draw(); },
-        cancel: () => { if (held) clip = held; held = null; draw(); },
+        cancel: () => { pointer.end(); if (held) clip = held; held = null; draw(); },
       },
       view: { zoom: desk.zoom, setZoom: (zoom) => set({ zoom: Math.max(0, Math.min(1, zoom)) }), snap: desk.snap, setSnap: (snap) => set({ snap }) },
       words,
@@ -617,16 +746,46 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
       },
       picture: {
         right: able(facts.picturesOff), windows: clip.windows, settings: able(pictureReason()),
-        chosen: chosenPicture < 0 ? null : {
-          window: clip.windows[chosenPicture], number: chosenPicture + 1,
-          settings: memo("settings", [clip.settings, clip.transitionDefault, chosenPicture], () => {
-            const own = clip.settings[clip.windows[chosenPicture].index];
+        chosen: pictureAt < 0 ? null : {
+          window: clip.windows[pictureAt], number: pictureAt + 1,
+          settings: memo("settings", [clip.settings, clip.transitionDefault, pictureAt], () => {
+            const own = clip.settings[clip.windows[pictureAt].index];
             return own.followsDefault ? { ...own, transition: clip.transitionDefault } : own;
           }),
+          shorter: chosen!.commands.find(({ id }) => id === "picture-shorter")!, longer: chosen!.commands.find(({ id }) => id === "picture-longer")!,
+        },
+        reuse: {
+          list: memo("reuse", [clip.windows, chosenFiles, pictureAt], reusable),
+          use: (index, src) => {
+            const reason = pictureReason();
+            if (reason) { say(reason); return false; }
+            const known = [...clip.windows, ...first.windows, ...chosenFiles].find((item) => item.picture?.src === src);
+            const picture = reusable().find((item) => item.src === src)?.picture;
+            const now = clip.windows.find((window) => window.index === index);
+            if (!picture || !now) return false;
+            if (now.picture?.src === src) return true;
+            const made = first.windows.find((window) => window.index === index)!;
+            const back = now.first.state === "there" && now.first.picture.src === src;
+            const kept = Object.fromEntries(Object.entries(now.edit ?? {}).filter(([key]) => !PICTURE_KEYS.some((one) => one === key)));
+            edit({
+              settings: settings(index, { enabled: true }),
+              windows: clip.windows.map((window): ClipWindow => window.index !== index ? window : back
+                ? { ...window, enabled: true, picture, keyword: made.keyword, first: { state: "shown" }, edit: Object.keys(kept).length ? kept : null }
+                : {
+                    ...window, enabled: true, picture, keyword: known?.keyword ?? null,
+                    edit: { ...kept, src, clipDuration: 6.9, stillImage: picture.still, ...(now.enabled ? {} : { enabled: true }) },
+                    first: window.first.state === "shown" && window.picture ? { state: "there", picture: window.picture } : window.first,
+                  }),
+            });
+            return true;
+          },
         },
         request: { accountId: base.accountId, projectId: base.projectId, videoJobId: base.baseJobId!, ...base.pictureSearch },
         choose: (index, choice) => {
           if (facts.picturesOff) { say(facts.picturesOff); return false; }
+          if (choice.kind === "stock" || choice.kind === "upload") chosenFiles = [...chosenFiles, {
+            picture: { src: choice.src, still: choice.kind === "upload" && !!choice.stillImage }, keyword: choice.kind === "stock" ? choice.keyword : null,
+          }];
           edit({
             windows: clip.windows.map((window) => {
               if (window.index !== index) return window;
@@ -634,10 +793,11 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
               if (choice.kind === "original") return { ...window, picture: made.picture, edit: null, first: { state: "shown" } };
               const isStill = choice.kind === "ai" || (choice.kind === "upload" && choice.stillImage);
               return {
-                ...window, picture: { src: choice.src, still: isStill }, keyword: choice.kind === "stock" ? choice.keyword : null,
+                ...window, enabled: true, picture: { src: choice.src, still: isStill }, keyword: choice.kind === "stock" ? choice.keyword : null,
                 first: { state: "there", picture: made.picture }, edit: { ...window.edit, src: choice.src, kind: choice.kind, clipDuration: choice.clipDuration },
               };
             }),
+            settings: settings(index, { enabled: true }),
           });
           return true;
         },
@@ -660,7 +820,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
         ownFile: able(rights.ownFile ? null : "แพ็กเกจนี้ใช้ไฟล์ของตัวเองไม่ได้"),
         ai: rights.aiPicture, aiReason: rights.aiPicture ? null : "คลิปนี้สร้างภาพด้วย AI ไม่ได้", setAiLeft: nothing,
         motion: {
-          now: chosenPicture < 0 ? null : clip.windows[chosenPicture].edit?.motionTemplate ?? null,
+          now: pictureAt < 0 ? null : clip.windows[pictureAt].edit?.motionTemplate ?? null,
           wordsOf: (index) => {
             const window = clip.windows.find((item) => item.index === index);
             return window ? clip.captions.filter((item) => item.startMs < window.endMs && item.endMs > window.startMs).map((item) => item.text).join(" ") : "";
@@ -671,10 +831,10 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
       },
       subtitle: {
         look: clip.look, madeLook: base.madeLook, set: (patch) => edit({ look: { ...clip.look, ...patch } }),
-        scope: { value: one ? "one" : "all", set: (scope) => set({ scope }), one: able(chosenCaption < 0 ? "เลือกซับก่อน" : null) },
+        scope: { value: one ? "one" : "all", set: (scope) => set({ scope }), one: able(captionAt < 0 ? "เลือกซับก่อน" : null) },
         colors: colours,
         setColor: (which, colour) => edit(one
-          ? { overrides: { ...clip.overrides, [chosenCaption]: { ...clip.overrides[chosenCaption], [which]: colour } } }
+          ? { overrides: { ...clip.overrides, [captionAt]: { ...clip.overrides[captionAt], [which]: colour } } }
           : { look: { ...clip.look, [which]: colour } }),
         cardLen: clip.cardLen, setCardLen: (cardLen) => edit({ cardLen }),
         found: { pointNumbers: false, statCards: { count: 0, words: null } },
@@ -778,8 +938,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
         ...base.player, timeMs, playing: desk.playing, previewMuted: desk.muted, brollTransitionDefault: clip.transitionDefault,
         setTimeMs: (next) => goTo(typeof next === "function" ? next(timeMs) : next, false), setPlaying: (next) => set({ playing: typeof next === "function" ? next(desk.playing) : next }),
         togglePreviewMute: () => set({ muted: !desk.muted }),
-        layerVisibility: { avatar: !clip.hidden.presenter, subtitles: !clip.hidden.captions, logo: !clip.hidden.logo },
-        subtitleSuppressionEndMs: clip.headline.enabled ? headlineEnd() : 0,
+        ...shownBy(clip),
       },
     } satisfies ClipSession, over.session);
   }
@@ -795,7 +954,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
       if (next.clip) clip = { ...clip, ...next.clip };
       if (next.desk) desk = { ...desk, ...next.desk };
       if (next.timeMs === undefined) draw();
-      else goTo(next.timeMs);
+      else stand(next.timeMs, true);
     },
   };
 }

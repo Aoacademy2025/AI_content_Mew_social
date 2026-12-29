@@ -16,9 +16,14 @@
  * - Times are whole milliseconds of the clip unless a name says seconds.
  * - The model keeps its identity while only the time runs, and `rows`, `words.captions` and `picture.windows` theirs
  *   until something in them changes, so parts and rows can be memoised. Whoever shows the time reads `clock` (`useTime`).
+ * - While pointer or keyboard focus is on a command, a computer shows what it would do (`commandPreview`). The model holds
+ *   which command that is and a copy of the rows with it done. Buttons only report (`pointsAt`), the others only draw.
+ *   Nothing is changed: no save, no request, no step, and what is in the model stays the very same objects.
  * - Fields marked "Round 2" are missing until the server can do it. Missing means: not drawn.
  */
-import { useSyncExternalStore, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import {
+  useSyncExternalStore, type ComponentProps, type ComponentType, type FocusEvent, type PointerEvent, type ReactNode,
+} from "react";
 import type { BackgroundMusicEdit, SpeechSegment } from "@/lib/background-music";
 import type { BrollFit, BrollTransition, BrollTransitionEdit } from "@/lib/broll-window-style";
 import type { HeadlineHookConfig, HeadlineHookSuggestion } from "@/lib/headline-hook";
@@ -75,6 +80,10 @@ export const TIMELINE = {
   keyLongStepMs: 1_000,
   /** "ช่วยวางชิด" pulls from this near. */
   snapPx: 8,
+  /** So long the pointer or the focus is on a command before its preview comes. */
+  previewAfterMs: 120,
+  /** So far the pointer moves after a press before another preview comes. */
+  previewAgainPx: 4,
   /** From this width on the page has all columns; below it the caption list stands behind a button. */
   wideFromPx: 1_280,
   /** Below this width it is the phone layout. */
@@ -236,6 +245,124 @@ export type TimelineCommandId =
 
 export type TimelineCommand = Command & { id: TimelineCommandId; name: string };
 
+/**
+ * What a command would do, while pointer or keyboard focus is on it. Only commands that act at once have one, and only
+ * while they are available:
+ *
+ * | command                                                    | `done` | `mark`                                                 |
+ * |------------------------------------------------------------|--------|--------------------------------------------------------|
+ * | caption-merge                                              | yes    | both cards, no words                                   |
+ * | caption-delete                                             | yes    | the card, "ไม่มีซับ"                                    |
+ * | headline-remove, music-remove, presenter-shown when "ซ่อน" | yes    | null                                                   |
+ * | picture-shorter                                            | null   | what it loses, "−", film of the picture that takes it  |
+ * | picture-longer                                             | null   | what it wins, "+", film of this picture                |
+ * | Round 2: picture-delete                                    | yes    | the card, "ภาพ 2 เล่นต่อ", of the first "ภาพ 2 เริ่มแทน" |
+ * | Round 2: headline-here                                     | yes    | its new time, no words                                 |
+ *
+ * A picture gets shorter and longer at its end, the last one of the clip at its start.
+ */
+export type CommandPreview = {
+  id: TimelineCommandId;
+  /** The clip as it would be. Null: rows, list and clip stay as they are, only `mark` is drawn and no words are said. */
+  done: {
+    /** "ถ้ากดรวมกับถัดไป": the name of the command. In the top bar, at the place of the save state. */
+    words: string;
+    /** Only to look at. Cards keep the `id` and the `number` they have in `model.rows`; a card that would go is missing. */
+    rows: TimelineRows;
+    /** Null when the chosen card would go: nothing is marked as chosen in the copy. */
+    selection: TimelineSelection | null;
+    /** What the clip shows then: `{ ...session, ...clip, player: { ...session.player, ...clip.player } }`. */
+    clip: Pick<ClipSession, "shown" | "windows" | "headline"> & {
+      player: Pick<ClipSession["player"], "layerVisibility" | "subtitleSuppressionEndMs">;
+    };
+  } | null;
+  /** The stretch it is about, drawn over its row. */
+  mark: (ClipSpan & { row: TimelineRowId; words: string | null; strip: FilmStrip | null }) | null;
+};
+
+type PointerPlace = { clientX: number; clientY: number };
+
+export type TimelineCommandPreview = {
+  /** Null: none is shown. The model is another one when it comes and when it goes, not in between. */
+  shown: CommandPreview | null;
+  /**
+   * Pointer or focus is on this command; null: on it no more. Not called directly: `pointsAt`. The model decides what
+   * comes of it, by the rules of `commandPointer`.
+   */
+  point: (id: TimelineCommandId | null, where?: PointerPlace) => void;
+};
+
+/**
+ * Lets a command button report that it is pointed at: `<button {...pointsAt(model, command.id)}>`. For the middle bar
+ * and the two length buttons of ภาพ. Fingers and the phone layout report nothing.
+ */
+export function pointsAt({ commandPreview: { point } }: Pick<TimelineEditorModel, "commandPreview">, id: TimelineCommandId) {
+  const computer = () => window.matchMedia(`(min-width: ${TIMELINE.computerFromPx}px)`).matches;
+  const pointer = (to: TimelineCommandId | null) => ({ pointerType, clientX, clientY }: PointerEvent) => {
+    if (pointerType !== "touch" && computer()) point(to, { clientX, clientY });
+  };
+  return {
+    onPointerMove: pointer(id),
+    onPointerLeave: pointer(null),
+    // A click gives the focus too. That one does not count.
+    onFocus: ({ currentTarget }: FocusEvent) => { if (currentTarget.matches(":focus-visible") && computer()) point(id); },
+    onBlur: () => point(null),
+  };
+}
+
+/**
+ * When a preview comes and goes, for whoever makes the model: task 3 and the samples.
+ * `may`: has this command a preview now? No while it is off limits, while the clip plays and while something is dragged.
+ * `show`: this one from now on; null: none. It may be told null when none is shown.
+ *
+ * It comes after `previewAfterMs`, and at once when another one was there until just now. `end` takes it away: before
+ * every change of the clip (a press too, and undo), and when something is chosen, a tab is opened, the red line goes
+ * elsewhere, the clip plays, a drag starts or the page goes away. After that the same command shows nothing until it was left and the
+ * pointer has really moved: a button that comes to lie under a resting pointer is not pointed at.
+ */
+export function commandPointer({ may, show }: { may: (id: TimelineCommandId) => boolean; show: (id: TimelineCommandId | null) => void }) {
+  type At = { id: TimelineCommandId; where?: PointerPlace };
+  let at: At | null = null;
+  let ended: (At & { left: boolean }) | null = null;
+  let shown = false;
+  let leftAt = -Infinity;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const away = () => {
+    clearTimeout(timer);
+    at = null;
+    shown = false;
+    show(null);
+  };
+  return {
+    point: (given: TimelineCommandId | null, where?: PointerPlace) => {
+      if (ended) {
+        ended.left ||= given !== ended.id;
+        const rests = where && ended.where
+          && Math.hypot(where.clientX - ended.where.clientX, where.clientY - ended.where.clientY) < TIMELINE.previewAgainPx;
+        if (!ended.left || rests) return;
+        ended = null;
+      }
+      if (given && given === at?.id) { at = { id: given, where: where ?? at.where }; return; }
+      const id = given && may(given) ? given : null;
+      if (!id) {
+        if (shown) leftAt = performance.now();
+        if (at) away();
+        return;
+      }
+      clearTimeout(timer);
+      at = { id, where };
+      const now = () => { if (may(id)) { shown = true; show(id); } };
+      if (shown || performance.now() - leftAt < TIMELINE.previewAfterMs) now();
+      else timer = setTimeout(now, TIMELINE.previewAfterMs);
+    },
+    end: () => {
+      if (at) ended = { ...at, left: false };
+      leftAt = -Infinity;
+      away();
+    },
+  };
+}
+
 export type TimelineHistory = {
   /** "ย้อนกลับ": Ctrl/Cmd+Z */
   undo: Command;
@@ -396,13 +523,27 @@ export type PictureSettings = {
   enabled: boolean;
 };
 
+/** One picture of "ใช้ซ้ำจากคลิปนี้". */
+export type PictureInClip = {
+  /** Its file. No other in the list has it. */
+  src: string;
+  picture: ClipPicture;
+  /** The numbers ("ภาพ 4") of the pictures that show it, from first to last. []: it is at no place now, but was before. */
+  numbers: number[];
+  /** The chosen picture shows it. */
+  inUse: boolean;
+};
+
 /** ภาพ. Its requests (search, upload, AI) are the part's own. */
 export type PictureTool = {
   /** May pictures of this clip be changed? With the words of the plan when not. */
   right: Able;
   windows: ClipWindow[];
-  /** The chosen one. Null: none is chosen, and the panel says so. */
-  chosen: { window: ClipWindow; number: number; settings: PictureSettings } | null;
+  /**
+   * The chosen one. Null: none is chosen, and the panel says so. `shorter` and `longer`: − and + beside its length, the
+   * very commands of the middle bar. They report with `pointsAt` too.
+   */
+  chosen: { window: ClipWindow; number: number; settings: PictureSettings; shorter: TimelineCommand; longer: TimelineCommand } | null;
   /**
    * Edges and settings, off limits while pictures are being put into the clip ("กำลังใส่ภาพใหม่ รอสักครู่"). A picture
    * can be chosen meanwhile: it waits.
@@ -411,10 +552,32 @@ export type PictureTool = {
   /** For the requests of the part. An attempt to make an AI picture is kept per account, project and window. */
   request: Pick<ClipSession, "accountId" | "projectId"> & { videoJobId: string } & ClipSession["pictureSearch"];
   /**
-   * Shows the picture in clip and time line at once. A choice that the clip cannot take now is kept and given again by
-   * the model. False: this picture cannot be used at all, and the reason was said.
+   * Shows the picture in clip and time line at once, also where it was switched off. A choice that the clip cannot take
+   * now is kept and given again by the model. False: this picture cannot be used at all, and the reason was said.
    */
   choose: (windowIndex: number, choice: PictureChoice) => boolean;
+  /** "ใช้ซ้ำจากคลิปนี้": a picture that is in this clip already, at the chosen place too. */
+  reuse: {
+    /**
+     * Each file once, in the order of the clip, then those that are at no place now: what the clip was made with, what is
+     * covered by a waiting picture, and stock and own files chosen since the page was opened. Every kind that the server
+     * takes at another place is in it: stock film and photo, own file, and an AI picture that is in the clip. Not in it:
+     * - an AI picture that still waits: it is bound to the place it was made for until it has been put into the clip;
+     * - a scene drawn by code: it has no file, and its words belong to its place;
+     * - the person's own film under the clip: at another place it would not fit the voice.
+     * []: there is nothing to reuse, and the choice is not drawn.
+     */
+    list: PictureInClip[];
+    /**
+     * As `choose`: shown at once, waits, one step. It costs nothing, no credits and no minutes. The picture in use stays
+     * as it is, and the place's own first picture is `{ kind: "original" }`. False: not now, the reason was said.
+     *
+     * For task 3: it is a change of the window with the file's own `src`, `clipDuration`, `stillImage` and `keyword`,
+     * `enabled: true` where it was switched off, and without `kind` and `imageJobId`. With a `kind` the server looks for
+     * what was found or made for that very place, and refuses.
+     */
+    use: (windowIndex: number, src: string) => boolean;
+  };
   /**
    * Changes of one or more pictures as one step: a motion scene, `fit`, on and off, one source for many, two that change
    * places. What a change does not name stays as it is. False: not now, the reason was said.
@@ -629,6 +792,8 @@ export type TimelineEditorModel = {
   select: (selection: TimelineSelection | null) => void;
   /** What stands in the middle bar for the chosen thing, in its order. `name`: "ซับ 1". Null: nothing is chosen. */
   chosen: { name: string; commands: TimelineCommand[] } | null;
+  /** What the command under pointer or focus would do. Buttons report with `pointsAt`; task 3 makes it. */
+  commandPreview: TimelineCommandPreview;
   drag: TimelineDrag;
   view: {
     /** 0: the whole clip is in sight; 1: as near as it goes. The red line stays where it is on the screen. */
@@ -680,7 +845,7 @@ export type TimelineLayout = {
   list: { isOpen: boolean; setOpen: (open: boolean) => void } | null;
 };
 
-/** Task 4. */
+/** Task 4. While a command is pointed at, `commandPreview.shown.done.words` stand at the place of the save state. */
 export type TopBarProps = PartProps & {
   /** `MoreMenu`, at the place of "อื่น ๆ". */
   menu: ReactNode;
@@ -689,9 +854,12 @@ export type TopBarProps = PartProps & {
 export type MoreMenuProps = PartProps & { phone: boolean };
 /** Task 4. The strip, what is said for a moment, the question and the two versions. */
 export type NoticesProps = PartProps & { phone: boolean };
-/** Task 4. */
+/**
+ * Task 4. With `commandPreview.shown.done` it still has every card of `model.rows`: one that is missing in `done.rows` (by
+ * `id`) is struck through, the others show words and picture of the copy.
+ */
 export type CaptionListProps = PartProps & { layout: TimelineLayout };
-/** Task 4. The clip in its red frame. */
+/** Task 4. The clip in its red frame. With `commandPreview.shown.done` it shows `done.clip`, and the frame is striped. */
 export type ClipStageProps = PartProps & {
   /**
    * For the layers of the clip and `<video>`, as `ClipPlayer` takes it. It is another object with every tick of the time.
@@ -701,7 +869,10 @@ export type ClipStageProps = PartProps & {
   /** Without frame, bar and tools: small beside the list, or over the whole screen. */
   phone: boolean;
 };
-/** Task 4. Commands of the chosen thing, playing, undo, sound, "ช่วยวางชิด", zoom. */
+/**
+ * Task 4. Commands of the chosen thing, playing, undo, sound, "ช่วยวางชิด", zoom. Each command reports with `pointsAt`, and
+ * looks pressed while `commandPreview.shown` is its own and has `done`.
+ */
 export type MiddleBarProps = PartProps & { layout: TimelineLayout };
 /** Task 4. The six tabs and the place of the panel. */
 export type PanelRailProps = PartProps & {
@@ -709,18 +880,24 @@ export type PanelRailProps = PartProps & {
   /** The panel of `model.panel.tab`. */
   children: ReactNode;
 };
-/** Task 2. Black, with ruler, rows, red line and small map. */
+/**
+ * Task 2. Black, with ruler, rows, red line and small map. While a command is pointed at it draws `done.rows` and
+ * `done.selection` instead of the model's, and `mark` over its row. The red line and the scroll stay where they are.
+ */
 export type TimelineProps = PartProps & {
   /** The red line stands still in the middle, the rows move under it, targets are 44 px. */
   phone: boolean;
   /** Which rows are drawn. A phone begins with pictures and captions and shows the rest with "ทุกแถว". */
   rows: readonly TimelineRowId[];
 };
-/** Tasks 5 and 6. What stands under a tab, its `MoreSettings` included. */
+/**
+ * Tasks 5 and 6. What stands under a tab, its `MoreSettings` included. ภาพ (task 6) draws `picture.reuse`, and its two
+ * length buttons report with `pointsAt`. A panel itself never shows a preview.
+ */
 export type PanelProps = PartProps & { phone: boolean };
 /** Task 7. A box over the page while `model.exporting.isOpen`. */
 export type ExportBoxProps = PartProps & { phone: boolean };
-/** Task 8. The whole page below 1024 px. */
+/** Task 8. The whole page below 1024 px. No `commandPreview` here; `picture.reuse` comes with the panel. */
 export type PhoneEditorProps = PartProps & {
   session: ClipSession;
   parts: Omit<TimelineParts, "TopBar" | "CaptionList" | "MiddleBar" | "PanelRail" | "PhoneEditor">;

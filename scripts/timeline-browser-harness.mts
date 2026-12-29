@@ -19,6 +19,8 @@
  * - Below 1024 px a column stands in for the phone page: the parts that also live there (time line, clip, panel, box)
  *   get `phone: true` in it. `{ PhoneEditor }` puts the real one there.
  * - `view` instead of `parts` makes a `View` of its own, for a whole page or for something smaller than a part.
+ * - A command under the pointer: `open("previewDelete")` shows it at once; `page.hover` on a button that reports with
+ *   `pointsAt` brings it after `TIMELINE.previewAfterMs`; `calls("commandPreview.point")` has what the button told.
  * - Ruler and row names may be 14 px: mark them with `data-te-small`. Cards in a row may be narrow and as low as their
  *   row: `data-te-card`. The switch at the start of a row may be as low as its row: `data-te-switch`.
  * - For the rest see `clip-browser-harness.mts`, on which this stands: `land`, `wind`, `shoot`, `focusOrder`, `contrast`.
@@ -31,7 +33,7 @@ import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import type { Page } from "puppeteer";
 import type { TimelineEditorModel, TimelineLeaving } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
-import { TIMELINE } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
+import { commandPointer, TIMELINE } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
 import { NEW_EDITOR_KEY } from "../src/lib/use-studio-look";
 import { fingerprintVideoJobRequest } from "../src/lib/video-job-idempotency";
 import {
@@ -252,11 +254,11 @@ const SELF = `
 import { useRef } from "react";
 import { GoButton } from "./src/components/create/kit";
 import { MoreSettings } from "${TIMELINE_FOLDER}/MoreSettings";
-import { press, useTime } from "${TIMELINE_FOLDER}/types";
+import { pointsAt, press, useTime } from "${TIMELINE_FOLDER}/types";
 let fault = "";
 window.__fault = (name) => { fault = name; window.__timeline.change({}); };
 const plain = { display: "inline-grid", placeItems: "center", minWidth: 40, minHeight: 40, padding: "0 12px", background: "#fff", border: "2px solid" };
-const Do = ({ model, command }) => <button type="button" data-command={command.id} aria-disabled={!command.available} style={{ ...plain, minHeight: fault === "low" ? 34 : fault === "phone" ? 41 : 44 }} onClick={() => press(command, model.say)}>{command.name}</button>;
+const Do = ({ model, command, mark = "command" }) => <button type="button" {...{ ["data-" + mark]: command.id }} {...pointsAt(model, command.id)} data-will={model.commandPreview.shown?.done && model.commandPreview.shown.id === command.id || undefined} aria-disabled={!command.available} style={{ ...plain, minHeight: fault === "low" ? 34 : fault === "phone" ? 41 : 44 }} onClick={() => press(command, model.say)}>{command.name}</button>;
 const Said = ({ model }) => <p role="status" style={{ position: "absolute", top: 70, left: 24, background: "var(--pk-paper)" }}>{model.said?.words}</p>;
 const Clock = ({ model }) => <b data-time>{Math.round(useTime(model.transport.clock) / 100)}</b>;
 const Rows = ({ model, phone, rows }) => {
@@ -288,6 +290,7 @@ const parts = {
   TopBar: ({ model }) => (
     <div style={{ display: "flex", gap: 12, alignItems: "center", height: "100%", padding: "0 24px" }}>
       <button type="button" style={plain} onClick={model.links.back}>กลับ</button><h1 style={{ flex: 1, fontSize: 18 }}>{model.name}</h1>
+      <p data-save>{model.commandPreview.shown?.done?.words ?? model.save.state}</p>
       <GoButton style={{ height: 44 }} onClick={model.exporting.open}>ส่งออก</GoButton>
     </div>),
   Notices: Said,
@@ -301,6 +304,9 @@ const parts = {
     </div>),
   Timeline: Rows,
   panels: {
+    picture: ({ model }) => (
+      <><div style={{ display: "flex", gap: 12 }}>{model.picture.chosen && [model.picture.chosen.shorter, model.picture.chosen.longer].map((command) => <Do key={command.id} model={model} command={command} mark="len" />)}</div>
+        {model.picture.reuse.list.map(({ src, numbers, inUse }) => <button key={src} type="button" data-reuse={src} aria-pressed={inUse} style={plain} onClick={() => model.picture.reuse.use(model.picture.chosen.window.index, src)}>{"ภาพ " + numbers.join(", ")}</button>)}</>),
     music: ({ model }) => (
       <><p style={{ color: fault === "pale" ? "#a89f92" : undefined }}>เพลงประกอบ</p>{fault === "wide" && <p style={{ marginLeft: 900 }}>กว้าง</p>}
         {fault === "notab" && <button type="button" tabIndex={-1} style={plain}>แก้</button>}
@@ -323,6 +329,39 @@ function checkSample(name: TimelineSampleName) {
   if (model.selection) assert.ok(model.rows[model.selection.row]?.cards.some(({ id }) => id === model.selection!.id), "what is chosen is there");
   assert.equal(model.chosen === null, model.selection === null, "what is chosen has its commands");
   assert.equal(session.captions, model.words.captions, "the clip shows the same words");
+
+  // "ใช้ซ้ำจากคลิปนี้"
+  const { windows, chosen, reuse } = model.picture;
+  assert.equal(new Set(reuse.list.map(({ src }) => src)).size, reuse.list.length, "each file is there once");
+  for (const { src, picture, numbers, inUse } of reuse.list) {
+    assert.equal(picture.src, src);
+    assert.equal(picture.atSec, undefined, "a scene drawn by code is not offered");
+    assert.deepEqual(numbers, windows.flatMap((window, place) => window.picture?.src === src && window.edit?.kind !== "ai" ? [place + 1] : []), "its places");
+    assert.equal(inUse, numbers.includes(chosen?.number ?? 0), "in use at the chosen place");
+  }
+  if (chosen) for (const command of [chosen.shorter, chosen.longer]) assert.ok(model.chosen!.commands.includes(command), "the command of the middle bar");
+
+  // What the command under the pointer would do
+  const { shown } = model.commandPreview;
+  if (shown) {
+    const { name: called, available } = model.chosen!.commands.find(({ id }) => id === shown.id)!;
+    assert.ok(available && (shown.done || shown.mark), "an available command that shows something");
+    if (shown.mark) {
+      const { row, startMs, endMs, strip } = shown.mark;
+      assert.ok(startMs >= 0 && startMs < endMs && endMs <= model.transport.durationMs, "the mark is in the clip");
+      assert.ok(row !== "pictures" || (strip && strip.startSec >= 0), "a stretch of pictures has its film");
+    }
+    if (shown.done) {
+      assert.equal(shown.done.words, `ถ้ากด${called}`);
+      for (const [row, now] of rows) {
+        const cards = shown.done.rows[row as keyof typeof model.rows]!.cards as { id: string; number?: number }[];
+        for (const { id, number } of cards) assert.equal(number, (now!.cards as { id: string; number?: number }[]).find((card) => card.id === id)?.number, "a card keeps its id and number");
+      }
+      const { selection } = shown.done;
+      if (selection) assert.ok(shown.done.rows[selection.row]!.cards.some(({ id }) => id === selection.id), "what is chosen in the copy is there");
+      assert.equal(shown.done.clip.shown.captions.length, shown.done.rows.captions.cards.length, "the clip shows the words of the copy");
+    }
+  }
   // Whatever is off says why.
   const seen = new Set<object>();
   const look = (value: unknown, path: string) => {
@@ -333,6 +372,8 @@ function checkSample(name: TimelineSampleName) {
   };
   look(model, "model");
 }
+
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 async function checkItself() {
   const harness = await openTimelineHarness({ parts: SELF });
@@ -414,6 +455,163 @@ async function checkItself() {
     await page.keyboard.up("Control");
     assert.equal((await now()).model.words.captions.length, count - 1);
     await close();
+  });
+
+  const LONG = TIMELINE.previewAfterMs + 60;
+  check("a command that is pointed at: when its preview comes and goes", async () => {
+    const seen: (string | null)[] = [];
+    let may = true;
+    const pointer = commandPointer({ may: (id) => may && id !== "caption-split", show: (id) => { if (id !== (seen.at(-1) ?? null)) seen.push(id); } });
+    const since = () => seen.splice(0);
+    const at = (clientX: number) => ({ clientX, clientY: 5 });
+    pointer.point("caption-merge", at(0));
+    await wait(TIMELINE.previewAfterMs / 3);
+    pointer.point("caption-merge", at(3));
+    assert.deepEqual(since(), [], "not at once");
+    await wait(LONG);
+    assert.deepEqual(seen, ["caption-merge"]);
+    pointer.point(null, at(50));
+    pointer.point("caption-delete", at(60));
+    assert.deepEqual(seen, ["caption-merge", null, "caption-delete"], "the next one comes at once");
+    pointer.point("caption-split", at(90));
+    assert.deepEqual(seen.at(-1), null, "a command without one takes it away");
+    await wait(LONG);
+    pointer.point("caption-delete", at(60));
+    pointer.point(null, at(61));
+    await wait(LONG);
+    assert.deepEqual(seen.at(-1), null, "gone again before its time");
+
+    // Pressed: nothing until it was left and the pointer has moved.
+    pointer.point("caption-delete", at(60));
+    await wait(LONG);
+    assert.equal(seen.at(-1), "caption-delete");
+    pointer.end();
+    assert.equal(seen.at(-1), null);
+    for (const [id, x] of [["caption-delete", 90], ["caption-merge", 62], ["caption-delete", 62]] as const) pointer.point(id, at(x));
+    await wait(LONG);
+    assert.equal(seen.at(-1), null, "a button that comes to lie under it is not pointed at");
+    pointer.point("caption-merge", at(70));
+    await wait(LONG);
+    assert.equal(seen.at(-1), "caption-merge");
+    // With the keyboard there is no way to move.
+    pointer.end();
+    pointer.point(null);
+    pointer.point("caption-merge");
+    await wait(TIMELINE.previewAfterMs / 3);
+    may = false;
+    await wait(LONG);
+    assert.equal(seen.at(-1), null, "playing began meanwhile");
+  });
+
+  check("a preview changes nothing: no step, no save, and rows, words and pictures stay the same objects", async () => {
+    for (const [name, id] of [["chosenCaption", "caption-delete"], ["chosenCaption", "caption-merge"], ["chosenPicture", "picture-longer"], ["chosenMusic", "music-remove"]] as const) {
+      const live = openTimeline(name);
+      const [{ model: before, session }, stays] = [live.now(), ({ rows, words, picture, selection, save, history }: TimelineEditorModel) =>
+        [rows, words, words.captions, picture.windows, picture.reuse.list, selection, save.state, history.undo.available] as const];
+      before.commandPreview.point(id);
+      await wait(LONG);
+      const { model, session: then } = live.now();
+      assert.equal(model.commandPreview.shown?.id, id);
+      stays(before).forEach((one, place) => assert.ok(Object.is(one, stays(model)[place]), `${id}: ${place}`));
+      assert.equal(then.captions, session.captions);
+      const { done, mark } = model.commandPreview.shown;
+      assert.equal(done === null, id === "picture-longer");
+      // What was shown is what a press makes.
+      model.chosen!.commands.find((command) => command.id === id)!.run();
+      const { model: pressed } = live.now();
+      assert.equal(pressed.commandPreview.shown, null);
+      const spans = ({ rows }: Pick<TimelineEditorModel, "rows">) => Object.values(rows).map((row) => row?.cards.map((card: { id: string; startMs: number; endMs: number }) => [card.id, card.startMs, card.endMs]));
+      if (done) assert.deepEqual(spans(done), spans(pressed), `${id}: as it was shown`);
+      else assert.equal(pressed.rows.pictures.cards[1].endMs, mark!.endMs);
+      pressed.history.undo.run();
+      assert.deepEqual(spans(live.now().model), spans(before), `${id}: one step`);
+    }
+  });
+
+  check("pointer and keyboard on a command, on a computer only", async () => {
+    const { page, requests, calls, change, now, close } = await open("chosenCaption");
+    const asked = requests.length;
+    const shown = async () => (await now()).model.commandPreview.shown?.id ?? null;
+    const comes = (words: string) => page.waitForFunction((wanted) => document.querySelector("[data-save]")!.textContent === wanted, { timeout: 5_000 }, words);
+    const [merge, away] = ["[data-command=caption-merge]", "h1"];
+    const count = (await now()).model.words.captions.length;
+    await page.hover(merge);
+    await comes("ถ้ากดรวมกับถัดไป");
+    assert.deepEqual(await page.$$eval("[data-will]", (all) => all.map((one) => one.getAttribute("data-command"))), ["caption-merge"]);
+    await page.hover(away);
+    await comes("saved");
+    // The red line does not stand on this caption: split is off limits and shows nothing.
+    await page.hover("[data-command=caption-split]");
+    await wait(LONG);
+    assert.equal(await shown(), null);
+    assert.equal((await now()).model.words.captions.length, count);
+
+    await page.hover(merge);
+    await comes("ถ้ากดรวมกับถัดไป");
+    await page.click(merge);
+    assert.equal((await now()).model.words.captions.length, count - 1);
+    await wait(LONG);
+    assert.equal(await shown(), null, "not again under a pointer that rests");
+    await change({ desk: { save: "saved" } });
+    await page.hover(away);
+    await page.hover(merge);
+    await comes("ถ้ากดรวมกับถัดไป");
+    // Playing takes it away, and none comes meanwhile.
+    await page.evaluate(() => document.querySelector<HTMLElement>("[data-play]")!.click());
+    assert.equal(await shown(), null);
+    await page.hover("[data-command=caption-delete]");
+    await wait(LONG);
+    assert.deepEqual([await shown(), (await now()).playing], [null, true]);
+    await page.evaluate(() => document.querySelector<HTMLElement>("[data-play]")!.click());
+    await page.hover(away);
+
+    // With the keyboard. A click gives the focus too, and that one does not count.
+    await page.focus("[data-higher]");
+    await page.keyboard.down("Shift");
+    for (let turn = 0; turn < 2; turn += 1) await page.keyboard.press("Tab");
+    await page.keyboard.up("Shift");
+    assert.equal(await page.evaluate(() => document.activeElement!.getAttribute("data-command")), "caption-delete");
+    await comes("ถ้ากดลบ");
+    await page.keyboard.press("Tab");
+    await comes("saved");
+    assert.equal(requests.length, asked, "nothing was asked");
+
+    // Half a second more or less, from the panel: a mark and no words. On a phone nothing at all.
+    await change({ desk: { selection: { row: "pictures", id: (await now()).model.rows.pictures.cards[1].id }, tab: "picture", toolOpen: true } });
+    await page.hover("[data-len=picture-longer]");
+    await page.waitForFunction(() => (window.__timeline.now() as { model: TimelineEditorModel }).model.commandPreview.shown?.mark?.words === "+", { timeout: 5_000 });
+    assert.deepEqual([await page.$eval("[data-save]", (save) => save.textContent), await page.$("[data-will]")], ["saved", null]);
+    await page.mouse.move(0, 0);
+    await page.setViewport({ width: 390, height: 844 });
+    await page.waitForFunction(() => !document.querySelector("[data-save]"));
+    const before = (await calls("commandPreview.point")).filter(([, id]) => id).length;
+    await page.hover("[data-len=picture-longer]");
+    await wait(LONG);
+    assert.deepEqual([await shown(), (await calls("commandPreview.point")).filter(([, id]) => id).length], [null, before]);
+    await close();
+  });
+
+  check("a picture of this clip at another place too: one step, and its numbers follow", async () => {
+    const live = openTimeline("pictureUsedTwice");
+    const list = () => live.now().model.picture.reuse.list.map(({ numbers, inUse }) => [numbers.join(", "), inUse]);
+    const [first, ...others] = live.now().model.picture.reuse.list;
+    assert.deepEqual(list(), [["1", false], ["2, 5", true], ["3", false], ["4", false], ["6", false], ["", false]]);
+    const { chosen } = live.now().model.picture;
+    assert.equal(live.now().model.picture.reuse.use(chosen!.window.index, others[0].src), true);
+    assert.equal(live.now().model.history.undo.available, false, "it has this one already");
+    live.now().model.picture.reuse.use(chosen!.window.index, first.src);
+    assert.deepEqual(list(), [["1, 5", true], ["2", false], ["3", false], ["4", false], ["6", false], ["", false]]);
+    assert.equal(live.now().model.picture.windows[4].edit?.kind, undefined);
+    // Its own first one again: nothing waits any more.
+    live.now().model.picture.reuse.use(chosen!.window.index, others.at(-1)!.src);
+    assert.equal(live.now().model.picture.windows[4].edit, null);
+    live.now().model.history.undo.run();
+    live.now().model.history.undo.run();
+    assert.deepEqual(list()[1], ["2, 5", true]);
+    assert.deepEqual(openTimeline("picturesNotReusable").now().model.picture.reuse.list, []);
+    const busy = openTimeline("puttingPicturesIn");
+    assert.equal(busy.now().model.picture.reuse.use(busy.now().model.picture.windows[1].index, busy.now().model.picture.reuse.list[0].src), false);
+    assert.equal(busy.now().model.said!.words, "กำลังใส่ภาพใหม่ รอสักครู่");
   });
 
   check("the keys of the page: space plays or presses, arrows go a second, and a field keeps its own", async () => {
