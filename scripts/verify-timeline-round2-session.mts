@@ -356,6 +356,94 @@ check("the first half is changed before the split is saved: the second keeps wha
   await opened.close();
 });
 
+// One picture of the clip for every field a half has. `first`: what waits at the picture before the split. `then`: what the
+// first half gets after it, before the save.
+const scene = (templateId: string) => ({ src: `motion://${templateId}`, kind: "motion", motionTemplate: { templateId, themeId: "doodle-explainer" }, clipDuration: 3, stillImage: false });
+const FIELDS = [
+  { field: "movement", first: "in", then: "out" },
+  { field: "picture", first: "news", then: "coffee-comic" },
+  { field: "fit", first: "contain", then: "cover" },
+  { field: "enabled", first: false, then: true },
+  { field: "transition", first: "cut", then: "dissolve" },
+  { field: "scene", first: "doodle.hook-character", then: "doodle.step-checklist" },
+] as const;
+type Field = (typeof FIELDS)[number]["field"];
+
+for (const waits of [false, true]) check(`every field of a half: the first half's change is not the second's, when ${waits ? "something of it waited already" : "nothing was changed before"}`, async () => {
+  const clip = await studio.clip(STILLS);
+  const [news, coffee] = [clip.stock("news"), clip.stock("coffee-comic")];
+  const files: Record<string, string> = { news, "coffee-comic": coffee };
+  const opened = await visit(clip);
+  const { page } = opened;
+  await known(page);
+  /** One value of each field, on the pictures 0 to 5, by the same calls the panel makes. */
+  const give = (values: { field: Field; value: unknown }[]) => act(page, async (_, all) => {
+    for (const [index, { field, value }] of all.entries()) {
+      const { picture, rows } = window.model;
+      window.model.select({ row: "pictures", id: rows.pictures.cards[picture.windows.findIndex((one) => one.index === index)]!.id });
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20)));
+      const { movement, setTransition, choose: put, change } = window.model.picture;
+      if (field === "movement") movement!.set(value as "in");
+      else if (field === "transition") setTransition(index, value as "cut");
+      else if (field === "picture") put(index, { kind: "stock", src: value as string, keyword: "แมว", clipDuration: 7 });
+      else if (!change([{ windowIndex: index, change: (field === "scene" ? value : { [field]: value }) as never }])) throw new Error(`not now: ${field}`);
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20)));
+    }
+  }, values);
+  const valueOf = (field: Field, value: unknown) => (field === "scene" ? scene(value as string) : field === "picture" ? files[value as string] : value);
+  /** What a window has of its field: in the page, and in the file. */
+  type Film = { src?: string; movement?: string; fit?: string; brollEnabled?: boolean; transition?: string };
+  const of = (field: Field, film: Film) => ({
+    movement: film.movement ?? null, picture: film.src, fit: film.fit ?? "cover", enabled: film.brollEnabled !== false,
+    transition: film.transition ?? null, scene: film.src,
+  })[field];
+  const shown = async (where: Page) => {
+    const film = await where.evaluate(() => {
+      const all = window.clip.player.previewConfig!.bgVideos as object[];
+      return JSON.parse(JSON.stringify(window.clip.windows.map(({ index, window: own }) => own ?? all[index]))) as Film[];
+    });
+    return film.map((one, at) => of(FIELDS[at >> 1]!.field, one));
+  };
+  const untouched = { movement: null, picture: `/api/${STILL}`, fit: "cover", enabled: true, transition: null, scene: `/api/${STILL}` };
+  const asFilm = (field: Field, value: unknown) => (field === "picture" ? files[value as string] : field === "scene" ? `motion://${value}` : value);
+  if (waits) {
+    await give(FIELDS.map(({ field, first }) => ({ field, value: valueOf(field, first) })));
+    await saved(page);
+  }
+  const puts = () => opened.requests.filter(({ method, path }) => method === "PUT" && path.endsWith("/subtitle-draft")).length;
+  const before = puts();
+  await act(page, async () => {
+    for (const index of [0, 1, 2, 3, 4, 5]) {
+      const { rows, picture } = window.model;
+      window.model.select({ row: "pictures", id: rows.pictures.cards[picture.windows.findIndex((one) => one.index === index)]!.id });
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20)));
+      window.model.transport.seek(index * 3_000 + 1_500);
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20)));
+      window.model.chosen!.commands.find(({ id }) => id === "picture-split")!.run();
+      await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20)));
+    }
+  });
+  await give(FIELDS.map(({ field, first, then }) => ({ field, value: valueOf(field, waits ? then : first) })));
+  const want = FIELDS.flatMap(({ field, first, then }) => [asFilm(field, waits ? then : first), waits ? asFilm(field, first) : untouched[field]]);
+  assert.deepEqual(await shown(page), want, "in the page");
+  await saved(page);
+  assert.equal(puts(), before + 1, "all of it went in one save");
+  assert.deepEqual(await shown(page), want, "in the page after the save");
+  for (const [at, { field, first }] of FIELDS.entries()) {
+    const held = (await windowOf(clip, 6 + at))! as unknown as Film & { splitFrom: number; enabled?: boolean };
+    assert.equal(held.splitFrom, at);
+    const value = of(field, { ...held, brollEnabled: held.enabled });
+    assert.deepEqual(value ?? null, waits ? asFilm(field, first) : field === "picture" || field === "scene" ? null : untouched[field], `${field}: what the server holds for the second half`);
+  }
+  assert.deepEqual(await elsewhere(clip, shown), want, "in another window");
+  await opened.again();
+  assert.deepEqual(await shown(page), want, "after a reload");
+  await act(page, (model) => model.exporting.start.run());
+  await until(page, () => window.model.exporting.state.step === "ready");
+  assert.deepEqual((await clip.windowsInClip() as Film[]).map((one, at) => of(FIELDS[at >> 1]!.field, one)), want, "in the file");
+  await opened.close();
+});
+
 check("a split and a delete are there after a reload, also when the server had not answered before it", async () => {
   const clip = await studio.clip(CLIP);
   let silent = false;
