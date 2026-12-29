@@ -27,6 +27,99 @@ function isUsableTarget(el: HTMLElement | null): el is HTMLElement {
   return el.getClientRects().length > 0;
 }
 
+type DialogEntry = {
+  id: symbol;
+  getBox: () => HTMLElement | null;
+  getOnEscape: () => (() => void) | undefined;
+  getFallback: () => (() => HTMLElement | null) | undefined;
+  previous: HTMLElement | null;
+};
+
+const dialogStack: DialogEntry[] = [];
+let listenersBound = false;
+let redirectingFocus = false;
+
+function focusInside(box: HTMLElement) {
+  const items = visibleFocusables(box);
+  const target = items[0] ?? box;
+  redirectingFocus = true;
+  try {
+    target.focus({ preventScroll: true });
+  } finally {
+    redirectingFocus = false;
+  }
+}
+
+function onGlobalKeyDown(event: KeyboardEvent) {
+  const top = dialogStack[dialogStack.length - 1];
+  if (!top) return;
+  const box = top.getBox();
+  if (!box) return;
+
+  if (event.key === "Escape") {
+    // Only the topmost modal handles Escape; dialogs underneath must never close.
+    event.preventDefault();
+    event.stopPropagation();
+    top.getOnEscape()?.();
+    return;
+  }
+
+  if (event.key !== "Tab") return;
+  const items = visibleFocusables(box);
+  if (items.length === 0) {
+    event.preventDefault();
+    focusInside(box);
+    return;
+  }
+  const first = items[0];
+  const last = items[items.length - 1];
+  const active = document.activeElement;
+
+  if (event.shiftKey) {
+    if (!box.contains(active) || active === first || active === box) {
+      event.preventDefault();
+      redirectingFocus = true;
+      try {
+        last.focus({ preventScroll: true });
+      } finally {
+        redirectingFocus = false;
+      }
+    }
+  } else if (!box.contains(active) || active === last) {
+    event.preventDefault();
+    redirectingFocus = true;
+    try {
+      first.focus({ preventScroll: true });
+    } finally {
+      redirectingFocus = false;
+    }
+  }
+}
+
+function onGlobalFocusIn(event: FocusEvent) {
+  if (redirectingFocus) return;
+  const top = dialogStack[dialogStack.length - 1];
+  if (!top) return;
+  const box = top.getBox();
+  if (!box) return;
+  const target = event.target;
+  if (target instanceof Node && !box.contains(target)) {
+    focusInside(box);
+  }
+}
+
+function syncGlobalListeners() {
+  if (dialogStack.length > 0 && !listenersBound) {
+    window.addEventListener("keydown", onGlobalKeyDown, true);
+    document.addEventListener("focusin", onGlobalFocusIn, true);
+    listenersBound = true;
+  } else if (dialogStack.length === 0 && listenersBound) {
+    window.removeEventListener("keydown", onGlobalKeyDown, true);
+    document.removeEventListener("focusin", onGlobalFocusIn, true);
+    listenersBound = false;
+  }
+}
+
 export type UseModalDialogOptions = {
   open: boolean;
   dialogRef: RefObject<HTMLElement | null>;
@@ -37,15 +130,13 @@ export type UseModalDialogOptions = {
 };
 
 /**
- * Keeps keyboard focus (Tab and Shift+Tab) trapped inside an `aria-modal` dialog, handles
- * Escape when allowed, and restores focus to the opener (or a sensible fallback) on every
- * way of closing (buttons, Escape, backdrop click, or state close).
+ * Keeps keyboard focus (Tab and Shift+Tab) trapped inside the topmost open `aria-modal` dialog,
+ * routes Escape only to the top dialog, handles stacked dialogs cleanly (including out-of-order
+ * close), and restores focus to the opener (or dialog below / fallback) on every way of closing.
  */
 export function useModalDialog({ open, dialogRef, onEscape, fallbackFocus }: UseModalDialogOptions) {
   const onEscapeRef = useRef(onEscape);
   const fallbackRef = useRef(fallbackFocus);
-  const previousRef = useRef<HTMLElement | null>(null);
-  const wasOpenRef = useRef(false);
 
   useEffect(() => {
     onEscapeRef.current = onEscape;
@@ -53,90 +144,81 @@ export function useModalDialog({ open, dialogRef, onEscape, fallbackFocus }: Use
   });
 
   useEffect(() => {
-    if (open) {
-      if (!wasOpenRef.current) {
-        const active = document.activeElement;
-        previousRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
-        wasOpenRef.current = true;
-      }
+    if (!open) return undefined;
 
-      const dialog = dialogRef.current;
-      if (dialog && !dialog.contains(document.activeElement)) {
-        const items = visibleFocusables(dialog);
-        (items[0] ?? dialog).focus({ preventScroll: true });
-      }
+    const active = document.activeElement;
+    const entry: DialogEntry = {
+      id: Symbol("modal-dialog"),
+      getBox: () => dialogRef.current,
+      getOnEscape: () => onEscapeRef.current,
+      getFallback: () => fallbackRef.current,
+      previous: active instanceof HTMLElement && active !== document.body ? active : null,
+    };
 
-      const onKeyDown = (event: KeyboardEvent) => {
-        const box = dialogRef.current;
-        if (!box) return;
+    dialogStack.push(entry);
+    syncGlobalListeners();
 
-        if (event.key === "Escape") {
-          if (onEscapeRef.current) {
-            event.preventDefault();
-            event.stopPropagation();
-            onEscapeRef.current();
-          }
-          return;
-        }
-
-        if (event.key !== "Tab") return;
-        const items = visibleFocusables(box);
-        if (items.length === 0) {
-          event.preventDefault();
-          box.focus({ preventScroll: true });
-          return;
-        }
-        const first = items[0];
-        const last = items[items.length - 1];
-        const active = document.activeElement;
-
-        if (event.shiftKey) {
-          if (!box.contains(active) || active === first || active === box) {
-            event.preventDefault();
-            last.focus({ preventScroll: true });
-          }
-        } else if (!box.contains(active) || active === last) {
-          event.preventDefault();
-          first.focus({ preventScroll: true });
-        }
-      };
-
-      const onFocusIn = (event: FocusEvent) => {
-        const box = dialogRef.current;
-        if (!box) return;
-        const target = event.target;
-        if (target instanceof Node && !box.contains(target)) {
-          const items = visibleFocusables(box);
-          (items[0] ?? box).focus({ preventScroll: true });
-        }
-      };
-
-      window.addEventListener("keydown", onKeyDown, true);
-      document.addEventListener("focusin", onFocusIn, true);
-      return () => {
-        window.removeEventListener("keydown", onKeyDown, true);
-        document.removeEventListener("focusin", onFocusIn, true);
-      };
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.contains(document.activeElement)) {
+      focusInside(dialog);
     }
 
-    if (wasOpenRef.current) {
-      wasOpenRef.current = false;
-      const prev = previousRef.current;
-      previousRef.current = null;
+    return () => {
+      const idx = dialogStack.findIndex((item) => item.id === entry.id);
+      if (idx === -1) return;
+      const wasTop = idx === dialogStack.length - 1;
+      const closedBox = entry.getBox();
+      dialogStack.splice(idx, 1);
+
+      // If closed out of order underneath another dialog, hand over our return target
+      // if the dialog above captured a focus target that lived inside this closing dialog.
+      if (!wasTop) {
+        for (let i = idx; i < dialogStack.length; i += 1) {
+          const above = dialogStack[i];
+          if (above.previous && (!above.previous.isConnected || closedBox?.contains(above.previous))) {
+            above.previous = entry.previous;
+            break;
+          }
+        }
+        syncGlobalListeners();
+        return;
+      }
+
+      syncGlobalListeners();
+      const prev = entry.previous;
+      const fallback = entry.getFallback();
+
       requestAnimationFrame(() => {
+        const below = dialogStack[dialogStack.length - 1];
+        if (below) {
+          const belowBox = below.getBox();
+          if (belowBox) {
+            if (isUsableTarget(prev) && belowBox.contains(prev)) {
+              redirectingFocus = true;
+              try {
+                prev.focus({ preventScroll: true });
+              } finally {
+                redirectingFocus = false;
+              }
+            } else {
+              focusInside(belowBox);
+            }
+            return;
+          }
+        }
+
         if (isUsableTarget(prev)) {
           prev.focus({ preventScroll: true });
           return;
         }
-        const fallback = fallbackRef.current?.() ?? null;
-        if (isUsableTarget(fallback)) {
-          fallback.focus({ preventScroll: true });
+        const fb = fallback?.() ?? null;
+        if (isUsableTarget(fb)) {
+          fb.focus({ preventScroll: true });
           return;
         }
         const back = document.querySelector<HTMLElement>('.te [aria-label="กลับไปหน้าคลิป"], .te button:not([disabled])');
         if (isUsableTarget(back)) back.focus({ preventScroll: true });
       });
-    }
-    return undefined;
+    };
   }, [open, dialogRef]);
 }
