@@ -910,6 +910,9 @@ jobs:
       - name: Verify picture movement and sound in the preview
         run: npm run verify:timeline-round2-preview
 
+      - name: Compare staged pictures and transitions with rendered frames
+        run: npm run verify:timeline-picture-render
+
       - name: Verify round two controls with mouse, keys and touch
         run: npm run verify:timeline-round2-controls
 

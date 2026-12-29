@@ -294,6 +294,7 @@
     "verify:timeline-round2-model": "node --conditions=react-server --import tsx scripts/verify-timeline-round2-model.mts",
     "verify:timeline-round2-session": "node --conditions=react-server --import tsx scripts/verify-timeline-round2-session.mts",
     "verify:timeline-round2-preview": "node --conditions=react-server --import tsx scripts/verify-timeline-round2-preview.mts",
+    "verify:timeline-picture-render": "node --conditions=react-server --import tsx scripts/verify-timeline-picture-render.mts",
     "verify:timeline-round2-controls": "node --conditions=react-server --import tsx scripts/verify-timeline-round2-controls.mts",
     "verify:timeline-flow": "node --conditions=react-server --import tsx scripts/verify-timeline-flow.mts",
     "verify:clip-session": "tsx scripts/verify-clip-session.ts",
