@@ -21,6 +21,7 @@ import type { ClipTool, EditPageProps } from "./clip-props";
 import { EditRows, FrameDots, VoiceNote, keepWriting, type RowActs } from "./edit-row";
 import { SaveSign } from "./edit-save-sign";
 import { useDetailedEdits } from "./use-detailed-edits";
+import { useUnplacedAiPicture } from "./use-unplaced-ai-picture";
 import { useLostPictures, useOrderedPictures, usePicturesUnderWay } from "./use-row-picture";
 import "./edit.css";
 
@@ -247,6 +248,7 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
   const underWay = usePicturesUnderWay(projectId);
   const ordered = useOrderedPictures(session.accountId, projectId, windows);
   const lost = useLostPictures(projectId);
+  const unplacedAi = useUnplacedAiPicture(session);
   /** A picture has come that is not in the clip yet, so it is not saved either. */
   const pictureWaits = windows.some(({ index }) => underWay.get(index)?.waits);
 
@@ -665,6 +667,15 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
               )}
               {saidElsewhere && <p className="ed-tip" role="alert"><b>คลิปนี้ถูกแก้จากที่อื่น</b> โหลดอันล่าสุดให้แล้ว</p>}
               {session.subtitleNote && <p className="ed-tip">{session.subtitleNote}</p>}
+              {unplacedAi && (
+                <section className="ed-back ed-lost" aria-label={unplacedAi.words}>
+                  <p><b>{unplacedAi.words}</b></p>
+                  <div>
+                    <button type="button" className="pk-b2" onClick={unplacedAi.save}>บันทึกภาพลงเครื่อง</button>
+                    <button type="button" className="pk-lk" onClick={unplacedAi.dismiss}>ไม่ใช้</button>
+                  </div>
+                </section>
+              )}
               {lost.map(({ id, fits, putInto, drop }) => (
                 <section key={id} className="ed-back ed-lost" aria-label="ช่องเดิมของภาพไม่อยู่แล้ว">
                   <p><b>ช่องเดิมของภาพไม่อยู่แล้ว</b>เก็บภาพไว้ให้แล้ว</p>
