@@ -19,6 +19,8 @@ export type PendingBrollApply = {
   /** Clip pages: the person asked for the file. Once these pictures are in, the export follows,
    *  also after a reload. */
   thenMakeFile?: true;
+  /** The detailed editor: the server says no instead of taking a minute for it. */
+  mustBeFree?: true;
 };
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -51,6 +53,7 @@ function parse(value: unknown, accountId: string, projectId: string): PendingBro
   if (revision !== undefined && revision !== null && revision !== "unsent"
     && !(Number.isSafeInteger(revision) && (revision as number) >= 0)) return null;
   if (value.thenMakeFile !== undefined && value.thenMakeFile !== true) return null;
+  if (value.mustBeFree !== undefined && value.mustBeFree !== true) return null;
   const defaultOnly = value.brollTransition !== undefined;
   if (value.version !== 1 || value.accountId !== accountId
     || value.projectId !== projectId || typeof value.sourceJobId !== "string"

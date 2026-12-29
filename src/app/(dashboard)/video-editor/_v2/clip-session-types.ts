@@ -21,6 +21,7 @@ import type { SUBTITLE_DRAFT_RESTORE_COPY } from "./subtitle-draft-storage";
 import type { V2Caption, V2CardLen, V2CardOverrides, V2SubConfig } from "./subtitle-style";
 import type { LogoOverlayEditor } from "./useLogoOverlayEditor";
 import type { PostPhaseEditor, WindowEdit } from "./usePostPhaseEditor";
+import type { useV2Project } from "./useV2Project";
 
 // ── Rows, pictures, words ──────────────────────────────────────────────────
 
@@ -131,7 +132,8 @@ export type ClipLatestFile = {
 /**
  * Why a press gave no file job.
  * `empty_row`: `captionIndex` says which. `stale_revision`: changed from somewhere else. `pictures_failed`: putting the
- * pictures in failed. `pictures_stopped`: it was stopped. `offline`: no net or no answer. `failed`: anything else.
+ * pictures in failed. `pictures_stopped`: it was stopped. `pictures_later`: they can go in for nothing only so often an
+ * hour, and this page never pays for it; what was chosen stays. `offline`: no net or no answer. `failed`: anything else.
  */
 export type ClipExportCode =
   | "empty_row"
@@ -140,6 +142,7 @@ export type ClipExportCode =
   | "stale_revision"
   | "pictures_failed"
   | "pictures_stopped"
+  | "pictures_later"
   | "offline"
   | "failed";
 
@@ -384,6 +387,43 @@ export type ClipSessionOptions = {
   forClip: true;
   /** Picture changes go to the server too. Off: they are only shown. */
   savePictures?: boolean;
+  /** The detailed editor (`DetailedClipSession`). There from the first render, or never. */
+  detailed?: boolean;
+};
+
+/**
+ * Two versions of the project: its headline, logo, music, style and name were changed here, and somewhere else meanwhile.
+ * Until one is chosen nothing of the project is saved, nothing can be changed and no file is made.
+ */
+export type ClipConflict = {
+  /** ISO. Null: not known. */
+  mineChangedAt: string | null;
+  newestChangedAt: string | null;
+  /** Which answer is on its way. `refresh`: the newest is being read again. */
+  resolving: false | "local" | "server" | "refresh";
+  /** The newest is not known for certain: `refresh` first, then a choice. */
+  mustRefresh: boolean;
+  error: string | null;
+  keepMine: () => Promise<void>;
+  takeNewest: () => Promise<void>;
+  refresh: () => Promise<void>;
+};
+
+/** What the session of the detailed editor has beyond the one of the clip pages. */
+export type DetailedClipSession = ClipSessionFromHook & {
+  project: ReturnType<typeof useV2Project>;
+  /** The hook of the old editor. To look at; what is changed with it goes through `change`. */
+  editor: PostPhaseEditor;
+  /**
+   * The one way for a change made with `editor`, so that the session counts it (`changes`, "then make the file"). `run` gets
+   * the newest editor and gives false when it changed nothing. False: nothing was changed, also while the clip is not ready
+   * or `conflict` waits for an answer.
+   */
+  change: (run: (editor: PostPhaseEditor) => unknown) => boolean;
+  /** Null: there is one version. */
+  conflict: ClipConflict | null;
+  /** Why no AI picture can be made for this clip, in the server's words. Null: it can, or nobody said why not. */
+  aiPictureReason: string | null;
 };
 
 export type UseClipSessionForClip = (options: ClipSessionOptions) => ClipSessionFromHook;

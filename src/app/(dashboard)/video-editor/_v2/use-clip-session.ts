@@ -20,6 +20,7 @@ import type {
   ClipSpan,
   ClipStatus,
   ClipWindow,
+  DetailedClipSession,
   FirstPicture,
 } from "./clip-session-types";
 import { PICTURE_KEYS, webPendingWindowEdits } from "./pending-edit-view";
@@ -40,7 +41,11 @@ type ClipDraft = ReturnType<typeof usePendingEditDraft>;
  *
  * `forClip: true` is for the clip pages (`/clip/<projectId>`): the page always works on the base job,
  * an export is only followed as `latestFile`, nothing is exported by itself and nothing is a toast.
+ *
+ * `detailed: true` besides is for the detailed editor: it also gets the project and the editor's hook, `change` for what it
+ * changes with them, and two versions of the project as a question of its own (`conflict`), where a clip page takes the newest.
  */
+export function useClipSession(options: ClipSessionOptions & { detailed: true }): DetailedClipSession;
 export function useClipSession(options: ClipSessionOptions): ClipSessionFromHook;
 export function useClipSession(options?: EditorOptions): ReturnType<typeof useSessionOfEditor>;
 export function useClipSession(options?: EditorOptions | ClipSessionOptions) {
@@ -239,7 +244,7 @@ function useFirstPictures(projectId: string, ready: boolean, opening: number): R
   return known;
 }
 
-function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOptions): ClipSessionFromHook {
+function useSessionOfClip({ projectId, savePictures = false, detailed = false }: ClipSessionOptions): ClipSessionFromHook | DetailedClipSession {
   const p = useV2Project({ projectId });
   // Read together with the clip (`readDraft`), not by itself: the draft always fits the job on screen.
   const draft = usePendingEditDraft(p.projectId, null);
@@ -305,7 +310,7 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
     onNewProject: nothingToDo,
     autoExportOnReady: false,
     brollEditAvailable: canChangePictures || canMakeAiPicture,
-    clip: { opening, readDraft, knowJob, onPicturesIn },
+    clip: { opening, readDraft, knowJob, onPicturesIn, detailed },
   });
 
   // ── What is there ──
@@ -403,22 +408,40 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
   });
 
   /** Reads project, job and draft again and shows the newest. Words that were not saved stay in this
-   *  browser and are offered (`restore`). */
-  const refresh = useCallback(async () => {
+   *  browser and are offered (`restore`). Of two versions of the project a clip page takes the newest; the detailed
+   *  editor does so only when the person has said so (`asked`). */
+  const refresh = useCallback(async (asked = false) => {
     const { editor, clipJob } = latest.current;
     if (latest.current.p.recovery.status === "load-error") {
       latest.current.p.retryProjectBootstrap();
       return;
     }
+    const { recovery } = latest.current.p;
+    const twoProjects = recovery.status === "conflict";
+    if (detailed && twoProjects && !asked) return;
     // Two versions wait already: the banner has to be answered first.
-    if (editor.restorableSubtitleDraft && editor.hasUnsavedSubtitleEdits) return;
+    if (editor.restorableSubtitleDraft && editor.hasUnsavedSubtitleEdits) {
+      if (!asked || !twoProjects) return;
+      // That is about the words, and the project was answered for: only headline, logo, music and style are taken over.
+      latest.current.p.chooseServerProjectDraft();
+      await rendered();
+      const { headlineHook, logoOverlay, backgroundMusic, templateId } = latest.current.p;
+      latest.current.editor.putWork({ title: headlineHook, logo: logoOverlay, music: backgroundMusic, templateId: templateId ?? null });
+      await rendered();
+      return;
+    }
     editor.flushSubtitleDraftNow();
-    if (latest.current.p.recovery.status === "conflict") {
-      if (latest.current.p.recovery.requiresServerRefresh) await latest.current.p.retryConflictServerRefresh();
+    if (twoProjects) {
+      if (recovery.requiresServerRefresh) await latest.current.p.retryConflictServerRefresh();
       await rendered();
       latest.current.p.chooseServerProjectDraft();
     } else {
       await latest.current.p.flushPendingProjectDraft();
+      if (detailed) {
+        await rendered();
+        // Saving has just found the other version. Reading it now would mix the two.
+        if (latest.current.p.recovery.status === "conflict") return;
+      }
       if (!await latest.current.p.reloadProjectFromServer() && clipJob.clipRead === "read") return;
     }
     await rendered();
@@ -426,7 +449,7 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
     latest.current.editor.flushSubtitleDraftNow(latest.current.p.activeJobId);
     await clipJob.reopenClip();
     await rendered();
-  }, [rendered]);
+  }, [detailed, rendered]);
 
   useEffect(() => {
     if (!endedFile) return;
@@ -450,13 +473,16 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
       if (thenFileRef.current === "as asked") thenFileRef.current = "no longer";
       latest.current.editor.setThenMakeFile(false);
     };
+    const inConflict = () => detailed && latest.current.p.recovery.status === "conflict";
     /** Everything that is in the file goes through here. `false`: nothing was changed. */
-    const change = (run: (editor: PostPhaseEditor) => unknown) => {
-      if (latest.current.status !== "ready" || run(latest.current.editor) === false) return;
+    const changed = (run: (editor: PostPhaseEditor) => unknown): boolean => {
+      if (latest.current.status !== "ready" || inConflict() || run(latest.current.editor) === false) return false;
       changesRef.current += 1;
       setChanges(changesRef.current);
       if (latest.current.editor.thenMakeFile) makeNoFile();
+      return true;
     };
+    const change = (run: (editor: PostPhaseEditor) => unknown) => { changed(run); };
 
     /** The first picture of a window as a change, or null when the clip shows it by itself. */
     const firstPictureOf = (index: number, made: KnownFirst | undefined, waits: PendingWindowMedia | undefined): WindowEdit | "gone" | null => {
@@ -481,6 +507,11 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
       await settlingRef.current;
       await rendered();
       if (latest.current.status !== "ready") return failed;
+      if (detailed) {
+        // Whether somebody else has changed the project shows when it is saved: before there is a file, not after.
+        await latest.current.p.flushPendingProjectDraft();
+        await rendered();
+      }
       if (latest.current.p.recovery.status === "conflict") return changedElsewhere;
       const captionIndex = latest.current.editor.firstEmptyCaption();
       if (captionIndex !== null) return { ok: false, code: "empty_row", message: null, captionIndex };
@@ -499,8 +530,10 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
     const press = async (): Promise<ClipExportResult> => {
       filingRef.current = true;
       try {
-        const result = await make();
+        let result = await make();
         await rendered();
+        // It came up meanwhile, and that is why there is no file.
+        if (!result.ok && inConflict()) result = changedElsewhere;
         // That file had been made before, so the draft may be gone with this very answer. Read it before
         // the person can press again.
         if (result.ok && result.reused) await readDraft();
@@ -520,6 +553,16 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
     };
 
     return {
+      changed,
+      keepMine: async () => {
+        await latest.current.p.chooseLocalProjectDraft();
+        await rendered();
+      },
+      takeNewest: () => refresh(true),
+      readNewest: async () => {
+        await latest.current.p.retryConflictServerRefresh();
+        await rendered();
+      },
       setName(name: string) {
         const next = name.trim().slice(0, 80);
         if (next && next !== latest.current.p.projectTitle) latest.current.p.setProjectTitle(next);
@@ -602,10 +645,22 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
         return run.result;
       },
     };
-  }, [readDraft, refresh, rendered, savePictures, subtitleSave]);
+  }, [detailed, readDraft, refresh, rendered, savePictures, subtitleSave]);
+
+  const { recovery } = p;
+  const conflict = useMemo(() => (detailed && recovery.status === "conflict" ? {
+    mineChangedAt: recovery.local.updatedAt,
+    newestChangedAt: recovery.server.updatedAt,
+    resolving: recovery.resolving,
+    mustRefresh: recovery.requiresServerRefresh,
+    error: recovery.error,
+    keepMine: actions.keepMine,
+    takeNewest: actions.takeNewest,
+    refresh: actions.readNewest,
+  } : null), [actions, detailed, recovery]);
 
   const { restorableSubtitleDraft } = editor;
-  return {
+  const session: ClipSessionFromHook = {
     projectId,
     accountId: p.accountId,
     status,
@@ -694,4 +749,6 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
     afterPicturesAreIn: actions.afterPicturesAreIn,
     exportNow: actions.exportNow,
   };
+  if (!detailed) return session;
+  return { ...session, project: p, editor, change: actions.changed, conflict, aiPictureReason: job.sceneRerollCapability?.message ?? null };
 }

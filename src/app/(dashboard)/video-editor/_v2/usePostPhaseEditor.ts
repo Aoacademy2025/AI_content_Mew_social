@@ -122,6 +122,7 @@ import {
   clearPendingBrollApply, readPendingBrollApply, writePendingBrollApply,
   type PendingBrollApply,
 } from "@/lib/broll-apply-recovery";
+import { FREE_RERENDERS_USED_CODE } from "@/lib/rerender-skip-budget";
 import { PENDING_EDIT_BANNER_TEXT, type WebPendingEdit, type WebPendingEditDraft } from "./pending-edit-view";
 import {
   SUBTITLE_DRAFT_DEBOUNCE_MS,
@@ -208,7 +209,29 @@ export type ClipEditing = {
   knowJob: (jobId: string) => void;
   /** Pictures are in that "then make the file" stood beside. */
   onPicturesIn: () => void;
+  /** The detailed editor: with the looks the account has saved, and its pictures never cost a minute. */
+  detailed?: boolean;
 };
+
+/** Everything of a clip that one step of Undo can put back, in the pieces it is put back in. */
+export type ClipWork = {
+  words: { captions: V2Caption[]; overrides: V2CardOverrides; cardLen: V2CardLen };
+  cfg: V2SubConfig;
+  tailHoldMs: number;
+  /** What waits, by window. */
+  windows: ReadonlyMap<number, WindowEdit>;
+  /** Null: as the clip in the film has it. */
+  transition: BrollTransition | null;
+  /** Undefined: nobody wrote one, so the clip has the one its style makes. */
+  title: HeadlineHookConfig | undefined;
+  templateId: ActiveStylePackId | null;
+  logo: LogoOverlayConfig | undefined;
+  /** Undefined: the clip's own. */
+  music: BackgroundMusicEdit | undefined;
+  layers: EditorLayerVisibility;
+};
+/** `windows`: whole changes for some of them. `null`: nothing waits there. */
+export type ClipWorkParts = Partial<Omit<ClipWork, "windows">> & { windows?: { index: number; edit: WindowEdit | null }[] };
 
 type ClipRefusal = Extract<ClipExportResult, { ok: false }>;
 const refusal = (code: ClipExportCode, message?: unknown): ClipRefusal => ({ ok: false, code, message: customerSentence(message) });
@@ -216,6 +239,8 @@ const refusal = (code: ClipExportCode, message?: unknown): ClipRefusal => ({ ok:
 const refusalOf = (status: number, message: unknown): ClipRefusal => (
   status === 0 ? refusal("offline") : refusal(status === 429 ? "too_many_jobs" : status === 403 ? "forbidden" : "failed", message)
 );
+/** Only to a request that must be free: the free ones of this hour are used up. */
+const comesLater = (code: unknown) => code === FREE_RERENDERS_USED_CODE;
 
 /** What only an AI agent puts into a draft. */
 const agentPart = (draft: WebPendingEditDraft | null | undefined) => JSON.stringify(
@@ -817,7 +842,8 @@ export function usePostPhaseEditor(
     onApplyHeadline: (config) => setHeadlineHook({ ...config, look: config.look, presetChosen: config.presetChosen, ...timeOfStyle(config, resolvedHeadlineHook) }),
     onApplyLogo: onLogoOverlayChange,
     canApplyLogo: canRunProjectOperation,
-    enabled: !clip,
+    enabled: !clip || clip.detailed,
+    ...(clip ? { word: "ชุด" } : {}),
   });
 
   function selectHeadlineSuggestion(suggestion: HeadlineHookSuggestion) {
@@ -1754,6 +1780,7 @@ export function usePostPhaseEditor(
         ...(brollTransitionDraft ? { brollTransition: brollTransitionDraft } : {}),
         expectedPendingRevision: "unsent",
         ...(thenMakeFileRef.current ? { thenMakeFile: true as const } : {}),
+        ...(clip?.detailed ? { mustBeFree: true as const } : {}),
       };
       if (!writePendingBrollApply(storage, operation)) {
         toast.error("บันทึกสถานะ B-roll ไม่ได้ กรุณาลองอีกครั้ง");
@@ -1787,6 +1814,10 @@ export function usePostPhaseEditor(
       flushSubtitleDraftNow(operation.sourceJobId);
       // A submit that may have reached the server is asked again word for word.
       const submitted = operation.expectedPendingRevision !== undefined && operation.expectedPendingRevision !== "unsent";
+      // From another page, one where it may cost a minute. Here it goes out only as one that may not, so it is first
+      // asked whether the other one has arrived.
+      if (clip?.detailed && operation.expectedPendingRevision === "unsent") updateOperation({ ...operation, mustBeFree: true });
+      const asksFirst = Boolean(clip?.detailed) && !operation.mustBeFree;
       if (!operation.jobId && !submitted) {
         // Only a draft goes along to the new video. Words that stand in the last file alone (clip pages) become one.
         const saved = await saveSubtitlesFirst(wordsStandInFileOnly());
@@ -1820,9 +1851,11 @@ export function usePostPhaseEditor(
               mode: "broll-rerender", sourceJobId: operation.sourceJobId,
               windowEdits: operation.windowEdits,
               ...(sentRevision !== undefined ? { expectedPendingRevision: sentRevision } : {}),
-              ...(operation.brollTransition ? { brollTransition: operation.brollTransition } : {}) }),
+              ...(operation.brollTransition ? { brollTransition: operation.brollTransition } : {}),
+              ...(operation.mustBeFree ? { mustBeFree: true } : {}) }),
           });
         };
+        const lookUp = () => fetch(`/api/videos/jobs?idempotencyKey=${encodeURIComponent(operation.idempotencyKey)}&sourceJobId=${encodeURIComponent(operation.sourceJobId)}`);
         const waiting = currentSubtitleStateRef.current.pictures;
         const changed = waiting ? picturesDiff(sentIn(operation), inOneRender(waiting.windows, waiting.transition)) : null;
         // A change that was found again, and somebody has written since. Both are on screen (or offered) by now: the
@@ -1843,8 +1876,8 @@ export function usePostPhaseEditor(
           toast.error("บันทึกสถานะ B-roll ไม่ได้ กรุณาลองอีกครั้ง");
           return null;
         }
-        let res = sourceStillCurrent ? await submit()
-          : await fetch(`/api/videos/jobs?idempotencyKey=${encodeURIComponent(operation.idempotencyKey)}&sourceJobId=${encodeURIComponent(operation.sourceJobId)}`);
+        let res = sourceStillCurrent && !asksFirst ? await submit() : await lookUp();
+        if (asksFirst && sourceStillCurrent && res.status === 404 && updateOperation({ ...operation, mustBeFree: true })) res = await submit();
         let d = await res.json().catch(() => null);
         if (!ownsContext()) return null;
         if (sourceStillCurrent && res.status === 409 && d?.error === "stale_revision") {
@@ -1872,7 +1905,9 @@ export function usePostPhaseEditor(
           // These validation/ownership refusals are definitive: no job was accepted.
           // Keep the draft, release this attempt, and let the creator correct/retry it.
           const staleRevision = res.status === 409 && d?.error === "stale_revision";
-          if (clip && !staleRevision && res.status >= 400 && res.status < 500) return letGo(refusalOf(res.status, d));
+          if (clip && !staleRevision && res.status >= 400 && res.status < 500) {
+            return letGo(comesLater(d?.error) ? refusal("pictures_later", d) : refusalOf(res.status, d));
+          }
           if ([400, 403, 404, 422].includes(res.status) || staleRevision) {
             if (!clearPendingBrollApply(storage, operation)) {
               throw new Error("กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll");
@@ -2088,7 +2123,8 @@ export function usePostPhaseEditor(
           // Somebody else wrote before the pictures were in: the worker leaves a clip alone that is no longer the newest.
           const newerWaits = Boolean(clip) && p.errorCode === "stale_revision";
           applyRefusalRef.current = newerWaits ? refusal("stale_revision")
-            : p.status === "failed" ? refusal("pictures_failed", p.errorMessage) : refusal("pictures_stopped");
+            : p.status === "failed" ? refusal(comesLater(p.errorCode) ? "pictures_later" : "pictures_failed", p.errorMessage)
+              : refusal("pictures_stopped");
           trackEvent("editor_broll_edit_applied", {
             status: "error", properties: { surface, ...growthSummary },
           });
@@ -2325,13 +2361,18 @@ export function usePostPhaseEditor(
     }
   }, [bgmPreviewActive, exp.phase, previewAudio.muted, previewAudio.volume, previewVideoUrl]);
 
+  /** The presenter goes or comes: that is another film, and it goes on where this one was. */
+  function rememberPlaceInFilm() {
+    const video = videoRef.current;
+    pendingVideoSourceSwapRef.current = video
+      ? { time: video.currentTime, resume: !video.paused && !video.ended }
+      : null;
+  }
+
   function setLayerEnabled(layer: EditableEditorLayer, enabled: boolean) {
     if (!layerAvailability[layer]) return;
     if (layer === "avatar") {
-      const video = videoRef.current;
-      pendingVideoSourceSwapRef.current = video
-        ? { time: video.currentTime, resume: !video.paused && !video.ended }
-        : null;
+      rememberPlaceInFilm();
       onLayerVisibilityChange((current) => ({
         ...normalizeEditorLayerVisibility(current),
         avatar: enabled,
@@ -3161,6 +3202,55 @@ export function usePostPhaseEditor(
     return true;
   }
 
+  const { avatar: avatarIsOn, subtitles: subtitlesAreOn } = persistedLayerVisibility;
+  /** The detailed editor keeps one Undo for all of the clip: what it takes down, and what it puts back. */
+  const work = useMemo<ClipWork>(() => ({
+    words: { captions, overrides, cardLen },
+    cfg,
+    tailHoldMs,
+    windows: windowEdits,
+    transition: brollTransitionDraft,
+    title: savedTitle,
+    templateId: activeTemplateId,
+    logo: logoOverlay,
+    music: changedMusic && JSON.stringify(changedMusic) !== JSON.stringify(baseMusic.edit) ? changedMusic : undefined,
+    layers: { avatar: avatarIsOn, subtitles: subtitlesAreOn },
+  }), [
+    captions, overrides, cardLen, cfg, tailHoldMs, windowEdits, brollTransitionDraft, savedTitle, activeTemplateId, logoOverlay,
+    changedMusic, baseMusic, avatarIsOn, subtitlesAreOn,
+  ]);
+
+  /** Puts parts back as they were. All of them, or none: false while pictures go in and one of the parts is about pictures. */
+  function putWork(parts: ClipWorkParts): boolean {
+    if ("transition" in parts && pendingApplyRef.current) return false;
+    if (parts.windows?.length && !replaceWindowEdits(parts.windows)) return false;
+    if (parts.transition !== undefined) setBrollTransitionDraft(parts.transition);
+    if (parts.words) {
+      committedRef.current = cloneCaptions(parts.words.captions);
+      setCaptions(parts.words.captions);
+      setOverrides(parts.words.overrides);
+      setCardLen(parts.words.cardLen);
+    }
+    if (parts.cfg) setCfg(parts.cfg);
+    if (parts.tailHoldMs !== undefined) setTailHoldMs(parts.tailHoldMs);
+    if ("title" in parts) putTitle(parts.title);
+    if (parts.templateId !== undefined) {
+      setActiveTemplateId(parts.templateId);
+      onTemplateSelect?.(parts.templateId ?? undefined);
+    }
+    if ("logo" in parts) onLogoOverlayChange(parts.logo);
+    if (parts.music) {
+      touchTool("backgroundMusic");
+      setMusicOverrideState(parts.music);
+      onBackgroundMusicChange(parts.music);
+    } else if ("music" in parts) resetBackgroundMusic();
+    if (parts.layers) {
+      if (parts.layers.avatar !== persistedLayerVisibility.avatar) rememberPlaceInFilm();
+      onLayerVisibilityChange(parts.layers);
+    }
+    return true;
+  }
+
   /** The first card nothing stands in, although something is said there. */
   function firstEmptyCaption(): number | null {
     const preflight = captionExportPreflight(
@@ -3688,6 +3778,8 @@ export function usePostPhaseEditor(
     putPicturesIn,
     thenMakeFile,
     setThenMakeFile,
+    work,
+    putWork,
   };
 }
 
