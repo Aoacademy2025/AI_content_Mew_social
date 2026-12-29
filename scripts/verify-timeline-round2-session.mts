@@ -1,0 +1,234 @@
+/**
+ * Round 2 outside the model of the detailed editor (`docs/plans/2026-12-29-timeline-editor.md`, task 13): the clip pages and
+ * the old editor open a clip with a split, a delete, a movement, a late headline and a loudness of the voice, show it, keep
+ * it when they save and put it into the file; a second window and an AI agent work on the same clip; and a clip without any
+ * of it asks the server for nothing new. The model itself is in `verify-timeline-round2-model.mts`.
+ *
+ * Run: node --conditions=react-server --import tsx scripts/verify-timeline-round2-session.mts
+ * An older ffmpeg (the one packed for Windows) has no ffprobe beside it: then no picture can move, and that check says so.
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { cpSync } from "node:fs";
+import type { Page } from "puppeteer";
+import { getFfmpegPath } from "../src/lib/ffmpeg-path";
+import { shoot } from "./clip-browser-harness.mts";
+import type { StudioClip } from "./clip-studio-server.ts";
+import { CLIP, openTimelineStudio, type Visit } from "./timeline-studio-harness.mts";
+
+const ffmpeg = getFfmpegPath();
+const { studio, harness, check, until, addressOf, ready, visit, saved, elsewhere, act, steps, choose, command } = await openTimelineStudio();
+
+const STILL = "stocks/broll-ai-still.mp4";
+execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1080x1920:r=5:d=1", "-pix_fmt", "yuv420p", "-preset", "ultrafast", STILL]);
+cpSync(STILL, `public/${STILL}`);
+const STILLS = { ...CLIP, windows: CLIP.lines.map(() => ({ src: `/api/${STILL}`, stillImage: true })) };
+
+type Seen = { windows: [number, number, string | null, string | null][]; title: Record<string, unknown>; voice: number | null; words: string };
+/** The clip as any page has it, by the names of the session. */
+const clipNow = (page: Page) => page.evaluate(() => {
+  const session = window.clip;
+  const { headline, startMs, durationMs, wholeClip } = session.headline;
+  const film = session.player.previewConfig!.bgVideos as { movement?: string }[];
+  return JSON.parse(JSON.stringify({
+    windows: session.windows.map(({ index, startMs, endMs, picture, window }) => [startMs, endMs, picture?.src ?? null, ((window ?? film[index]) as { movement?: string }).movement ?? null]),
+    title: { headline, startMs, durationMs, wholeClip }, voice: (session as unknown as { editor?: { voiceVolume: { value: number } } }).editor?.voiceVolume.value ?? null,
+    words: session.captions[0]?.text,
+  }));
+}) as Promise<Seen>;
+const seek = (page: Page, ms: number) => act(page, ({ transport }, to) => transport.seek(to), ms);
+const known = (page: Page) => until(page, () => window.model.picture.windows.every(({ canMove }) => canMove !== undefined));
+const split = async (page: Page, place: number, ms: number) => { await choose(page, "pictures", place); await seek(page, ms); assert.equal(await command(page, "picture-split"), null); };
+const remove = async (page: Page, place: number) => { await choose(page, "pictures", place); assert.equal(await command(page, "picture-delete"), null); };
+const go = async (opened: Visit, clip: StudioClip, to: "clip-page" | "old-editor") => {
+  await opened.page.evaluate((path) => window.__go(path), addressOf(clip).replace("/video-editor?", `/${to}?`));
+  if (to === "clip-page") return ready(opened.page);
+  await until(opened.page, () => window.old?.editor.videoRef.current != null && window.old.editor.videoRef.current.readyState > 0);
+};
+const pictures = (clip: StudioClip) => clip.windowsInClip().then((all) => all.map(({ start, end, src, movement }) => [Number(start) * 1_000, Number(end) * 1_000, src, movement ?? null]));
+
+/** A clip with one of each, saved by the detailed editor. */
+async function changed() {
+  const clip = await studio.clip(STILLS);
+  const { page, close } = await visit(clip);
+  await known(page);
+  await split(page, 1, 4_500);
+  await choose(page, "pictures", 3);
+  assert.ok(await act(page, ({ picture }) => !!picture.movement), "no picture can move here: is ffprobe beside ffmpeg?");
+  await act(page, ({ picture }) => picture.movement!.set("in"));
+  await remove(page, 4);
+  await act(page, ({ headline }) => headline.set({ headline: "แมวครองโลก", enabled: true, durationMs: 4_000, timeChosen: true, startMs: 5_000 }));
+  await act(page, ({ music }) => music.voiceVolume!.set(.4));
+  await saved(page);
+  const now = await clipNow(page);
+  await close();
+  assert.deepEqual(now.windows.map(([from, to]) => [from, to]), [[0, 3_000], [3_000, 4_500], [4_500, 6_000], [6_000, 12_000], [12_000, 15_000], [15_000, 18_000]]);
+  assert.deepEqual([now.windows[3]![3], now.title.startMs, now.voice], ["in", 5_000, .4]);
+  return { clip, now };
+}
+const EDITS = async (clip: StudioClip) => (await clip.draft())!.windowEdits.map(({ index, splitFrom, removed, movement }) => [index, splitFrom ?? null, removed ?? null, movement ?? null]);
+const ONE_OF_EACH = [[2, null, null, "in"], [3, null, true, null], [6, 1, null, null]];
+const sorted = (rows: unknown[][]) => [...rows].sort((left, right) => Number(left[0]) - Number(right[0]));
+
+check("the clip page opens it, shows it, keeps it when words are saved, and has it in the file", async () => {
+  const { clip, now } = await changed();
+  assert.deepEqual(sorted(await EDITS(clip)), ONE_OF_EACH);
+  const opened = await visit(clip, { open: false });
+  const { page } = opened;
+  await go(opened, clip, "clip-page");
+  assert.deepEqual(await clipNow(page), { ...now, voice: (await clipNow(page)).voice });
+  await page.evaluate(() => {
+    const { captions, overrides } = window.clip;
+    window.clip.setWords({ captions: captions.map((card, at) => (at ? card : { ...card, text: "แมวอ้วน" })), overrides });
+  });
+  await until(page, () => window.clip.save === "saved" && window.clip.captions[0]!.text === "แมวอ้วน");
+  assert.deepEqual(sorted(await EDITS(clip)), ONE_OF_EACH);
+  assert.deepEqual(await elsewhere(clip, clipNow), { ...now, words: "แมวอ้วน" });
+  await page.evaluate(() => void window.clip.exportNow({ picturesConfirmed: true }));
+  await until(page, () => window.clip.latestFile?.state === "ready");
+  assert.deepEqual(await pictures(clip), now.windows);
+  const burn = clip.burns().at(-1) as { headlineHook: Record<string, unknown>; audioMix: Record<string, unknown> };
+  assert.deepEqual([burn.headlineHook.startMs, burn.headlineHook.durationMs, burn.audioMix.voiceVolume], [5_000, 4_000, .4]);
+  assert.deepEqual((await clipNow(page)).windows, now.windows, "and the page shows the same after it");
+  await opened.close();
+});
+
+check("the page a person has of it: a row for every picture as it will be, and a change there keeps the rest", async () => {
+  const { clip, now } = await changed();
+  const opened = await visit(clip, { open: false });
+  const { page } = opened;
+  await page.evaluate((to) => window.__go(to), `/clip/${clip.id}/edit`);
+  await until(page, () => document.querySelectorAll(".ed-row").length > 0);
+  await shoot(page, "round2-clip-page");
+  assert.equal(await page.evaluate(() => document.querySelectorAll(".ed-row").length), now.windows.length);
+  await page.evaluate(() => document.querySelectorAll<HTMLElement>(".ed-row")[2]!.querySelector<HTMLElement>("button")!.click());
+  const field = await page.waitForSelector(".ed-row.on textarea");
+  await field!.click({ count: 3 });
+  await page.keyboard.type("แถวที่สาม");
+  while (!JSON.stringify((await clip.draft())!.captions).includes("แถวที่สาม")) await new Promise((done) => setTimeout(done, 50));
+  assert.deepEqual(sorted(await EDITS(clip)), ONE_OF_EACH);
+  assert.deepEqual((await elsewhere(clip, clipNow)).windows, now.windows);
+  await opened.close();
+});
+
+check("the old editor opens it, shows its pictures, and does not lose it when it saves words", async () => {
+  const { clip, now } = await changed();
+  const opened = await visit(clip, { open: false });
+  const { page } = opened;
+  await go(opened, clip, "old-editor");
+  const old = () => page.evaluate(() => {
+    const { editor } = window.old;
+    return { title: editor.headlineHook.startMs, voice: editor.voiceVolume.value, waits: editor.pendingBrollEditCount };
+  });
+  assert.deepEqual(await old(), { title: 5_000, voice: .4, waits: 3 });
+  await page.evaluate(() => window.old.editor.handleCaptionsChange(window.old.editor.captions.with(0, { ...window.old.editor.captions[0]!, text: "แมวของฉัน" })));
+  await until(page, () => window.old.saving === "saved");
+  assert.deepEqual(sorted(await EDITS(clip)), ONE_OF_EACH);
+  assert.deepEqual(await elsewhere(clip, clipNow), { ...now, words: "แมวของฉัน" });
+  await opened.close();
+});
+
+check("two windows: what one splits and the other moves are both there, in both and on the server", async () => {
+  const clip = await studio.clip(STILLS);
+  const [one, two] = [await visit(clip, { netErrors: true }), await visit(clip, { netErrors: true })];
+  await known(one.page);
+  await known(two.page);
+  await split(one.page, 1, 4_500);
+  await saved(one.page);
+  await choose(two.page, "pictures", 3);
+  await act(two.page, ({ picture }) => picture.movement!.set("left"));
+  await saved(two.page);
+  assert.deepEqual(sorted(await EDITS(clip)), [[3, null, null, "left"], [6, 1, null, null]]);
+  const both = await clipNow(two.page);
+  assert.equal(both.windows.length, 7);
+  assert.equal(both.windows.find(([from]) => from === 9_000)![3], "left");
+  assert.deepEqual(await elsewhere(clip, clipNow), both);
+  // The first window hears of it with its next save, and goes on from there.
+  await act(one.page, ({ picture }) => picture.setTransition(5, "cut"));
+  await saved(one.page);
+  assert.deepEqual((await clipNow(one.page)).windows, both.windows);
+  await one.close();
+  await two.close();
+});
+
+check("two windows change the same picture: the other's stays, mine is offered, and taken it fits the clip", async () => {
+  const clip = await studio.clip(CLIP);
+  const [one, two] = [await visit(clip, { netErrors: true }), await visit(clip, { netErrors: true })];
+  const { page } = two;
+  await split(one.page, 1, 4_500);
+  await remove(one.page, 4);
+  await saved(one.page);
+  const theirs = (await clipNow(one.page)).windows;
+  await split(page, 1, 4_000);
+  await until(page, () => window.model.notices.some(({ id }) => id === "newer-subtitles"));
+  assert.deepEqual((await clipNow(page)).windows, theirs, "the page shows what the server has");
+  assert.deepEqual((await elsewhere(clip, clipNow)).windows, theirs);
+  await act(page, ({ notices }) => notices.find(({ id }) => id === "newer-subtitles")!.buttons.find(({ name }) => name === "กู้คืน")!.run());
+  await saved(page);
+  const mine = (await clipNow(page)).windows;
+  assert.deepEqual(mine.slice(0, 3).map(([from, to]) => [from, to]), [[0, 3_000], [3_000, 4_000], [4_000, 6_000]]);
+  assert.equal(mine.length, 6, "and the delete of the other window stays");
+  assert.deepEqual((await elsewhere(clip, clipNow)).windows, mine);
+  await one.close();
+  await two.close();
+});
+
+check("an agent splits a picture while the page is open: it comes, what was chosen here stays, and undo never joins it again", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip, { netErrors: true });
+  const src = clip.stock("news");
+  await act(page, ({ picture }, file) => picture.choose(4, { kind: "stock", src: file, keyword: "ข่าว", clipDuration: 7 }), src);
+  await saved(page);
+  await clip.agent((draft) => { draft.windowEdits = [...draft.windowEdits, { index: 6, src: null, replacementKind: "style", splitFrom: 1, start: 4.5 } as never]; });
+  await act(page, ({ picture }) => picture.setTransition(3, "cut"));
+  await saved(page);
+  const now = await clipNow(page);
+  assert.deepEqual([now.windows.length, now.windows[5]![2]], [7, src]);
+  assert.deepEqual(await elsewhere(clip, clipNow), now);
+  await steps(page, "undo");
+  await saved(page);
+  assert.equal((await clipNow(page)).windows.length, 7);
+  assert.deepEqual((await elsewhere(clip, clipNow)).windows, (await clipNow(page)).windows);
+  await close();
+});
+
+check("a clip without any of it: the clip page and the old editor ask nothing new, the detailed editor one thing", async () => {
+  const clip = await studio.clip(CLIP);
+  const asks = async (to: "clip-page" | "old-editor" | null) => {
+    const opened = await visit(clip, { open: !to });
+    if (to) await go(opened, clip, to);
+    else await known(opened.page);
+    const asked = opened.requests.filter(({ path }) => path.endsWith("/pending-edit")).map(({ method, query }) => `${method} ${query}`);
+    await opened.close();
+    return asked;
+  };
+  assert.deepEqual([await asks("clip-page"), await asks("old-editor")].flat().filter((one) => one.includes("movement")), []);
+  assert.equal((await asks(null)).filter((one) => one.includes("movement")).length, 1);
+  // Changed and saved: nothing of round 2 is in the draft.
+  const { page, close } = await visit(clip);
+  await act(page, (model) => model.words.setText(0, "แมว"));
+  await act(page, ({ picture }, src) => picture.choose(1, { kind: "stock", src, keyword: "ข่าว", clipDuration: 7 }), clip.stock("news"));
+  await act(page, ({ headline }) => headline.set({ headline: "แมว", enabled: true }));
+  await saved(page);
+  const text = `${JSON.stringify(await clip.draft())} ${(await clip.row()).draftJson}`;
+  assert.doesNotMatch(text, /splitFrom|removed|movement|startMs":[1-9]\d*,"wholeClip|wholeClip|voiceVolume/);
+  await act(page, (model) => model.exporting.start.run());
+  await until(page, () => window.model.exporting.state.step === "ready");
+  assert.doesNotMatch(JSON.stringify([await clip.windowsInClip(), clip.burns(), ...(await clip.jobs("export")).map(({ inputJson }) => inputJson)]), /splitFrom|removed|"movement|wholeClip|voiceVolume/);
+  await close();
+});
+
+check("a wait of the server is no loss: split, reload before anything was said, and it is all there", async () => {
+  const clip = await studio.clip(CLIP);
+  const opened = await visit(clip);
+  const { page } = opened;
+  await split(page, 2, 7_500);
+  await remove(page, 5);
+  const now = await clipNow(page);
+  await saved(page);
+  await opened.again();
+  assert.deepEqual(await clipNow(page), now);
+  await opened.close();
+});
+
+await harness.finish();
