@@ -34,7 +34,7 @@ type Sizes = Record<Sized, number | null>;
 
 const SIZES_KEY = "studio-editor-sizes-v1";
 const AS_DESIGNED: Sizes = { list: null, panel: null, timeline: null };
-/** The most is less where the window has no room for it. */
+/** The most is less where the window has no room for it. The least is also what a side keeps while the other one is dragged. */
 const LIMITS: Record<Sized, { min: number; max: number }> = {
   list: { min: 320, max: 640 },
   panel: { min: 460, max: 900 },
@@ -45,8 +45,8 @@ const CLIP_PX = { width: 250, height: 240 };
 /** Top bar and middle bar. */
 const BARS_PX = 118;
 
-/** What the window has room for. A side that was not dragged counts with the least it needs. */
-export function sizesThatFit(wished: Sizes, room: { width: number; height: number }, hasList: boolean): TimelineLayout["sizes"] {
+/** What the window has room for. A side that was not dragged counts with its least. `list`: the least of the list, or its button. */
+function sizesThatFit(wished: Sizes, room: { width: number; height: number; list: number }): TimelineLayout["sizes"] {
   const fit = (which: Sized, free: number) => {
     const { min } = LIMITS[which];
     const max = Math.max(min, Math.min(LIMITS[which].max, Math.floor(free)));
@@ -55,7 +55,7 @@ export function sizesThatFit(wished: Sizes, room: { width: number; height: numbe
   };
   const across = room.width - CLIP_PX.width;
   // The panel comes first: of the two it holds what is worked with. It leaves the list its least.
-  const panel = fit("panel", across - (hasList ? LIMITS.list.min : 0));
+  const panel = fit("panel", across - room.list);
   const list = fit("list", across - (panel.px ?? LIMITS.panel.min));
   return { list, panel, timeline: fit("timeline", room.height - BARS_PX - CLIP_PX.height) };
 }
@@ -72,16 +72,20 @@ function rememberedSizes(): Sizes {
 
 function useLayout(wide: boolean) {
   const grid = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLElement>(null);
   const [wished, setWished] = useState(rememberedSizes);
-  const [room, setRoom] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  const [room, setRoom] = useState(() => ({ width: window.innerWidth, height: window.innerHeight, button: 0 }));
   const [listOpen, setListOpen] = useState(false);
   useEffect(() => {
     const node = grid.current;
     if (!node) return;
-    const observer = new ResizeObserver(() => setRoom({ width: node.clientWidth, height: node.clientHeight }));
+    // Only where the list stands behind a button: a list is as wide as it is told.
+    const behind = wide ? null : button.current;
+    const observer = new ResizeObserver(() => setRoom({ width: node.clientWidth, height: node.clientHeight, button: behind?.offsetWidth ?? 0 }));
     observer.observe(node);
+    if (behind) observer.observe(behind);
     return () => observer.disconnect();
-  }, []);
+  }, [wide]);
   const set = useCallback((which: Sized, px: number | null) => setWished((before) => {
     const { min, max } = LIMITS[which];
     const next = { ...before, [which]: px === null ? null : Math.round(Math.max(min, Math.min(max, px))) };
@@ -90,7 +94,7 @@ function useLayout(wide: boolean) {
     return next;
   }), []);
   const layout = useMemo((): TimelineLayout => {
-    const { list, panel, timeline } = sizesThatFit(wished, room, wide);
+    const { list, panel, timeline } = sizesThatFit(wished, { ...room, list: wide ? LIMITS.list.min : room.button });
     return {
       sizes: {
         list: { ...list, set: (px) => set("list", px) },
@@ -100,7 +104,7 @@ function useLayout(wide: boolean) {
       list: wide ? null : { isOpen: listOpen, setOpen: setListOpen },
     };
   }, [wished, room, wide, listOpen, set]);
-  return { grid, layout };
+  return { grid, button, layout };
 }
 
 // ── Keys ───────────────────────────────────────────────────────────────────
@@ -160,7 +164,7 @@ function usePageKeys(model: TimelineEditorModel) {
 
 function Computer({ model, session, parts }: TimelineEditorProps) {
   const wide = useMedia(`(min-width: ${TIMELINE.wideFromPx}px)`);
-  const { grid, layout } = useLayout(wide);
+  const { grid, button, layout } = useLayout(wide);
   const { list, panel, timeline } = layout.sizes;
   const { TopBar, MoreMenu, Notices, CaptionList, ClipStage, MiddleBar, PanelRail, Timeline, ExportBox } = parts;
   const Panel = parts.panels[model.panel.tab];
@@ -169,9 +173,9 @@ function Computer({ model, session, parts }: TimelineEditorProps) {
     <>
       <header className="te-top"><TopBar model={model} menu={<MoreMenu model={model} phone={false} />} /></header>
       <Notices model={model} phone={false} />
-      <section className="te-list" aria-label="ซับทั้งหมด"><CaptionList model={model} layout={layout} /></section>
+      <section ref={button} className="te-list" aria-label="ซับทั้งหมด"><CaptionList model={model} layout={layout} /></section>
     </>
-  ), [TopBar, MoreMenu, Notices, CaptionList, model, layout]);
+  ), [TopBar, MoreMenu, Notices, CaptionList, model, layout, button]);
   const rest = useMemo(() => (
     <>
       <section className="te-side" aria-label="ปรับแต่ง">
@@ -183,10 +187,12 @@ function Computer({ model, session, parts }: TimelineEditorProps) {
     </>
   ), [PanelRail, Panel, MiddleBar, Timeline, ExportBox, model, layout]);
   const sizes: Record<string, string> = {};
-  if (list.px !== null) sizes["--te-list"] = `${list.px}px`;
-  // Without the panel's share the list would leave a third of the free width empty.
-  else if (panel.px !== null) sizes["--te-list"] = "minmax(min(404px, 30cqw), 1fr)";
-  if (panel.px !== null) sizes["--te-side"] = `${panel.px}px`;
+  // One side was dragged: the other one has the rest, and gives way down to its least. The clip never does.
+  const theRest = (side: "list" | "panel") => `minmax(${LIMITS[side].min}px, 1fr)`;
+  if (list.px !== null || panel.px !== null) {
+    sizes["--te-list"] = list.px === null ? theRest("list") : `${list.px}px`;
+    sizes["--te-side"] = panel.px === null ? theRest("panel") : `${panel.px}px`;
+  }
   if (timeline.px !== null) sizes["--te-line-h"] = `${timeline.px}px`;
   return (
     <div ref={grid} className="te-grid" data-wide={wide || undefined} style={sizes as CSSProperties}>
