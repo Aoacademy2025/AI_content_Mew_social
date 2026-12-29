@@ -6,7 +6,11 @@ import { openTimeline } from "./fixtures/timeline-editor";
 
 const { open, check, finish } = await openTimelineHarness({ parts: `
   import { Timeline } from "./src/app/(dashboard)/video-editor/_v2/timeline/Timeline";
-  const parts = { Timeline, PhoneEditor: ({ model }) => {
+  const MiddleBar = ({ model }) => {
+    const remove = model.chosen?.commands.find(c => c.id === "caption-delete");
+    return model.name === "ทดสอบลบ" && remove ? <button id="delete-caption" onClick={remove.run}>ลบ</button> : null;
+  };
+  const parts = { Timeline, MiddleBar, PhoneEditor: ({ model }) => {
     const all = model.panel.tab === "music";
     return <div style={{height: all ? 384 : 175}}>
       <Timeline phone model={model} rows={all ? ["pictures","captions","headline","presenter","voice","music"] : ["pictures","captions"]} />
@@ -239,6 +243,9 @@ check("touch: pan under a fixed line, drag an edge, cancel with another finger",
   const handle = await at(page, edge());
   const point = (by: number) => [handle.x + by, handle.y];
   await touch("touchStart", point(0));
+  await touch("touchMove", point(-6));
+  await land(page);
+  assert.equal((await calls("drag.start")).length, 0);
   await touch("touchMove", point(-45));
   await land(page);
   assert.ok((await at(page, edge())).x < handle.x - 30);
@@ -413,6 +420,85 @@ check("narrow captions, visible red line, band picking and loss of pointer captu
   await long.close();
 });
 
+async function holdEdge(page: Page, dx: number) {
+  const { x, y } = await at(page, edge());
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y);
+  await land(page);
+  assert.equal(await count(page, ".tr-guide"), 1);
+}
+
+for (const cause of ["undo deletion", "shorter list", "blur"] as const) {
+  check(`regression: cancel on ${cause} with a caption held`, async () => {
+    const { page, calls, change, close } = await open("normal", { desk: { snap: false, name: "ทดสอบลบ" } });
+    if (cause === "undo deletion") {
+      await page.click(caption(1));
+      await page.click("#delete-caption");
+      assert.equal(await count(page, caption(1)), 0);
+    }
+    await page.click(caption(9));
+    await holdEdge(page, -45);
+    if (cause === "undo deletion") {
+      await page.keyboard.down("Control");
+      await page.keyboard.press("z");
+      await page.keyboard.up("Control");
+      assert.equal((await calls("history.undo.run")).length, 1);
+    } else if (cause === "shorter list") {
+      const captions = openTimeline("normal").now().model.words.captions.slice(0, 5);
+      await change({ clip: { captions, captionIds: captions.map((_, i) => "caption-" + i) } });
+    } else await page.evaluate(() => { window.dispatchEvent(new Event("blur")); });
+    await land(page);
+    await page.mouse.up();
+    assert.equal((await calls("drag.start")).length, 1);
+    assert.equal((await calls("drag.cancel")).length, 1);
+    assert.deepEqual(await calls("drag.change"), []);
+    assert.deepEqual(await calls("drag.commit"), []);
+    assert.equal(await count(page, ".tr-row"), 5);
+    await close();
+  });
+}
+
+check("regression: down twice then right moves the selected caption", async () => {
+  const { page, close, now, change } = await open("normal");
+  const original = openTimeline("normal").now().model.words.captions;
+  const captions = original.map(c => ({ ...c }));
+  captions[4].startMs += 300;
+  await change({ clip: { captions } });
+  await page.focus(caption(1));
+  for (const key of ["ArrowDown", "ArrowDown", "ArrowRight"] as const) await page.keyboard.press(key);
+  const { model } = await now();
+  assert.equal(model.selection?.id, "caption-3");
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-card-id")), "caption-3");
+  assert.equal(model.rows.captions.cards[3].startMs, 3300);
+  assert.equal(model.rows.captions.cards[3].endMs, 6400);
+  await change({ desk: { zoom: 1 }, timeMs: 3250 });
+  assert.equal(await count(page, caption(4)), 0);
+  await page.focus(caption(3));
+  await page.keyboard.press("ArrowDown");
+  await land(page);
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-card-id")), "caption-4");
+  await close();
+});
+
+for (const vertical of [true, false]) {
+  check(`regression: ${vertical ? "vertical" : "horizontal"} pinch zoom`, async () => {
+    const { page, now, close } = await open("normal", { size: [390, 844], timeMs: 4400, desk: { zoom: .5 } });
+    await page.setViewport({ width: 390, height: 844, hasTouch: true });
+    await land(page);
+    const client = await page.createCDPSession();
+    const fingers = (radius: number) => [-1, 1].map((side, id) => ({
+      id, x: 195 + (vertical ? 0 : side * radius), y: 86 + (vertical ? side * radius : 0),
+    }));
+    await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: fingers(26) });
+    await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: fingers(64) });
+    await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await land(page);
+    assert.ok((await now()).model.view.zoom > .7);
+    await close();
+  });
+}
+
 check("regression: first video cell is decoded after seeking, with visible pixels", async () => {
   const { page, change, close } = await open("normal", { desk: { playing: true } });
   await page.evaluate(() => {
@@ -457,6 +543,77 @@ check("regression: Thai tone and vowel stacks fit in the card line box", async (
   });
   console.log("Thai line and ink heights (px)", result);
   assert.ok(result.line > result.ink);
+  await close();
+});
+
+check("regression: free a touching caption edge, keep time edits within the voice", async () => {
+  const { page, now, change, close } = await open("normal", { clip: { tailHoldMs: 3000 } });
+  await page.click(caption(4));
+  await holdEdge(page, 5);
+  assert.equal(await count(page, ".tr-guide[data-snap]"), 0);
+  await page.mouse.up();
+  assert.ok((await now()).model.rows.captions.cards[4].endMs > 6989);
+  await change({ desk: { selection: { row: "captions", id: "caption-10" }, snap: false } });
+  const right = (await box(page, caption(10))).right;
+  await holdEdge(page, 60);
+  assert.equal((await box(page, caption(10))).right, right);
+  await page.mouse.up();
+  assert.equal((await now()).model.rows.captions.cards[10].endMs, 18700);
+  await close();
+});
+
+check("regression: clock movement during a drag does not page the timeline", async () => {
+  const { page, change, close } = await open("normal", {
+    timeMs: 4400, desk: { zoom: .7, snap: false, selection: { row: "captions", id: "caption-3" } },
+  });
+  const scroll = () => page.$eval(mayScroll, node => node.scrollLeft);
+  await holdEdge(page, -50);
+  const before = await scroll();
+  await change({ timeMs: 18000 });
+  assert.equal(await scroll(), before);
+  await page.mouse.up();
+  await change({ timeMs: 18500 });
+  assert.ok(await scroll() > before);
+  await close();
+});
+
+check("regression: a locked pair of short pictures explains its limit", async () => {
+  const windows = openTimeline("normal").now().model.picture.windows.map(w => ({ ...w }));
+  windows[0].endMs = windows[1].startMs = 900;
+  windows[1].endMs = windows[2].startMs = 1800;
+  const { page, now, close, calls } = await open("normal", {
+    clip: { windows }, desk: { selection: { row: "pictures", id: "picture-0" } },
+  });
+  const handle = await page.$eval(edge(), node => [node.getAttribute("aria-disabled"), node.getAttribute("title")]);
+  assert.equal(handle[0], "true");
+  await page.click(edge());
+  assert.ok(handle[1]);
+  assert.equal((await now()).model.said?.words, handle[1]);
+  await page.focus(edge());
+  await page.keyboard.press("ArrowRight");
+  assert.deepEqual(await calls("drag.start"), []);
+  assert.equal((await calls("say")).length, 2);
+  await close();
+});
+
+check("regression: picture drag keeps existing film cells while replacements decode", async () => {
+  const { page, change, calls, close } = await open("chosenPicture", { desk: { snap: false } });
+  const selector = picture(1) + " .tr-film i";
+  await page.waitForFunction(q => [...document.querySelectorAll<HTMLElement>(q)].every(cell => cell.style.backgroundImage), {}, selector);
+  await page.$$eval(selector, cells => {
+    for (const cell of cells) {
+      new MutationObserver(() => {
+        if (!(cell as HTMLElement).style.backgroundImage) document.body.dataset.blank = "yes";
+      }).observe(cell, { attributes: true, attributeFilter: ["style"] });
+    }
+  });
+  await holdEdge(page, -45);
+  assert.equal(await page.evaluate(() => document.body.dataset.blank), undefined);
+  const windows = openTimeline("normal").now().model.picture.windows.slice(0, 1);
+  await change({ clip: { windows } });
+  await page.mouse.up();
+  assert.equal((await calls("drag.cancel")).length, 1);
+  assert.deepEqual(await calls("drag.change"), []);
   await close();
 });
 await finish();
