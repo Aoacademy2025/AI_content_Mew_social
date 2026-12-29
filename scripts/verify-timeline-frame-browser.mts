@@ -563,6 +563,7 @@ check("Command preview (pointsAt): hover & keyboard focus show ถ้ากด�
   const { page, close } = await open("chosenCaption", { size: [1440, 900] });
   await wind(page, 1_000);
 
+  const controls = await page.evaluateHandle(() => [...document.querySelectorAll(".te-cap-col button, .te-rw-input")]);
   // Hover "ลบ" command -> wait > 120ms -> preview appears
   await page.hover('[data-te-command="caption-delete"]');
   await new Promise((r) => setTimeout(r, TIMELINE.previewAfterMs + 100));
@@ -585,6 +586,10 @@ check("Command preview (pointsAt): hover & keyboard focus show ถ้ากด�
   await land(page);
   assert.equal(await page.$("[data-te-preview-words]"), null);
   assert.equal(await page.$("[data-te-striped]"), null);
+
+  assert.ok(await controls.evaluate((nodes) => nodes.length > 0 && nodes.every((node) => node.isConnected && node.getClientRects().length)),
+    "the same caption controls return after the preview");
+  await controls.dispose();
 
   // Keyboard focus on "รวมกับถัดไป" (Tab into it so :focus-visible matches)
   await page.focus('[data-te-command="caption-split"]');

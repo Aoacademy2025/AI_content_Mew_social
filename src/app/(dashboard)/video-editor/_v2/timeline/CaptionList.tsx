@@ -80,66 +80,56 @@ const CaptionRowItem = memo(function CaptionRowItem({
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
 
-  if (previewActive) {
-    if (!afterCard) {
-      return (
-        <div className="te-rw-if te-rw-gone" data-caption-id={card.id} data-te-preview-gone="">
-          <time>{fmtTime(card.startMs)}</time>
-          <span className="te-rw-text">{card.empty ? "ซับว่าง" : card.text}</span>
-        </div>
-      );
-    }
-    const changed =
-      afterCard.text !== card.text || afterCard.startMs !== card.startMs || afterCard.endMs !== card.endMs;
-    return (
-      <div
-        className={cn("te-rw-if", changed && "te-rw-big")}
-        data-caption-id={card.id}
-        data-te-preview-changed={changed ? "" : undefined}
+  // Keyboard focus on a command can bring up a preview mid-Tab. Keep the
+  // original controls (including the input selection) for when focus leaves.
+  const shown = afterCard ?? card;
+  const changed = shown.text !== card.text || shown.startMs !== card.startMs || shown.endMs !== card.endMs;
+  const preview = previewActive && (
+    <div
+      className={cn("te-rw-if", !afterCard && "te-rw-gone", changed && "te-rw-big")}
+      data-caption-id={card.id}
+      data-te-preview-gone={!afterCard ? "" : undefined}
+      data-te-preview-changed={changed ? "" : undefined}
+    >
+      <time>{fmtTime(shown.startMs)}</time>
+      <span className="te-rw-text">{shown.empty ? "ซับว่าง" : shown.text}</span>
+    </div>
+  );
+  const row = { hidden: previewActive, "data-caption-id": previewActive ? undefined : card.id };
+
+  const control = isSelected ? (
+    <div className="te-rw-on" {...row} data-selected="true">
+      <time>{fmtTime(card.startMs)}</time>
+      <input
+        ref={inputRef}
+        type="text"
+        className="te-rw-input"
+        aria-label={`ข้อความซับ ${card.number}`}
+        placeholder="พิมพ์ข้อความซับ"
+        spellCheck={false}
+        value={card.text}
+        onChange={(event) => onChangeText(card.index, event.target.value)}
+      />
+      {card.byAgent ? <span className="te-agent-tag">AI แก้</span> : null}
+      {hasOverride ? <TeIcon name="pal" className="te-rw-pal" /> : null}
+      <button
+        type="button"
+        className="te-ib"
+        aria-label={`แก้คำซับ ${card.number}`}
+        title="แก้คำ"
+        onClick={() => {
+          inputRef.current?.focus();
+          inputRef.current?.select();
+        }}
       >
-        <time>{fmtTime(afterCard.startMs)}</time>
-        <span className="te-rw-text">{afterCard.empty ? "ซับว่าง" : afterCard.text}</span>
-      </div>
-    );
-  }
-
-  if (isSelected) {
-    return (
-      <div className="te-rw-on" data-caption-id={card.id} data-selected="true">
-        <time>{fmtTime(card.startMs)}</time>
-        <input
-          ref={inputRef}
-          type="text"
-          className="te-rw-input"
-          aria-label={`ข้อความซับ ${card.number}`}
-          placeholder="พิมพ์ข้อความซับ"
-          spellCheck={false}
-          value={card.text}
-          onChange={(event) => onChangeText(card.index, event.target.value)}
-        />
-        {card.byAgent ? <span className="te-agent-tag">AI แก้</span> : null}
-        {hasOverride ? <TeIcon name="pal" className="te-rw-pal" /> : null}
-        <button
-          type="button"
-          className="te-ib"
-          aria-label={`แก้คำซับ ${card.number}`}
-          title="แก้คำ"
-          onClick={() => {
-            inputRef.current?.focus();
-            inputRef.current?.select();
-          }}
-        >
-          <TeIcon name="pen" />
-        </button>
-      </div>
-    );
-  }
-
-  return (
+        <TeIcon name="pen" />
+      </button>
+    </div>
+  ) : (
     <button
       type="button"
       className={cn("te-rw", isCurrent && "te-rw-now")}
-      data-caption-id={card.id}
+      {...row}
       onClick={() => onSelect(card)}
     >
       <time>{fmtTime(card.startMs)}</time>
@@ -151,6 +141,7 @@ const CaptionRowItem = memo(function CaptionRowItem({
       <TeIcon name="pen" className="te-rw-pen" />
     </button>
   );
+  return <>{control}{preview}</>;
 });
 
 export function CaptionList({ model, layout }: CaptionListProps) {
@@ -217,9 +208,7 @@ export function CaptionList({ model, layout }: CaptionListProps) {
     return result;
   }, [cards, pictures]);
 
-  const selectedCaptionId = previewDone
-    ? (previewDone.selection?.row === "captions" ? previewDone.selection.id : null)
-    : (model.selection?.row === "captions" ? model.selection.id : null);
+  const selectedCaptionId = model.selection?.row === "captions" ? model.selection.id : null;
 
   const drawerOpen = Boolean(layout.list?.isOpen);
 
