@@ -420,6 +420,86 @@ async function lostAnswer() {
   const netIsBack = () => { lost = false; };
   return { clip, page, close, revision, before, netIsBack };
 }
+/** Start a fresh browser with the journal left on disk at the time of the lost answer. */
+async function interruptedSave() {
+  const { clip, page, close, revision, before } = await lostAnswer();
+  const key = "editor-v2-recovery:" + clip.id;
+  const journal = await page.evaluate((name) => JSON.parse(localStorage.getItem(name)!), key);
+  assert.ok(journal.baseJobId);
+  await close();
+  async function reopen(surface: "video-editor" | "old-editor" | "clip-page", copy = journal) {
+    const opened = await harness.open("ready", { answer: clip.answer });
+    await studio.serveMedia(opened.page);
+    const url = addressOf(clip).replace("/video-editor?", `/${surface}?`);
+    await opened.page.evaluate((name, data, to) => {
+      localStorage.setItem(name, JSON.stringify(data));
+      window.__go(to);
+    }, key, copy, url);
+    return opened;
+  }
+  return { clip, before, revision, key, journal, reopen };
+}
+
+for (const surface of ["video-editor", "old-editor", "clip-page"] as const) {
+  check(`lost acknowledgement on reopening ${surface}: use the saved version once`, async () => {
+    const { clip, before, revision, key, reopen } = await interruptedSave();
+    if (surface === "video-editor") {
+      await elsewhere(clip, async (other) => {
+        await headline(other, "เปลี่ยนไป"); await saved(other);
+        await headline(other, "ถึงแล้วแต่ไม่รู้"); await saved(other);
+      });
+    }
+    const current = await revision();
+    assert.equal(current, before + (surface === "video-editor" ? 3 : 1));
+    const { page, close, requests } = await reopen(surface);
+    if (surface === "old-editor") await until(page, () => window.old?.editor.videoRef.current != null);
+    else await ready(page);
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 2_500)));
+    assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), null);
+    // The old editor also marks a finished clip as seen, with no draft or revision.
+    const saves = () => requests.filter((r) => r.method === "PATCH" && r.path === "/api/editor-projects/" + clip.id
+      && JSON.stringify(r.body) !== JSON.stringify({ touchLastOpened: true }));
+    assert.deepEqual(saves().map((r) => r.body), []);
+    assert.equal(await revision(), current);
+    await page.evaluate(() => {
+      if (window.old) window.old.whole.setProjectTitle("เขียนต่อ");
+      else window.clip.setHeadline({ headline: "เขียนต่อ", enabled: true });
+    });
+    await until(page, () => window.old
+      ? window.old.whole.projectTitle === "เขียนต่อ" && window.old.whole.saveStatus === "saved"
+      : window.clip.headline.headline === "เขียนต่อ" && window.clip.save === "saved");
+    assert.deepEqual(saves().map((r) => (r.body as { expectedDraftRevision: number }).expectedDraftRevision), [current]);
+    assert.equal(await revision(), current + 1);
+    await close();
+  });
+}
+
+check("lost acknowledgement on reopening: keep asking for a different draft or an unverified base", async () => {
+  const { clip, before, revision, key, journal, reopen } = await interruptedSave();
+  async function stillAsks(copy: typeof journal) {
+    const { page, close } = await reopen("old-editor", copy);
+    await until(page, () => document.body.innerText.includes("ใช้ฉบับในเครื่อง"));
+    assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), JSON.stringify(copy));
+    assert.equal(await revision(), before + 1);
+    await close();
+  }
+  await stillAsks({ ...journal, draft: { ...journal.draft, script: "ต่างกัน" } });
+  await stillAsks({ ...journal, baseJobId: "another-job" });
+  await stillAsks({ ...journal, baseJobId: undefined });
+  // Hydration can discard a malformed logo or supply the project title. Neither
+  // a local nor a server-side difference may disappear in the comparison.
+  const differences = [{ logoOverlay: { invalid: true } }, { projectTitle: undefined }];
+  for (const change of differences) {
+    await stillAsks({ ...journal, draft: { ...journal.draft, ...change } });
+  }
+  for (const change of differences) {
+    await studio.prisma.editorProject.update({
+      where: { id: clip.id }, data: { draftJson: JSON.stringify({ ...journal.draft, ...change }) },
+    });
+    await stillAsks(journal);
+  }
+});
+
 check("the answer and the look at the server were both lost, and nothing was typed since: one edit stays one version", async () => {
   const { clip, page, close, revision, before, netIsBack } = await lostAnswer();
   netIsBack();

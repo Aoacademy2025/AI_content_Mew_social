@@ -1691,6 +1691,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
       writeEditorProjectRecoveryJournal(browserStorage(), {
         version: 1,
         projectId: currentId,
+        ...(typeof project.activeJobId === "string" ? { baseJobId: project.activeJobId } : {}),
         baseRevision: candidate.revision,
         editedAt: new Date().toISOString(),
         draft: rebasedLocal.draft,
@@ -1833,12 +1834,13 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     const journalWritten = writeEditorProjectRecoveryJournal(browserStorage(), {
       version: 1,
       projectId,
+      ...(activeJobId ? { baseJobId: activeJobId } : {}),
       baseRevision: tracker.confirmed.revision,
       editedAt: new Date().toISOString(),
       draft: latestLocal.draft,
     });
     if (!journalWritten) clearEditorProjectRecoveryJournal(browserStorage(), projectId);
-  }, [setRecoveryState, setSaveStatus]);
+  }, [activeJobId, setRecoveryState, setSaveStatus]);
   stageExplicitUserDraftMutationRef.current = stageExplicitUserDraftMutation;
 
   /** Two versions wait for an answer, and nothing can be changed. Only what a hand had moved and let go of goes back: `run`
@@ -2273,10 +2275,21 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
           if (projectIdStorageKeyRef.current !== PROJECT_ID_KEY) storage?.removeItem(PROJECT_ID_KEY);
         } catch {}
 
-        if (decision.kind === "server") {
+        // A reload can lose the acknowledgement after PATCH committed. Compare
+        // both raw drafts to the confirmed one: a filled title or a discarded
+        // logo must never hide a difference. External media GETs rewrite sources.
+        const alreadySaved = decision.kind === "conflict" && decision.local.trusted
+          && !legacyLocalDraft && !!journal?.baseJobId && journal.baseJobId === project.activeJobId
+          && journal.draft.brollSource !== "external"
+          && typeof project.title === "string" && journal.draft.projectTitle === project.title
+          && [journal.draft, project.draft].every((draft) => createEditorProjectAutosaveCandidate({
+            projectId: resolvedProjectId, revision: tracker.confirmed.revision, draft,
+          })?.fingerprint === tracker.confirmed.fingerprint);
+        if (decision.kind === "server" || alreadySaved) {
           trustedResumeDraftRef.current = null;
           applyDraft(serverCandidate.draft as V2Draft);
-          clearProjectRecoveryData(resolvedProjectId);
+          if (alreadySaved) clearEditorProjectRecoveryJournal(storage, resolvedProjectId);
+          else clearProjectRecoveryData(resolvedProjectId);
           lastPersistedUserMutationTokenRef.current = userDraftMutationTokenRef.current;
           setRecoveryState({ status: "none" });
           setProjectReady(true);
@@ -2864,6 +2877,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
         const journalWritten = writeEditorProjectRecoveryJournal(browserStorage(), {
           version: 1,
           projectId: saveProjectId,
+          ...(activeJobId ? { baseJobId: activeJobId } : {}),
           baseRevision: tracker.confirmed.revision,
           editedAt: new Date().toISOString(),
           draft: capturedLatestLocal.draft,
@@ -3065,7 +3079,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     return () => { clearTimeout(t); };
   }, [mode, projectTitle, script, scriptTargetDurationSec, clipUrl, clipDurationSec, brollSource, voiceEngine, geminiVoiceName, geminiVoiceStyle, voiceId, omniVoiceId, musicTrack, musicTrackKind, bgmVolume, useAvatar, avatarId, avatarEngine,
       targetClipCount, avatarMode, avatarIntroSecs, avatarTailSecs, kieModel, autoMixProviders, mixPreset, brollRegionPreference, brollVisualStyle, logoOverlay, brandSubtitleDefault, layerVisibility, headlineHook, backgroundMusic, ttsSpeedState, tightenState, punchZoomState, clipUrlsState, clipNamesState, presenterFitState, templateIdState, sfxModeState, brollTransitionState, motionThemeIdState, motionMascotState, styleCommunityWindowOverridesState, storyDirectorBriefState, storyBgVideosState, storyOverlaysState, storyVoiceModeState, storyModelTierState, storyMomentCaptionsState, dualTikTokExportState, autoExportAfterPreviewState, projectId, projectReady,
-      acknowledgeAutosaveCandidate, keepsTrying, materializeAutosaveConflict, ownsAutosaveLineage, setRecoveryState, saveRevision]);
+      activeJobId, acknowledgeAutosaveCandidate, keepsTrying, materializeAutosaveConflict, ownsAutosaveLineage, setRecoveryState, saveRevision]);
 
   // ข้อมูลอวตาร (ชื่อ + thumbnail) เมื่อมี avatarId — debounce กันยิง HeyGen ทุก keystroke
   useEffect(() => {
