@@ -129,7 +129,7 @@ function editorPropsOf(p: ReturnType<typeof useV2Project>, draft: ClipDraft, job
     pendingEdit: pendingEdit?.baseJobId && pendingEdit.baseJobId !== jobId ? null : pendingEdit,
     onReloadPendingEdit: reloadPendingEdit,
     subtitleSave,
-    ...(savePictures ? { savePictures, pendingEditUnread: draft.pendingEditUnread } : {}),
+    ...(savePictures || draft.pendingEditUnread ? { savePictures, pendingEditUnread: draft.pendingEditUnread } : {}),
   };
 }
 
