@@ -372,6 +372,14 @@ export async function POST(req: Request) {
     // `rerenderOf` skip (not any client flag) is what makes the render itself free; here we only
     // validate shape + ownership up-front and enqueue. The orchestrator re-checks authoritatively.
     if (body.mode === "broll-rerender") {
+      // Window numbers belong to a specific draft. Never clamp a malformed revision
+      // to one that happens to match when applying a split or removal.
+      if (Array.isArray(body.windowEdits) && body.windowEdits.some(edit => edit?.splitFrom !== undefined || edit?.removed)
+        && body.expectedPendingRevision !== undefined
+        && (!Number.isSafeInteger(body.expectedPendingRevision) || Number(body.expectedPendingRevision) < 0
+          || Number(body.expectedPendingRevision) > MAX_PENDING_EDIT_REVISION)) {
+        return NextResponse.json({ error: "stale_revision" }, { status: 409 });
+      }
       try {
         const result = await enqueueBrollRerender({
           user,

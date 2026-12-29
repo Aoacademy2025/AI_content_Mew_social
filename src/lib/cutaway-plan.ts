@@ -129,10 +129,21 @@ export const CUTAWAY_PRESENTER_SCENE_REROLL_MESSAGE =
  * index as the Visual Beat sequence; cutaway jobs remap odd windows and refuse
  * presenter windows.
  */
+type BeatSource = {
+  mode?: unknown;
+  cutawayLayout?: unknown;
+  stockSource?: unknown;
+  cutawayPersonRanges?: unknown;
+  originalBeats?: unknown[];
+};
+
 export function sceneRerollBeatTarget(
   timelineIndex: number,
-  source: { mode?: unknown; cutawayLayout?: unknown; stockSource?: unknown; cutawayPersonRanges?: unknown },
+  source: BeatSource,
 ): CutawayTimelineScene {
+  const beat = source.originalBeats?.[timelineIndex];
+  if (beat === null) return { kind: "presenter" };
+  if (typeof beat === "number" && Number.isSafeInteger(beat) && beat >= 0) return { kind: "broll", visualBeatSequence: beat };
   if (
     !sourceJobUsesCutawayTimeline(source)
     || source?.cutawayLayout === "fillYourself"
@@ -146,7 +157,7 @@ export function sceneRerollBeatTarget(
 export function cutawayTimelineSourceFromJob(job: {
   inputJson?: string | null;
   outputJson?: string | null;
-}): { mode?: unknown; cutawayLayout?: unknown; stockSource?: unknown; cutawayPersonRanges?: unknown } {
+}): BeatSource {
   let mode: unknown;
   let cutawayLayout: unknown;
   let stockSource: unknown;
@@ -167,15 +178,18 @@ export function cutawayTimelineSourceFromJob(job: {
     stockSource = undefined;
   }
   let cutawayPersonRanges: unknown;
+  let originalBeats: unknown[] | undefined;
   try {
     const parsed = JSON.parse(String(job?.outputJson ?? "")) as {
-      preview?: { cutawayPersonRanges?: unknown };
+      preview?: { cutawayPersonRanges?: unknown; config?: { bgVideos?: { originalBeat?: unknown }[] } };
     };
     cutawayPersonRanges = parsed?.preview?.cutawayPersonRanges;
+    const windows = parsed?.preview?.config?.bgVideos;
+    if (Array.isArray(windows) && windows.some(w => w?.originalBeat !== undefined)) originalBeats = windows.map(w => w?.originalBeat);
   } catch {
     cutawayPersonRanges = undefined;
   }
-  return { mode, cutawayLayout, stockSource, cutawayPersonRanges };
+  return { mode, cutawayLayout, stockSource, cutawayPersonRanges, ...(originalBeats ? { originalBeats } : {}) };
 }
 
 /**

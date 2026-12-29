@@ -1,3 +1,5 @@
+import { originalWindowIndex, type PicturePosition } from "./broll-window-structure";
+
 /** Server-authored original window policy. Client projections are informative, never authority. */
 export type ExternalMediaSlot = { index: number; owner: "presenter" | "broll"; required: boolean; originalSrc: string };
 export type ExternalMediaPlan = { source: "external"; version: 1; slots: ExternalMediaSlot[] };
@@ -21,22 +23,27 @@ export function authorExternalMediaPlan(config: Record<string, unknown>, present
   });
   return { ...config, bgVideos, externalMedia: { source: "external" as const, version: 1 as const, slots } };
 }
-export function externalWindowStates(rootConfig: unknown, effectiveConfig: unknown): ExternalWindowState[] {
+export function externalWindowStates(rootConfig: unknown, effectiveConfig: unknown, layout?: PicturePosition[]): ExternalWindowState[] {
   const plan = externalMediaPlan(rootConfig);
   if (!plan) return [];
   const bg = mediaWindows(effectiveConfig);
-  return plan.slots.map(slot => {
-    const w = bg[slot.index];
+  const structured = Boolean(layout) || bg.some(w => w.originalIndex !== undefined);
+  const positions = structured ? bg.map((w, i) => originalWindowIndex(w, i)) : plan.slots.map(s => s.index);
+  return positions.map((original, position) => {
+    const index = layout?.[position]?.index ?? position;
+    const slot = plan.slots[original];
+    if (!slot) return { index, owner: "broll", required: true, state: "failed" };
+    const w = bg[position];
     const filled = !!w && w.brollEnabled !== false && typeof w.src === "string"
       && /^\/api\/(stocks|renders)\/[\w.-]+\.mp4$/.test(w.src) && w.src !== slot.originalSrc;
-    return { index: slot.index, owner: filled ? "broll" : slot.owner, required: slot.required, state: filled ? "ready" : slot.required ? "unfilled" : "presenter" };
+    return { index, owner: filled ? "broll" : slot.owner, required: slot.required, state: filled ? "ready" : slot.required ? "unfilled" : "presenter" };
   });
 }
 /** Empty faceless backgrounds never become presenter-owned merely because they are disabled. */
 export function previewWindowOwner(preview: { config: unknown; avatarModel?: string | null; cutawayPersonRanges?: { start: number; end: number }[] }, index: number): "presenter" | "broll" {
   const w = mediaWindows(preview.config)[index];
   if (!w || preview.avatarModel !== "upload-cutaway") return "broll";
-  const slot = externalMediaPlan(preview.config)?.slots.find(s => s.index === index);
+  const slot = externalMediaPlan(preview.config)?.slots.find(s => s.index === originalWindowIndex(w, index));
   if (slot?.required) return "broll";
   if (typeof w.brollEnabled === "boolean") return w.brollEnabled ? "broll" : "presenter";
   if (slot) return w.src === slot.originalSrc ? slot.owner : "broll";
@@ -48,8 +55,9 @@ export function previewWindowOwner(preview: { config: unknown; avatarModel?: str
 export function isPresenterHookWindow(preview: Parameters<typeof previewWindowOwner>[0], layout: unknown, index: number): boolean {
   if (layout === "fillYourself" || preview.avatarModel !== "upload-cutaway") return false;
   const slots = externalMediaPlan(preview.config)?.slots;
-  if (slots) return slots.some(s => s.index === index) && slots.filter(s => s.index <= index).every(s => s.owner === "presenter");
-  return index === 0 && previewWindowOwner(preview, index) === "presenter";
+  const original = originalWindowIndex(mediaWindows(preview.config)[index], index);
+  if (slots) return slots.some(s => s.index === original) && slots.filter(s => s.index <= original).every(s => s.owner === "presenter");
+  return original === 0 && previewWindowOwner(preview, index) === "presenter";
 }
 
 /** Return the first timeline window index not locked by the opening presenter hook, or null when all windows are locked. */
