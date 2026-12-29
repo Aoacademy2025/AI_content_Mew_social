@@ -494,6 +494,45 @@ async function main() {
     assert.equal((await calls("drag.commit")).length, commitsBeforeAccent + 1, "unmounting mid-drag commits cleanly");
     await clickControl(page, "sub-tab-1");
 
+    // Esc in colour box closes the movement (drag.commit), so the next change is its own undo step
+    const colorBeforeEsc = (await now()).model.subtitle.look.textColor;
+    const startsBeforeEsc = (await calls("drag.start")).length;
+    const commitsBeforeEsc = (await calls("drag.commit")).length;
+    await page.focus('[data-te-control="sub-text-color-custom"]');
+    await page.$eval('[data-te-control="sub-text-color-custom"]', (el) => {
+      const input = el as HTMLInputElement;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "#1a2b3c");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await land(page);
+    await page.keyboard.press("Escape");
+    await land(page);
+    assert.equal((await calls("drag.start")).length, startsBeforeEsc + 1, "first color change starts drag");
+    assert.equal((await calls("drag.commit")).length, commitsBeforeEsc + 1, "Escape commits open colour box movement");
+    await page.$eval('[data-te-control="sub-text-color-custom"]', (el) => {
+      const input = el as HTMLInputElement;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "#4d5e6f");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await land(page);
+    assert.equal((await calls("drag.start")).length, startsBeforeEsc + 2, "change after Escape starts a fresh drag");
+    assert.equal((await calls("drag.commit")).length, commitsBeforeEsc + 2, "change after Escape commits as second step");
+    assert.equal((await now()).model.subtitle.look.textColor, "#4d5e6f");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.down("Control");
+    await page.keyboard.press("z");
+    await page.keyboard.up("Control");
+    await land(page);
+    assert.equal((await now()).model.subtitle.look.textColor, "#1a2b3c", "undo steps back only to pre-Escape colour");
+    await page.keyboard.down("Control");
+    await page.keyboard.press("z");
+    await page.keyboard.up("Control");
+    await land(page);
+    assert.equal((await now()).model.subtitle.look.textColor, colorBeforeEsc, "second undo restores original colour");
+
     // Scope "one": without clearColor, "คืนค่าเดิม" must NOT be shown
     await clickControl(page, "sub-scope-one");
     await clickControl(page, "sub-text-color-ff3d1f");
@@ -565,6 +604,17 @@ async function main() {
     assert.equal((await calls("subtitle.saved.save.run")).length, saveCallsBusy, "Enter does nothing while saved.busy");
 
     await change({ model: { subtitle: { saved: { busy: false } } } });
+    // Enter while IME composes must do nothing (not preventDefault, not save)
+    const saveCallsBeforeIme = (await calls("subtitle.saved.save.run")).length;
+    const imeResult = await page.$eval('[data-te-control="saved-name-ซับ"]', (el) => {
+      const ev = new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    await land(page);
+    assert.equal(imeResult, false, "Enter while composing does not preventDefault");
+    assert.equal((await calls("subtitle.saved.save.run")).length, saveCallsBeforeIme, "Enter while composing does not save");
+
     await clickControl(page, "saved-save-ซับ");
     assert.deepEqual((await calls("subtitle.saved.save.run")).at(-1), ["subtitle.saved.save.run", "ชุดทดสอบ"]);
 
@@ -676,6 +726,21 @@ async function main() {
       "head-line1",
       "line 1 keeps focus when emptied",
     );
+    // Item 3 (Round 2): writing line 2 alone while line 1 is blank matches old editor under real rules
+    // (stores subheadline in draft, keeps enabled=false, does not seed line 1 from script)
+    await page.focus('[data-te-control="head-line1"]');
+    await page.keyboard.down("Control");
+    await page.keyboard.press("a");
+    await page.keyboard.up("Control");
+    await page.keyboard.press("Backspace");
+    await setFieldValue(page, "head-line2", "บรรทัดเสริมอย่างเดียว");
+    await land(page);
+    assert.equal((await now()).model.headline.value.headline, "", "line 1 stays blank when writing only line 2");
+    assert.equal((await now()).model.headline.value.subheadline, "บรรทัดเสริมอย่างเดียว", "line 2 is stored in draft");
+    assert.equal((await now()).model.headline.value.enabled, false, "headline stays off without line 1 (matches old editor)");
+
+    // Restoring line 1 turns headline back on with both lines
+    await page.focus('[data-te-control="head-line1"]');
     await page.keyboard.type("ใหม่");
     await land(page);
     assert.equal((await now()).model.headline.value.headline, "ใหม่", "typed words into blank headline are kept");
@@ -861,6 +926,121 @@ async function main() {
     await clickControl(longClip.page, "head-time-long");
     assert.deepEqual((await longClip.calls("headline.set")).at(-1), ["headline.set", { durationMs: 20_000, timeChosen: true }]);
     await longClip.close();
+  });
+
+  check("พาดหัว: line 1 auto-grows with long words and shrinks back (native field-sizing + fallback off, 1440 and 390)", async () => {
+    const { page, now, change, close } = await open("chosenHeadline", {
+      size: [1440, 900],
+      desk: { tab: "headline", toolOpen: true },
+    });
+
+    const shortText = "สั้น";
+    const longText = "5 เรื่องที่เจ้าของร้านออนไลน์ต้องรู้ก่อนยิงแอดให้คุ้มทุกบาท";
+
+    const readBox = () =>
+      page.$eval('[data-te-control="head-line1"]', (el) => {
+        const ta = el as HTMLTextAreaElement;
+        return {
+          clientHeight: ta.clientHeight,
+          scrollHeight: ta.scrollHeight,
+          rectHeight: Math.round(ta.getBoundingClientRect().height),
+          fieldSizing: getComputedStyle(ta).getPropertyValue("field-sizing").trim(),
+        };
+      });
+
+    const setHeadline = async (headline: string) => {
+      await change({
+        clip: {
+          headline: {
+            ...(await now()).model.headline.value,
+            enabled: true,
+            headline,
+            subheadline: "ทำตามได้ทันที",
+          },
+        },
+      });
+      await land(page);
+    };
+
+    const verifyAtViewport = async (width: number, height: number, tag: string, takeShot: boolean) => {
+      await page.setViewport({ width, height });
+      await setHeadline(shortText);
+      const shortBox = await readBox();
+      assert.ok(shortBox.scrollHeight <= shortBox.clientHeight, `${tag} short text must not clip (${JSON.stringify(shortBox)})`);
+      assert.ok(shortBox.rectHeight <= 46, `${tag} short text stays 1 row (got ${shortBox.rectHeight}px)`);
+
+      await setHeadline(longText);
+      const longBox = await readBox();
+      assert.ok(
+        longBox.scrollHeight <= longBox.clientHeight,
+        `${tag} long text must not clip (${JSON.stringify(longBox)})`,
+      );
+      assert.ok(
+        longBox.rectHeight > shortBox.rectHeight,
+        `${tag} long text must grow beyond 1 row (short=${shortBox.rectHeight}, long=${longBox.rectHeight})`,
+      );
+      if (takeShot) {
+        await shoot(page, "panel-head-long");
+        assert.deepEqual(await measureTimeline(page, MEASURE_OPTS), {}, `${tag} measures at ${width}x${height}`);
+      }
+
+      await setHeadline(shortText);
+      const shrunkBox = await readBox();
+      assert.ok(
+        shrunkBox.rectHeight <= shortBox.rectHeight + 1,
+        `${tag} shrinks back to 1 row (short=${shortBox.rectHeight}, shrunk=${shrunkBox.rectHeight})`,
+      );
+    };
+
+    // 1) With native CSS field-sizing: content (Chrome)
+    await verifyAtViewport(1440, 900, "native-1440", true);
+    await verifyAtViewport(390, 844, "native-390", true);
+
+    // 2) With field-sizing switched off (CSS.supports overridden AND CSS property overridden to fixed)
+    await page.evaluate(() => {
+      const origSupports = CSS.supports.bind(CSS);
+      CSS.supports = ((...args: [string] | [string, string]) => {
+        if (String(args[0]).includes("field-sizing")) return false;
+        return origSupports(...(args as [string, string]));
+      }) as typeof CSS.supports;
+      const style = document.createElement("style");
+      style.id = "disable-field-sizing-test";
+      style.textContent = ".te-lk-field textarea { field-sizing: fixed !important; }";
+      document.head.appendChild(style);
+    });
+
+    await verifyAtViewport(1440, 900, "fallback-1440", false);
+    await verifyAtViewport(390, 844, "fallback-390", false);
+
+    // Resize from 1440 -> 390 while long text is already shown (ResizeObserver path)
+    await page.setViewport({ width: 1440, height: 900 });
+    await setHeadline(longText);
+    const wideFallback = await readBox();
+    assert.ok(wideFallback.scrollHeight <= wideFallback.clientHeight, "fallback wide no clip");
+    await page.setViewport({ width: 390, height: 844 });
+    await land(page);
+    const narrowFallback = await readBox();
+    assert.ok(
+      narrowFallback.scrollHeight <= narrowFallback.clientHeight,
+      `fallback resize to 390 must not clip (${JSON.stringify(narrowFallback)})`,
+    );
+    assert.ok(
+      narrowFallback.rectHeight >= wideFallback.rectHeight,
+      `fallback height adapts when narrowed (${wideFallback.rectHeight} -> ${narrowFallback.rectHeight})`,
+    );
+
+    // 4-row cap: 6 lines of text cap at ~4 rows and scroll instead of growing unbounded
+    await setHeadline("แถว 1\nแถว 2\nแถว 3\nแถว 4\nแถว 5\nแถว 6");
+    const cappedBox = await readBox();
+    assert.ok(cappedBox.rectHeight <= 120, `height capped at ~4 rows (got ${cappedBox.rectHeight}px)`);
+    assert.ok(cappedBox.scrollHeight > cappedBox.clientHeight, "beyond 4 rows the field scrolls");
+
+    // Shrinks cleanly back to 1 row even from capped state
+    await setHeadline(shortText);
+    const finalShort = await readBox();
+    assert.ok(finalShort.rectHeight <= 46, `shrinks from capped to 1 row (got ${finalShort.rectHeight}px)`);
+
+    await close();
   });
 
   // ── 5. Command preview isolation & keyboard activation ───────────────────
