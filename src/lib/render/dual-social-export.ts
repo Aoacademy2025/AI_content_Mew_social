@@ -53,6 +53,8 @@ export type BuildDualTikTokExportInput = {
   voiceVolume?: number;
   voiceEdited?: boolean;
   voiceBaseVolume?: number;
+  signal?: AbortSignal;
+  onHeartbeat?: () => void;
   headlineStartMs?: number;
   /** Optional native-audio B-roll clips (`keepClipAudio: true`). */
   clipAudioSources?: readonly DualExportClipAudioSource[];
@@ -104,8 +106,10 @@ export async function createDualTikTokSoundMp4(
   }
   const durationSec = Math.max(0.5, Number(input.durationSec) || 1);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dual-tiktok-export-"));
+  const heartbeat = input.voiceEdited && input.onHeartbeat ? setInterval(input.onHeartbeat, 10_000) : undefined;
 
   try {
+    if (input.voiceEdited) input.onHeartbeat?.();
     const ffmpeg = getFfmpegPath();
     const inputArgs: string[] = ["-i", input.masterMp4Path]; // Input 0 = master video
     const filterParts: string[] = [];
@@ -210,8 +214,8 @@ export async function createDualTikTokSoundMp4(
         return ["-map", `[${side}]`, "-ar", "48000", "-ac", "2", "-f", "f32le", paths[j]];
       });
       await execFileAsync(ffmpeg, ["-v", "error", "-y", ...inputArgs, "-filter_complex", filterParts.join(";"), ...outputs],
-        { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
-      gain = await voiceLoudnessArgs(paths[0], paths[1]);
+        { timeout: 60_000, maxBuffer: 16 * 1024 * 1024, signal: input.signal, killSignal: "SIGKILL" });
+      gain = await voiceLoudnessArgs(paths[0], paths[1], input.signal);
       muxInputs = ["-i", input.masterMp4Path, ...floatMixInput(paths[0])];
       audioMap = ["-map", "0:v:0", "-map", "1:a:0", ...gain];
     } else {
@@ -244,7 +248,8 @@ export async function createDualTikTokSoundMp4(
         "+faststart",
         tmpOut,
       ],
-      { maxBuffer: 16 * 1024 * 1024, timeout: 60_000 },
+      { maxBuffer: 16 * 1024 * 1024, timeout: 60_000,
+        ...(input.voiceEdited ? { signal: input.signal, killSignal: "SIGKILL" as const } : {}) },
     );
 
     if (!fs.existsSync(tmpOut) || fs.statSync(tmpOut).size < 1024) {
@@ -265,11 +270,13 @@ export async function createDualTikTokSoundMp4(
       loudnessApplied: loudnorm.applied,
     };
   } catch (error) {
+    input.signal?.throwIfAborted();
     return {
       ok: false,
       reason: error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200),
     };
   } finally {
+    if (heartbeat) clearInterval(heartbeat);
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     } catch {}

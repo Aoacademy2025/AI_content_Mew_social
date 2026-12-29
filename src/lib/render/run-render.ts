@@ -249,13 +249,19 @@ export async function runRender(
   // HERO-145: forward integer % / phase changes AND periodic same-percentage liveness
   // heartbeats so long FFmpeg stages (fast-broll Stage 3 xfade / fast-burn) keep
   // `render-worker.ts`'s 120s stall watchdog refreshed.
+  // Remotion can report 100 before the edited mix and its companion have been muxed.
+  let voiceProgress = 0;
+  const voiceHeartbeat = () => onProgress(99, "normalizing_audio");
+  const voiceAbort = voiceEdited ? new AbortController() : undefined;
   const progressForwarder = createRenderProgressForwarder((pct, phase) => {
-    onProgress(pct, phase);
+    if (voiceEdited) voiceProgress = Math.max(voiceProgress, Math.min(99, pct));
+    onProgress(voiceEdited ? voiceProgress : pct, phase);
   });
   let cancelTriggered = false;
   if (typeof cancelSignal === "function") {
     cancelSignal(() => {
       cancelTriggered = true;
+      voiceAbort?.abort();
     });
   }
 
@@ -952,8 +958,9 @@ export async function runRender(
           await checkSuperseded("render_bundle_retry");
         }
       }
-      if (voiceEdited) {
-        await muxEditedVoice(inputProps, outputLocation, rendersDir, activeComposition.fps, activeComposition.durationInFrames, cancelSignal);
+      if (voiceAbort) {
+        await muxEditedVoice(inputProps, outputLocation, rendersDir, activeComposition.fps, activeComposition.durationInFrames,
+          voiceAbort.signal, voiceHeartbeat);
       }
     }
 
@@ -1030,13 +1037,19 @@ export async function runRender(
         durationSec: Math.max(1, effectiveDurationFrames / effectiveFps),
         voiceSource: voiceSrc,
         voiceVolume: voiceVol,
-        ...(voiceEdited ? { voiceEdited: true, voiceBaseVolume: activeCfg.audioMix.voiceBaseVolume } : {}),
+        ...(voiceAbort ? {
+          voiceEdited: true, voiceBaseVolume: activeCfg.audioMix.voiceBaseVolume,
+          signal: voiceAbort.signal, onHeartbeat: voiceHeartbeat,
+        } : {}),
         clipAudioSources,
         sfxCues: Array.isArray(activeCfg?.sfxCues) ? activeCfg.sfxCues : undefined,
         sfxMode: activeCfg?.sfxMode,
         headlineStartMs: activeCfg?.headlineHook?.enabled ? activeCfg.headlineHook.startMs : undefined,
         storyOverlays: Array.isArray(activeCfg?.storyOverlays) ? activeCfg.storyOverlays : undefined,
-      }).catch((err) => ({ ok: false as const, reason: String(err) }));
+      }).catch((err) => {
+        voiceAbort?.signal.throwIfAborted();
+        return { ok: false as const, reason: String(err) };
+      });
       if (dualResult.ok) {
         console.log(`[Render] job=${jobId} dual TikTok Sound MP4 ready -> ${candidateTikTokFile}`);
       } else {

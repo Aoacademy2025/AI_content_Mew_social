@@ -330,7 +330,10 @@ export function mergeWindowEdits(
   const layout = edits.some(hasStructure) ? pictureLayout(bgVideos, edits) : undefined;
   if (layout && "error" in layout) return layout;
   for (const e of edits) {
-    if (!Number.isSafeInteger(e.index) || e.index < 0 || (!layout && e.index >= bgVideos.length)
+    if (!layout && Number.isSafeInteger(e.index) && e.index >= bgVideos.length) {
+      return { error: `ตำแหน่งช่วง b-roll เกินจำนวนที่มี (${bgVideos.length} ช่วง)` };
+    }
+    if (!Number.isSafeInteger(e.index) || e.index < 0
       || (e.removed && (e.src !== undefined || e.enabled !== undefined || e.fit !== undefined || e.movement !== undefined || e.transition !== undefined))) {
       return { error: "ตำแหน่งช่วง b-roll ไม่ถูกต้อง" };
     }
