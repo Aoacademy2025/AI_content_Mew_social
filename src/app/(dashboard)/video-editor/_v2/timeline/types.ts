@@ -556,6 +556,9 @@ export type PictureSettings = {
 
 /** One picture of "ใช้ซ้ำจากคลิปนี้". */
 export type PictureInClip = {
+  /** Metadata of the source for a single change across multiple windows. Duration in seconds, absent for stills. */
+  clipDuration?: number;
+  keyword?: string | null;
   /** Its file. No other in the list has it. */
   src: string;
   picture: ClipPicture;
