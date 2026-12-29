@@ -366,12 +366,14 @@ export function PhoneCommandRow({
           </button>
         )}
         {chosen.commands.map((command) => {
+          // Beside the clip on a small phone "ย้าย" goes before the long "รวมถัดไป": then all five stand in two rows.
+          const moveBefore = stacked && compactHead && chosen.commands.some((c) => c.id === "caption-merge") ? "caption-merge" : "caption-delete";
           const shortLabel = PHONE_SHORT_LABEL[command.id];
           const isTail = TAIL_COMMANDS.has(command.id);
           const isWide = command.id === "caption-merge";
           return (
             <Fragment key={command.id}>
-              {command.id === "caption-delete" && renderMoveButton()}
+              {command.id === moveBefore && renderMoveButton()}
               <button
                 type="button"
                 className={["te-ph-cmd-btn", isTail ? "is-tail" : "", isWide ? "is-wide" : ""].filter(Boolean).join(" ")}

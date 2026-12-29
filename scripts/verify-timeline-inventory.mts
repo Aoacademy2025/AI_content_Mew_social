@@ -1110,6 +1110,8 @@ row("Logo: whoever has no right to one is told so, and shown the plans", {
 
 /** The project cannot be saved until this is empty again. */
 const unsavable = new Set<string>();
+/** How often a save was refused, for each clip. */
+const refusals = new Map<string, number>();
 row("Logo: its place could not be saved, and is once more", {
   netErrors: true,
   answer: (clip) => async (request) => request.method === "PATCH" && request.path === "/api/editor-projects/" + clip.id && unsavable.has(clip.id)
@@ -1320,11 +1322,25 @@ for (const use of [true, false]) row("Banner: newer subtitles on this device, " 
 around("Banner: the clip could not be saved, and is once more", {
   old: null, netErrors: true,
   answer: (clip) => async (request) => request.method !== "GET" && request.path.startsWith("/api/editor-projects/" + clip.id) && unsavable.has(clip.id)
-    ? { status: 500, body: { error: "internal_error" } } : library(clip)(request),
+    ? (refusals.set(clip.id, (refusals.get(clip.id) ?? 0) + 1), { status: 500, body: { error: "internal_error" } }) : library(clip)(request),
   now: async (now) => {
+    const tries = () => refusals.get(now.clip.id) ?? 0;
+    const tried = async (times: number, within: number, words: string) => {
+      const began = Date.now();
+      while (tries() < times) {
+        assert.ok(Date.now() - began < within, words);
+        await new Promise((next) => setTimeout(next, 10));
+      }
+    };
     unsavable.add(now.clip.id);
     await writeCaption(now, 1, "ยังไม่ถึงเซิร์ฟเวอร์");
     await now.page.waitForSelector('[data-notice-id="save-failed"]');
+    // It tries by itself, each time later. After the third time that takes long, so what comes at once is the button's.
+    await tried(3, 20_000, "it is tried again by itself");
+    const before = tries();
+    await now.tap(".te-notice-btn");
+    await tried(before + 1, 1_000, "the button tries at once");
+    assert.equal(await strip(now.page) === null, false, "and still says that it is not saved");
     unsavable.delete(now.clip.id);
     await now.tap(".te-notice-btn");
     await saved(now.page);

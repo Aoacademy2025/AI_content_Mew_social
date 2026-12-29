@@ -653,8 +653,9 @@
 }
 
 .te-ph-cmd.is-stacked .te-ph-cmd-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* Two in a row where their names fit, else one: a name is never cut. */
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   width: 100%;
   max-width: 100%;
@@ -663,11 +664,12 @@
 .te-ph-cmd.is-stacked .te-ph-cmd-btn {
   padding: 0 6px;
   gap: 5px;
-  min-width: 0;
+  flex: 1 1 calc(50% - 3px);
+  min-width: max-content;
 }
 
 .te-ph-cmd.is-stacked .te-ph-cmd-btn.is-wide {
-  grid-column: 1 / -1;
+  flex-basis: 100%;
 }
 
 .te-ph.is-low .te-ph-cmd.is-stacked {
@@ -684,6 +686,7 @@
 .te-ph.is-low .te-ph-cmd.is-stacked .te-ph-cmd-btn {
   padding: 0 6px;
   gap: 3px;
+  flex: 0 0 auto;
   min-width: 44px;
 }
 
