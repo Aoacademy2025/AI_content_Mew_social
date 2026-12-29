@@ -87,6 +87,35 @@ check("\"the newest\" takes over all of the other window's project, keeps the wo
   await close();
 });
 
+check("\"the newest\" and then the clip cannot be read: this window's headline, song and voice level are gone at once, and the next change is not saved over the other window's", async () => {
+  const clip = await studio.clip(CLIP);
+  let fails = false;
+  const { page, close } = await visit(clip, {
+    netErrors: true,
+    answer: async (request) => fails && request.path.startsWith("/api/videos/jobs/") ? { status: 500, body: {} } : clip.answer(request),
+  });
+  const { draftJson } = await clip.row();
+  const theirs = { ...JSON.parse(draftJson!), headlineHook: { enabled: true, headline: "ของอีกหน้าต่าง" }, backgroundMusic: { track: "/music/other.mp3", volume: 0.2 }, voiceVolume: 0.6 };
+  await until(page, () => window.model.music.voiceVolume!.available);
+  await studio.prisma.editorProject.update({ where: { id: clip.id }, data: { draftJson: JSON.stringify(theirs), draftRevision: { increment: 1 } } });
+  await headline(page, "ของหน้าต่างนี้");
+  await act(page, ({ music }) => { music.set({ track: "/music/calm.mp3" }); music.voiceVolume!.set(0.4); });
+  await until(page, () => window.model.conflict !== null);
+  fails = true;
+  // Looked at in the very moment the question goes away, and in no later one.
+  const first = await page.evaluate(() => new Promise<unknown[]>((tell) => {
+    const look = () => window.model.conflict ? void requestAnimationFrame(look) : tell([window.model.headline.value.headline, window.model.music.value.track, window.model.music.voiceVolume!.value]);
+    window.model.conflict!.takeNewest();
+    look();
+  }));
+  assert.deepEqual(first, ["ของอีกหน้าต่าง", "/music/other.mp3", 0.6]);
+  await act(page, (model) => { model.headline.set({ subheadline: "บรรทัดสอง" }); });
+  await saved(page);
+  const { headlineHook, backgroundMusic, voiceVolume } = JSON.parse((await clip.row()).draftJson!);
+  assert.deepEqual([headlineHook.headline, headlineHook.subheadline, backgroundMusic.track, voiceVolume], ["ของอีกหน้าต่าง", "บรรทัดสอง", "/music/other.mp3", 0.6]);
+  await close();
+});
+
 check("a file during such a question: none is made, the box says it, and after the answer the next press makes it", async () => {
   const { clip, mine: { page, close }, other } = await twoWindows();
   await press(page);

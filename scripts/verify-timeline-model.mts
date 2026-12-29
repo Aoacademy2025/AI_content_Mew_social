@@ -243,10 +243,13 @@ check("a place that is not there does nothing: no fault, no step, nothing change
   // A card that is not there cannot be chosen: the one that is stays so, and so does the step of who types in it.
   await choose(page, "captions", 1);
   const chosen = await act(page, ({ selection, panel }) => ({ selection, tab: panel.tab }));
+  await act(page, (model) => model.select({ row: "captions", id: "not-there" }));
+  assert.deepEqual(await act(page, ({ selection, panel }) => ({ selection, tab: panel.tab })), chosen);
+  // Another tool takes the choice along, on a computer: there is no song here, so nothing is chosen.
   await act(page, (model) => { model.panel.open("music"); model.words.setText(1, "หมา"); });
   await act(page, (model) => model.select({ row: "captions", id: "not-there" }));
   await act(page, (model) => model.words.setText(1, "หมานอน"));
-  assert.deepEqual(await act(page, ({ selection, panel }) => ({ selection, tab: panel.tab })), { ...chosen, tab: "music" });
+  assert.deepEqual(await act(page, ({ selection, panel }) => ({ selection, tab: panel.tab })), { selection: null, tab: "music" });
   assert.equal(await steps(page, "undo"), 1);
   await act(page, (model) => model.select(null));
   assert.equal(await act(page, ({ selection }) => selection), null, "nothing can be chosen, on purpose");
