@@ -57,8 +57,58 @@ export function brollWindowStyle(
  * last segment, no fade to black at the end of the video).
  */
 export function brollCutAfter(
-  segments: readonly { transition?: unknown }[],
+  segments: readonly { transition?: unknown; src?: unknown; clock?: MovementClock; startFrame?: number; endFrame?: number }[],
   projectDefault: unknown,
 ): boolean[] {
-  return segments.map((segment) => effectiveBrollTransition(segment.transition, projectDefault) === "cut");
+  return segments.map((segment, i) => {
+    const next = segments[i + 1];
+    // Two halves sample the same continuous path. A dissolve here would expose the
+    // background through two partially transparent copies of the same frame.
+    if (segment.clock && next?.clock && segment.src === next.src && segment.endFrame === next.startFrame
+      && segment.clock.movement === next.clock.movement && segment.clock.frames === next.clock.frames
+      && segment.clock.offset + Number(segment.endFrame) - Number(segment.startFrame) === next.clock.offset) return true;
+    return effectiveBrollTransition(segment.transition, projectDefault) === "cut";
+  });
+}
+
+export const BROLL_MOVEMENTS = ["still", "in", "out", "left", "right", "up"] as const;
+export type BrollMovement = (typeof BROLL_MOVEMENTS)[number];
+export function isBrollMovement(value: unknown): value is BrollMovement {
+  return typeof value === "string" && BROLL_MOVEMENTS.some(m => m === value);
+}
+
+export type PictureMovement = {
+  movement?: BrollMovement;
+  /** Original timeline seconds across a split or an extension. Never accepted from an edit. */
+  movementStart?: number;
+  movementEnd?: number;
+};
+
+export type MovementClock = { movement: BrollMovement; offset: number; frames: number };
+
+export function movementClock(
+  window: PictureMovement & { start: number; end: number; timelineAligned?: boolean; fit?: unknown; stillShotCount?: number },
+  fps: number,
+): MovementClock | undefined {
+  if (!isBrollMovement(window.movement) || window.fit === "contain" || window.timelineAligned
+    || (window.stillShotCount ?? 1) !== 1) return;
+  const tick = (t: number) => Math.ceil(t * fps - 1e-6);
+  const start = tick(window.movementStart ?? window.start);
+  const end = tick(window.movementEnd ?? window.end);
+  const offset = tick(window.start) - start;
+  if (![start, end, offset].every(Number.isSafeInteger) || start < 0 || end <= start || end > 86400 * fps) return;
+  return { movement: window.movement, offset, frames: end - start };
+}
+
+/** Zoom about a fractional point of the centre-covered picture. Shared with the editor. */
+export function movementPose(movement: BrollMovement, progress: number) {
+  const u = Math.max(0, Math.min(1, progress));
+  const scale = movement === "in" ? 1 + 0.78 * u : movement === "out" ? 1.78 - 0.78 * u : movement === "still" ? 1.03 : 1.42;
+  const x = movement === "left" ? 0.98 - 0.96 * u : movement === "right" ? 0.02 + 0.96 * u : 0.5;
+  const y = movement === "up" ? 0.98 - 0.96 * u : 0.5;
+  return { scale, x, y };
+}
+
+export function movementAtFrame(clock: MovementClock, frame: number) {
+  return movementPose(clock.movement, (clock.offset + frame) / Math.max(1, clock.frames - 1));
 }
