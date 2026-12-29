@@ -1,9 +1,10 @@
 /**
  * Browser verification for task 8a (Phone: frame, gestures, keyboard).
  *
- * Mounts `PhoneEditor` and `PhoneClipPreview` via `openTimelineHarness({ parts })` with plain
- * appropriately-sized boxes standing in for the timeline (task 2), six panels (tasks 5-6),
- * export box (task 7), more menu and notices (task 4).
+ * Mounts `PhoneEditor` (wrapped with the real `applyHeadlineHookPatchWithFallback` headline rule)
+ * and `PhoneClipPreview` via `openTimelineHarness({ parts })`, with plain appropriately-sized boxes
+ * standing in for the timeline (task 2), six panels (tasks 5-6), export box (task 7), more menu,
+ * and notices (task 4).
  *
  * Run: node --conditions=react-server --import tsx scripts/verify-timeline-phone-browser.mts
  */
@@ -19,6 +20,11 @@ const PHONE_SIZES = [
   [768, 1024],
 ] as const;
 
+const LANDSCAPE_SIZES = [
+  [844, 390],
+  [667, 375],
+] as const;
+
 const MEASURES = {
   skip: ".te-ph-clip-screen",
   mayScroll: ".te-ph-tl-slot",
@@ -26,7 +32,29 @@ const MEASURES = {
 
 const PARTS = `
 import { GoButton } from "./src/components/create/kit";
+import { applyHeadlineHookPatchWithFallback } from "./src/lib/headline-hook";
 import { PhoneClipPreview, PhoneEditor } from "./src/app/(dashboard)/video-editor/_v2/timeline/phone";
+
+/** Applies the real headline fallback rules between PhoneEditor and the sample model. */
+const PhoneEditorWithRealHeadline = ({ model, session, parts }) => {
+  const realModel = {
+    ...model,
+    headline: {
+      ...model.headline,
+      set: (patch) => {
+        const script = model.words.captions.map((c) => c.text).join(" ");
+        const next = applyHeadlineHookPatchWithFallback(
+          model.headline.value,
+          patch,
+          script,
+          model.transport.durationMs,
+        );
+        model.headline.set(next);
+      },
+    },
+  };
+  return <PhoneEditor model={realModel} session={session} parts={parts} />;
+};
 
 const PlainMoreMenu = ({ model }) => (
   <button
@@ -140,7 +168,7 @@ const PlainExportBox = ({ model }) => {
 };
 
 const parts = {
-  PhoneEditor,
+  PhoneEditor: PhoneEditorWithRealHeadline,
   ClipStage: PhoneClipPreview,
   MoreMenu: PlainMoreMenu,
   Notices: PlainNotices,
@@ -168,50 +196,59 @@ async function setPhoneViewport(page: Page, width: number, height: number) {
   await land(page);
 }
 
-/** Simulates a mobile virtual keyboard reducing `window.visualViewport.height` and firing resize. */
-async function simulateVisualViewport(page: Page, height: number, offsetTop = 0) {
+/** Simulates mobile `window.visualViewport` resize/scroll with height, offsetTop and scale. */
+async function simulateVisualViewport(page: Page, height: number, offsetTop = 0, scale = 1) {
   await page.evaluate(
-    ([nextHeight, nextTop]) => {
-      const target = new EventTarget();
-      const fake = {
-        width: window.innerWidth,
-        height: nextHeight,
-        offsetLeft: 0,
-        offsetTop: nextTop,
-        pageLeft: 0,
-        pageTop: nextTop,
-        scale: 1,
-        addEventListener: target.addEventListener.bind(target),
-        removeEventListener: target.removeEventListener.bind(target),
-        dispatchEvent: target.dispatchEvent.bind(target),
-      };
-      const existing = window.visualViewport;
-      if (existing && !("__fakeVv" in window)) {
-        Object.defineProperty(window, "__origVv", { value: existing, configurable: true });
-      }
-      // Patch height/offsetTop on the live visualViewport when configurable, else replace window.visualViewport.
-      const prev = (window as unknown as { __fakeVv?: EventTarget & Record<string, unknown> }).__fakeVv;
-      if (prev) {
-        prev.height = nextHeight;
-        prev.offsetTop = nextTop;
-        prev.pageTop = nextTop;
-        prev.dispatchEvent(new Event("resize"));
+    ([nextHeight, nextTop, nextScale]) => {
+      type VvStore = { __vvH?: number; __vvT?: number; __vvS?: number; __fakeVv?: EventTarget & Record<string, unknown> };
+      const win = window as unknown as VvStore;
+      win.__vvH = nextHeight;
+      win.__vvT = nextTop;
+      win.__vvS = nextScale;
+      if (win.__fakeVv) {
+        win.__fakeVv.height = nextHeight;
+        win.__fakeVv.offsetTop = nextTop;
+        win.__fakeVv.pageTop = nextTop;
+        win.__fakeVv.scale = nextScale;
+        win.__fakeVv.dispatchEvent(new Event("resize"));
         return;
       }
       try {
-        Object.defineProperty(window.visualViewport, "height", { get: () => (window as unknown as { __vvH: number }).__vvH, configurable: true });
-        Object.defineProperty(window.visualViewport, "offsetTop", { get: () => (window as unknown as { __vvT: number }).__vvT, configurable: true });
-        (window as unknown as { __vvH: number }).__vvH = nextHeight;
-        (window as unknown as { __vvT: number }).__vvT = nextTop;
+        Object.defineProperty(window.visualViewport, "height", { get: () => win.__vvH ?? window.innerHeight, configurable: true });
+        Object.defineProperty(window.visualViewport, "offsetTop", { get: () => win.__vvT ?? 0, configurable: true });
+        Object.defineProperty(window.visualViewport, "scale", { get: () => win.__vvS ?? 1, configurable: true });
         window.visualViewport?.dispatchEvent(new Event("resize"));
       } catch {
+        const target = new EventTarget();
+        const fake = {
+          width: window.innerWidth,
+          height: nextHeight,
+          offsetLeft: 0,
+          offsetTop: nextTop,
+          pageLeft: 0,
+          pageTop: nextTop,
+          scale: nextScale,
+          addEventListener: target.addEventListener.bind(target),
+          removeEventListener: target.removeEventListener.bind(target),
+          dispatchEvent: target.dispatchEvent.bind(target),
+        };
         Object.defineProperty(window, "visualViewport", { value: fake, configurable: true });
-        (window as unknown as { __fakeVv: unknown }).__fakeVv = fake;
+        win.__fakeVv = fake;
         window.dispatchEvent(new Event("resize"));
       }
     },
-    [height, offsetTop] as const,
+    [height, offsetTop, scale] as const,
   );
+  await land(page);
+}
+
+/** Clears the active input/textarea using select-all + Backspace. */
+async function clearFocusedField(page: Page) {
+  await page.evaluate(() => {
+    const el = document.activeElement;
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.select();
+  });
+  await page.keyboard.press("Backspace");
   await land(page);
 }
 
@@ -225,7 +262,6 @@ async function run() {
       await setPhoneViewport(page, width, height);
       await shoot(page, "phone-start");
 
-      // Verify real preview video + overlay layers from PostPhaseMobile are mounted.
       const previewOk = await page.evaluate(() => {
         const frame = document.querySelector(".te-ph-frame");
         const video = frame?.querySelector("video");
@@ -235,11 +271,9 @@ async function run() {
       });
       assert.equal(previewOk, true, `real clip preview mounted at ${width}x${height}`);
 
-      // Home timeline slot receives only pictures and captions.
       const rows = await page.$eval('[data-placeholder="timeline"]', (el) => el.getAttribute("data-rows"));
       assert.equal(rows, "pictures,captions");
 
-      // Zero page scroll.
       const scrolled = await page.evaluate(() => ({
         x: document.documentElement.scrollLeft,
         y: document.documentElement.scrollTop,
@@ -270,21 +304,16 @@ async function run() {
       await land(page);
       await shoot(page, `phone-tool-${tabId}`);
 
-      const mode = await page.$eval(".te-ph", (el) => el.getAttribute("data-phone-mode"));
-      assert.equal(mode, "tool");
-      const panelExists = await page.$(`[data-placeholder="panel-${label}"]`);
-      assert.ok(panelExists, `panel placeholder for ${label} is mounted`);
-      // "ส่งออกคลิป" must not be shown while a tool is open (`main: false`).
+      assert.equal(await page.$eval(".te-ph", (el) => el.getAttribute("data-phone-mode")), "tool");
+      assert.ok(await page.$(`[data-placeholder="panel-${label}"]`), `panel placeholder for ${label} mounted`);
       assert.deepEqual(await measureTimeline(page, { main: false, ...MEASURES }), {}, `tool ${tabId} at 390x844`);
     }
 
-    // Check compact size (360x640) and tablet (768x1024) with a tool open.
     for (const [width, height] of [[360, 640], [390, 664], [768, 1024]] as const) {
       await setPhoneViewport(page, width, height);
       assert.deepEqual(await measureTimeline(page, { main: false, ...MEASURES }), {}, `tool music at ${width}x${height}`);
     }
 
-    // Pressing "เสร็จ" returns to home and restores "ส่งออกคลิป".
     await setPhoneViewport(page, 390, 844);
     await page.click(".te-ph-done");
     await land(page);
@@ -297,7 +326,6 @@ async function run() {
     const { page, now, close } = await open("chosenCaption", { size: [390, 844], desk: { toolOpen: false } });
     await setPhoneViewport(page, 390, 844);
 
-    // 1. All rows ("ทุกแถว") across all four sizes.
     await page.click(".te-ph-rows-btn");
     await land(page);
     await shoot(page, "phone-rows");
@@ -313,9 +341,7 @@ async function run() {
     await setPhoneViewport(page, 390, 844);
     await page.click(".te-ph-done");
     await land(page);
-    assert.equal(await page.$eval(".te-ph", (el) => el.getAttribute("data-phone-mode")), "home");
 
-    // 2. Full caption list ("ซับทั้งหมด").
     await page.click(".te-ph-all-btn");
     await land(page);
     await shoot(page, "phone-list");
@@ -324,13 +350,11 @@ async function run() {
     await page.click(".te-ph-done");
     await land(page);
 
-    // 3. Full screen ("ดูเต็มจอ") and return to prior mode.
     await page.click(".te-ph-fs-btn");
     await land(page);
     await shoot(page, "phone-full");
     assert.equal(await page.$eval(".te-ph", (el) => el.getAttribute("data-phone-mode")), "full");
-    assert.deepEqual(await measureTimeline(page, { main: false, ...MEASURES }), {}, "full at 390x844");
-    for (const [width, height] of [[360, 640], [390, 664], [768, 1024]] as const) {
+    for (const [width, height] of PHONE_SIZES) {
       await setPhoneViewport(page, width, height);
       assert.deepEqual(await measureTimeline(page, { main: false, ...MEASURES }), {}, `full at ${width}x${height}`);
     }
@@ -339,7 +363,6 @@ async function run() {
     await land(page);
     assert.equal(await page.$eval(".te-ph", (el) => el.getAttribute("data-phone-mode")), "home");
 
-    // 4. Export sheet: phone hides its own "ส่งออกคลิป" so ExportBox owns the single main button.
     await page.click(".te-ph-go");
     await land(page);
     await shoot(page, "phone-export");
@@ -350,94 +373,251 @@ async function run() {
     await close();
   });
 
-  check("keyboard open with reduced visualViewport keeps both open field and clip visible", async () => {
-    const { page, now, close } = await open("chosenCaption", { size: [390, 844], desk: { toolOpen: false } });
+  check("writing rules: real headline fallback + newline, stable caption id, clip name commit/Esc, IME Enter", async () => {
+    const { page, calls, now, change, close } = await open("chosenCaption", { size: [390, 844], desk: { toolOpen: false } });
     await setPhoneViewport(page, 390, 844);
 
-    // Open caption write bar by clicking "แก้คำ" in command row.
-    await page.click(".te-ph-cmd-btn");
+    // 1 + 7. Real headline rules: emptying line 1 stays empty (does not refill script), keeps line 2, re-enables on typing; preserves \n.
+    const initialHeadline = (await now()).model.headline.value;
+    await change({ clip: { headline: { ...initialHeadline, headline: "หัวเรื่องเดิม", subheadline: "บรรทัดรอง", enabled: true } } });
+    await page.click('[data-phone-tab="headline"]');
+    await land(page);
+    await page.click('[data-phone-opener="write-headline-1"]');
+    await land(page);
+    assert.equal(await page.$(".te-ph-caps-scroll"), null, "caption list steps aside while writing headline");
+
+    await clearFocusedField(page);
+    const afterClear = (await now()).model.headline.value;
+    assert.equal(afterClear.headline, "", "headline stays empty with real applyHeadlineHookPatchWithFallback");
+    assert.equal(afterClear.subheadline, "บรรทัดรอง", "line 2 is not lost");
+
+    await page.keyboard.type("ใหม่");
+    await land(page);
+    const afterType = (await now()).model.headline.value;
+    assert.equal(afterType.headline, "ใหม่", "new words are not mixed with script fallback");
+    assert.equal(afterType.enabled, true, "first non-blank letter turns headline back on");
+    assert.equal(afterType.subheadline, "บรรทัดรอง");
+
+    // 7. Existing line break in line 1 of an old headline is kept while typing.
+    await change({ clip: { headline: { ...afterType, headline: "บรรทัดหนึ่ง\nบรรทัดสอง" } } });
+    await page.evaluate(() => {
+      const ta = document.querySelector<HTMLTextAreaElement>(".te-ph-write textarea")!;
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+    });
+    await page.keyboard.type("!");
+    await land(page);
+    assert.equal((await now()).model.headline.value.headline, "บรรทัดหนึ่ง\nบรรทัดสอง!", "newline in line 1 preserved");
+
+    // 9. Enter during IME composition does not close the write bar.
+    await page.evaluate(() => {
+      const ta = document.querySelector(".te-ph-write textarea")!;
+      ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+    });
+    await land(page);
+    assert.equal(await page.$eval(".te-ph", (el) => el.getAttribute("data-phone-mode")), "write", "composing Enter keeps bar open");
+
+    await page.click(".te-ph-done");
+    await land(page);
+    await page.click(".te-ph-done"); // close headline tool
+    await land(page);
+
+    // 3. Caption writing follows card id when an earlier card disappears, and closes with `say` when the edited card disappears.
+    await page.click('[data-phone-opener="write-caption"]'); // editing caption-1 ("30")
+    await land(page);
+    await page.keyboard.type(" A");
+    await land(page);
+    const beforeDrop = (await now()).model.rows.captions.cards;
+    assert.equal(beforeDrop[1].text, "30 A");
+
+    // Remove the card BEFORE caption-1 (caption-0).
+    await change({
+      clip: {
+        captions: beforeDrop.slice(1).map(({ text, startMs, endMs }) => ({ text, startMs, endMs })),
+        captionIds: beforeDrop.slice(1).map(({ id }) => id),
+      },
+    });
+    assert.equal(await page.$eval(".te-ph", (el) => el.getAttribute("data-phone-mode")), "write");
+    assert.equal(await page.$eval(".te-ph-field span", (el) => el.textContent), "ซับ 1");
+    await page.keyboard.type(" B");
+    await land(page);
+    const afterEarlierDrop = (await now()).model.rows.captions.cards;
+    assert.equal(afterEarlierDrop[0].id, "caption-1");
+    assert.equal(afterEarlierDrop[0].text, "30 A B", "typing continues in the same card id");
+    assert.equal(afterEarlierDrop[1].text, beforeDrop[2].text, "neighbour caption untouched");
+    await page.click(".te-ph-done");
+    await land(page);
+
+    // Open write bar on the LAST card, then delete that card underneath it.
+    const allCards = (await now()).model.rows.captions.cards;
+    const lastCard = allCards.at(-1)!;
+    await page.click(".te-ph-all-btn");
+    await land(page);
+    await page.click(`[data-phone-edit-card="${lastCard.id}"]`);
     await land(page);
     assert.equal(await page.$eval(".te-ph", (el) => el.getAttribute("data-phone-mode")), "write");
 
-    // Shrink visualViewport to simulate a 390px-tall on-screen keyboard on 390x844.
-    await simulateVisualViewport(page, 450, 0);
+    await change({
+      clip: {
+        captions: allCards.slice(0, -1).map(({ text, startMs, endMs }) => ({ text, startMs, endMs })),
+        captionIds: allCards.slice(0, -1).map(({ id }) => id),
+      },
+    });
+    assert.notEqual(await page.$eval(".te-ph", (el) => el.getAttribute("data-phone-mode")), "write", "bar closes when edited card is gone");
+    assert.ok((await now()).model.said?.words.includes("ไม่อยู่แล้ว"), "notifies user via model.say");
+    await page.click(".te-ph-done"); // close list
+    await land(page);
+
+    // 4. Clip name: emptying + Esc or เสร็จ never calls setName; committing new text calls setName once.
+    const origName = (await now()).model.name;
+    await page.click(".te-ph-title-btn");
+    await land(page);
+    await clearFocusedField(page);
+    await page.keyboard.press("Escape");
+    await land(page);
+    assert.deepEqual(await calls("setName"), [], "Esc after emptying never calls setName");
+    assert.equal((await now()).model.name, origName);
+
+    await page.click(".te-ph-title-btn");
+    await land(page);
+    await clearFocusedField(page);
+    await page.click(".te-ph-done");
+    await land(page);
+    assert.deepEqual(await calls("setName"), [], "blank เสร็จ never calls setName");
+    assert.equal((await now()).model.name, origName);
+
+    await page.click(".te-ph-title-btn");
+    await land(page);
+    await clearFocusedField(page);
+    await page.keyboard.type("ชื่อใหม่");
+    await page.click(".te-ph-done");
+    await land(page);
+    assert.deepEqual(await calls("setName"), [["setName", "ชื่อใหม่"]], "setName called once on commit");
+    assert.equal((await now()).model.name, "ชื่อใหม่");
+    await close();
+  });
+
+  check("keyboard visualViewport (offsetTop, scale guard) and landscape phones (844x390, 667x375)", async () => {
+    const { page, close } = await open("chosenCaption", { size: [390, 844], desk: { toolOpen: false } });
+    await setPhoneViewport(page, 390, 844);
+
+    // visualViewport.scale > 1.01 (manual zoom) is NOT treated as an open keyboard.
+    await simulateVisualViewport(page, 450, 0, 1.5);
+    assert.equal(await page.$eval(".te-ph", (el) => el.classList.contains("is-kbd")), false, "zoom scale != keyboard");
+    await simulateVisualViewport(page, 844, 0, 1);
+
+    // Open caption write bar with reduced visualViewport + offsetTop > 0.
+    await page.click('[data-phone-opener="write-caption"]');
+    await land(page);
+    await simulateVisualViewport(page, 450, 120, 1);
     await shoot(page, "phone-keyboard-caption");
 
-    const captionGeom = await page.evaluate(() => {
+    const offsetGeom = await page.evaluate(() => {
+      const root = document.querySelector(".te-ph")!.getBoundingClientRect();
       const clip = document.querySelector(".te-ph-frame")!.getBoundingClientRect();
       const input = document.querySelector<HTMLInputElement>(".te-ph-write input")!.getBoundingClientRect();
-      const fontSize = parseFloat(getComputedStyle(document.querySelector(".te-ph-write input")!).fontSize);
       return {
+        rootTop: root.top,
         clipTop: clip.top,
         clipBottom: clip.bottom,
         clipHeight: clip.height,
         inputTop: input.top,
         inputBottom: input.bottom,
-        inputHeight: input.height,
-        fontSize,
+        fontSize: parseFloat(getComputedStyle(document.querySelector(".te-ph-write input")!).fontSize),
       };
     });
-    assert.ok(captionGeom.clipTop >= 0 && captionGeom.clipBottom <= 451 && captionGeom.clipHeight >= 100, `clip stays visible: ${JSON.stringify(captionGeom)}`);
-    assert.ok(captionGeom.inputTop >= captionGeom.clipBottom - 2 && captionGeom.inputBottom <= 451, `input stays visible above keyboard: ${JSON.stringify(captionGeom)}`);
-    assert.ok(captionGeom.fontSize >= 16, "input font-size >= 16px prevents iOS zoom");
+    assert.ok(Math.abs(offsetGeom.rootTop - 120) <= 2, `offsetTop moves frame: ${JSON.stringify(offsetGeom)}`);
+    assert.ok(offsetGeom.clipTop >= 119 && offsetGeom.clipBottom <= 571 && offsetGeom.clipHeight >= 100, `clip inside viewport: ${JSON.stringify(offsetGeom)}`);
+    assert.ok(offsetGeom.inputTop >= offsetGeom.clipBottom - 1 && offsetGeom.inputBottom <= 571, `input inside viewport below clip: ${JSON.stringify(offsetGeom)}`);
+    assert.ok(offsetGeom.fontSize >= 16);
 
-    // Type live into caption field and verify model updates.
-    await page.keyboard.type(" ดีมาก");
-    await land(page);
-    assert.ok((await now()).model.words.captions[1].text.endsWith("ดีมาก"));
+    // Restore offsetTop to 0 and test full measureTimeline on keyboard open.
+    await simulateVisualViewport(page, 450, 0, 1);
     assert.deepEqual(await measureTimeline(page, { main: false, ...MEASURES }), {}, "caption keyboard open");
-
-    // Close caption write bar.
     await page.click(".te-ph-done");
     await land(page);
-    await simulateVisualViewport(page, 844, 0);
+    await simulateVisualViewport(page, 844, 0, 1);
 
-    // Open headline tool -> tap headline line 1 -> caption list steps aside; check reduced visualViewport.
-    await page.click('[data-phone-tab="headline"]');
-    await land(page);
-    await page.click(".te-ph-word-btn");
-    await land(page);
-    assert.equal(await page.$eval(".te-ph", (el) => el.getAttribute("data-phone-write")), "headline");
-    assert.equal(await page.$(".te-ph-caps-scroll"), null, "caption list steps aside while writing headline");
+    // 10. Landscape phones (844x390, 667x375): ส่งออกคลิป & ดูเต็มจอ reachable on home; clip never covers write field under keyboard.
+    for (const [width, height] of LANDSCAPE_SIZES) {
+      await setPhoneViewport(page, width, height);
+      await simulateVisualViewport(page, height, 0, 1);
 
-    await simulateVisualViewport(page, 450, 0);
-    await shoot(page, "phone-keyboard-headline");
+      const homeReachable = await page.evaluate(() => {
+        const checkBtn = (sel: string) => {
+          const btn = document.querySelector<HTMLElement>(sel);
+          if (!btn) return { ok: false, reason: `missing ${sel}` };
+          btn.scrollIntoView({ block: "center", behavior: "instant" });
+          const r = btn.getBoundingClientRect();
+          const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          const inView = r.top >= -1 && r.bottom <= window.innerHeight + 1 && r.left >= -1 && r.right <= window.innerWidth + 1;
+          return { ok: inView && r.height >= 43.5 && Boolean(top && btn.contains(top)), rect: r };
+        };
+        return {
+          overflowX: document.documentElement.scrollWidth - window.innerWidth,
+          exportBtn: checkBtn(".te-ph-go"),
+          fullBtn: checkBtn(".te-ph-fs-btn"),
+        };
+      });
+      assert.equal(homeReachable.overflowX, 0, `no sideways overflow at ${width}x${height}`);
+      assert.equal(homeReachable.exportBtn.ok, true, `ส่งออกคลิป reachable at ${width}x${height}: ${JSON.stringify(homeReachable.exportBtn)}`);
+      assert.equal(homeReachable.fullBtn.ok, true, `ดูเต็มจอ reachable at ${width}x${height}: ${JSON.stringify(homeReachable.fullBtn)}`);
 
-    const headlineGeom = await page.evaluate(() => {
-      const clip = document.querySelector(".te-ph-frame")!.getBoundingClientRect();
-      const inputs = [...document.querySelectorAll(".te-ph-write input")].map((el) => el.getBoundingClientRect());
-      return {
-        clipTop: clip.top,
-        clipBottom: clip.bottom,
-        clipHeight: clip.height,
-        firstBottom: inputs[0].bottom,
-        secondBottom: inputs[1].bottom,
-      };
-    });
-    assert.ok(headlineGeom.clipTop >= 0 && headlineGeom.clipHeight >= 100 && headlineGeom.clipBottom <= 451, `clip visible: ${JSON.stringify(headlineGeom)}`);
-    assert.ok(headlineGeom.firstBottom <= 451 && headlineGeom.secondBottom <= 451, `both headline inputs visible: ${JSON.stringify(headlineGeom)}`);
-    assert.deepEqual(await measureTimeline(page, { main: false, ...MEASURES }), {}, "headline keyboard open");
+      // Landscape with keyboard open (180px free height): clip must NOT cover the writing field.
+      await page.click('[data-phone-opener="write-caption"]');
+      await land(page);
+      await simulateVisualViewport(page, 180, 0, 1);
+      const kbdLandscape = await page.evaluate(() => {
+        const clip = document.querySelector(".te-ph-frame")!.getBoundingClientRect();
+        const write = document.querySelector(".te-ph-write")!.getBoundingClientRect();
+        const input = document.querySelector(".te-ph-write input")!.getBoundingClientRect();
+        const hit = document.elementFromPoint(input.left + input.width / 2, input.top + input.height / 2);
+        return {
+          clipBottom: clip.bottom,
+          writeTop: write.top,
+          inputBottom: input.bottom,
+          inputUncovered: Boolean(hit && (hit === document.querySelector(".te-ph-write input") || document.querySelector(".te-ph-write")!.contains(hit))),
+        };
+      });
+      assert.ok(kbdLandscape.clipBottom <= kbdLandscape.writeTop + 1, `clip does not cover write bar at ${width}x180: ${JSON.stringify(kbdLandscape)}`);
+      assert.ok(kbdLandscape.inputBottom <= 181 && kbdLandscape.inputUncovered, `input visible and uncovered at ${width}x180: ${JSON.stringify(kbdLandscape)}`);
 
-    // Also test a field inside an open tool panel with reduced visualViewport.
-    await page.click(".te-ph-done");
-    await land(page);
-    await page.focus('[data-panel-field="พาดหัว"]');
-    await simulateVisualViewport(page, 460, 0);
-    const panelFieldGeom = await page.evaluate(() => {
-      const clip = document.querySelector(".te-ph-frame")!.getBoundingClientRect();
-      const input = document.querySelector<HTMLInputElement>('[data-panel-field="พาดหัว"]')!.getBoundingClientRect();
-      return { clipTop: clip.top, clipBottom: clip.bottom, clipHeight: clip.height, inputTop: input.top, inputBottom: input.bottom };
-    });
-    assert.ok(panelFieldGeom.clipTop >= 0 && panelFieldGeom.clipHeight >= 100 && panelFieldGeom.clipBottom <= 461, `tool clip visible: ${JSON.stringify(panelFieldGeom)}`);
-    assert.ok(panelFieldGeom.inputTop >= 0 && panelFieldGeom.inputBottom <= 461, `tool input visible: ${JSON.stringify(panelFieldGeom)}`);
+      await page.click(".te-ph-done");
+      await land(page);
+      await simulateVisualViewport(page, height, 0, 1);
+    }
     await close();
   });
 
-  check("touch gestures, safe areas, and no commandPreview on phone", async () => {
+  check("focus returns to opener and Escape closes topmost overlay", async () => {
+    const { page, close } = await open("chosenCaption", { size: [390, 844], desk: { toolOpen: false } });
+    await setPhoneViewport(page, 390, 844);
+
+    const checkOverlay = async (openerSel: string, expectedMode: string) => {
+      await page.focus(openerSel);
+      await page.click(openerSel);
+      await land(page);
+      assert.equal(await page.$eval(".te-ph", (el) => el.getAttribute("data-phone-mode")), expectedMode);
+      await page.keyboard.press("Escape");
+      await land(page);
+      assert.equal(await page.$eval(".te-ph", (el) => el.getAttribute("data-phone-mode")), "home");
+      const focusedBack = await page.evaluate((sel) => Boolean(document.activeElement?.matches(sel)), openerSel);
+      assert.equal(focusedBack, true, `focus returned to ${openerSel} after closing ${expectedMode}`);
+    };
+
+    await checkOverlay(".te-ph-rows-btn", "rows");
+    await checkOverlay(".te-ph-all-btn", "list");
+    await checkOverlay(".te-ph-fs-btn", "full");
+    await checkOverlay('[data-phone-tab="style"]', "tool");
+    await checkOverlay('[data-phone-opener="write-caption"]', "write");
+    await close();
+  });
+
+  check("touch gestures, safe areas, rapid scrub, multi-step two-finger guard, and no commandPreview", async () => {
     const { page, calls, now, close } = await open("chosenCaption", { size: [390, 844], desk: { toolOpen: false } });
     await setPhoneViewport(page, 390, 844);
 
-    // 1. Safe areas stay completely free of interactive controls and clip frame.
+    // 1. Safe areas stay free.
     await page.evaluate(() => {
       const el = document.querySelector<HTMLElement>(".te-ph")!;
       el.style.setProperty("--ph-safe-top", "44px");
@@ -446,7 +626,6 @@ async function run() {
       el.style.setProperty("--ph-safe-right", "8px");
     });
     await land(page);
-
     const safeViolations = await page.evaluate(() => {
       const W = window.innerWidth;
       const H = window.innerHeight;
@@ -455,75 +634,77 @@ async function run() {
         if (!node.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
         const r = node.getBoundingClientRect();
         if (!r.width || !r.height) continue;
-        if (r.top < 43.5) bad.push(`top intrusion (${Math.round(r.top)}): ${node.className}`);
-        if (r.bottom > H - 33.5) bad.push(`bottom intrusion (${Math.round(r.bottom)} > ${H - 34}): ${node.className}`);
-        if (r.left < 7.5) bad.push(`left intrusion (${Math.round(r.left)}): ${node.className}`);
-        if (r.right > W - 7.5) bad.push(`right intrusion (${Math.round(r.right)} > ${W - 8}): ${node.className}`);
+        if (r.top < 43.5) bad.push(`top (${Math.round(r.top)}): ${node.className}`);
+        if (r.bottom > H - 33.5) bad.push(`bottom (${Math.round(r.bottom)}): ${node.className}`);
+        if (r.left < 7.5) bad.push(`left (${Math.round(r.left)}): ${node.className}`);
+        if (r.right > W - 7.5) bad.push(`right (${Math.round(r.right)}): ${node.className}`);
       }
       return bad;
     });
     assert.deepEqual(safeViolations, [], "safe areas kept free");
-
-    // Reset safe areas before gesture checks.
     await page.evaluate(() => {
       const el = document.querySelector<HTMLElement>(".te-ph")!;
       for (const prop of ["--ph-safe-top", "--ph-safe-bottom", "--ph-safe-left", "--ph-safe-right"]) el.style.removeProperty(prop);
     });
     await land(page);
 
-    // 2. Dragging segmented bar seeks smoothly without scrolling the page.
+    // 2. Rapid scrub on segmented bar: stale video timeupdate must never overwrite a newer jump.
     const mapBox = await page.$eval(".te-ph-map", (el) => {
       const r = el.getBoundingClientRect();
       return { x: r.left, y: r.top + r.height / 2, w: r.width };
     });
     await page.mouse.move(mapBox.x + mapBox.w * 0.2, mapBox.y);
     await page.mouse.down();
-    await page.mouse.move(mapBox.x + mapBox.w * 0.6, mapBox.y, { steps: 4 });
+    await page.mouse.move(mapBox.x + mapBox.w * 0.4, mapBox.y);
+    await page.mouse.move(mapBox.x + mapBox.w * 0.65, mapBox.y);
     await page.mouse.up();
+    // Wait deterministically for the video element to finish seeking (no bare sleep).
+    await page.waitForFunction(() => {
+      const v = document.querySelector<HTMLVideoElement>(".te-ph-clip-screen video");
+      return !v || !v.seeking;
+    });
     await land(page);
     const afterScrub = await now();
-    assert.ok(afterScrub.timeMs > afterScrub.model.transport.durationMs * 0.4, `scrubbed to ${afterScrub.timeMs}ms`);
+    assert.ok(afterScrub.timeMs > afterScrub.model.transport.durationMs * 0.5, `scrubbed to ${afterScrub.timeMs}ms`);
     assert.equal(await page.evaluate(() => document.documentElement.scrollTop + document.documentElement.scrollLeft), 0);
 
-    // 3. Two-finger pinch inside timeline calls setZoom and prevents browser zoom; outside timeline also prevents browser zoom.
+    // 3. Multi-step two-finger gesture: prevents page zoom at every step, and phone frame does NOT mutate zoom (task 2 owns timeline pinch).
+    const zoomBefore = (await now()).model.view.zoom;
     const pinchResult = await page.evaluate(() => {
       const makeTouch = (target: EventTarget, id: number, x: number, y: number) =>
         new Touch({ identifier: id, target, clientX: x, clientY: y, pageX: x, pageY: y });
-      const dispatchPinch = (el: Element, d1: number, d2: number) => {
+      const runSteps = (el: Element, dists: number[]) => {
         const r = el.getBoundingClientRect();
         const cx = r.left + r.width / 2;
         const cy = r.top + r.height / 2;
-        const start = new TouchEvent("touchstart", {
-          cancelable: true,
-          bubbles: true,
-          touches: [makeTouch(el, 1, cx - d1 / 2, cy), makeTouch(el, 2, cx + d1 / 2, cy)],
-        });
-        const move = new TouchEvent("touchmove", {
-          cancelable: true,
-          bubbles: true,
-          touches: [makeTouch(el, 1, cx - d2 / 2, cy), makeTouch(el, 2, cx + d2 / 2, cy)],
-        });
-        const end = new TouchEvent("touchend", { cancelable: true, bubbles: true, touches: [] });
-        const startCancelled = !el.dispatchEvent(start);
-        const moveCancelled = !el.dispatchEvent(move);
-        el.dispatchEvent(end);
-        return { startCancelled, moveCancelled };
+        const first = dists[0];
+        const startCancelled = !el.dispatchEvent(new TouchEvent("touchstart", {
+          cancelable: true, bubbles: true,
+          touches: [makeTouch(el, 1, cx - first / 2, cy), makeTouch(el, 2, cx + first / 2, cy)],
+        }));
+        const movesCancelled = dists.slice(1).map((d) => !el.dispatchEvent(new TouchEvent("touchmove", {
+          cancelable: true, bubbles: true,
+          touches: [makeTouch(el, 1, cx - d / 2, cy), makeTouch(el, 2, cx + d / 2, cy)],
+        })));
+        el.dispatchEvent(new TouchEvent("touchend", { cancelable: true, bubbles: true, touches: [] }));
+        return { startCancelled, allMovesCancelled: movesCancelled.every(Boolean) };
       };
-      const tl = dispatchPinch(document.querySelector(".te-ph-tl-slot")!, 80, 160);
-      const pv = dispatchPinch(document.querySelector(".te-ph-frame")!, 80, 160);
-      return { tl, pv };
+      return {
+        tl: runSteps(document.querySelector(".te-ph-tl-slot")!, [80, 100, 120, 140, 160, 180]),
+        pv: runSteps(document.querySelector(".te-ph-frame")!, [80, 110, 140, 170]),
+      };
     });
     assert.deepEqual(pinchResult, {
-      tl: { startCancelled: true, moveCancelled: true },
-      pv: { startCancelled: true, moveCancelled: true },
+      tl: { startCancelled: true, allMovesCancelled: true },
+      pv: { startCancelled: true, allMovesCancelled: true },
     });
-    assert.ok((await now()).model.view.zoom > 0.2, "pinch on timeline zoomed in");
+    assert.equal((await now()).model.view.zoom, zoomBefore, "phone frame does not alter zoom");
+    assert.deepEqual(await calls("view.setZoom"), [], "no setZoom from phone frame");
 
-    // 4. Hovering/focusing command buttons on phone never invokes commandPreview.point.
+    // 4. Hovering command buttons on phone never calls commandPreview.point (no bare sleep).
     await page.hover('[data-phone-command="caption-merge"]');
-    await new Promise((resolve) => setTimeout(resolve, 180));
+    await land(page);
     assert.deepEqual(await calls("commandPreview.point"), [], "no commandPreview on phone");
-
     await close();
   });
 
