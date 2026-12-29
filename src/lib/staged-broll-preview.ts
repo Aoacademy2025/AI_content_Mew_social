@@ -123,10 +123,12 @@ export function stagedBrollPlan(
   });
   const fadeFrom = length - (before.fade === after.fade ? 0 : Math.max(before.fade, after.fade));
   const ranges = presenter && planCutawayRecomposite(rows, presenter.ranges, sources).personRanges;
-  const lead = transition === "cut" ? 0 : CROSSFADE_FRAMES / fps;
+  const lead = (cut: unknown) => cut === "cut" ? 0 : CROSSFADE_FRAMES / fps;
   return {
     shots, fps, length, fade: after.fade, fadeFrom, presenter, baked, replacements,
-    people: ranges ? applyDissolveLeadIn(ranges, lead) : [],
+    originalShots: before.shots,
+    originalPeople: presenter ? applyDissolveLeadIn(presenter.ranges, lead(film.brollTransition)) : [],
+    people: ranges ? applyDissolveLeadIn(ranges, lead(transition)) : [],
     background: film.backgroundColors?.length ? backgroundGradientCss(film.backgroundColors) : "black",
   };
 }
@@ -165,16 +167,19 @@ export function stagedFrameAt(plan: Plan, timeMs: number, playing: boolean) {
   }
   const upcoming = people.find(range => second <= range.end);
   const person = upcoming && second >= upcoming.start;
-  const uncover = presenter?.ranges.some(range => second >= range.start && second <= range.end);
+  const uncover = plan.originalPeople.some(range => second >= range.start && second <= range.end);
   const at = shots.findIndex(shot => frame < shot.endFrame);
   const current = shots[at];
   const visible = current && frame >= current.startFrame;
   const next = visible ? shots[at + 1] : current;
   let draw = false;
   if (presenter && person) {
-    draw = true;
-    layers.push({ key: presenter.src, src: presenter.src, offsetSec: second, durationSec: length / fps, opacity: 1, frame });
-  } else if (uncover || !visible || frame < current.drawUntil || frame >= plan.fadeFrom) {
+    if (!uncover) {
+      draw = true;
+      layers.push({ key: presenter.src, src: presenter.src, offsetSec: second, durationSec: length / fps, opacity: 1, frame });
+    }
+  } else if (uncover || frame >= plan.fadeFrom || (visible ? frame < current.drawUntil
+    : plan.originalShots.some(shot => frame >= shot.startFrame && frame < shot.endFrame))) {
     draw = true;
     if (visible && current.brollEnabled) {
       const progress = current.head ? Math.min(1, (frame - current.startFrame) / current.head) : 1;

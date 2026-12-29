@@ -48,4 +48,8 @@ const ends = stagedBrollPlan(unchanged, windowsNow(bgVideos, off, spans), off, "
   { baked: { avatarMode: "bookend-both", avatarIntroSecs: 1, avatarTailSecs: 2 } })!;
 assert.equal(stagedFrameAt(ends, 5999, false).draw, true);
 assert.equal(stagedFrameAt(ends, 6000, false).draw, false);
+const talk = stagedBrollPlan(unchanged, spans, new Map(), "dissolve", { src: "person.mp4", ranges: [{ start: 0, end: 4 }] })!;
+assert.equal(stagedFrameAt(talk, 1000, false).draw, false, "a transition leaves the existing speaker in place");
+const brandGap = stagedBrollPlan({ ...unchanged, backgroundColors: ["#112233"], bgVideos: [bgVideos[0]] }, spans.slice(0, 1), new Map(), "dissolve")!;
+assert.equal(stagedFrameAt(brandGap, 5000, false).draw, false, "an unchanged brand gap stays in the film");
 console.log("staged b-roll preview ok");
