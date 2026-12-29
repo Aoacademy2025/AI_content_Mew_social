@@ -14,6 +14,7 @@ import {
   LOOK_BEFORE_PAINT_SCRIPT,
   LOOK_PREFERENCE_KEY,
   lookForPath,
+  NEW_EDITOR_KEY,
   readStudioLook,
   rememberLookAvailable,
   rememberLookPreference,
@@ -228,10 +229,21 @@ check("before the first paint: a redrawn page starts on its ground, and the edit
   for (const address of ["/video-editor?projectId=p1", "/video-editor?ui=v2&projectId=p1&detail=0"]) {
     assert.deepEqual(marks(address), { "data-look-pending": "poster", "data-editor-held": "" }, address);
   }
-  for (const address of ["/video-editor", "/video-editor?empty=1", "/video-editor?projectId=", "/video-editor?projectId=p1&detail=1", "/ai-studio?projectId=p1"]) {
+  for (const address of ["/video-editor", "/video-editor?empty=1", "/video-editor?projectId=", "/ai-studio?projectId=p1"]) {
     assert.deepEqual(marks(address), { "data-look-pending": "poster" }, address);
   }
   assert.deepEqual(marks("/video-editor?projectId=p1", {}), {}, "the old look holds nothing");
+  // The detailed editor: the server's HTML is the old one, and who may get the new one does not see it first.
+  const DETAILED = "/video-editor?projectId=p1&detail=1";
+  const held = (kept: Record<string, string>, address = DETAILED) => "data-editor-held" in marks(address, kept);
+  const newLook = { [LOOK_AVAILABLE_KEY]: "1" };
+  assert.equal(held({ ...newLook, [NEW_EDITOR_KEY]: "1" }), true);
+  assert.equal(held(newLook), true, "nobody has been asked in this browser yet");
+  assert.equal(held({ ...newLook, [NEW_EDITOR_KEY]: "0" }), false, "without the new editor nothing is hidden, as before");
+  assert.equal(held({ ...newLook, [NEW_EDITOR_KEY]: "0" }, "/video-editor?projectId=p1"), true, "the address without detail=1 goes on as before");
+  assert.equal(held({ [NEW_EDITOR_KEY]: "1" }), false, "the old look");
+  assert.equal(held({ ...newLook, [LOOK_PREFERENCE_KEY]: "classic", [NEW_EDITOR_KEY]: "1" }), false, "the old look was chosen");
+  assert.equal(held({ ...newLook, [NEW_EDITOR_KEY]: "1" }, "/video-editor?detail=1"), false, "no clip in the address");
   assert.deepEqual(marks("/clip/p1", { [LOOK_AVAILABLE_KEY]: "1", [LOOK_PREFERENCE_KEY]: "classic" }), {});
 });
 
