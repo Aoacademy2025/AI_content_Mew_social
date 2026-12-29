@@ -1,4 +1,5 @@
-import { matchCaptionTimedWords } from "@/lib/caption-timed-words";
+import { MIN_CAPTION_CARD_MS } from "@/lib/caption-card-editing";
+import { matchCaptionTimedWords, normalizeCaptionLexicalText, type CaptionTimedWordInput } from "@/lib/caption-timed-words";
 import {
   subtitleCardText,
   sanitizeSubtitleDisplayText,
@@ -8,7 +9,7 @@ import {
 import { groupTimedCaptionWords } from "@/lib/word-caption-groups";
 import { captionPointNumbers } from "@/lib/numbered-points";
 import { CURRENT_LOOK, isFirstLookText, lookField, withLookText, type Look } from "@/lib/look";
-import { enforceCardLineBudget, tokenizeWords } from "@/lib/tts-timing";
+import { cardCutBoundaries, enforceCardLineBudget, tokenizeWords } from "@/lib/tts-timing";
 /**
  * v2 subtitle styling (จอ 4b) — ใช้ preset/effect/font ชุดเดียวกับ v1 (import จาก
  * _components/constants — ห้าม hardcode ซ้ำ) + โปรไฟล์ด่วน 4 แบบตามดีไซน์
@@ -299,6 +300,61 @@ export function splitCaption(caps: V2Caption[], i: number, loanSpans: { start: n
   const left: V2Caption = { ...c, text: leftText, endMs: cutMs };
   const right: V2Caption = { ...c, text: rightText, startMs: cutMs };
   return [...caps.slice(0, i), left, right, ...caps.slice(i + 1)];
+}
+
+/** A split at a time, or why there is none: not on the card, too short for two, one word only. */
+export type CaptionSplit = { captions: V2Caption[]; reason?: undefined } | { captions?: undefined; reason: "off-card" | "short" | "one-word" };
+
+/** Why a card cannot be cut at this time, as far as time says it. */
+export const splitTimeReason = (card: Pick<V2Caption, "startMs" | "endMs"> | undefined, timeMs: number): "off-card" | "short" | null =>
+  !card || timeMs < card.startMs || timeMs >= card.endMs ? "off-card" : card.endMs - card.startMs < 2 * MIN_CAPTION_CARD_MS ? "short" : null;
+
+/**
+ * Cuts a card where the red line stands: the time at the line, moved so that both halves keep the shortest length, and
+ * the text at the start of the word that is said closest to it. When the clip does not know its words, or this card says
+ * something else by now, the letters tell the time. Never inside a borrowed word.
+ */
+export function splitCaptionAt(
+  captions: readonly V2Caption[],
+  index: number,
+  timeMs: number,
+  words: readonly CaptionTimedWordInput[] | null | undefined,
+  loanSpans: readonly { start: number; end: number }[],
+): CaptionSplit {
+  const card = captions[index];
+  const reason = splitTimeReason(card, timeMs);
+  if (reason) return { reason };
+  const { text, startMs, endMs } = card;
+  const halves = (place: number) => [text.slice(0, place).trim(), text.slice(place).trim()] as const;
+  const usable = (places: readonly number[]) => places.filter((place) =>
+    !loanSpans.some(({ start, end }) => place > start && place < end) && halves(place).every((half) => /[\p{L}\p{N}]/u.test(half)));
+  // Where the pipeline would end a card, and only without such a place where any word begins.
+  const cuts = usable(cardCutBoundaries(text));
+  const places = cuts.length ? cuts : usable(tokenizeWords(text).map(({ startChar }) => startChar));
+  if (!places.length) return { reason: "one-word" };
+
+  // One frame is one millisecond here.
+  const said = matchCaptionTimedWords({ captionText: text, startMs, endMs, startFrame: startMs, endFrame: endMs, fps: 1_000, timedWords: words });
+  const letters = (value: string) => normalizeCaptionLexicalText(value).length;
+  const all = letters(text) || 1;
+  const saidAt = (place: number): number => {
+    let left = letters(text.slice(0, place));
+    if (!said.length) return startMs + ((endMs - startMs) * left) / all;
+    for (const { word, startFrame, endFrame } of said) {
+      const own = letters(word);
+      if (left < own) return startFrame + ((endFrame - startFrame) * left) / own;
+      left -= own;
+    }
+    return endMs;
+  };
+  const place = places.reduce((best, one) => (Math.abs(saidAt(one) - timeMs) < Math.abs(saidAt(best) - timeMs) ? one : best));
+  const [before, after] = halves(place);
+  const cutMs = Math.max(startMs + MIN_CAPTION_CARD_MS, Math.min(endMs - MIN_CAPTION_CARD_MS, Math.round(timeMs)));
+  return {
+    captions: [
+      ...captions.slice(0, index), { ...card, text: before, endMs: cutMs }, { ...card, text: after, startMs: cutMs }, ...captions.slice(index + 1),
+    ],
+  };
 }
 
 /** ความยาวการ์ดแบบเดียวกับ v1 (page.tsx splitMode): 1 ประโยค หรือซับสั้นแบบ TikTok ≤N คำ */
