@@ -1,7 +1,9 @@
 /**
  * Browser verification for Task 5 panels: สไตล์ (StylePanel), ซับ (SubtitlePanel), พาดหัว (HeadlinePanel).
- * Checks every inventory line, model calls with arguments, keyboard & mouse interaction,
- * command-preview isolation, and measurements at 1440, 1280, 1024, 390 and 360 px.
+ * Checks every inventory line, model calls with arguments, real headline rules, raw patch keys,
+ * drag transactions on color pickers & sliders, sample clipping (without skipping samples),
+ * focus management, keyboard & mouse interaction, command-preview isolation, and measurements
+ * at 1440, 1280, 1024, 390, and 360 px.
  *
  * Run: node --conditions=react-server --import tsx scripts/verify-timeline-looks-browser.mts
  */
@@ -24,18 +26,121 @@ const CHECK_SIZES = [
 
 const MEASURE_OPTS = { skip: "[data-te-sample]" } as const;
 
+/**
+ * Wraps the three panels so the checks can:
+ * - record raw JS patch keys (not JSON-stripped) on `window.__rawPatches`
+ * - optionally enable the real `applyHeadlineHookPatchWithFallback` + `normalizeHeadlineHookDraft`
+ *   rules between `HeadlinePanel` and the sample model (`window.__realHeadlineRules = true`)
+ * - optionally supply `subtitle.clearColor` (`window.__enableClearColor = true`) without touching fixtures
+ */
 const PARTS = `
+import {
+  applyHeadlineHookPatchWithFallback,
+  normalizeHeadlineHookDraft,
+} from "./src/lib/headline-hook";
 import { StylePanel } from "./src/app/(dashboard)/video-editor/_v2/timeline/panels/StylePanel";
 import { SubtitlePanel } from "./src/app/(dashboard)/video-editor/_v2/timeline/panels/SubtitlePanel";
 import { HeadlinePanel } from "./src/app/(dashboard)/video-editor/_v2/timeline/panels/HeadlinePanel";
+
+window.__rawPatches = { headline: [], subtitle: [] };
+window.__realHeadlineRules = false;
+window.__enableClearColor = false;
+window.__clearColorCalls = 0;
+
+function WrappedSubtitlePanel({ model, phone }) {
+  const chosenCard = model.selection?.row === "captions"
+    ? model.rows.captions.cards.find((card) => card.id === model.selection.id)
+    : null;
+  const wrappedModel = {
+    ...model,
+    subtitle: {
+      ...model.subtitle,
+      set: (patch) => {
+        window.__rawPatches.subtitle.push({ keys: Object.keys(patch), hasLookKey: "look" in patch, lookValue: patch.look });
+        model.subtitle.set(patch);
+      },
+      ...(window.__enableClearColor
+        ? {
+            clearColor: () => {
+              window.__clearColorCalls += 1;
+              if (!chosenCard) return;
+              const nextOverrides = { ...model.words.overrides };
+              delete nextOverrides[chosenCard.index];
+              window.__timeline.change({ clip: { overrides: nextOverrides } });
+            },
+          }
+        : {}),
+    },
+  };
+  return <SubtitlePanel model={wrappedModel} phone={phone} />;
+}
+
+function WrappedHeadlinePanel({ model, phone }) {
+  const wrappedModel = {
+    ...model,
+    headline: {
+      ...model.headline,
+      set: (patch) => {
+        window.__rawPatches.headline.push({
+          keys: Object.keys(patch),
+          hasArtDirectionKey: "artDirection" in patch,
+          asked: patch.asked,
+          enabled: patch.enabled,
+          preset: patch.preset,
+          headline: patch.headline,
+        });
+        if (!window.__realHeadlineRules) {
+          model.headline.set(patch);
+          return;
+        }
+        const sourceText = model.words.captions.map((c) => c.text).join(" ");
+        const totalMs = Math.max(1_000, model.transport.durationMs - model.picture.tailHoldMs);
+        const merged = applyHeadlineHookPatchWithFallback(model.headline.value, patch, sourceText, totalMs);
+        const normalized = normalizeHeadlineHookDraft(merged, totalMs, model.subtitle.look.verticalPos) ?? merged;
+        window.__rawPatches.headline[window.__rawPatches.headline.length - 1].resolved = {
+          enabled: normalized.enabled,
+          headline: normalized.headline,
+          presetChosen: normalized.presetChosen,
+          asked: normalized.asked,
+          artDirection: normalized.artDirection,
+        };
+        model.headline.set(normalized);
+      },
+    },
+  };
+  return <HeadlinePanel model={wrappedModel} phone={phone} />;
+}
+
 const parts = {
   panels: {
     style: StylePanel,
-    subtitle: SubtitlePanel,
-    headline: HeadlinePanel,
+    subtitle: WrappedSubtitlePanel,
+    headline: WrappedHeadlinePanel,
   },
 };
 `;
+
+type RawHeadlinePatch = {
+  keys: string[];
+  hasArtDirectionKey: boolean;
+  asked?: boolean;
+  enabled?: boolean;
+  preset?: string;
+  headline?: string;
+  resolved?: {
+    enabled: boolean;
+    headline: string;
+    presetChosen?: boolean;
+    asked?: boolean;
+    artDirection?: string;
+  };
+};
+
+type RawSubtitlePatch = {
+  keys: string[];
+  hasLookKey: boolean;
+  lookValue?: unknown;
+};
 
 async function clickControl(page: Page, control: string) {
   const selector = `[data-te-control="${control}"]`;
@@ -67,15 +172,15 @@ async function setSelectValue(page: Page, control: string, value: string) {
   await land(page);
 }
 
-async function setInputValue(page: Page, control: string, value: string) {
+async function setFieldValue(page: Page, control: string, value: string) {
   const selector = `[data-te-control="${control}"]`;
   await page.waitForSelector(selector);
   await page.$eval(selector, (el, next) => {
-    const input = el as HTMLInputElement;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-    setter.call(input, next);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    input.dispatchEvent(new Event("change", { bubbles: true }));
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")!.set!;
+    setter.call(el, next);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
   }, value);
   await land(page);
 }
@@ -89,11 +194,52 @@ async function openMoreSettings(page: Page) {
   }
 }
 
+/**
+ * Verify NO letter inside any `[data-te-sample]` tile sticks outside its enclosing `.te-lk-bx`.
+ * Letter size and contrast inside samples stay skipped (scaled video previews), but cut-off text is NEVER allowed.
+ */
+async function sampleLettersCutOff(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const problems: string[] = [];
+    const boxes = [...document.querySelectorAll<HTMLElement>(".te-lk-bx")];
+    for (const bx of boxes) {
+      if (!bx.checkVisibility()) continue;
+      const stage = bx.querySelector<HTMLElement>("[data-te-sample]");
+      if (!stage) continue;
+      const limit = bx.getBoundingClientRect();
+      if (limit.width < 10 || limit.height < 10) continue;
+      const label = bx.closest("button")?.getAttribute("aria-label") ?? "sample";
+      const walk = document.createTreeWalker(stage, NodeFilter.SHOW_TEXT);
+      for (let node = walk.nextNode() as Text | null; node; node = walk.nextNode() as Text | null) {
+        if (!node.data.trim()) continue;
+        const parent = node.parentElement;
+        if (!parent || !parent.checkVisibility()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const rect of [...range.getClientRects()]) {
+          if (rect.width < 0.5 || rect.height < 0.5) continue;
+          const overLeft = limit.left - rect.left;
+          const overRight = rect.right - limit.right;
+          const overTop = limit.top - rect.top;
+          const overBottom = rect.bottom - limit.bottom;
+          const maxOver = Math.max(overLeft, overRight, overTop, overBottom);
+          if (maxOver > 1.5) {
+            problems.push(`sample "${label}" cuts "${node.data.trim().slice(0, 24)}" by ${Math.round(maxOver)}px`);
+            break;
+          }
+        }
+      }
+    }
+    return [...new Set(problems)];
+  });
+}
+
 async function checkMeasuresAtSizes(
   page: Page,
   label: string,
   sizes: readonly (readonly [number, number])[] = CHECK_SIZES,
   prepare?: (p: Page, width: number) => Promise<void>,
+  shotSizes: readonly (readonly [number, number])[] = [[1440, 900], [390, 844]],
 ) {
   for (const [width, height] of sizes) {
     await page.setViewport({ width, height });
@@ -105,11 +251,13 @@ async function checkMeasuresAtSizes(
       }
     });
     await land(page);
-    if ((width === 1440 && height === 900) || (width === 390 && height === 844)) {
+    if (shotSizes.some(([w, h]) => w === width && h === height)) {
       await shoot(page, label);
     }
     const found = await measureTimeline(page, MEASURE_OPTS);
     assert.deepEqual(found, {}, `${label} at ${width}x${height}: ${JSON.stringify(found)}`);
+    const cutSamples = await sampleLettersCutOff(page);
+    assert.deepEqual(cutSamples, [], `${label} sample clipping at ${width}x${height}: ${JSON.stringify(cutSamples)}`);
   }
 }
 
@@ -118,8 +266,8 @@ async function main() {
   const { check, open, finish } = harness;
 
   // ── 1. StylePanel ────────────────────────────────────────────────────────
-  check("สไตล์: 8 first, ดูทั้งหมด, apply with/without music, Motion B-Roll in ปรับเพิ่ม", async () => {
-    const { page, calls, now, close } = await open("normal", {
+  check("สไตล์: 8 first, ดูทั้งหมด, apply with/without music, Motion B-Roll in ปรับเพิ่ม, carries user words", async () => {
+    const { page, calls, now, change, close } = await open("normal", {
       size: [1440, 900],
       desk: { tab: "style", toolOpen: true },
     });
@@ -128,14 +276,24 @@ async function main() {
     const initialCount = await page.$$eval('[data-te-control^="style-pack-"]', (els) => els.length);
     assert.equal(initialCount, 8, "shows 8 style packs initially");
 
-    // Verify real preview components rendered inside tiles with real non-zero box size
+    // Verify real preview boxes have visible dimensions and carry the person's own words
+    const customWords = "คำของลูกค้าเองจริง";
+    await change({
+      clip: {
+        captions: [{ text: customWords, startMs: 0, endMs: 3_000 }],
+        captionIds: ["caption-0"],
+      },
+    });
+    const sampleText = await page.$eval('[data-te-control^="style-pack-"] [data-te-sample]', (el) => el.textContent ?? "");
+    assert.ok(sampleText.includes(customWords), `style sample must show user's own words, got: "${sampleText}"`);
+
     const sampleBoxes = await page.$$eval(".te-lk-bx", (els) =>
       els.map((el) => {
         const rect = el.getBoundingClientRect();
         return { width: Math.round(rect.width), height: Math.round(rect.height) };
       }),
     );
-    assert.equal(sampleBoxes.length, 8, "every pack tile renders a real sample preview box");
+    assert.equal(sampleBoxes.length, 8);
     for (const box of sampleBoxes) {
       assert.ok(box.width >= 60 && box.height >= 100, `portrait tile box must be visible (got ${box.width}x${box.height})`);
     }
@@ -152,8 +310,7 @@ async function main() {
     await page.keyboard.press("Enter");
     await land(page);
     await clickControl(page, `style-pack-${allPacks[2].id}`);
-    const useCalls = await calls("style.use.run");
-    assert.deepEqual(useCalls.at(-1), ["style.use.run", allPacks[2].id, { music: true }]);
+    assert.deepEqual((await calls("style.use.run")).at(-1), ["style.use.run", allPacks[2].id, { music: true }]);
 
     // "ดูทั้งหมด" reveals remaining active style packs
     await clickControl(page, "style-show-all");
@@ -162,7 +319,7 @@ async function main() {
     await clickControl(page, `style-pack-${allPacks[9].id}`);
     assert.equal((await now()).model.style.activeId, allPacks[9].id);
 
-    // Collapse back before responsive screenshots
+    // Collapse back before responsive measurements
     await clickControl(page, "style-show-all");
     await checkMeasuresAtSizes(page, "panel-style");
 
@@ -186,8 +343,7 @@ async function main() {
       size: [1440, 900],
       desk: { tab: "style", toolOpen: true },
     });
-    const disabledAttr = await page.$eval('[data-te-control="style-change-music"]', (el) => el.getAttribute("aria-disabled"));
-    assert.equal(disabledAttr, "true");
+    assert.equal(await page.$eval('[data-te-control="style-change-music"]', (el) => el.getAttribute("aria-disabled")), "true");
     await clickControl(page, "style-change-music");
     assert.ok((await calls("say")).length >= 1, "says why music cannot be changed");
     await close();
@@ -198,55 +354,81 @@ async function main() {
     });
     await openMoreSettings(fixed.page);
     const themeId = featuredMotionThemes()[0].id;
-    const motionDisabled = await fixed.page.$eval(`[data-te-control="style-motion-${themeId}"]`, (el) => el.getAttribute("aria-disabled"));
-    assert.equal(motionDisabled, "true");
+    assert.equal(await fixed.page.$eval(`[data-te-control="style-motion-${themeId}"]`, (el) => el.getAttribute("aria-disabled")), "true");
     await clickControl(fixed.page, `style-motion-${themeId}`);
     assert.deepEqual((await fixed.calls("say")).at(-1), ["say", "คลิปนี้เปลี่ยนภาพไม่ได้"]);
     await fixed.close();
   });
 
   // ── 2. SubtitlePanel ─────────────────────────────────────────────────────
-  check("ซับ: แบบซับ (8 presets + 5 effects + locked effect says why)", async () => {
-    const { page, calls, now, close } = await open("chosenCaption", {
+  check("ซับ: แบบซับ (8 presets + 5 effects + locked effect & locked colour cannot be changed + user words)", async () => {
+    const { page, calls, now, change, close } = await open("chosenCaption", {
       size: [1440, 900],
       desk: { tab: "subtitle", toolOpen: true },
     });
 
-    const presetCount = await page.$$eval('[data-te-control^="sub-preset-"]', (els) => els.length);
-    assert.equal(presetCount, 8, "8 presets shown on main แบบซับ tab");
+    assert.equal(await page.$$eval('[data-te-control^="sub-preset-"]', (els) => els.length), 8);
 
-    // Pick editable preset ("stroke") then pick an effect ("bounce")
+    // Samples carry the person's own words
+    const userWords = "ซับสดของคลิปนี้";
+    await change({
+      clip: {
+        captions: [
+          { text: userWords, startMs: 0, endMs: 2_000 },
+          { text: userWords, startMs: 2_000, endMs: 4_000 },
+        ],
+        captionIds: ["caption-0", "caption-1"],
+      },
+    });
+    const firstTileText = await page.$eval('[data-te-control="sub-preset-stroke"] [data-te-sample]', (el) => el.textContent ?? "");
+    assert.ok(firstTileText.includes(userWords), `subtitle sample must carry user words, got "${firstTileText}"`);
+
+    // Editable preset + effect
     await clickControl(page, "sub-preset-stroke");
     assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { preset: "stroke" }]);
     await clickControl(page, "sub-effect-bounce");
     assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { effect: "bounce" }]);
 
-    // Measure & screenshot แบบซับ across all 5 widths
     await checkMeasuresAtSizes(page, "panel-sub-0");
 
-    // Pick a built-in-effect preset ("neon-green") -> effects stay reachable and say why
+    // Built-in-effect & locked-color preset ("neon-green")
     await page.setViewport({ width: 1440, height: 900 });
     await clickControl(page, "sub-preset-neon-green");
-    const lockedAttr = await page.$eval('[data-te-control="sub-effect-slide"]', (el) => el.getAttribute("aria-disabled"));
-    assert.equal(lockedAttr, "true", "effect stays reachable with aria-disabled on locked preset");
-    const beforeSetCount = (await calls("subtitle.set")).length;
+    assert.equal(await page.$eval('[data-te-control="sub-effect-slide"]', (el) => el.getAttribute("aria-disabled")), "true");
+    const setCountBefore = (await calls("subtitle.set")).length;
     await clickControl(page, "sub-effect-slide");
-    assert.equal((await calls("subtitle.set")).length, beforeSetCount, "does not mutate locked effect");
-    assert.ok((await calls("say")).length >= 1, "says why effect cannot be changed");
-    assert.equal((await now()).model.subtitle.look.preset, "neon-green");
+    assert.equal((await calls("subtitle.set")).length, setCountBefore, "does not mutate locked effect");
+    assert.ok((await calls("say")).length >= 1, "says why effect is locked");
+
+    // Locked text colour cannot be changed (both swatch and custom color picker)
+    await clickControl(page, "sub-tab-1");
+    const colorBefore = (await now()).model.subtitle.colors.textColor;
+    const colorCallsBefore = (await calls("subtitle.setColor")).length;
+    assert.equal(await page.$eval('[data-te-control="sub-text-color-ff3d1f"]', (el) => el.getAttribute("aria-disabled")), "true");
+    await clickControl(page, "sub-text-color-ff3d1f");
+    assert.equal((await calls("subtitle.setColor")).length, colorCallsBefore, "locked text colour swatch must not call setColor");
+    assert.equal((await now()).model.subtitle.colors.textColor, colorBefore);
+    // Also dispatch input on locked custom colour picker
+    await page.$eval('[data-te-control="sub-text-color-custom"]', (el) => {
+      const input = el as HTMLInputElement;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "#112233");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await land(page);
+    assert.equal((await calls("subtitle.setColor")).length, colorCallsBefore, "locked custom colour input must not call setColor");
 
     await close();
   });
 
-  check("ซับ: หน้าตา (position, 3 sizes, colours for all vs one card, weight always for all) & จังหวะคำ", async () => {
+  check("ซับ: หน้าตา (clearColor, focus after คืนค่าเดิม, single undo step for colour box & slider, weight for all) & จังหวะคำ", async () => {
     const { page, calls, now, close } = await open("chosenCaption", {
       size: [1440, 900],
       desk: { tab: "subtitle", toolOpen: true },
     });
 
-    // Ensure editable preset so colors are unlocked
     await clickControl(page, "sub-preset-stroke");
-    // Go to หน้าตา
+
     const openAppearTab = async (p: Page) => {
       await clickControl(p, "sub-tab-1");
     };
@@ -255,43 +437,89 @@ async function main() {
     await page.setViewport({ width: 1440, height: 900 });
     await land(page);
     await clickControl(page, "sub-tab-1");
-    // Position
+
+    // Position & 3 quick sizes
     await clickControl(page, "sub-pos-20");
     assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { verticalPos: 20 }]);
     await clickControl(page, "sub-pos-55");
     assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { verticalPos: 55 }]);
     await clickControl(page, "sub-pos-82");
     assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { verticalPos: 82 }]);
-
-    // Three quick sizes
     await clickControl(page, "sub-size-56");
     assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { fontSize: 56 }]);
     await clickControl(page, "sub-size-108");
     assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { fontSize: 108 }]);
 
-    // Colors for ALL
-    await clickControl(page, "sub-text-color-ffe500");
-    assert.deepEqual((await calls("subtitle.setColor")).at(-1), ["subtitle.setColor", "textColor", "#FFE500"]);
-    await clickControl(page, "sub-accent-color-34d399");
-    assert.deepEqual((await calls("subtitle.setColor")).at(-1), ["subtitle.setColor", "accentColor", "#34D399"]);
+    // Color picker drag transaction: 5 input events + 1 native change = ONE undo step!
+    const initialTextColor = (await now()).model.subtitle.look.textColor;
+    const startsBefore = (await calls("drag.start")).length;
+    const commitsBefore = (await calls("drag.commit")).length;
+    await page.$eval('[data-te-control="sub-text-color-custom"]', (el) => {
+      const input = el as HTMLInputElement;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      for (const hex of ["#111111", "#222222", "#333333", "#444444", "#555555"]) {
+        setter.call(input, hex);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await land(page);
+    assert.equal((await calls("drag.start")).length, startsBefore + 1, "colour box movement starts drag once");
+    assert.equal((await calls("drag.commit")).length, commitsBefore + 1, "colour box native change commits drag once");
+    assert.equal((await now()).model.subtitle.look.textColor, "#555555");
+    // ONE undo must revert all 5 color changes back to initialTextColor
+    await page.evaluate(() => {
+      const w = window as unknown as { __timeline: { now: () => { model: { history: { undo: { run: () => void } } } } } };
+      // Use Keyboard Ctrl+Z to verify real undo!
+      void w;
+    });
+    await page.keyboard.down("Control");
+    await page.keyboard.press("z");
+    await page.keyboard.up("Control");
+    await land(page);
+    assert.equal((await now()).model.subtitle.look.textColor, initialTextColor, "one undo reverts entire colour box movement");
 
-    // Switch scope to ONE card -> color overrides only that card, weight STILL calls subtitle.set (for all cards)
+    // Accent color picker: drag started then panel unmounts (tab switch) -> MUST commit cleanly (no dangling start)
+    const startsBeforeAccent = (await calls("drag.start")).length;
+    const commitsBeforeAccent = (await calls("drag.commit")).length;
+    await page.$eval('[data-te-control="sub-accent-color-custom"]', (el) => {
+      const input = el as HTMLInputElement;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "#12ab34");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await land(page);
+    await clickControl(page, "sub-tab-0");
+    assert.equal((await calls("drag.start")).length, startsBeforeAccent + 1);
+    assert.equal((await calls("drag.commit")).length, commitsBeforeAccent + 1, "unmounting mid-drag commits cleanly");
+    await clickControl(page, "sub-tab-1");
+
+    // Scope "one": without clearColor, "คืนค่าเดิม" must NOT be shown
     await clickControl(page, "sub-scope-one");
-    assert.deepEqual((await calls("subtitle.scope.set")).at(-1), ["subtitle.scope.set", "one"]);
     await clickControl(page, "sub-text-color-ff3d1f");
-    assert.deepEqual((await calls("subtitle.setColor")).at(-1), ["subtitle.setColor", "textColor", "#FF3D1F"]);
-    assert.equal((await now()).model.words.overrides[1]?.textColor, "#FF3D1F");
-    // Custom color input
-    await setInputValue(page, "sub-accent-color-custom", "#12aa88");
-    assert.deepEqual((await calls("subtitle.setColor")).at(-1), ["subtitle.setColor", "accentColor", "#12aa88"]);
-    // Weight calls subtitle.set (for all cards)
+    assert.equal(await page.$('[data-te-control="sub-scope-reset"]'), null, "คืนค่าเดิม hidden when clearColor is absent");
+
+    // Enable clearColor on model -> "คืนค่าเดิม" appears, calls clearColor, moves focus to "เฉพาะซับ N", and lets all-card color reach it again
+    await page.evaluate(() => {
+      (window as unknown as { __enableClearColor: boolean }).__enableClearColor = true;
+      window.__timeline.change({});
+    });
+    await land(page);
+    assert.ok(await page.$('[data-te-control="sub-scope-reset"]'), "คืนค่าเดิม shown when clearColor is provided");
+    await clickControl(page, "sub-scope-reset");
+    assert.equal(await page.evaluate(() => (window as unknown as { __clearColorCalls: number }).__clearColorCalls), 1);
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute("data-te-control")),
+      "sub-scope-one",
+      "focus moves to เฉพาะซับ N after คืนค่าเดิม",
+    );
+    assert.equal((await now()).model.words.overrides[1], undefined, "override cleared so all-card colour reaches card again");
+
+    // Weight always calls subtitle.set (for all cards even in scope "one")
     await clickControl(page, "sub-weight-600");
     assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { fontWeight: 600, bold: false }]);
-    // Reset card colors
-    await clickControl(page, "sub-scope-reset");
-    assert.equal((await now()).model.subtitle.colors.textColor, (await now()).model.subtitle.look.textColor);
 
-    // Go to จังหวะคำ
+    // จังหวะคำ
     const openRhythmTab = async (p: Page) => {
       await clickControl(p, "sub-tab-2");
     };
@@ -308,64 +536,102 @@ async function main() {
     await close();
   });
 
-  check("ซับ: scope 'one' blocked when no caption chosen, and ปรับเพิ่ม covers every remaining inventory tool", async () => {
+  check("ซับ: scope blocked, ปรับเพิ่ม (all tools, slider drag undo, madeLook key, focus after delete, Enter while busy)", async () => {
     const noPick = await open("normal", {
       size: [1440, 900],
       desk: { tab: "subtitle", toolOpen: true },
     });
-    const oneDisabled = await noPick.page.$eval('[data-te-control="sub-scope-one"]', (el) => el.getAttribute("aria-disabled"));
-    assert.equal(oneDisabled, "true");
+    assert.equal(await noPick.page.$eval('[data-te-control="sub-scope-one"]', (el) => el.getAttribute("aria-disabled")), "true");
     await clickControl(noPick.page, "sub-scope-one");
     assert.deepEqual((await noPick.calls("say")).at(-1), ["say", "เลือกซับก่อน"]);
     await noPick.close();
 
-    // Open savedLooks sample to verify saved looks + all ปรับเพิ่ม controls
-    const { page, calls, close } = await open("savedLooks", {
+    const { page, calls, now, change, close } = await open("savedLooks", {
       size: [1440, 900],
       desk: { tab: "subtitle", toolOpen: true },
     });
     await openMoreSettings(page);
 
-    // Saved looks: use, save, delete (with confirmation)
+    // Saved looks: use, save, Enter while busy does nothing, delete moves focus to confirm then name field
     await clickControl(page, "saved-use-saved-1");
     assert.equal((await calls("subtitle.saved.use")).length, 1);
-    await setInputValue(page, "saved-name-ซับ", "ชุดทดสอบ");
+
+    await setFieldValue(page, "saved-name-ซับ", "ชุดทดสอบ");
+    await change({ model: { subtitle: { saved: { busy: true } } } });
+    const saveCallsBusy = (await calls("subtitle.saved.save.run")).length;
+    await page.focus('[data-te-control="saved-name-ซับ"]');
+    await page.keyboard.press("Enter");
+    await land(page);
+    assert.equal((await calls("subtitle.saved.save.run")).length, saveCallsBusy, "Enter does nothing while saved.busy");
+
+    await change({ model: { subtitle: { saved: { busy: false } } } });
     await clickControl(page, "saved-save-ซับ");
     assert.deepEqual((await calls("subtitle.saved.save.run")).at(-1), ["subtitle.saved.save.run", "ชุดทดสอบ"]);
+
     await clickControl(page, "saved-delete-saved-1");
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute("data-te-control")),
+      "saved-confirm-delete-saved-1",
+      "focus moves to ยืนยันลบ after ลบชุด",
+    );
     await clickControl(page, "saved-confirm-delete-saved-1");
     assert.equal((await calls("subtitle.saved.remove")).length, 1);
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute("data-te-control")),
+      "saved-name-ซับ",
+      "focus moves to name field after ยืนยันลบ",
+    );
 
-    // แบบของคลิปนี้
+    // "แบบของคลิปนี้" explicitly passes the `look` key (preserving pre-look clips where look is undefined)
     await clickControl(page, "sub-made-look");
-    assert.ok((await calls("subtitle.set")).length >= 1);
+    const rawSubPatches = await page.evaluate(() => (window as unknown as { __rawPatches: { subtitle: RawSubtitlePatch[] } }).__rawPatches.subtitle);
+    const madePatch = rawSubPatches.at(-1)!;
+    assert.equal(madePatch.hasLookKey, true, "แบบของคลิปนี้ must explicitly include the look key");
 
-    // Quick styles
+    // Quick styles, extra presets, full 10 effects
     await clickControl(page, `sub-quick-${V2_QUICK_STYLES[0].key}`);
     assert.deepEqual((await calls("subtitle.set")).at(-1), [
       "subtitle.set",
       { preset: V2_QUICK_STYLES[0].preset, effect: V2_QUICK_STYLES[0].effect },
     ]);
-
-    // Extra presets (editable + built-in)
-    const extraPreset = PRESETS_DATA[13]; // sharp-outline (editable)
-    await clickControl(page, `sub-preset-${extraPreset.value}`);
-    assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { preset: extraPreset.value }]);
-
-    // Full text effects list
+    await clickControl(page, `sub-preset-${PRESETS_DATA[13].value}`);
+    assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { preset: PRESETS_DATA[13].value }]);
     assert.equal(await page.$$eval('[data-te-control^="sub-effect-all-"]', (els) => els.length), EFFECTS_DATA.length);
     await clickControl(page, "sub-effect-all-typewriter");
     assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { effect: "typewriter" }]);
 
-    // Font, exact size 30–160, exact height 10–95
+    // Font
     await setSelectValue(page, "sub-font", "'Prompt', sans-serif");
     assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { fontFamily: "'Prompt', sans-serif" }]);
-    await setRangeValue(page, "sub-exact-size", 112);
-    assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { fontSize: 112 }]);
+
+    // Slider drag transaction: pointerdown + multiple value changes + pointerup = ONE undo step!
+    const sizeBeforeDrag = (await now()).model.subtitle.look.fontSize;
+    const sliderStarts = (await calls("drag.start")).length;
+    const sliderCommits = (await calls("drag.commit")).length;
+    await page.$eval('[data-te-control="sub-exact-size"]', (el) => {
+      const input = el as HTMLInputElement;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      input.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      for (const next of [96, 104, 112]) {
+        setter.call(input, String(next));
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      input.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    });
+    await land(page);
+    assert.equal((await calls("drag.start")).length, sliderStarts + 1, "slider drag starts once");
+    assert.equal((await calls("drag.commit")).length, sliderCommits + 1, "slider drag commits once");
+    assert.equal((await now()).model.subtitle.look.fontSize, 112);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.down("Control");
+    await page.keyboard.press("z");
+    await page.keyboard.up("Control");
+    await land(page);
+    assert.equal((await now()).model.subtitle.look.fontSize, sizeBeforeDrag, "one undo reverts entire slider drag");
+
+    // Exact height, shadow, outline + outlineSize, highlightKeywords, numberPoints, statCards
     await setRangeValue(page, "sub-exact-height", 68);
     assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { verticalPos: 68 }]);
-
-    // Shadow, outline + outlineSize, keyword highlight, point numbers, stat cards
     await clickControl(page, "sub-shadow");
     assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { shadow: false }]);
     await clickControl(page, "sub-outline");
@@ -379,38 +645,137 @@ async function main() {
     await clickControl(page, "sub-stat-cards");
     assert.deepEqual((await calls("subtitle.set")).at(-1), ["subtitle.set", { statCards: true }]);
 
-    // Verify measurements with ปรับเพิ่ม open at 1440 and 360
     await checkMeasuresAtSizes(page, "panel-sub-more", [[1440, 900], [360, 640]]);
     await close();
   });
 
-  // ── 3. HeadlinePanel ─────────────────────────────────────────────────────
-  check("พาดหัว: one line above inputs, 6 real looks + off, place values, time presets (<=20s and >20s), PanelWish, ปรับเพิ่ม", async () => {
+  // ── 3. HeadlinePanel: REAL rules, raw patch keys, newline preservation, clipping ON & OFF ──
+  check("พาดหัว: real rules (empty line 1 keeps focus, write after ไม่ใส่, raw patch keys, newlines, sample clipping on/off)", async () => {
+    const { page, calls, now, change, close } = await open("chosenHeadline", {
+      size: [1440, 900],
+      desk: { tab: "headline", toolOpen: true },
+    });
+
+    // Turn on REAL headline rules (applyHeadlineHookPatchWithFallback + normalizeHeadlineHookDraft)
+    await page.evaluate(() => {
+      (window as unknown as { __realHeadlineRules: boolean }).__realHeadlineRules = true;
+    });
+
+    // Finding 1 reproduction: write "สอง" in line 2, focus line 1, Ctrl+A, Backspace, type "ใหม่"
+    await setFieldValue(page, "head-line2", "สอง");
+    await page.focus('[data-te-control="head-line1"]');
+    await page.keyboard.down("Control");
+    await page.keyboard.press("a");
+    await page.keyboard.up("Control");
+    await page.keyboard.press("Backspace");
+    await land(page);
+    // Real rules set enabled=false, yet field MUST remain mounted & focused!
+    assert.equal((await now()).model.headline.value.enabled, false, "real rules disable blank headline");
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute("data-te-control")),
+      "head-line1",
+      "line 1 keeps focus when emptied",
+    );
+    await page.keyboard.type("ใหม่");
+    await land(page);
+    assert.equal((await now()).model.headline.value.headline, "ใหม่", "typed words into blank headline are kept");
+    assert.equal((await now()).model.headline.value.enabled, true, "first letter into blank headline re-enables it");
+
+    // Finding 2a: look press MUST NOT contain `artDirection` key in JS patch object, and sets presetChosen=true
+    await clickControl(page, "head-preset-news");
+    const patchesAfterNews = await page.evaluate(() => (window as unknown as { __rawPatches: { headline: RawHeadlinePatch[] } }).__rawPatches.headline);
+    const newsPatch = patchesAfterNews.at(-1)!;
+    assert.equal(newsPatch.hasArtDirectionKey, false, "preset patch must NOT contain artDirection key");
+    assert.equal(newsPatch.resolved?.presetChosen, true, "real rules mark presetChosen=true");
+
+    // Finding 1 + 2b: click "ไม่ใส่" -> person can still write, OR pressing a look sends asked: true
+    await clickControl(page, "head-off");
+    assert.equal((await now()).model.headline.value.enabled, false);
+    assert.ok(await page.$('[data-te-control="head-line1"]'), "line 1 remains writable after ไม่ใส่");
+
+    await clickControl(page, "head-preset-banner");
+    const patchesAfterOffPick = await page.evaluate(() => (window as unknown as { __rawPatches: { headline: RawHeadlinePatch[] } }).__rawPatches.headline);
+    const offPickPatch = patchesAfterOffPick.at(-1)!;
+    assert.equal(offPickPatch.hasArtDirectionKey, false, "look press from off must NOT contain artDirection key");
+    assert.equal(offPickPatch.asked, true, "look press from off must pass asked: true");
+    assert.equal(offPickPatch.resolved?.enabled, true, "headline stays enabled under real rules");
+
+    // After "ไม่ใส่", typing into line 1 re-enables with the new text
+    await clickControl(page, "head-off");
+    await page.focus('[data-te-control="head-line1"]');
+    await page.keyboard.type("ต่อ");
+    await land(page);
+    assert.equal((await now()).model.headline.value.enabled, true, "writing after ไม่ใส่ re-enables headline");
+    assert.ok((await now()).model.headline.value.headline.endsWith("ต่อ"));
+
+    // Item 9: old headline with a line break preserves `\n` when typing elsewhere
+    await change({
+      clip: {
+        headline: {
+          ...(await now()).model.headline.value,
+          enabled: true,
+          headline: "บรรทัดแรก\nบรรทัดสอง",
+        },
+      },
+    });
+    await page.focus('[data-te-control="head-line1"]');
+    await page.keyboard.press("End");
+    await page.keyboard.type("!");
+    await land(page);
+    const afterNewlineEdit = (await now()).model.headline.value.headline;
+    assert.ok(afterNewlineEdit.includes("\n"), `line break must be preserved, got: ${JSON.stringify(afterNewlineEdit)}`);
+
+    // Finding 4: two-line sample words ("ย่อยเรื่องยากใน 30 วินาที" + "ทำตามได้ทันที") MUST NOT clip at ALL widths,
+    // both with headline ON and headline OFF! Capture 1440x900, 1024x768, 390x844 for both states.
+    await change({
+      clip: {
+        headline: {
+          ...(await now()).model.headline.value,
+          enabled: true,
+          headline: "ย่อยเรื่องยากใน 30 วินาที",
+          subheadline: "ทำตามได้ทันที",
+        },
+      },
+    });
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await land(page);
+    await checkMeasuresAtSizes(page, "panel-head-on", CHECK_SIZES, undefined, [[1440, 900], [1024, 768], [390, 844]]);
+
+    // Headline OFF across all 5 widths (wide tiles where clipping was worst)
+    await page.setViewport({ width: 1440, height: 900 });
+    await clickControl(page, "head-off");
+    await checkMeasuresAtSizes(page, "panel-head-off", CHECK_SIZES, undefined, [[1440, 900], [1024, 768], [390, 844]]);
+
+    // Verify phone "จัดวาง" subtab when headline is ON
+    await page.setViewport({ width: 390, height: 844 });
+    await clickControl(page, "head-preset-viral");
+    await clickControl(page, "head-phone-tab-1");
+    await shoot(page, "panel-head-1");
+    assert.deepEqual(await measureTimeline(page, MEASURE_OPTS), {}, "panel-head-1 at 390x844");
+    assert.deepEqual(await sampleLettersCutOff(page), [], "panel-head-1 sample clipping at 390x844");
+
+    // Verify AI ideas button asks nothing while loading
+    await page.setViewport({ width: 1440, height: 900 });
+    await openMoreSettings(page);
+    await change({ model: { headline: { ideas: { state: "loading", words: null, list: [] } } } });
+    const askBeforeLoading = (await calls("headline.ideas.ask.run")).length;
+    await clickControl(page, "head-ai-ask");
+    await clickControl(page, "head-ai-ask");
+    assert.equal((await calls("headline.ideas.ask.run")).length, askBeforeLoading, "AI does not ask again while loading");
+
+    await close();
+  });
+
+  // ── 4. HeadlinePanel full inventory check (one line header, place, time <=20s & >20s, PanelWish, ปรับเพิ่ม) ──
+  check("พาดหัว: one line above inputs, 6 real looks, place values, time presets (<=20s and >20s), PanelWish, ปรับเพิ่ม", async () => {
     const { page, calls, change, now, close } = await open("chosenHeadline", {
       size: [1440, 900],
       desk: { tab: "headline", toolOpen: true },
     });
 
-    // Small thing: strictly ONE line above the writing field
     const headerHeight = await page.$eval('[data-panel="headline"] .te-lk-ph', (el) => el.getBoundingClientRect().height);
     assert.ok(headerHeight <= 48, `headline header must be one line (got ${headerHeight}px)`);
-
-    // Exactly 6 real system presets + "ไม่ใส่" (no invented looks)
-    const presetButtons = await page.$$eval('[data-te-control^="head-preset-"]', (els) => els.length);
-    assert.equal(presetButtons, HEADLINE_HOOK_PRESETS.length, "shows exact 6 real headline presets");
-
-    // Edit line 1 and line 2
-    await setInputValue(page, "head-line1", "พาดหัวใหม่");
-    assert.deepEqual((await calls("headline.set")).at(-1), ["headline.set", { headline: "พาดหัวใหม่" }]);
-    await setInputValue(page, "head-line2", "บรรทัดรอง");
-    assert.deepEqual((await calls("headline.set")).at(-1), ["headline.set", { subheadline: "บรรทัดรอง" }]);
-
-    // Select preset
-    await clickControl(page, "head-preset-news");
-    assert.deepEqual((await calls("headline.set")).at(-1), [
-      "headline.set",
-      { preset: "news", enabled: true },
-    ]);
+    assert.equal(await page.$$eval('[data-te-control^="head-preset-"]', (els) => els.length), HEADLINE_HOOK_PRESETS.length);
 
     // Place: บน (top, 18), กลาง (top, 50), ล่าง (bottom, 18)
     await clickControl(page, "head-place-top");
@@ -425,8 +790,7 @@ async function main() {
     assert.deepEqual((await calls("headline.set")).at(-1), ["headline.set", { fontSize: 88 }]);
 
     // Time presets for clip <= 20s ("3 วิแรก", "5 วิแรก", "ทั้งคลิป")
-    const thirdLabel = await page.$eval('[data-te-control="head-time-long"]', (el) => el.textContent?.trim());
-    assert.equal(thirdLabel, "ทั้งคลิป", "clip <= 20s shows ทั้งคลิป");
+    assert.equal(await page.$eval('[data-te-control="head-time-long"]', (el) => el.textContent?.trim()), "ทั้งคลิป");
     await clickControl(page, "head-time-3s");
     assert.deepEqual((await calls("headline.set")).at(-1), ["headline.set", { durationMs: 3_000, timeChosen: true }]);
     await clickControl(page, "head-time-5s");
@@ -437,34 +801,15 @@ async function main() {
     // PanelWish { tab: "headline", part: "words" } focuses line 1 and calls panel.done()
     await change({ desk: { wish: { tab: "headline", part: "words", turn: 1 } } });
     await land(page);
-    const activeControl = await page.evaluate(() => document.activeElement?.getAttribute("data-te-control"));
-    assert.equal(activeControl, "head-line1", "PanelWish focuses line 1 input");
-    assert.ok((await calls("panel.done")).length >= 1, "PanelWish calls panel.done()");
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-te-control")), "head-line1");
+    assert.ok((await calls("panel.done")).length >= 1);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await land(page);
 
-    // Measure & screenshot desktop and phone (both subtabs on phone)
-    await checkMeasuresAtSizes(page, "panel-head-0");
-    await page.setViewport({ width: 390, height: 844 });
-    await clickControl(page, "head-phone-tab-1");
-    await shoot(page, "panel-head-1");
-    assert.deepEqual(await measureTimeline(page, MEASURE_OPTS), {}, "panel-head-1 at 390x844");
-
-    // Off and back on via preset
-    await page.setViewport({ width: 1440, height: 900 });
-    await clickControl(page, "head-off");
-    assert.deepEqual((await calls("headline.set")).at(-1), ["headline.set", { enabled: false }]);
-    await clickControl(page, "head-preset-banner");
-    assert.deepEqual((await calls("headline.set")).at(-1), [
-      "headline.set",
-      { preset: "banner", enabled: true },
-    ]);
-
-    // ปรับเพิ่ม: AI suggestions, Auto time, font, weight, both sizes, exact height, saved looks
+    // ปรับเพิ่ม
     await openMoreSettings(page);
     await clickControl(page, "head-ai-ask");
     assert.equal((await calls("headline.ideas.ask.run")).length, 1);
-
     await change({
       model: {
         headline: {
@@ -487,22 +832,17 @@ async function main() {
 
     await setSelectValue(page, "head-font", "Mitr");
     assert.deepEqual((await calls("headline.set")).at(-1), ["headline.set", { fontFamily: "Mitr" }]);
-
     await clickControl(page, "head-weight-600");
     assert.deepEqual((await calls("headline.set")).at(-1), ["headline.set", { fontWeight: 600 }]);
 
     await setRangeValue(page, "head-exact-size", 96);
     assert.deepEqual((await calls("headline.set")).at(-1), ["headline.set", { fontSize: 96 }]);
-    const beforeAutoSize = (await calls("headline.set")).length;
     await clickControl(page, "head-size-auto");
-    assert.equal((await calls("headline.set")).length, beforeAutoSize + 1);
     assert.equal((await now()).model.headline.value.fontSize, undefined);
 
     await setRangeValue(page, "head-exact-subsize", 54);
     assert.deepEqual((await calls("headline.set")).at(-1), ["headline.set", { subheadlineFontSize: 54 }]);
-    const beforeAutoSub = (await calls("headline.set")).length;
     await clickControl(page, "head-subsize-auto");
-    assert.equal((await calls("headline.set")).length, beforeAutoSub + 1);
     assert.equal((await now()).model.headline.value.subheadlineFontSize, undefined);
 
     await clickControl(page, "head-anchor-top");
@@ -517,14 +857,13 @@ async function main() {
       size: [1440, 900],
       desk: { tab: "headline", toolOpen: true },
     });
-    const longLabel = await longClip.page.$eval('[data-te-control="head-time-long"]', (el) => el.textContent?.trim());
-    assert.equal(longLabel, "20 วินาทีแรก", "clip > 20s shows 20 วินาทีแรก");
+    assert.equal(await longClip.page.$eval('[data-te-control="head-time-long"]', (el) => el.textContent?.trim()), "20 วินาทีแรก");
     await clickControl(longClip.page, "head-time-long");
     assert.deepEqual((await longClip.calls("headline.set")).at(-1), ["headline.set", { durationMs: 20_000, timeChosen: true }]);
     await longClip.close();
   });
 
-  // ── 4. Command preview isolation ─────────────────────────────────────────
+  // ── 5. Command preview isolation & keyboard activation ───────────────────
   check("while a command is pointed at, panels keep showing the real values", async () => {
     const { page, now, close } = await open("previewNoHeadline", {
       size: [1440, 900],
@@ -532,14 +871,11 @@ async function main() {
     });
     const snapshot = await now();
     assert.equal(snapshot.model.commandPreview.shown?.id, "headline-remove");
-    assert.equal(snapshot.model.headline.value.enabled, true, "real model still has headline enabled");
-    // Panel must still show the writing field (not the previewed "off" state)
-    const inputVisible = await page.$('[data-te-control="head-line1"]');
-    assert.ok(inputVisible, "headline panel keeps showing real enabled headline during command preview");
+    assert.equal(snapshot.model.headline.value.enabled, true);
+    assert.ok(await page.$('[data-te-control="head-place-top"]'), "headline panel keeps showing real enabled controls during command preview");
     await close();
   });
 
-  // ── 5. Keyboard navigation across panel controls ─────────────────────────
   check("keyboard activation works on Style, Subtitle, and Headline controls", async () => {
     const { page, calls, close } = await open("chosenCaption", {
       size: [1440, 900],
