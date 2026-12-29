@@ -718,7 +718,7 @@ export type PresenterTool = {
  */
 export type TimelineNotice = {
   /** "pictures-later": the export box was closed on that state. Its words are `PICTURES_LATER`. */
-  id: "save-failed" | "offline" | "newer-subtitles" | "agent" | "subtitle-note" | "spoken-length" | "presenter-place" | "pictures-failed" | "pictures-later";
+  id: "save-failed" | "offline" | "newer-subtitles" | "agent" | "subtitle-note" | "spoken-length" | "presenter-place" | "pictures-failed" | "pictures-later" | "export";
   tone: "trouble" | "news";
   words: string;
   /** At most two. */
@@ -775,11 +775,10 @@ export type TimelineExportState =
       schedulePost: (() => void) | null;
       /** "ทำตอนต่อไป" */
       followUp: Command;
-      /** ISO. How long the file is kept. Null: not known. */
-      keptUntil: string | null;
+      changeOrder?: () => void;
     }
   /** 6. `words`: the server's own Thai sentence, else "ทำไฟล์ไม่ได้ ลองอีกครั้งนะ". `plans`: a link to the prices helps. */
-  | { step: "failed"; words: string; plans: boolean }
+  | { step: "failed"; words: string; plans: boolean; signIn?: boolean }
   /**
    * 6. No file was made: pictures wait, and none can be put in for nothing this hour. `words` is `PICTURES_LATER`. Nothing
    * is lost and nothing was charged. `start` ("ลองอีกครั้ง") can be pressed and may bring the same answer.
@@ -814,8 +813,13 @@ export type TimelineExportInput = {
     | "setThenMakeFile" | "afterPicturesAreIn" | "puttingPicturesIn" | "windows" | "agentChanges" | "captions" | "expiringGrant"
     | "offline" | "saveNow"
   > & {
-    /** Pictures the clip has not taken, and another way from picture to picture: they go in before the file. */
-    editor?: Pick<PostPhaseEditor, "pendingBrollEditCount">;
+    status?: ClipSession["status"];
+    draftRevision?: number | null;
+    project?: { canRunProjectOperation: () => boolean; activeExportJobId: string | null };
+    /** Picture count includes changes to transitions. The banner also covers edits without individual marks. */
+    editor?: Pick<PostPhaseEditor, "pendingBrollEditCount"> & Partial<Pick<PostPhaseEditor,
+      "firstEmptyCaption" | "pendingEditBanner" | "dualTikTokExport" | "setDualTikTokExport"
+    >>;
   };
   model: Omit<TimelineEditorModel, "exporting">;
   withoutMusicToo: Switch | null;
