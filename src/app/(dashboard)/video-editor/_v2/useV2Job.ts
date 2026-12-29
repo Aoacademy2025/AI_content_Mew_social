@@ -122,6 +122,8 @@ export type SubmitExportInput = {
   newerOwnRevision?: () => Promise<number | "none" | null>;
   /** EP5 U7: music changed in the Post phase — omitted = the base render's own audio. */
   backgroundMusic?: BackgroundMusicEdit;
+  /** How loud the voice is, 0 to 2 — omitted = as the base render has it. */
+  voiceVolume?: number;
 };
 
 export type SubmitResult = {
@@ -587,6 +589,7 @@ export function useV2Job(p: V2Project, clip?: {
       ...(typeof expectedPendingRevision === "number" ? { expectedPendingRevision } : {}),
       ...(typeof input.expectedProjectRevision === "number" ? { expectedProjectRevision: input.expectedProjectRevision } : {}),
       ...(input.backgroundMusic ? { backgroundMusic: input.backgroundMusic } : {}),
+      ...(input.voiceVolume === undefined ? {} : { voiceVolume: input.voiceVolume }),
       ...(forClip ? { reuseUnchanged: true } : {}),
     });
     // An open order is sent again as it was. A clip page does so only while it still says the same:

@@ -100,6 +100,8 @@ function editorPropsOf(p: ReturnType<typeof useV2Project>, draft: ClipDraft, job
     onHeadlineHookChange: p.setHeadlineHook,
     backgroundMusic: p.backgroundMusic,
     onBackgroundMusicChange: p.setBackgroundMusic,
+    voiceVolume: p.voiceVolume,
+    onVoiceVolumeChange: p.setVoiceVolume,
     logoEligible: p.canUseLogoOverlay,
     logoEntitlement: p.logoEntitlement,
     logoEntitlementStalled: p.logoEntitlementStalled,
@@ -434,8 +436,10 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
       // That is about the words, and the project was answered for: only headline, logo, music and style are taken over.
       latest.current.p.chooseServerProjectDraft();
       await rendered();
-      const { headlineHook, logoOverlay, backgroundMusic, templateId } = latest.current.p;
-      latest.current.editor.putWork({ title: headlineHook, logo: logoOverlay, music: backgroundMusic, templateId: templateId ?? null });
+      const { headlineHook, logoOverlay, backgroundMusic, voiceVolume, templateId } = latest.current.p;
+      latest.current.editor.putWork({
+        title: headlineHook, logo: logoOverlay, music: backgroundMusic, voice: voiceVolume, templateId: templateId ?? null,
+      });
       await rendered();
       return;
     }

@@ -184,6 +184,8 @@ export type WebDraftOverlays = {
   headlineHook?: HeadlineHookConfig | null;
   logoOverlay?: LogoOverlayConfig | null;
   backgroundMusic?: BackgroundMusicEdit | null;
+  /** 0 to 2, 0 is silent. `null`: as the clip was made. */
+  voiceVolume?: number | null;
 };
 
 /** What the body of `PUT /api/editor-projects/:id/subtitle-draft` may carry beside the words. */

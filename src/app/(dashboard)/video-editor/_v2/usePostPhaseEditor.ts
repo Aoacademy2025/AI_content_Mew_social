@@ -11,7 +11,7 @@
 import { externalWindowStates } from "@/lib/external-media";
 import {
   applyPicturesPatch, draftAdditions, draftPictures, joinPatches, mergePictures, patchIsEmpty, picturesDiff, refreshPendingWindowMedia, savedPictures,
-  webPendingWindowEdits, NO_PICTURES, type DraftPictures, type PicturesPatch,
+  structureAndMovement, webPendingWindowEdits, NO_PICTURES, type DraftPictures, type PicturesPatch,
 } from "./pending-edit-view";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast as sonnerToast, type ExternalToast } from "sonner";
@@ -92,16 +92,17 @@ import {
   type CutawayBrollSegment,
 } from "@/lib/cutaway-plan";
 import {
-  mergeWindowEdits,
   resolveBrollExportSource,
   type BrollExportSource,
 } from "@/lib/broll-rerender";
 import { brollWindowSpans } from "@/lib/broll-spans";
+import { hasNewStructure, mergedWindows, moveJointNow, numberHalves, placesNow, windowsNow } from "@/lib/broll-windows-now";
 import {
   effectiveBrollFit,
   effectiveBrollTransition,
   isBrollTransition,
   type BrollFit,
+  type BrollMovement,
   type BrollTransition,
   type BrollTransitionEdit,
 } from "@/lib/broll-window-style";
@@ -149,6 +150,7 @@ import type { SubtitleSaveItem, SubtitleSaveQueue } from "./subtitle-save-queue"
 import {
   applyObservedPreviewAudio,
   baseBackgroundMusicEdit,
+  baseVoiceVolume,
   DEFAULT_PREVIEW_AUDIO_STATE,
   setPreviewAudioVolume,
   speechSegments,
@@ -189,6 +191,12 @@ export type WindowEdit = {
   motionTemplate?: MotionTemplateConfig;
   /** `src` is the picture the clip was first made with. The draft takes it from the server's own record. */
   original?: true;
+  /** How a picture that stands still moves (ADR 0075). Absent: nobody chose. */
+  movement?: BrollMovement;
+  /** The second half of this window, cut at `startSec` (ADR 0074). */
+  splitFrom?: number;
+  /** Taken away: the one before it plays on. */
+  removed?: true;
 };
 
 export type PendingBrollIntent = "export" | "new-project";
@@ -233,6 +241,8 @@ export type ClipWork = {
   logo: LogoOverlayConfig | undefined;
   /** Undefined: the clip's own. */
   music: BackgroundMusicEdit | undefined;
+  /** How loud the voice is. Undefined: as the clip was made. */
+  voice: number | undefined;
   layers: EditorLayerVisibility;
 };
 /** `windows`: whole changes for some of them. `null`: nothing waits there. */
@@ -249,7 +259,7 @@ const comesLater = (code: unknown) => code === FREE_RERENDERS_USED_CODE;
 
 /** What only an AI agent puts into a draft. */
 const agentPart = (draft: WebPendingEditDraft | null | undefined) => JSON.stringify(
-  draft && !draft.webOnly ? [draft.headlineHook ?? null, draft.backgroundMusic ?? null, draft.windowEdits ?? [], draft.brollTransition ?? null] : null,
+  draft && !draft.webOnly ? [draft.headlineHook ?? null, draft.backgroundMusic ?? null, draft.voiceVolume ?? null, draft.windowEdits ?? [], draft.brollTransition ?? null] : null,
 );
 
 const samePictures = (left: DraftPictures, right: DraftPictures) => (
@@ -260,6 +270,12 @@ const windowsAlone = (windows: ReadonlyMap<number, WindowEdit>): DraftPictures =
 const inOneRender = (windows: ReadonlyMap<number, WindowEdit>, transition: BrollTransition | undefined): DraftPictures => ({
   ...windowsAlone(windows), ...(transition ? { transition } : {}),
 });
+
+/** The pictures of a config, by number. */
+const baseWindowsOf = (config: unknown): unknown[] | null => {
+  const { bgVideos } = (config ?? {}) as { bgVideos?: unknown };
+  return Array.isArray(bgVideos) ? bgVideos : null;
+};
 
 type CaptionEditSnapshot = {
   captions: V2Caption[];
@@ -306,6 +322,9 @@ const ignoreBackgroundMusicChange = (_next: BackgroundMusicEdit | undefined, _mi
   void _next;
   void _mirror;
 };
+const ignoreVoiceVolumeChange = (_next: number | undefined) => {
+  void _next;
+};
 const ignoreProjectSaveRetry = () => undefined;
 const alwaysReadyForProjectOperation = () => true;
 const ignoreReloadPendingEdit = async () => null;
@@ -334,6 +353,9 @@ export type UsePostPhaseEditorOptions = {
   backgroundMusic?: BackgroundMusicEdit;
   /** `mirror` = the music Step 2 should re-render with (defaults to `next`). */
   onBackgroundMusicChange?: (next: BackgroundMusicEdit | undefined, mirror?: BackgroundMusicEdit) => void;
+  /** How loud the voice is in the project (undefined = as the video was made). */
+  voiceVolume?: number;
+  onVoiceVolumeChange?: (next: number | undefined) => void;
   logoEligible?: boolean;
   projectSaveStatus?: LogoProjectSaveStatus;
   onRetryProjectSave?: () => void;
@@ -446,6 +468,8 @@ export function usePostPhaseEditor(
     onHeadlineHookChange = ignoreHeadlineHookChange,
     backgroundMusic,
     onBackgroundMusicChange = ignoreBackgroundMusicChange,
+    voiceVolume,
+    onVoiceVolumeChange = ignoreVoiceVolumeChange,
     logoEligible = false,
     projectSaveStatus = "idle",
     onRetryProjectSave = ignoreProjectSaveRetry,
@@ -515,6 +539,8 @@ export function usePostPhaseEditor(
   const [musicOverride, setMusicOverrideState] = useState<BackgroundMusicEdit | undefined>(
     () => pendingDraft?.backgroundMusic,
   );
+  /** Apart from the music: another song leaves the voice as loud as it was. */
+  const [voiceOverride, setVoiceOverrideState] = useState<number | undefined>(() => pendingDraft?.voiceVolume);
   /** With `savePictures`: the logo of an agent's draft (`null`: none). Undefined: the project's. */
   const [logoOverride, setLogoOverride] = useState<LogoOverlayConfig | null | undefined>(
     () => (savePictures ? draftPictures(pendingDraft).overlays?.logoOverlay : undefined),
@@ -592,9 +618,9 @@ export function usePostPhaseEditor(
   const pictures = useMemo<DraftPictures | null>(() => (savePictures ? {
     ...inOneRender(windowEdits, savesTransition ? brollTransitionDraft ?? undefined : undefined),
     overlays: overAgentDraft
-      ? { headlineHook: headlineOverride ?? null, logoOverlay: logoOverride ?? null, backgroundMusic: musicOverride ?? null }
+      ? { headlineHook: headlineOverride ?? null, logoOverlay: logoOverride ?? null, backgroundMusic: musicOverride ?? null, voiceVolume: voiceOverride ?? null }
       : null,
-  } : null), [savePictures, savesTransition, windowEdits, brollTransitionDraft, overAgentDraft, headlineOverride, logoOverride, musicOverride]);
+  } : null), [savePictures, savesTransition, windowEdits, brollTransitionDraft, overAgentDraft, headlineOverride, logoOverride, musicOverride, voiceOverride]);
   const currentSubtitleState = useMemo<SubtitleDraftState>(
     () => ({ captions, overrides, cfg, cardLen, tailHoldMs, ...(pictures ? { pictures } : {}) }),
     [captions, overrides, cfg, cardLen, tailHoldMs, pictures],
@@ -670,11 +696,8 @@ export function usePostPhaseEditor(
   /** The base as the next file has it: with the pictures that still wait. */
   const nextConfig = useMemo(() => {
     const base = previewConfig as { bgVideos?: unknown[] } | null;
-    const merged = windowEdits.size && Array.isArray(base?.bgVideos) ? mergeWindowEdits(
-      base.bgVideos, Array.from(windowEdits, ([index, e]) => ({ ...e, index, start: e.startSec, end: e.endSec })),
-    ) : null;
-    return merged && !("error" in merged)
-      ? { ...base, bgVideos: retimeMotionWindows(merged.bgVideos, preview?.words, preview?.captions) } : base;
+    const merged = windowEdits.size && Array.isArray(base?.bgVideos) ? mergedWindows(base.bgVideos, windowEdits) : null;
+    return merged ? { ...base, bgVideos: retimeMotionWindows(merged, preview?.words, preview?.captions) } : base;
   }, [previewConfig, windowEdits, preview?.words, preview?.captions]);
   /** The title a style puts on the screen over these cards, also when none is saved. */
   const titleOnScreen = useCallback(
@@ -784,6 +807,10 @@ export function usePostPhaseEditor(
   }
 
   const changedMusic = musicOverride ?? backgroundMusic;
+  const madeVoiceVolume = baseVoiceVolume(preview?.config);
+  const chosenVoiceVolume = voiceOverride ?? voiceVolume;
+  /** Undefined: the voice is as loud as the clip was made with, so there is nothing to do. */
+  const changedVoiceVolume = chosenVoiceVolume === madeVoiceVolume ? undefined : chosenVoiceVolume;
   const baseMusic = useMemo(() => baseBackgroundMusicEdit(preview?.config), [preview?.config]);
   // Same voice the burn re-mixes (backgroundMusicVoiceFile on the server): without one the music
   // cannot be changed, so the panel says so and the export never sends a change.
@@ -835,6 +862,14 @@ export function usePostPhaseEditor(
     touchTool("backgroundMusic");
     setMusicOverrideState(next);
     onBackgroundMusicChange(next);
+  }
+
+  /** Undefined: as the clip was made. */
+  function setVoiceVolume(next: number | undefined) {
+    touchTool("voiceVolume");
+    const level = next === undefined || next === madeVoiceVolume ? undefined : Math.min(2, Math.max(0, next));
+    setVoiceOverrideState(level);
+    onVoiceVolumeChange(level);
   }
 
   function resetBackgroundMusic() {
@@ -956,18 +991,13 @@ export function usePostPhaseEditor(
     () => brollWindowSpans(previewConfig, totalDurationMs),
     [previewConfig, totalDurationMs],
   );
+  const baseWindows = baseWindowsOf(previewConfig);
+  /** The pictures as they will be, with what waits. Everything that shows or counts pictures reads this. */
   const brollTimelineSpans = useMemo(
-    () => baseBrollTimelineSpans
-      .map((span) => {
-        const edit = windowEdits.get(span.index);
-        return {
-          ...span,
-          startMs: typeof edit?.startSec === "number" ? edit.startSec * 1_000 : span.startMs,
-          endMs: typeof edit?.endSec === "number" ? edit.endSec * 1_000 : span.endMs,
-        };
-      })
-      .sort((left, right) => left.startMs - right.startMs),
-    [baseBrollTimelineSpans, windowEdits],
+    () => windowsNow(baseWindows, windowEdits, baseBrollTimelineSpans).map((now) => ({
+      ...baseBrollTimelineSpans.find(({ index }) => index === now.baseIndex)!, ...now,
+    })),
+    [baseWindows, baseBrollTimelineSpans, windowEdits],
   );
   useEffect(() => {
     if (
@@ -1133,7 +1163,7 @@ export function usePostPhaseEditor(
     return {
       ...pictures,
       overlays: pictures.overlays
-        ?? { headlineHook: headlineHook ?? null, logoOverlay: projectLogo ?? null, backgroundMusic: backgroundMusic ?? null },
+        ?? { headlineHook: headlineHook ?? null, logoOverlay: projectLogo ?? null, backgroundMusic: backgroundMusic ?? null, voiceVolume: voiceVolume ?? null },
     };
   }
 
@@ -1166,10 +1196,11 @@ export function usePostPhaseEditor(
     if (changed?.windows.length) setWindowEditsState(new Map(held.windows));
     if (changed?.transition !== undefined) setBrollTransitionDraft(changed.transition);
     const tools = held.overlays && before.overlays ? changed?.overlays ?? {}
-      : held.overlays ?? (before.overlays ? { headlineHook: null, logoOverlay: undefined, backgroundMusic: null } : {});
+      : held.overlays ?? (before.overlays ? { headlineHook: null, logoOverlay: undefined, backgroundMusic: null, voiceVolume: null } : {});
     if ("headlineHook" in tools) setHeadlineOverrideState(tools.headlineHook ?? undefined);
     if ("logoOverlay" in tools) setLogoOverride(tools.logoOverlay);
     if ("backgroundMusic" in tools) setMusicOverrideState(tools.backgroundMusic ?? undefined);
+    if ("voiceVolume" in tools) setVoiceOverrideState(tools.voiceVolume ?? undefined);
     currentSubtitleStateRef.current = { ...currentSubtitleStateRef.current, pictures: held };
     if (!samePictures(subtitleBaselineRef.current.pictures ?? NO_PICTURES, onServer)) {
       subtitleBaselineRef.current = { ...subtitleBaselineRef.current, pictures: onServer };
@@ -1180,6 +1211,7 @@ export function usePostPhaseEditor(
 
   /** The windows still follow one another: what touched still touches, and nothing overlaps. */
   function picturesFit({ windows }: DraftPictures): boolean {
+    if (hasNewStructure(windows)) return placesNow(baseWindows ?? [], windows) !== null;
     const spans = baseBrollTimelineSpans.map(({ index, startMs, endMs }) => {
       const { startSec, endSec } = windows.get(index) ?? {};
       return { startMs, endMs, from: startSec === undefined ? startMs : startSec * 1_000, to: endSec === undefined ? endMs : endSec * 1_000 };
@@ -1210,7 +1242,7 @@ export function usePostPhaseEditor(
       const kept: WebDraftOverlays = {};
       const { overlays: own } = withTools();
       for (const name of ownToolsRef.current) {
-        const agents = name === "headlineHook" ? "headline" as const : name === "backgroundMusic" ? "music" as const : null;
+        const agents = name === "headlineHook" ? "headline" as const : name === "backgroundMusic" || name === "voiceVolume" ? "music" as const : null;
         Object.assign(agents && draft?.agentChanges?.other.includes(agents) ? lostTools : kept, { [name]: own?.[name] ?? null });
       }
       ownToolsRef.current.clear();
@@ -1676,10 +1708,14 @@ export function usePostPhaseEditor(
     if (pendingApplyRef.current) return false;
     const { pictures: held } = currentSubtitleStateRef.current;
     if (held && picturesDiff(windowsAlone(windowEdits), windowsAlone(held.windows))) return false;
-    const next = new Map(windowEdits);
+    let next = new Map(windowEdits);
     for (const { index, edit } of edits) {
       if (edit && Object.values(edit).some((value) => value !== undefined)) next.set(index, edit);
       else next.delete(index);
+    }
+    if (baseWindows && (hasNewStructure(next) || hasNewStructure(windowEdits))) {
+      next = numberHalves(baseWindows, next);
+      if (!placesNow(baseWindows, next)) return false;
     }
     commitWindowEdits(next);
     trackEvent("editor_broll_edit_staged", {
@@ -1693,9 +1729,14 @@ export function usePostPhaseEditor(
    * removes only the timing fields while preserving any staged asset/visibility edit. */
   function moveBrollBoundary(leftIndex: number, targetMs: number): number | null {
     if (pendingApplyRef.current) return null;
+    const currentLeft = brollTimelineSpans.find((span) => span.index === leftIndex);
+    if (baseWindows && hasNewStructure(windowEdits)) {
+      const moved = moveJointNow(baseWindows, windowEdits, leftIndex, targetMs);
+      if (moved && moved.boundaryMs !== currentLeft?.endMs) commitWindowEdits(moved.edits);
+      return moved?.boundaryMs ?? null;
+    }
     const move = calculateBrollBoundaryMove(brollTimelineSpans, leftIndex, targetMs);
     if (!move) return null;
-    const currentLeft = brollTimelineSpans.find((span) => span.index === leftIndex);
     if (
       currentLeft
       && Math.abs(move.boundaryMs - currentLeft.endMs) <= BROLL_TIMELINE_TOLERANCE_MS
@@ -1759,12 +1800,15 @@ export function usePostPhaseEditor(
   }
   /** The base window (rendered config) this editor stages edits against. */
   function baseBrollWindow(index: number): { transition?: unknown; fit?: unknown } | null {
-    const bgVideos = (previewConfig as { bgVideos?: unknown } | null)?.bgVideos;
-    const raw = Array.isArray(bgVideos) ? bgVideos[index] : null;
+    const raw = baseWindows?.[inBase(index)];
     return raw && typeof raw === "object" ? raw as { transition?: unknown; fit?: unknown } : null;
   }
 
   /** EP5 #11 / U3: a window's transition/fit after its staged edit — what the next apply renders. */
+  function inBase(index: number): number {
+    return windowEdits.get(index)?.splitFrom ?? index;
+  }
+
   function brollWindowStyle(index: number) {
     const staged = windowEdits.get(index);
     const base = baseBrollWindow(index);
@@ -1830,7 +1874,7 @@ export function usePostPhaseEditor(
     if (typeof staged?.enabled === "boolean") return staged.enabled;
     const bgVideos = (previewConfig as { bgVideos?: unknown } | null)?.bgVideos;
     if (!Array.isArray(bgVideos)) return true;
-    const raw = bgVideos[index];
+    const raw = bgVideos[inBase(index)];
     if (!raw || typeof raw !== "object") return true;
     const entry = raw as Record<string, unknown>;
     if (typeof entry.brollEnabled === "boolean") return entry.brollEnabled;
@@ -1916,6 +1960,7 @@ export function usePostPhaseEditor(
         ...(e.transition ? { transition: e.transition } : {}),
         ...(e.fit ? { fit: e.fit } : {}),
         ...(e.motionTemplate ? { motionTemplate: e.motionTemplate } : {}),
+        ...structureAndMovement(e),
       }));
       operation = {
         version: 1, accountId, projectId, sourceJobId,
@@ -2645,6 +2690,7 @@ export function usePostPhaseEditor(
     if (!sameVideo || !known?.overlays) {
       setHeadlineOverrideState(pendingDraft?.headlineHook);
       setMusicOverrideState(pendingDraft?.backgroundMusic);
+      setVoiceOverrideState(pendingDraft?.voiceVolume);
       setLogoOverride(known?.overlays && overlays ? overlays.logoOverlay : undefined);
     }
     setConfigOverride(null);
@@ -2747,6 +2793,7 @@ export function usePostPhaseEditor(
     setHeadlineOverrideState(draft.headlineHook);
     // EP5 U7: same rule — a draft without music falls back to the project's own choice.
     setMusicOverrideState(draft.backgroundMusic);
+    setVoiceOverrideState(draft.voiceVolume);
     // Review B1 (PR #593): this effect is the ONLY place a draft that arrives after the lazy
     // useState initializers (the normal case, and the 409 stale_revision reload) gets applied —
     // tailHoldMs was missing here, so an agent-set hold silently read back as 0 in the web, and
@@ -3014,10 +3061,12 @@ export function usePostPhaseEditor(
   /** The windows of a kept copy, on top of what is here now: as much of them as fits the clip. */
   function windowsBack({ windows }: PicturesPatch): { windows: DraftPictures["windows"] | null; all: boolean } {
     const now = currentSubtitleStateRef.current.pictures ?? NO_PICTURES;
-    const known = windows.filter(([index]) => baseBrollTimelineSpans.some((span) => span.index === index));
+    const known = windows.filter(([index, { splitFrom }]) => (
+      Boolean(splitFrom) || now.windows.get(index)?.splitFrom !== undefined || baseBrollTimelineSpans.some((span) => span.index === index)));
     const next = applyPicturesPatch(now, { windows: known, overlays: {} });
     if (picturesFit(next)) return { windows: known.length > 0 ? next.windows : null, all: known.length === windows.length };
-    const timeless = known.map(([index, { startSec: _startSec, endSec: _endSec, ...parts }]): PicturesPatch["windows"][number] => [index, parts]);
+    // A split or a delete is nothing without its place, so it goes as a whole.
+    const timeless = known.filter(([, { splitFrom, removed }]) => splitFrom === undefined && removed === undefined).map(([index, { startSec: _startSec, endSec: _endSec, ...parts }]): PicturesPatch["windows"][number] => [index, parts]);
     return { windows: applyPicturesPatch(now, { windows: timeless, overlays: {} }).windows, all: false };
   }
   /** Said in the detailed editor before the person answers: the video has other pictures since, so not all of it fits. */
@@ -3042,6 +3091,7 @@ export function usePostPhaseEditor(
       setMusicOverrideState(overlays.backgroundMusic);
       onBackgroundMusicChange(overlays.backgroundMusic);
     }
+    if (overlays.voiceVolume !== undefined) setVoiceVolume(overlays.voiceVolume ?? undefined);
   }
 
   function restoreSubtitleDraft(): boolean {
@@ -3459,10 +3509,11 @@ export function usePostPhaseEditor(
     templateId: activeTemplateId,
     logo: logoOverlay,
     music: changedMusic && JSON.stringify(changedMusic) !== JSON.stringify(baseMusic.edit) ? changedMusic : undefined,
+    voice: changedVoiceVolume,
     layers: { avatar: avatarIsOn, subtitles: subtitlesAreOn },
   }), [
     captions, overrides, cardLen, cfg, tailHoldMs, windowEdits, brollTransitionDraft, savedTitle, activeTemplateId, logoOverlay,
-    changedMusic, baseMusic, avatarIsOn, subtitlesAreOn,
+    changedMusic, baseMusic, changedVoiceVolume, avatarIsOn, subtitlesAreOn,
   ]);
 
   /** Puts parts back as they were. All of them, or none: false while pictures go in and one of the parts is about pictures. */
@@ -3489,6 +3540,7 @@ export function usePostPhaseEditor(
       setMusicOverrideState(parts.music);
       onBackgroundMusicChange(parts.music);
     } else if ("music" in parts) resetBackgroundMusic();
+    if ("voice" in parts) setVoiceVolume(parts.voice);
     if (parts.layers) {
       if (parts.layers.avatar !== persistedLayerVisibility.avatar) rememberPlaceInFilm();
       onLayerVisibilityChange(parts.layers);
@@ -3505,8 +3557,8 @@ export function usePostPhaseEditor(
   }
 
   // What the person has chosen by the time an export is answered.
-  const projectToolsRef = useRef({ headlineHook, headlineOverride, changedMusic, logoOverlay });
-  useEffect(() => { projectToolsRef.current = { headlineHook, headlineOverride, changedMusic, logoOverlay }; });
+  const projectToolsRef = useRef({ headlineHook, headlineOverride, changedMusic, chosenVoiceVolume, logoOverlay });
+  useEffect(() => { projectToolsRef.current = { headlineHook, headlineOverride, changedMusic, chosenVoiceVolume, logoOverlay }; });
 
   /** Clip pages get an answer for every press, and put waiting pictures in before it (`putPicturesIn`). */
   async function exportVideo(pendingConfirmed = false): Promise<ClipExportResult | undefined> {
@@ -3584,11 +3636,13 @@ export function usePostPhaseEditor(
         return clip && (saved ? refusal("failed") : refusal("stale_revision"));
       }
       const exportMusic = changedMusic && musicVoiceSrc ? changedMusic : undefined;
+      const exportVoice = musicVoiceSrc ? changedVoiceVolume : undefined;
       const baseConfigSfx = (preview?.config as { sfxMode?: unknown } | undefined)?.sfxMode;
       const baseAlreadyHasAudibleSfx =
         baseConfigSfx === "subtle"
         && preview?.avatarMode !== "direct"
-        && !exportMusic;
+        && !exportMusic
+        && exportVoice === undefined;
       const effectiveOverlaySfx =
         cfg.sfxMode === "subtle" && !baseAlreadyHasAudibleSfx ? "subtle" : "none";
       // HERO-214: Enforce the active Card Line Budget at export time so increasing
@@ -3650,6 +3704,7 @@ export function usePostPhaseEditor(
           return own;
         },
         ...(exportMusic ? { backgroundMusic: exportMusic } : {}),
+        ...(exportVoice === undefined ? {} : { voiceVolume: exportVoice }),
       });
       // Without an answer it may have arrived all the same.
       if (result.ok || result.status === 0 || (result.status ?? 0) >= 500) {
@@ -3697,6 +3752,7 @@ export function usePostPhaseEditor(
       // What is in the file is no newer than what an agent changes from now on.
       if (tools.headlineOverride === headlineOverride) ownToolsRef.current.delete("headlineHook");
       if (tools.changedMusic === changedMusic) ownToolsRef.current.delete("backgroundMusic");
+      if (tools.chosenVoiceVolume === chosenVoiceVolume) ownToolsRef.current.delete("voiceVolume");
       if (tools.logoOverlay === logoOverlay) ownToolsRef.current.delete("logoOverlay");
       if (clip) {
         // The page stays, so words may have been typed while the order was on its way.
@@ -3713,6 +3769,7 @@ export function usePostPhaseEditor(
       if (!clip || tools.changedMusic === exportMusic) {
         if (exportMusic) onBackgroundMusicChange(exportMusic);
       }
+      if (exportVoice !== undefined && (!clip || tools.chosenVoiceVolume === chosenVoiceVolume)) onVoiceVolumeChange(exportVoice);
       if (headlineOverride === undefined && headlineHook === undefined && resolvedHeadlineHook.enabled) {
         onHeadlineHookChange(resolvedHeadlineHook);
       }
@@ -3946,6 +4003,9 @@ export function usePostPhaseEditor(
     },
     setBackgroundMusic,
     resetBackgroundMusic,
+    /** `value`: 0 to 2, 0 is silent. Not `available`: the clip has no voice file of its own. */
+    voiceVolume: { value: changedVoiceVolume ?? madeVoiceVolume, changed: changedVoiceVolume !== undefined, made: madeVoiceVolume, available: !!musicVoiceSrc },
+    setVoiceVolume,
     selectHeadlineSuggestion,
     generateHeadlineSuggestions,
     previewConfig,
