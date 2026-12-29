@@ -1248,11 +1248,20 @@ async function checkEntry() {
   const { openStudio } = await import("./clip-studio-server.ts");
   type Clip = Awaited<ReturnType<Awaited<ReturnType<typeof openStudio>>["clip"]>>;
   const opening = openHarness({ frame: true, view: ENTRY, stubs: ENTRY_STUBS });
-  // The page alone, with a session that is what the check says.
+  // The page alone, with the sample clip in the state the check says.
   const alone = openTimelineHarness({
     view: `import { TimelineEditorPage } from "${TIMELINE_FOLDER}/TimelineEditorPage";
-const View = ({ props }) => { window.__status = props.status; return <TimelineEditorPage projectId="p" onLeave={(why) => window.__timeline.calls.push(["onLeave", why])} />; };`,
-    stubs: { "../use-clip-session": `export const useClipSession = () => ({ status: window.__status, baseJobId: "job-1", reload: () => window.__timeline.calls.push(["reload"]) });` },
+const called = (...what) => { window.__timeline.calls.push(what); };
+const ways = { baseJobId: "job-1", reload: () => called("reload"), saveNow: async () => { called("saveNow"); return true; }, project: {}, editor: {} };
+const onLeave = (why) => called("onLeave", why);
+const View = ({ model, session, props }) => {
+  window.__given = { model, session: { ...session, ...ways, status: props.status } };
+  return <TimelineEditorPage projectId="p" onLeave={onLeave} />;
+};`,
+    stubs: {
+      "../use-clip-session": "export const useClipSession = () => window.__given.session;",
+      "./use-timeline-editor": "export const useTimelineEditor = () => window.__given;",
+    },
   });
   const studio = await openStudio(Promise.all([opening, alone]));
   const { check, open, finish } = await opening;
@@ -1727,9 +1736,9 @@ const View = ({ props }) => { window.__status = props.status; return <TimelineEd
       await said.close();
     }
   });
-  for (const status of ["file_only", "gone"]) check(`the page gives the shell back once: ${status}`, async () => {
+  for (const status of ["file_only", "gone"]) check(`the page gives the shell back once, after a last chance to save: ${status}`, async () => {
     const { calls, close } = await openPage("normal", { answer: words, props: { status } });
-    assert.deepEqual(await calls(), [["onLeave", { why: status, jobId: "job-1" }]]);
+    assert.deepEqual(await calls(), [["saveNow"], ["onLeave", { why: status, jobId: "job-1" }]]);
     await close();
   });
   await finish();

@@ -31,7 +31,7 @@ const MEASURE_OPTS = { skip: "[data-te-sample]" } as const;
  * - record raw JS patch keys (not JSON-stripped) on `window.__rawPatches`
  * - optionally enable the real `applyHeadlineHookPatchWithFallback` + `normalizeHeadlineHookDraft`
  *   rules between `HeadlinePanel` and the sample model (`window.__realHeadlineRules = true`)
- * - optionally supply `subtitle.clearColor` (`window.__enableClearColor = true`) without touching fixtures
+ * - leave `subtitle.clearColor` out, as a model may, or supply it (`window.__enableClearColor = true`)
  */
 const PARTS = `
 import {
@@ -69,7 +69,7 @@ function WrappedSubtitlePanel({ model, phone }) {
               window.__timeline.change({ clip: { overrides: nextOverrides } });
             },
           }
-        : {}),
+        : { clearColor: undefined }),
     },
   };
   return <SubtitlePanel model={wrappedModel} phone={phone} />;

@@ -1034,8 +1034,9 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
           : { look: { ...clip.look, [which]: colour } }),
         clearColor: () => {
           if (!one || !clip.overrides[captionAt]) return;
-          const { [captionAt]: _, ...others } = clip.overrides;
-          edit({ overrides: others });
+          const overrides = { ...clip.overrides };
+          delete overrides[captionAt];
+          edit({ overrides });
         },
         cardLen: clip.cardLen, setCardLen: (cardLen) => edit({ cardLen }),
         found: { pointNumbers: false, statCards: { count: 0, words: null } },

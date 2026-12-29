@@ -12,7 +12,7 @@ import { PICTURES_LATER } from "../src/app/(dashboard)/video-editor/_v2/timeline
 import type { StudioClip } from "./clip-studio-server.ts";
 import { CLIP, openTimelineStudio } from "./timeline-studio-harness.mts";
 
-const { studio, harness, check, until, addressOf, ready, visit, saved, seen, elsewhere, act, undo, redo, steps, texts, said, ids, noticeIds, choose } = await openTimelineStudio();
+const { studio, harness, check, until, addressOf, ready, visit, saved, seen, elsewhere, act, undo, redo, steps, texts, ids, noticeIds, choose } = await openTimelineStudio();
 
 const type = (page: Page, place: number, text: string) => act(page, (model, [at, words]) => model.words.setText(at, words), [place, text] as const);
 const headline = (page: Page, words: string) => act(page, (model, text) => model.headline.set({ headline: text, enabled: true }), words);
