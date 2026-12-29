@@ -33,6 +33,8 @@ export function useProjectMenu({
   const [projects, setProjects] = useState<ProjectMenuItem[]>([]);
   const [projectTotal, setProjectTotal] = useState(0);
   const [projectsReloadRevision, setProjectsReloadRevision] = useState(0);
+  const [prevOpen, setPrevOpen] = useState(open);
+  const [openSeq, setOpenSeq] = useState(0);
   const [loadState, setLoadState] = useState<{ key: string | null; error: string | null }>({
     key: null,
     error: null,
@@ -40,6 +42,12 @@ export function useProjectMenu({
   const [projectFilter, setProjectFilter] = useState<ProjectStatusFilter>("all");
   const [deleteProject, setDeleteProject] = useState<ProjectMenuItem | null>(null);
   const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
+
+  const nextOpenSeq = open && !prevOpen ? openSeq + 1 : openSeq;
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) setOpenSeq(nextOpenSeq);
+  }
 
   const activeProjectIdRef = useRef(activeProjectId);
   const callbacksRef = useRef({ onError, onSuccess, onArchiveActive });
@@ -66,7 +74,7 @@ export function useProjectMenu({
     };
   }, []);
 
-  const fetchKey = open ? `${activeProjectId ?? ""}:${projectsReloadRevision}` : null;
+  const fetchKey = open ? `${nextOpenSeq}:${activeProjectId ?? ""}:${projectsReloadRevision}` : null;
 
   useEffect(() => {
     if (!fetchKey) return;
