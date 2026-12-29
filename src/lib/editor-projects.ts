@@ -1,3 +1,6 @@
+import { backgroundMusicVoiceFile, VOICE_UNAVAILABLE } from "./background-music.server";
+import { isVoiceVolume } from "./background-music";
+import { validHeadlineTiming } from "./headline-hook";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { parseVideoJobOutput } from "@/lib/mcp/video-job";
@@ -383,6 +386,20 @@ export async function updateEditorProject(
   try {
     project = await withTransientSqliteRetry(() => prisma.$transaction(async (tx) => {
       await assertExactEditorProjectPointers(tx, userId, projectId, data);
+      if (data.draftJson) {
+        const saved = JSON.parse(data.draftJson);
+        if (saved?.headlineHook && !validHeadlineTiming(saved.headlineHook)) {
+          throw Object.assign(new Error("invalid_headline_hook"), { code: "invalid_headline_hook" });
+        }
+        if (saved?.voiceVolume !== undefined) {
+          if (!isVoiceVolume(saved.voiceVolume)) throw Object.assign(new Error("invalid_voice_volume"), { code: "invalid_voice_volume" });
+          const project = await tx.editorProject.findFirst({ where: { id: projectId, userId }, select: { activeJobId: true } });
+          const id = data.activeJobId === undefined ? project?.activeJobId : data.activeJobId;
+          const source = id && await tx.videoJob.findFirst({ where: { id, projectId, userId, status: "done" }, select: { outputJson: true } });
+          const preview = source && parseVideoJobOutput(source.outputJson)?.preview;
+          if (!preview || !backgroundMusicVoiceFile(preview)) throw Object.assign(new Error(VOICE_UNAVAILABLE), { code: "voice_unavailable" });
+        }
+      }
       const updated = await tx.editorProject.updateMany({
         where: {
           id: projectId,

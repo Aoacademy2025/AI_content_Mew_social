@@ -3,7 +3,7 @@ import { settleCaptions } from "../lib/overlay-caption-placement";
 import React from "react";
 import { AbsoluteFill, Audio, Freeze, Img, OffthreadVideo, Sequence, useCurrentFrame, useVideoConfig } from "remotion";
 import { logoOverlayFrame } from "../lib/logo-overlay";
-import { headlineHookEndFrame } from "../lib/headline-hook";
+import { headlineHookEndFrame, headlineStartFrame } from "../lib/headline-hook";
 import { bgmEnvelopeGainAt, normalizeAudioMix, speechSegments } from "../lib/background-music";
 import { planStatCardsForCaptions } from "../lib/stat-cards";
 import { effectiveSfxMode, getTransitionSfxDataUrl, planTransitionSfxCues } from "../lib/transition-sfx";
@@ -73,9 +73,10 @@ export function SubtitleOverlayComposition({
   const preset: SubtitleStylePreset = subtitleStylePreset ?? "stroke";
   const textEffect: SubtitleTextEffect = subtitleTextEffect ?? "pop";
   const accentColor = subtitleAccentColor ?? "#FFE500";
-  const headlineHook = requestedTitle && faceSafePlacement
-    ? rememberedPlan("burn title", [requestedTitle, shotFaceZones, keywordPopups], () => positionOpeningTitle(requestedTitle, shotFaceZones, keywordPopups.length ? keywordPopups[0]?.topPercent : null))
+  const headlineHook = requestedTitle && (faceSafePlacement || requestedTitle.wholeClip)
+    ? rememberedPlan("burn title", [requestedTitle, shotFaceZones, keywordPopups], () => positionOpeningTitle(requestedTitle, faceSafePlacement ? shotFaceZones : undefined, keywordPopups.length ? keywordPopups[0]?.topPercent : null))
     : requestedTitle;
+  const hookStartFrame = headlineStartFrame(headlineHook, fps);
   const hookEndFrame = headlineHookEndFrame(headlineHook, fps, durationInFrames);
   // EP5 U7: the music was changed after creation. The base carries voice + the OLD music baked
   // together, so it is muted and the voice track is mixed with the new music instead.
@@ -98,6 +99,7 @@ export function SubtitleOverlayComposition({
           enabled: true,
           look,
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
+          headlineStartMs: headlineHook?.startMs,
           totalDurationMs: (baseDurationInFrames / fps) * 1000,
           shots: faceSafePlacement ? shotFaceZones : undefined,
           motionCards,
@@ -113,11 +115,12 @@ export function SubtitleOverlayComposition({
       ? sfxCues
       : planTransitionSfxCues({
           sfxMode: "subtle",
-          hasOpeningHook: Boolean(headlineHook?.enabled && hookEndFrame > 0),
+          hasOpeningHook: Boolean(headlineHook?.enabled && !hookStartFrame && hookEndFrame > 0),
+          headlineStartMs: headlineHook?.enabled ? headlineHook.startMs : undefined,
           punchCueTimesSec: keywordPopups
             .filter((p) => p.isHighlight)
             .map((p) => p.start / fps),
-          totalDurationSec: baseDurationInFrames / fps,
+          totalDurationSec: (hookStartFrame ? durationInFrames : baseDurationInFrames) / fps,
         }))
     : (sfxCues && sfxCues.length > 0 ? sfxCues : []);
   const storySfxCues = planStoryOverlaySfxCues(resolvedStoryOverlays, baseDurationInFrames / fps);
@@ -128,7 +131,7 @@ export function SubtitleOverlayComposition({
     fps,
     faceSafePlacement: faceSafePlacement !== false,
     resolveFaceBoxesAtMs,
-    headlineHook: headlineHook as { enabled?: boolean; topPercent?: number } | undefined,
+    headlineHook,
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
   }), { fps, headlineHook, hookEndFrame, motionCards, look }));
@@ -267,12 +270,13 @@ export function SubtitleOverlayComposition({
           resolveFaceBoxesAtMs={resolveFaceBoxesAtMs}
           activeSubtitleBands={coordinatedSubtitles}
           headlineHookEndMs={hookEndMs}
+          headlineStartMs={headlineHook?.startMs}
         />
       )}
 
-      {headlineHook?.enabled && hookEndFrame > 0 && (
-        <Sequence from={0} durationInFrames={hookEndFrame} layout="none">
-          <HeadlineHookOverlay hook={headlineHook} durationInFrames={hookEndFrame} />
+      {headlineHook?.enabled && hookEndFrame > hookStartFrame && (
+        <Sequence from={hookStartFrame} durationInFrames={hookEndFrame - hookStartFrame} layout="none">
+          <HeadlineHookOverlay hook={headlineHook} durationInFrames={hookEndFrame - hookStartFrame} />
         </Sequence>
       )}
 

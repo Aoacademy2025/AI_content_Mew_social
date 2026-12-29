@@ -55,6 +55,7 @@ export type PlanTransitionSfxOptions = {
   punchCueTimesSec?: readonly number[];
   /** Whether an opening visual hook (`headlineHook`) is enabled at t=0. */
   hasOpeningHook?: boolean;
+  headlineStartMs?: number;
   /** Total video duration in seconds. */
   totalDurationSec?: number;
   /** Minimum spacing between two SFX cues in seconds (default 1.8s). */
@@ -82,7 +83,11 @@ export function planTransitionSfxCues(opts: PlanTransitionSfxOptions): Transitio
 
   const candidates: Array<{ timeSec: number; kind: TransitionSfxKind }> = [];
 
-  if (opts.hasOpeningHook) {
+  const entry = opts.headlineStartMs && opts.headlineStartMs > 0 ? (opts.headlineStartMs + 80) / 1000 : 0;
+  const delayed = entry < totalDurationSec ? entry : 0;
+  if (delayed) {
+    candidates.push({ timeSec: delayed, kind: "pop" });
+  } else if (opts.hasOpeningHook) {
     candidates.push({ timeSec: 0.08, kind: "pop" });
   }
 
@@ -105,6 +110,9 @@ export function planTransitionSfxCues(opts: PlanTransitionSfxOptions): Transitio
   let lastTimeSec = -Infinity;
 
   for (const candidate of candidates) {
+    if (delayed && (candidate.timeSec !== delayed || candidate.kind !== "pop")
+      && Math.abs(candidate.timeSec - delayed) < minGapSec) continue;
+    if (delayed && candidate.timeSec < delayed && selected.length >= maxCues - 1) continue;
     if (selected.length >= maxCues) break;
     if (candidate.timeSec - lastTimeSec < minGapSec) continue;
     const durationSec = candidate.kind === "whoosh" ? 0.22 : 0.12;

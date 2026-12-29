@@ -22,7 +22,8 @@ import { mcpPublicOrigin } from "@/lib/mcp/tools";
 import { mcpImageReply } from "@/lib/mcp/tool-reply";
 import { prepareBrollRenderAssets, renderedWindowSpansMs, type BrollCoverageAsset } from "@/lib/broll-coverage";
 import { prepareFilledWindowRenderAssets } from "@/lib/broll-placeholders";
-import { headlineHookEndFrame } from "@/lib/headline-hook";
+import { subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
+import { headlineHookEndFrame, headlineStartFrame } from "@/lib/headline-hook";
 import { canManageBrandMark, getBrandAssetPath } from "@/lib/brand-assets.server";
 import { resolveBrandVisualAccess } from "@/lib/brand-visual-rollout.server";
 import { resolveEffectiveEntitlement } from "@/lib/entitlements";
@@ -549,10 +550,9 @@ export async function getPreviewFrameTool(user: User, args: PreviewFrameArgs) {
 
   const { headlineHook } = plan.burn;
   const hookEndFrame = headlineHook ? headlineHookEndFrame(headlineHook, RENDER_FPS, totalFrames) : 0;
-  const headline = !!headlineHook?.enabled && frame < hookEndFrame;
-  const captionIndex = headline
-    ? -1
-    : burn.keywordPopups.findIndex((popup) => popup.text.trim() && frame >= popup.start && frame < popup.end);
+  const headline = !!headlineHook?.enabled && frame >= headlineStartFrame(headlineHook, RENDER_FPS) && frame < hookEndFrame;
+  const captionIndex = burn.keywordPopups.findIndex((popup) => popup.text.trim() && frame >= popup.start && frame < popup.end
+    && (!headline || headlineHook.wholeClip || (headlineHook.startMs && !subtitleWaitsForHeadline(popup.topPercent ?? 72, headlineHook))));
   const totalMs = Date.now() - startedAt;
   // One line per still: latency + which bundle served it. No ids beyond the job, no content.
   console.log(`[get_preview_frame] job=${held.root.id} frame=${frame} composition=${plan.compositionId} bundle=${serve.source} bundleMs=${serve.bundleMs} renderMs=${still.renderMs} totalMs=${totalMs} bytes=${still.jpeg.length}`);

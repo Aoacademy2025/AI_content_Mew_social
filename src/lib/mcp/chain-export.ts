@@ -651,7 +651,8 @@ async function planChainExport(preview: ChainPreviewRow): Promise<ChainExportPla
   const sfxCues = sfxMode === "subtle"
     ? planTransitionSfxCues({
         sfxMode: "subtle",
-        hasOpeningHook: Boolean(initialHeadlineHook?.enabled),
+        hasOpeningHook: Boolean(initialHeadlineHook?.enabled && !initialHeadlineHook.startMs),
+        headlineStartMs: initialHeadlineHook?.enabled ? initialHeadlineHook.startMs : undefined,
         brollStartTimesSec: rawBgVideos
           .filter((v) => v && v.brollEnabled !== false && Boolean(v.src) && typeof v.start === "number")
           .map((v) => v.start as number),

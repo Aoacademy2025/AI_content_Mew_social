@@ -19,7 +19,7 @@ import {
   type FaceBox,
 } from "@/lib/face-safe-placement";
 import { getFfmpegPath } from "@/lib/ffmpeg-path";
-import { headlineHookEndFrame, titleEnterMs } from "@/lib/headline-hook";
+import { headlineHookEndFrame, headlineStartFrame, titleEnterMs } from "@/lib/headline-hook";
 import { settleCaptions } from "@/lib/overlay-caption-placement";
 import { positionOpeningTitle } from "@/lib/title-placement";
 import { isCurrentLook, type Look } from "@/lib/look";
@@ -192,6 +192,7 @@ export function computeOverlayFrameSchedule(
   const popups = Array.isArray(cfg.keywordPopups) ? cfg.keywordPopups : [];
 
   const hookEndFrame = headlineHookEndFrame(cfg.headlineHook, fps, totalFrames);
+  const hookStartFrame = headlineStartFrame(cfg.headlineHook, fps);
   const hookActiveUntilFrame = cfg.headlineHook?.enabled && hookEndFrame > 0 ? hookEndFrame : 0;
 
   const plannedStatCards = cfg.subtitleStatCards
@@ -206,6 +207,7 @@ export function computeOverlayFrameSchedule(
           enabled: true,
           look: cfg.look,
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
+          headlineStartMs: cfg.headlineHook?.startMs,
           totalDurationMs: ((totalFrames - (cfg.tailHoldFrames ?? 0)) / fps) * 1000,
           shots: cfg.faceSafePlacement === false ? undefined : cfg.shotFaceZones,
           motionCards: cfg.motionCards,
@@ -227,17 +229,18 @@ export function computeOverlayFrameSchedule(
     cfg.storyOverlays,
     (totalFrames / fps) * 1000,
   );
+  const placedTitle = cfg.headlineHook && (cfg.faceSafePlacement !== false || cfg.headlineHook.wholeClip)
+    ? positionOpeningTitle(cfg.headlineHook, cfg.faceSafePlacement !== false ? shotFaceZones : undefined, popups.length ? popups[0]?.topPercent : null)
+    : cfg.headlineHook;
   const coordinatedSubtitles = settleCaptions(coordinateSubtitlePopups({
     popups,
     fps,
     faceSafePlacement: cfg.faceSafePlacement !== false,
     resolveFaceBoxesAtMs,
-    headlineHook: cfg.headlineHook && cfg.faceSafePlacement !== false
-      ? positionOpeningTitle(cfg.headlineHook, shotFaceZones, popups.length ? popups[0]?.topPercent : null)
-      : cfg.headlineHook,
+    headlineHook: placedTitle,
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
-  }), { fps, headlineHook: cfg.headlineHook, hookEndFrame, motionCards: cfg.motionCards, look: cfg.look });
+  }), { fps, headlineHook: placedTitle?.wholeClip ? placedTitle : cfg.headlineHook, hookEndFrame, motionCards: cfg.motionCards, look: cfg.look });
 
   const leaderFrames = new Int32Array(totalFrames);
   const uniqueSet = new Set<number>();
@@ -252,7 +255,7 @@ export function computeOverlayFrameSchedule(
   const hasStoryOverlays = resolvedStoryOverlays.length > 0;
 
   for (let f = 0; f < totalFrames; f += 1) {
-    const hookActive = f < hookActiveUntilFrame;
+    const hookActive = f >= hookStartFrame && f < hookActiveUntilFrame;
     const currentMs = (f / fps) * 1000;
     const statActive =
       plannedStatCards.length > 0 && findActiveStatCard(plannedStatCards, currentMs) !== null;
@@ -400,6 +403,7 @@ export function computeBurnRenderPlan(
   const enableSynthetic = opts.enableSyntheticAnimations !== false && (!hasLogo || hasPreRenderedLogo);
 
   const hookEndFrame = headlineHookEndFrame(cfg.headlineHook, fps, totalFrames);
+  const hookStartFrame = headlineStartFrame(cfg.headlineHook, fps);
   const hookActiveUntilFrame = cfg.headlineHook?.enabled && hookEndFrame > 0 ? hookEndFrame : 0;
   const hookDurMs = (hookEndFrame / fps) * 1000;
   const hookExitStartMs = Math.max(0, hookDurMs - 220);
@@ -416,6 +420,7 @@ export function computeBurnRenderPlan(
           enabled: true,
           look: cfg.look,
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
+          headlineStartMs: cfg.headlineHook?.startMs,
           totalDurationMs: ((totalFrames - (cfg.tailHoldFrames ?? 0)) / fps) * 1000,
           shots: cfg.faceSafePlacement === false ? undefined : cfg.shotFaceZones,
           motionCards: cfg.motionCards,
@@ -437,17 +442,18 @@ export function computeBurnRenderPlan(
     cfg.storyOverlays,
     (totalFrames / fps) * 1000,
   );
+  const placedTitle = cfg.headlineHook && (cfg.faceSafePlacement !== false || cfg.headlineHook.wholeClip)
+    ? positionOpeningTitle(cfg.headlineHook, cfg.faceSafePlacement !== false ? shotFaceZones : undefined, popups.length ? popups[0]?.topPercent : null)
+    : cfg.headlineHook;
   const coordinatedSubtitles = settleCaptions(coordinateSubtitlePopups({
     popups,
     fps,
     faceSafePlacement: cfg.faceSafePlacement !== false,
     resolveFaceBoxesAtMs,
-    headlineHook: cfg.headlineHook && cfg.faceSafePlacement !== false
-      ? positionOpeningTitle(cfg.headlineHook, shotFaceZones, popups.length ? popups[0]?.topPercent : null)
-      : cfg.headlineHook,
+    headlineHook: placedTitle,
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
-  }), { fps, headlineHook: cfg.headlineHook, hookEndFrame, motionCards: cfg.motionCards, look: cfg.look });
+  }), { fps, headlineHook: placedTitle?.wholeClip ? placedTitle : cfg.headlineHook, hookEndFrame, motionCards: cfg.motionCards, look: cfg.look });
 
   const actions: BurnFrameAction[] = new Array(totalFrames);
   const uniqueSet = new Set<number>();
@@ -474,7 +480,7 @@ export function computeBurnRenderPlan(
   void width;
 
   for (let f = 0; f < totalFrames; f += 1) {
-    const hookActive = f < hookActiveUntilFrame;
+    const hookActive = f >= hookStartFrame && f < hookActiveUntilFrame;
     const currentMs = (f / fps) * 1000;
     const statActive =
       plannedStatCards.length > 0 && findActiveStatCard(plannedStatCards, currentMs) !== null;
@@ -518,7 +524,7 @@ export function computeBurnRenderPlan(
       !statActive &&
       !storyActive &&
       activeSubIndices.length === 0 &&
-      currentMs >= titleEnterMs(cfg.headlineHook) &&
+      (f - hookStartFrame) / fps * 1000 >= titleEnterMs(cfg.headlineHook) &&
       currentMs <= hookExitStartMs
     ) {
       if (hookPlateauLeader === null) {
@@ -1409,11 +1415,12 @@ async function prepareBurnAudio(opts: {
         ? cfg.sfxCues
         : planTransitionSfxCues({
             sfxMode: "subtle",
-            hasOpeningHook: Boolean(cfg.headlineHook?.enabled && hookEndFrame > 0),
+            hasOpeningHook: Boolean(cfg.headlineHook?.enabled && !cfg.headlineHook.startMs && hookEndFrame > 0),
+            headlineStartMs: cfg.headlineHook?.enabled ? cfg.headlineHook.startMs : undefined,
             punchCueTimesSec: popups
               .filter((p) => p.isHighlight)
               .map((p) => p.start / fps),
-            totalDurationSec: baseDurationInFrames / fps,
+            totalDurationSec: (cfg.headlineHook?.startMs ? durationInFrames : baseDurationInFrames) / fps,
           })
       : cfg.sfxCues && cfg.sfxCues.length > 0
         ? cfg.sfxCues
@@ -1555,9 +1562,47 @@ async function prepareBurnAudio(opts: {
     }
   }
 
+  // Leave AAC headroom before quantizing. Apply one common gain to the
+  // entire mix only when necessary, preserving the requested balance.
+  if (mix?.voiceEdited) {
+    let peak = 0;
+    for (const sample of mixBuf) peak = Math.max(peak, Math.abs(sample));
+    if (peak > 0.85) {
+      const gain = 0.85 / peak;
+      for (let i = 0; i < mixBuf.length; i++) mixBuf[i] *= gain;
+    }
+  }
   const wavPath = path.join(tmpDir, "burn-audio.wav");
   writeStereo16BitWav(wavPath, mixBuf);
   return { mode: "wav_file", wavPath };
+}
+
+/** Remotion's normal mix may saturate before encoding. For an explicit
+ * voice edit, use exactly the same floating-point mixer as the fast burn
+ * and stream-copy the finished pictures. No pass for legacy exports. */
+export async function muxEditedVoice(
+  cfg: SubtitleOverlayConfig, video: string, rendersDir: string, fps: number, durationInFrames: number, cancel: CancelSignal,
+) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "voice-mix-"));
+  const output = video + ".voice.mp4";
+  const controller = new AbortController();
+  cancel(() => controller.abort());
+  const context = { signal: controller.signal, liveChildren: new Set<ChildProcess>() };
+  try {
+    const audio = await prepareBurnAudio({
+      cfg, localVideoPath: video, tmpDir, rendersDir, fps, durationInFrames,
+      baseDurationInFrames: Math.max(1, durationInFrames - Math.round(cfg.tailHoldFrames ?? 0)), ...context,
+    });
+    if (audio.mode !== "wav_file") throw new Error("Voice audio unavailable");
+    await runTrackedExecFile(getFfmpegPath(), [
+      "-v", "error", "-y", "-i", video, "-i", audio.wavPath, "-map", "0:v:0", "-map", "1:a:0",
+      "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output,
+    ], context);
+    fs.renameSync(output, video);
+  } finally {
+    fs.rmSync(output, { force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 export type FastSubtitleBurnOutcome =

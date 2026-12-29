@@ -1151,6 +1151,7 @@ export async function POST(req: Request) {
         resolvedAudioMix = {
           voiceFile: mixVoice,
           voiceVolume: mixNumber(rawAudioMix.voiceVolume),
+          ...(rawAudioMix.voiceEdited === true ? { voiceEdited: true } : {}),
           ...(mixBgm ? { bgmFile: mixBgm } : {}),
           bgmVolume: mixNumber(rawAudioMix.bgmVolume),
           ducking: rawAudioMix.ducking === true,

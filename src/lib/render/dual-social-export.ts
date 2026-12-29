@@ -51,6 +51,8 @@ export type BuildDualTikTokExportInput = {
   /** Local filesystem path or HTTP URL to the clean voiceover audio (optional when clip-only). */
   voiceSource?: string | null;
   voiceVolume?: number;
+  voiceEdited?: boolean;
+  headlineStartMs?: number;
   /** Optional native-audio B-roll clips (`keepClipAudio: true`). */
   clipAudioSources?: readonly DualExportClipAudioSource[];
   /** Explicit or planned SFX cues. */
@@ -117,6 +119,7 @@ export async function createDualTikTokSoundMp4(
 
     // 1. Voice track (if present)
     const resolvedVoice = input.voiceSource ? resolveRef(input.voiceSource) : null;
+    if (input.voiceEdited && !resolvedVoice) return { ok: false, reason: "voice_file_unresolved" };
     if (resolvedVoice) {
       inputArgs.push("-i", resolvedVoice);
       const idx = nextInputIdx++;
@@ -162,7 +165,7 @@ export async function createDualTikTokSoundMp4(
     const baseSfx = input.sfxCues && input.sfxCues.length > 0
       ? [...input.sfxCues]
       : effectiveSfxMode(input.sfxMode) === "subtle"
-        ? planTransitionSfxCues({ sfxMode: "subtle", totalDurationSec: durationSec })
+        ? planTransitionSfxCues({ sfxMode: "subtle", headlineStartMs: input.headlineStartMs, totalDurationSec: durationSec })
         : [];
     const storySfx = planStoryOverlaySfxCues(input.storyOverlays, durationSec);
     const allCues = [...baseSfx, ...storySfx].filter(
@@ -188,8 +191,17 @@ export async function createDualTikTokSoundMp4(
     }
 
     // Mix without amix's 1/N attenuation (`normalize=0` on newer ffmpeg, or compensate `volume=${mixLabels.length}` on 4.4)
+    // On an edited voice, pad short sources so amix's denominator stays
+    // fixed. Disable the limiter's automatic make-up gain.
+    if (input.voiceEdited) {
+      for (let i = 1; i < mixLabels.length; i++) {
+        filterParts.push(`${mixLabels[i]}apad[padded${i}]`);
+        mixLabels[i] = `[padded${i}]`;
+      }
+    }
+    const limiter = input.voiceEdited ? "limit=0.85:level=0" : "limit=0.95";
     filterParts.push(
-      `${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=first:dropout_transition=0,volume=${mixLabels.length},alimiter=limit=0.95[aout]`,
+      `${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=first:dropout_transition=0,volume=${mixLabels.length},alimiter=${limiter}[aout]`,
     );
 
     const tmpOut = `${input.outputMp4Path}.part.mp4`;
@@ -229,6 +241,7 @@ export async function createDualTikTokSoundMp4(
     }
 
     fs.renameSync(tmpOut, input.outputMp4Path);
+    if (input.voiceEdited) return { ok: true, outputMp4Path: input.outputMp4Path, loudnessApplied: false };
     const loudnorm = await normalizeFinalAudioLoudness(input.outputMp4Path).catch(() => ({
       applied: false as const,
       reason: "loudnorm_threw",

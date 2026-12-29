@@ -170,6 +170,7 @@ export async function enqueueEditorExport(input: {
    * `audioMix` from server-held data; a client-sent `audioMix` is never trusted.
    */
   backgroundMusic?: unknown;
+  voiceVolume?: unknown;
   /**
    * The clip pages (plan 2026-12-24, section 2): answer with the export that already holds exactly
    * this content instead of making the file again, and refuse to export around picture changes the
@@ -220,8 +221,8 @@ export async function enqueueEditorExport(input: {
     return refuse(400, "invalid_editor_snapshot", "ข้อมูลสถานะล่าสุดของหน้าตัดต่อไม่ถูกต้อง");
   }
 
-  if (input.backgroundMusic !== undefined && input.backgroundMusic !== null) {
-    const mix = await buildBackgroundMusicAudioMix(user.id, input.backgroundMusic, parsed.preview);
+  if (input.backgroundMusic != null || input.voiceVolume !== undefined) {
+    const mix = await buildBackgroundMusicAudioMix(user.id, input.backgroundMusic, parsed.preview, input.voiceVolume);
     if (!mix.ok) return refuse(400, mix.error, mix.message);
     subtitleOverlayConfig.audioMix = mix.audioMix;
     // The mix carries the music; a stray overlay BGM would be ignored by the burn anyway.
@@ -251,7 +252,9 @@ export async function enqueueEditorExport(input: {
           : undefined;
     const headlineHook = normalizeHeadlineHook(
       rawHeadlineHook,
-      Math.max(parsed.preview.audioDurationMs, overlayDurationMs),
+      overlayDurationMs && rawHeadlineHook && typeof rawHeadlineHook === "object"
+        && ("startMs" in rawHeadlineHook || "wholeClip" in rawHeadlineHook)
+        ? overlayDurationMs : Math.max(parsed.preview.audioDurationMs, overlayDurationMs),
       exportSubtitleVerticalPos,
     );
     if (!headlineHook) {

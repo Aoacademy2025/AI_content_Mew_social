@@ -690,6 +690,7 @@ export function StoryOverlayLayer({
   resolveFaceBoxesAtMs,
   activeSubtitleBands,
   headlineHookEndMs = 0,
+  headlineStartMs = 0,
 }: {
   overlays: readonly StoryOverlayItem[];
   defaultAccentColor?: string;
@@ -697,12 +698,13 @@ export function StoryOverlayLayer({
   resolveFaceBoxesAtMs?: (ms: number) => readonly FaceBox[] | undefined;
   activeSubtitleBands?: readonly ActiveSubtitleBand[];
   headlineHookEndMs?: number;
+  headlineStartMs?: number;
 }) {
   const { fps, durationInFrames } = useVideoConfig();
 
   if (!overlays || overlays.length === 0) return null;
 
-  const coordinated = coordinateStoryOverlays(overlays, headlineHookEndMs);
+  const coordinated = coordinateStoryOverlays(overlays, headlineHookEndMs, headlineStartMs);
   if (coordinated.length === 0) return null;
 
   return (

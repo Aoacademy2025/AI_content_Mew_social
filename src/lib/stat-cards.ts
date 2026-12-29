@@ -56,6 +56,7 @@ export type PlanStatCardsOptions = {
   look?: Look;
   /** End timestamp (ms) of an active opening `headlineHook` so stat cards never overlap it. */
   headlineHookEndMs?: number;
+  headlineStartMs?: number;
   totalDurationMs?: number;
   shots?: readonly OverlayShot[];
   /** Motion cards of the base video with the texts they show. A shot that carries its own
@@ -617,7 +618,7 @@ export function planStatCardsForCaptions(
   // amount whose caption already carries its own label.
   // The number a sum comes to goes before all others.
   const old = current && !comparison ? oldAmounts(beats, captions) : new Set<StatBeat>();
-  const { result, lists } = current && !comparison ? resultBeat(beats, captions, old, headlineHookEndMs) : { result: undefined, lists: [] };
+  const { result, lists } = current && !comparison ? resultBeat(beats, captions, old, opts.headlineStartMs ? 0 : headlineHookEndMs) : { result: undefined, lists: [] };
   const others = beats.filter(beat => beat !== result && !old.has(beat) && !lists.some(list => list.includes(beat)));
   const single = (beat: StatBeat) => [beat];
   const queue: StatBeat[][] = [...result ? [[result]] : [], ...lists, ...(short ? others : [...others.filter(beat => !beat.joined), ...others.filter(beat => beat.joined)]).map(single)];
@@ -625,8 +626,8 @@ export function planStatCardsForCaptions(
   const cardFor = ({ index: i, joined, caption: cap }: StatBeat, list: readonly StatBeat[], others: readonly StatCardItem[]): StatCardItem | undefined => {
     if (!cap || typeof cap.text !== "string") return;
 
-    // Avoid overlapping the opening headline hook
-    if (headlineHookEndMs > 0 && cap.startMs < headlineHookEndMs) return;
+    // A later title leaves earlier numbers alone.
+    if (headlineHookEndMs > 0 && cap.startMs < headlineHookEndMs && cap.endMs > (opts.headlineStartMs ?? 0)) return;
     // Compare on the same millisecond grid: adjacent frames at 24/30/60fps
     // may otherwise look like a sub-millisecond overlap.
     const startMs = Math.max(0, Math.round(cap.startMs));
@@ -736,6 +737,7 @@ export type EditorStatCardsPlanInput = {
   enabled: boolean;
   subtitlesVisible?: boolean;
   headlineHookEndMs?: number;
+  headlineStartMs?: number;
   totalDurationMs?: number;
   shots?: readonly OverlayShot[];
   motionCards?: readonly ShownMotionCard[] | null;
@@ -799,6 +801,7 @@ export function planEditorStatCards({
   enabled,
   subtitlesVisible = true,
   headlineHookEndMs = 0,
+  headlineStartMs,
   totalDurationMs,
   shots,
   motionCards,
@@ -812,6 +815,7 @@ export function planEditorStatCards({
     enabled: true,
     look,
     headlineHookEndMs,
+    headlineStartMs,
     totalDurationMs,
     shots,
     motionCards,

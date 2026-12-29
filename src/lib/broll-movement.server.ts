@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { isStillBroll } from "./broll-playback";
@@ -12,6 +13,8 @@ import type { VideoJobPreviewData } from "./mcp/video-job";
 import { prisma } from "./prisma";
 
 const probe = promisify(execFile);
+const dimensions = new Map<string, boolean>();
+const MAX_PROBED_FILES = 512;
 const file = /^\/api\/(stocks|renders)\/([\w.-]+\.(?:mp4|jpg|jpeg|png|webp))$/i;
 
 // A claim in the edit (or even the dimensions of the original upload) tells us
@@ -23,6 +26,10 @@ async function coversOutput(src: string): Promise<boolean> {
     const local = await runtimeMediaStorage().materialize({ area: match[1] as "stocks" | "renders", filename: match[2] });
     if (!local) return false;
     try {
+      const info = await stat(local.absolutePath);
+      const key = JSON.stringify([local.absolutePath, info.size, info.mtimeMs, info.ctimeMs]);
+      const known = dimensions.get(key);
+      if (known !== undefined) return known;
       const format = resolveStoredMediaDemuxer(local.absolutePath, ["video", "image"]);
       if (!format) return false;
       const { stdout } = await probe(getFfprobePath(), [
@@ -31,7 +38,11 @@ async function coversOutput(src: string): Promise<boolean> {
       const stream = JSON.parse(stdout).streams[0];
       const rotation = stream.side_data_list?.find((s: { rotation?: number }) => s.rotation !== undefined)?.rotation ?? stream.tags?.rotate ?? 0;
       const rotated = Math.abs(Number(rotation)) % 180 === 90;
-      return Number(rotated ? stream.height : stream.width) >= 1080 && Number(rotated ? stream.width : stream.height) >= 1920;
+      if (!(stream.width > 0 && stream.height > 0)) return false;
+      const covers = (rotated ? stream.height : stream.width) >= 1080 && (rotated ? stream.width : stream.height) >= 1920;
+      if (dimensions.size >= MAX_PROBED_FILES) dimensions.delete(dimensions.keys().next().value!);
+      dimensions.set(key, covers);
+      return covers;
     } finally {
       await local.release();
     }
