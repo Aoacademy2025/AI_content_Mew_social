@@ -179,9 +179,19 @@ export type DraftPictures = {
   transition?: BrollTransition;
   overlays: Required<WebDraftOverlays> | null;
 };
+/** Whose a kept change is (`kept-pictures.ts`). The number of a half can belong to another one later. */
+export type KeptHome = {
+  jobId: string;
+  /** The window of that job. `half`: the second half of it. */
+  parent: number; half: boolean;
+  /** Where the window was cut, in ms: on the server as the page knew it, and on the page. Null: in one piece. */
+  cuts: [there: number | null, here: number | null];
+  /** For another job: the window in the clip as it was first made, and the stretch it had on the page. */
+  origin: number; startMs: number; endMs: number;
+};
 /** Changes on top of some `DraftPictures`. `null` for a part: taken away. */
 export type PicturesPatch = {
-  windows: [index: number, parts: Partial<Record<Part, HeldEdit | null>>][];
+  windows: [index: number, parts: Partial<Record<Part, HeldEdit | null>>, home?: KeptHome][];
   transition?: BrollTransition | null;
   overlays: WebDraftOverlays;
   /** Only in what a browser keeps: chosen in the detailed editor, so putting them in never costs a minute. */
@@ -206,8 +216,11 @@ function plain(value: unknown): string {
 /** Whether two patches change the same in the same way. */
 export function samePatch(left: PicturesPatch | null | undefined, right: PicturesPatch | null | undefined): boolean {
   const [one, other] = [left, right].map((patch) => {
-    const windows: Record<number, object> = {};
-    for (const [index, parts] of patch?.windows ?? []) windows[index] = { ...windows[index], ...parts };
+    const windows: Record<string, object> = {};
+    for (const [index, parts, home] of patch?.windows ?? []) {
+      const name = home ? plain([home.jobId, home.parent, home.half, home.cuts]) : String(index);
+      windows[name] = { ...windows[name], ...parts };
+    }
     return plain({ windows, transition: patch?.transition, overlays: patch?.overlays ?? {} });
   });
   return one === other;
@@ -459,6 +472,11 @@ export function withSavedPictures(
   };
 }
 
+const isTime = (value: unknown) => typeof value === "number" && Number.isFinite(value);
+const isNumber = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
+const isKeptHome = (value: unknown): value is KeptHome => isPlainObject(value) && typeof value.jobId === "string" && isNumber(value.parent)
+  && typeof value.half === "boolean" && isNumber(value.origin) && isTime(value.startMs) && isTime(value.endMs)
+  && Array.isArray(value.cuts) && value.cuts.length === 2 && value.cuts.every((cut) => cut === null || isTime(cut));
 const isPlainObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 /** Reads what this browser kept. Null when it is not what it should be. */
@@ -469,7 +487,8 @@ export function readPicturesPatch(value: unknown): PicturesPatch | null {
     splitFrom: "number", removed: "boolean",
   };
   for (const item of value.windows as unknown[]) {
-    if (!Array.isArray(item) || !Number.isInteger(item[0]) || item[0] < 0 || !isPlainObject(item[1])) return null;
+    if (!Array.isArray(item) || !Number.isInteger(item[0]) || item[0] < 0 || !isPlainObject(item[1])
+      || (item[2] !== undefined && !isKeptHome(item[2]))) return null;
     for (const [part, fields] of Object.entries(item[1])) {
       if (!(part in PARTS) || (fields !== null && !isPlainObject(fields))) return null;
       const known: readonly string[] = PARTS[part as Part];

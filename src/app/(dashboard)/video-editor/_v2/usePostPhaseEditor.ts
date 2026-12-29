@@ -129,6 +129,7 @@ import {
 } from "@/lib/broll-apply-recovery";
 import { FREE_RERENDERS_USED_CODE, RERENDER_NOT_FREE_CODE } from "@/lib/rerender-skip-budget";
 import { addCopy, browserCopies, sameCopy } from "./browser-copies";
+import { keptDiff, putKeptBack, withHomes, type KeptClip } from "./kept-pictures";
 import { PENDING_EDIT_BANNER_TEXT, type WebPendingEdit, type WebPendingEditDraft } from "./pending-edit-view";
 import {
   SUBTITLE_DRAFT_DEBOUNCE_MS,
@@ -210,6 +211,8 @@ const DETAILED_WAITS_TEXT = "การแก้จากหน้าปรับ
 /** Longer than a save takes. Until then a copy that another tab has just written may only be on its way to the server. */
 const COPY_SETTLES_MS = 2_500;
 /** One toast at a time says what stops a save or an export. */
+const PARTLY_BACK_TEXT = "ใส่กลับได้บางส่วน ที่เหลือเก็บไว้ในเครื่องนี้";
+const NOT_BACK_TEXT = "ช่วงเดิมไม่อยู่แล้ว เก็บภาพไว้ในเครื่องนี้ให้แล้ว";
 const SUBTITLE_NOTICE = { id: "editor-subtitle-notice" };
 
 type Say = (text: string, options?: ExternalToast) => unknown;
@@ -696,6 +699,8 @@ export function usePostPhaseEditor(
   ), [captions, effectiveFullText, script]);
   const hasSavedSnapshot = Boolean(editSnapshot || agentDraft);
   const [configOverride, setConfigOverride] = useState<Record<string, unknown> | null>(null);
+  /** The video that `configOverride` is of. */
+  const [configJobId, setConfigJobId] = useState<string | null>(null);
   const previewConfig = configOverride ?? preview?.config ?? null;
   /** The base as the next file has it: with the pictures that still wait. */
   const nextConfig = useMemo(() => {
@@ -1032,6 +1037,8 @@ export function usePostPhaseEditor(
     [previewConfig, totalDurationMs],
   );
   const baseWindows = baseWindowsOf(previewConfig);
+  /** The clip that the numbers of waiting pictures are of. */
+  const keptClip: KeptClip = { jobId: (configOverride && configJobId) || job.jobId || "", base: baseWindows ?? [], spans: baseBrollTimelineSpans };
   /** The pictures as they will be, with what waits. Everything that shows or counts pictures reads this. */
   const brollTimelineSpans = useMemo(
     () => windowsNow(baseWindows, windowEdits, baseBrollTimelineSpans).map((now) => ({
@@ -1104,7 +1111,7 @@ export function usePostPhaseEditor(
   function browserCopy(): (Omit<SubtitleDraftState, "pictures"> & UnsavedPictures) | null {
     if (!savePictures) return hasUnsavedSubtitleEditsRef.current ? currentSubtitleStateRef.current : null;
     const { pictures: held = NO_PICTURES, ...words } = currentSubtitleStateRef.current;
-    const patch = picturesDiff(subtitleBaselineRef.current.pictures ?? NO_PICTURES, held);
+    const patch = keptDiff(keptClip, subtitleBaselineRef.current.pictures ?? NO_PICTURES, held);
     // While pictures are being put in, the journal keeps them.
     const unsavedPictures: PicturesPatch = { windows: [], overlays: {}, ...patch, ...(pendingApplyRef.current ? { windows: [], transition: undefined } : {}) };
     const nothing = patchIsEmpty(unsavedPictures);
@@ -1163,8 +1170,8 @@ export function usePostPhaseEditor(
 
   /** Whether the answer is one to what is there now. Else nothing may be done with it: another tab has dealt with that copy,
    *  or has changed it, and then the person is asked anew. The first press after a change may still mean the old question. */
-  function takesAnswer(asked: StoredSubtitleDraft): boolean {
-    if (!clip?.detailed || (offerChangedRef.current !== "changed" && copies.answer(copyScope(), asked))) return true;
+  function takesAnswer(asked: StoredSubtitleDraft, left: StoredSubtitleDraft | null = null): boolean {
+    if (!clip?.detailed || (offerChangedRef.current !== "changed" && copies.answer(copyScope(), asked, left))) return true;
     askAgain();
     offer(restorableSubtitleDraftRef.current, "again");
     return false;
@@ -1182,6 +1189,13 @@ export function usePostPhaseEditor(
       else copies.clear();
     }
     askAgain();
+  }
+
+  /** Pictures of a clip page that have no place now. The banner there holds back every save, so they wait where that does not. */
+  function leaveForDetailedEditor(copy: StoredSubtitleDraft) {
+    const left = { ...copy, unsavedPictures: { ...copy.unsavedPictures!, freeOnly: true as const } };
+    if (addCopy(safeSubtitleDraftStorage(), copyScope(), left, copy.savedAt)) findDetailedCopy();
+    else setDetailedCopy(left);
   }
 
   /** Looks again what waits for the detailed editor. */
@@ -1214,7 +1228,8 @@ export function usePostPhaseEditor(
       if (!copy.onlyPictures && !subtitleDraftEquals(copy, state)) return true;
       if (!savePictures || !unsavedPictures) return false;
       const there = withTools(state.pictures);
-      return picturesDiff(there, applyPicturesPatch(there, unsavedPictures)) !== null;
+      const { pictures, missed } = putKeptBack(there, unsavedPictures, keptClip, picturesFit);
+      return missed !== null || picturesDiff(there, pictures) !== null;
     });
   }
 
@@ -1297,8 +1312,10 @@ export function usePostPhaseEditor(
       setWindowHistory({ undo: 0, redo: 0 });
     }
     holdPictures(merged, theirs);
+    // Whose the lost ones are is read from what stood here.
+    const whose = lost && keptDiff(keptClip, base, mine)?.windows;
     const gone = { windows: [], overlays: lostTools };
-    return joinPatches(lost, picturesDiff(theirs, applyPicturesPatch(theirs, gone)));
+    return joinPatches(lost && { ...lost, windows: withHomes(lost.windows, whose) }, picturesDiff(theirs, applyPicturesPatch(theirs, gone)));
   }
 
   const copyOf = (state: SubtitleDraftState, kept: UnsavedPictures): StoredSubtitleDraft => {
@@ -1328,11 +1345,14 @@ export function usePostPhaseEditor(
   const isDetailedOrder = (operation: PendingBrollApply) => Boolean(operation.mustBeFree) && !clip?.detailed;
 
   /** What such an order has that no draft of the server holds. */
-  function onlyInOrder({ draftEdits, brollTransition }: PendingBrollApply): PicturesPatch | null {
+  function onlyInOrder(operation: PendingBrollApply): PicturesPatch | null {
+    const { draftEdits, brollTransition } = operation;
     const { transition } = draftPictures(pendingDraft);
     const windows = subtitleBaselineRef.current.pictures?.windows ?? waitingIn(pendingDraft);
-    return picturesDiff(inOneRender(windows, transition),
-      inOneRender(new Map([...windows, ...(draftEdits as [number, WindowEdit][])]), brollTransition ?? transition));
+    const [there, here] = [inOneRender(windows, transition),
+      inOneRender(new Map([...windows, ...(draftEdits as [number, WindowEdit][])]), brollTransition ?? transition)];
+    // Of an older video nothing is known here but the numbers.
+    return operation.sourceJobId === keptClip.jobId ? keptDiff(keptClip, there, here) : picturesDiff(there, here);
   }
 
   /** That, as a copy for the detailed editor. Without the words, so that it needs little more room than the order. */
@@ -1983,7 +2003,7 @@ export function usePostPhaseEditor(
           const [here, there] = [held, known].map(({ windows, transition }) => inThisRender(windows, transition));
           holdPictures({ ...there!, overlays: held.overlays }, known);
           // The server never had them.
-          const lost = operation.jobId ? null : picturesDiff(there!, here!);
+          const lost = operation.jobId ? null : keptDiff(keptClip, there!, here!);
           if (lost) offerCopy(withLost(clip?.detailed ? null : restorableSubtitleDraftRef.current, lost));
         } else setWindowEditsState(webPendingWindowEdits(pendingDraft));
         if (!savesTransition) setBrollTransitionDraft(pendingDraft?.brollTransition ?? null);
@@ -2246,7 +2266,10 @@ export function usePostPhaseEditor(
             ? p.output.preview.compositeBaseUrl ?? null
             : compositeBaseUrl;
           setBaseUrl(newVideoUrl);
-          if (p.output?.preview?.config) setConfigOverride(p.output.preview.config);
+          if (p.output?.preview?.config) {
+            setConfigOverride(p.output.preview.config);
+            setConfigJobId(newJobId);
+          }
           if (p.output?.preview && "compositeBaseUrl" in p.output.preview) {
             setCompositeBaseUrlOverride(nextCompositeBaseUrl);
           }
@@ -3015,7 +3038,9 @@ export function usePostPhaseEditor(
     if (!onlyPictures && !subtitleDraftEquals(words, subtitleBaseline)) return true;
     const { transition, ...stored } = draftPictures(pendingDraft);
     const there = withTools({ ...stored, ...subtitleBaseline.pictures, ...(transition ? { transition } : {}) });
-    return Boolean(unsavedPictures && picturesDiff(there, applyPicturesPatch(there, unsavedPictures)));
+    if (!unsavedPictures) return false;
+    const { pictures, missed } = putKeptBack(there, unsavedPictures, keptClip, picturesFit);
+    return missed !== null || picturesDiff(there, pictures) !== null;
   }
   const detailedWaits = detailedCopy !== null && saysMoreThanServer(detailedCopy);
   /** Another tab may have the detailed editor open: what is there now counts, not what this page has read. */
@@ -3123,26 +3148,17 @@ export function usePostPhaseEditor(
     setEditingIdx(null);
   }
 
-  /** The windows of a kept copy, on top of what is here now: as much of them as fits the clip. */
-  function windowsBack({ windows }: PicturesPatch): { windows: DraftPictures["windows"] | null; all: boolean } {
-    const now = currentSubtitleStateRef.current.pictures ?? NO_PICTURES;
-    const known = windows.filter(([index, { splitFrom }]) => (
-      Boolean(splitFrom) || now.windows.get(index)?.splitFrom !== undefined || baseBrollTimelineSpans.some((span) => span.index === index)));
-    const next = applyPicturesPatch(now, { windows: known, overlays: {} });
-    if (picturesFit(next)) return { windows: known.length > 0 ? next.windows : null, all: known.length === windows.length };
-    // A split or a delete is nothing without its place, so it goes as a whole.
-    const timeless = known.filter(([, { splitFrom, removed }]) => splitFrom === undefined && removed === undefined).map(([index, { startSec: _startSec, endSec: _endSec, ...parts }]): PicturesPatch["windows"][number] => [index, parts]);
-    return { windows: applyPicturesPatch(now, { windows: timeless, overlays: {} }).windows, all: false };
-  }
-  /** Said in the detailed editor before the person answers: the video has other pictures since, so not all of it fits. */
-  const restoresOnlyPart = Boolean(clip?.detailed && restorableSubtitleDraft?.unsavedPictures
-    && !windowsBack(restorableSubtitleDraft.unsavedPictures).all);
+  /** A kept copy on top of what is here now: as much of it as still has its place, and the rest. */
+  const backFrom = (patch: PicturesPatch) => putKeptBack(withTools(currentSubtitleStateRef.current.pictures), patch, keptClip, picturesFit);
+  /** Said in the detailed editor before the person answers: the clip has other pictures since. */
+  const offered = clip?.detailed ? restorableSubtitleDraft : null;
+  const offeredBack = offered?.unsavedPictures ? backFrom(offered.unsavedPictures) : null;
+  const restores: "all" | "part" | "nothing" = !offeredBack?.missed ? "all"
+    : offered!.onlyPictures && !picturesDiff(withTools(currentSubtitleStateRef.current.pictures), offeredBack.pictures) ? "nothing" : "part";
 
   /** What a kept copy holds beside the words, on top of what is here now. */
-  function putPicturesBack(patch: PicturesPatch) {
-    const { transition, overlays } = patch;
-    const { windows } = windowsBack(patch);
-    if (windows) commitWindowEdits(new Map(windows));
+  function putPicturesBack({ transition, overlays }: PicturesPatch, windows: DraftPictures["windows"]) {
+    if (picturesDiff(windowsAlone(currentSubtitleStateRef.current.pictures?.windows ?? NO_PICTURES.windows), windowsAlone(windows))) commitWindowEdits(new Map(windows));
     if (savesTransition && transition !== undefined) setBrollTransitionDefault(transition ?? baseBrollTransition);
     if (overlays.headlineHook !== undefined) {
       touchTool("headlineHook");
@@ -3165,12 +3181,16 @@ export function usePostPhaseEditor(
     const kept = savePictures ? draft.unsavedPictures : undefined;
     // While pictures are being put in, none can be changed.
     if (kept && pendingApplyRef.current) return false;
-    if (!takesAnswer(draft)) return false;
+    const back = kept ? backFrom(kept) : null;
+    // What has no place now goes on waiting for it.
+    const left: StoredSubtitleDraft | null = back?.missed ? { ...draft, onlyPictures: true, unsavedPictures: back.missed } : null;
+    if (!takesAnswer(draft, left)) return false;
     const { pictures = NO_PICTURES, ...wordsHere } = currentSubtitleStateRef.current;
     offer(null);
     // The next question, unless this answer says the same.
-    if (clip?.detailed) askAgain({ ...(draft.onlyPictures ? wordsHere : draft), pictures: kept ? applyPicturesPatch(withTools(pictures), kept) : pictures });
-    if (kept) putPicturesBack(kept);
+    if (clip?.detailed) askAgain({ ...(draft.onlyPictures ? wordsHere : draft), pictures: back?.pictures ?? pictures });
+    else if (left) leaveForDetailedEditor(left);
+    if (kept) putPicturesBack(kept, back!.pictures.windows);
     if (!draft.onlyPictures) {
       const nextCaptions = cloneCaptions(draft.captions);
       const nextOverrides = cloneOverrides(draft.overrides);
@@ -3189,7 +3209,8 @@ export function usePostPhaseEditor(
     }
     dismissedRestorableDraftRef.current = true;
     hasEditedSubtitlesInSessionRef.current = true;
-    toast.success("กู้คืนการแก้ไขซับแล้ว");
+    if (left) toast(draft.onlyPictures && !picturesDiff(withTools(pictures), back!.pictures) ? NOT_BACK_TEXT : PARTLY_BACK_TEXT, SUBTITLE_NOTICE);
+    else toast.success("กู้คืนการแก้ไขซับแล้ว");
     return true;
   }
 
@@ -4143,7 +4164,7 @@ export function usePostPhaseEditor(
     deleteSelectedCaption,
     hasUnsavedSubtitleEdits,
     restorableSubtitleDraft,
-    restoresOnlyPart,
+    restores,
     offerChanged,
     restoreSubtitleDraft,
     discardSubtitleDraft,

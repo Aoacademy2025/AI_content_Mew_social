@@ -38,7 +38,7 @@ const clipNow = (page: Page) => page.evaluate(() => {
 }) as Promise<Seen>;
 const seek = (page: Page, ms: number) => act(page, ({ transport }, to) => transport.seek(to), ms);
 const windowOf = async (clip: StudioClip, index: number) => (await clip.draft())?.windowEdits.find((edit) => edit.index === index);
-const known = (page: Page) => until(page, () => window.model.picture.windows.every(({ canMove }) => canMove !== undefined));
+const known = (page: Page) => until(page, () => typeof (window.clip as { voiceAvailable?: boolean | null }).voiceAvailable === "boolean");
 const split = async (page: Page, place: number, ms: number) => { await choose(page, "pictures", place); await seek(page, ms); assert.equal(await command(page, "picture-split"), null); };
 const remove = async (page: Page, place: number) => { await choose(page, "pictures", place); assert.equal(await command(page, "picture-delete"), null); };
 const go = async (opened: Visit, clip: StudioClip, to: "clip-page" | "old-editor") => {
@@ -201,6 +201,62 @@ check("two windows change the same picture: the other's stays, mine is offered, 
   await two.close();
 });
 
+check("two windows: a kept choice for a half goes back to that half alone, waits while it is gone, and is there when it is", async () => {
+  const clip = await studio.clip(CLIP);
+  const one = await visit(clip, { netErrors: true });
+  await split(one.page, 1, 4_500);
+  await saved(one.page);
+  const two = await visit(clip, { netErrors: true });
+  const { page } = two;
+  const put = (at: Page, places: number[], src: string) => act(at, ({ picture }, [list, file]) => {
+    for (const index of list) picture.choose(index, { kind: "stock", src: file, keyword: "ข่าว", clipDuration: 7 });
+  }, [places, src] as const);
+  // Another half gets the number of the first one, and a picture.
+  await steps(one.page, "undo");
+  await saved(one.page);
+  await split(one.page, 3, 10_500);
+  await put(one.page, [0, 6], clip.stock("news"));
+  await saved(one.page);
+  const theirs = (await clipNow(one.page)).windows;
+
+  const mine = clip.stock("coffee-comic");
+  await put(page, [0, 6], mine);
+  const banner = (at: Page) => act(at, ({ notices }) => {
+    const one = notices.find(({ id }) => id === "newer-subtitles");
+    return one ? { words: one.words, buttons: one.buttons.map(({ name }) => name) } : null;
+  });
+  const press = (at: Page, name: string) => act(at, ({ notices }, wanted) => notices.find(({ id }) => id === "newer-subtitles")!.buttons.find(({ name }) => name === wanted)!.run(), name);
+  await until(page, () => window.model.notices.some(({ id }) => id === "newer-subtitles"));
+  assert.deepEqual((await clipNow(page)).windows, theirs, "the page shows what the server has");
+  assert.deepEqual(await banner(page), { words: "มีการแก้ค้างไว้ในเครื่องนี้ ภาพบางช่วงใส่กลับไม่ได้แล้ว", buttons: ["กู้คืน", "ไม่ใช้"] });
+  await press(page, "กู้คืน");
+  const some = theirs.map((row, at) => (at ? row : [row[0], row[1], mine, row[3]]));
+  await until(page, (src) => window.model.picture.windows[0].picture?.src === src, mine);
+  const rest = { words: "ภาพที่แก้ค้างไว้ใส่กลับไม่ได้ ช่วงเดิมไม่อยู่แล้ว", buttons: ["ไม่ใช้"] };
+  assert.deepEqual(await banner(page), rest, "what has no place is still there, and is said");
+  assert.deepEqual((await clipNow(page)).windows, some, "the other half with that number keeps its picture");
+  await soon(async () => (await windowOf(clip, 0))?.src === mine, "what was put back is saved");
+  assert.deepEqual((await elsewhere(clip, clipNow)).windows, some);
+
+  // The first half is there again.
+  await act(one.page, ({ picture }) => picture.setTransition(5, "cut"));
+  await until(one.page, (src) => window.model.picture.windows[0].picture?.src === src, mine);
+  await choose(one.page, "pictures", 4);
+  assert.equal(await command(one.page, "picture-delete"), null);
+  await split(one.page, 1, 4_500);
+  await saved(one.page);
+  const again = await visit(clip, { netErrors: true, beside: page });
+  await until(again.page, () => window.model.notices.some(({ id }) => id === "newer-subtitles"));
+  assert.deepEqual(await banner(again.page), { words: "มีการแก้ค้างไว้ในเครื่องนี้", buttons: ["กู้คืน", "ไม่ใช้"] });
+  await press(again.page, "กู้คืน");
+  await saved(again.page);
+  assert.equal(await banner(again.page), null);
+  assert.equal((await clipNow(again.page)).windows.find(([from]) => from === 4_500)![2], mine);
+  await again.close();
+  await one.close();
+  await two.close();
+});
+
 check("an agent splits a picture while the page is open: it comes, what was chosen here stays, and undo never joins it again", async () => {
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip, { netErrors: true });
@@ -300,9 +356,15 @@ check("the first half is changed before the split is saved: the second keeps wha
   await opened.close();
 });
 
-check("a wait of the server is no loss: split, reload before anything was said, and it is all there", async () => {
+check("a split and a delete are there after a reload, also when the server had not answered before it", async () => {
   const clip = await studio.clip(CLIP);
-  const opened = await visit(clip);
+  let silent = false;
+  let held = 0;
+  const opened = await visit(clip, { netErrors: true, answer: (request) => {
+    if (!silent || request.method !== "PUT" || !request.path.endsWith("/subtitle-draft")) return clip.answer(request);
+    held += 1;
+    return new Promise<never>(() => {});
+  } });
   const { page } = opened;
   await split(page, 2, 7_500);
   await remove(page, 5);
@@ -310,6 +372,23 @@ check("a wait of the server is no loss: split, reload before anything was said, 
   await saved(page);
   await opened.again();
   assert.deepEqual(await clipNow(page), now);
+
+  silent = true;
+  await split(page, 0, 1_500);
+  const more = await clipNow(page);
+  for (const end = Date.now() + 10_000; !held; await new Promise((done) => setTimeout(done, 50))) assert.ok(Date.now() < end, "nothing was sent");
+  const leave = (dialog: { accept: () => Promise<void> }) => { dialog.accept().catch(() => {}); };
+  page.on("dialog", leave);
+  await page.reload();
+  page.off("dialog", leave);
+  silent = false;
+  await ready(page);
+  await until(page, () => window.model.notices.some(({ id }) => id === "newer-subtitles"));
+  assert.deepEqual((await clipNow(page)).windows, now.windows, "the server never had it");
+  await act(page, ({ notices }) => notices.find(({ id }) => id === "newer-subtitles")!.buttons.find(({ name }) => name === "กู้คืน")!.run());
+  await saved(page);
+  assert.deepEqual(await clipNow(page), more);
+  assert.deepEqual((await elsewhere(clip, clipNow)).windows, more.windows);
   await opened.close();
 });
 

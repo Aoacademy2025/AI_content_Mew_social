@@ -116,8 +116,9 @@ function noticesOf(session: DetailedClipSession, engine: TimelineEngine, saveFai
       id: "newer-subtitles", tone: "news",
       words: editor.offerChanged ? `การแก้ที่ค้างไว้เพิ่งเปลี่ยนจากอีกหน้าหนึ่ง${editor.offerChanged === "again" ? " เลือกอีกครั้ง" : ""}`
         : !editor.restorableSubtitleDraft?.unsavedPictures ? "มีซับที่แก้ค้างไว้ในเครื่องนี้"
-        : editor.restoresOnlyPart ? "มีการแก้ค้างไว้ในเครื่องนี้ ภาพบางช่วงใส่กลับไม่ได้แล้ว" : "มีการแก้ค้างไว้ในเครื่องนี้",
-      buttons: [{ name: "กู้คืน", ...command(null, engine.restoreWords) }, { name: "ไม่ใช้", ...command(null, engine.discardWords) }], dismiss: null,
+        : editor.restores === "nothing" ? "ภาพที่แก้ค้างไว้ใส่กลับไม่ได้ ช่วงเดิมไม่อยู่แล้ว"
+        : editor.restores === "part" ? "มีการแก้ค้างไว้ในเครื่องนี้ ภาพบางช่วงใส่กลับไม่ได้แล้ว" : "มีการแก้ค้างไว้ในเครื่องนี้",
+      buttons: [...(editor.restores === "nothing" ? [] : [{ name: "กู้คืน", ...command(null, engine.restoreWords) }]), { name: "ไม่ใช้", ...command(null, engine.discardWords) }], dismiss: null,
     });
   }
   if (agentChanges && !saidYesTo(agentChanges, agreed)) {

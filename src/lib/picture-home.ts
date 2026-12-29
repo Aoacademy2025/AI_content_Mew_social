@@ -16,10 +16,10 @@ export type PictureHome = {
 
 /** A cut lands on a picture of the film: the same edge may be told a little later or earlier. */
 const NEAR_MS = 60;
-const near = (one: number, two: number) => Math.abs(one - two) <= NEAR_MS;
+export const near = (one: number, two: number) => Math.abs(one - two) <= NEAR_MS;
 const parentOf = ({ index, baseIndex = index }: HomeWindow) => baseIndex;
 const isHalf = (window: HomeWindow) => parentOf(window) !== window.index;
-const sameSpan = (one: { startMs: number; endMs: number }, two: { startMs: number; endMs: number }) =>
+export const sameSpan = (one: { startMs: number; endMs: number }, two: { startMs: number; endMs: number }) =>
   near(one.startMs, two.startMs) && near(one.endMs, two.endMs);
 
 export const homeOf = (jobId: string, window: HomeWindow): PictureHome =>
