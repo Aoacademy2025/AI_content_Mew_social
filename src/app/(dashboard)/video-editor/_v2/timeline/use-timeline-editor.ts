@@ -4,7 +4,7 @@
  * The model of the detailed editor (`TimelineEditorModel`), made from the session of the clip. The engine does things and
  * remembers them (`timeline-engine.ts`); here is only what the page shows.
  */
-import { useEffect, useInsertionEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { baseBackgroundMusicEdit, previewSrcForTrack, speechSegments } from "@/lib/background-music";
 import { isStillBroll } from "@/lib/broll-playback";
 import { trackEvent } from "@/lib/client-telemetry";
@@ -30,7 +30,8 @@ import { hasMusic, type Command, type SavedLooks, type TimelineEditorModelWithou
 type FilmWindow = {
   src?: unknown; keyword?: unknown; clipDuration?: unknown; stillImage?: boolean; provider?: string; motionTemplate?: unknown;
 };
-const filmOf = (config: unknown) => (config as { bgVideos?: (FilmWindow | undefined)[] } | null)?.bgVideos ?? [];
+const NO_FILM: never[] = [];
+const filmOf = (config: unknown) => (config as { bgVideos?: (FilmWindow | undefined)[] } | null)?.bgVideos ?? NO_FILM;
 
 const command = (reason: string | null, run: () => void): Command => ({ ...able(reason), run });
 const isPart = <Item,>(some: readonly Item[], all: readonly Item[]) => {
@@ -250,12 +251,12 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
   const { activeTemplateId } = ed;
   const brandCi = useMemo(() => directionForInsert(config, activeTemplateId, captions.map(({ text }) => text).join(" "), cfg)
     ?? { primaryColor: cfg.accentColor, accentColor: cfg.textColor, fontFamily: cfg.fontFamily }, [activeTemplateId, captions, cfg, config]);
-  let scene: MotionTemplateConfig | null = null;
-  if (window) {
-    const { edit } = window;
-    const from = edit && bringsPicture(edit) && !edit.original ? edit : film[window.index];
-    scene = normalizeMotionTemplateConfig(from?.motionTemplate, parseMotionTemplateIdFromUri(from?.src) ?? undefined);
-  }
+  const sceneOf = useCallback((index: number): MotionTemplateConfig | null => {
+    const edit = windows.find((one) => one.index === index)?.edit;
+    const from = edit && bringsPicture(edit) && !edit.original ? edit : film[index];
+    return normalizeMotionTemplateConfig(from?.motionTemplate, parseMotionTemplateIdFromUri(from?.src) ?? undefined);
+  }, [film, windows]);
+  const scene = window ? sceneOf(window.index) : null;
 
   // ── ซับ, พาดหัว, โลโก้ ──
   const caption = chosenCaption(view);
@@ -305,7 +306,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
       transitionDefault: { value: ed.brollTransitionDefault, set: engine.setTransitionDefault },
       ownFile: able(rights.ownFile ? null : "แพ็กเกจนี้ใช้ไฟล์ของตัวเองไม่ได้"),
       ai: rights.aiPicture, aiReason: rights.aiPicture ? null : session.aiPictureReason ?? "คลิปนี้สร้างภาพด้วย AI ไม่ได้", setAiLeft: session.setAiPictureLeft,
-      motion: { now: scene, wordsOf, brandCi, look: drawLook },
+      motion: { now: scene, sceneOf, wordsOf, brandCi, look: drawLook },
       tailHoldMs: session.tailHoldMs, setTailHoldMs: engine.setTailHold,
     },
     subtitle: {
@@ -364,7 +365,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
     },
 
     links: {
-      back: engine.back, go: engine.go, openProject: engine.openProject,
+      back: engine.back, go: engine.go, openProject: engine.openProject, deleted: engine.deleted,
       newProject: command(goingIn ? GOING_IN : null, engine.newProject), oldLook: engine.oldLook,
       saveAsBrand: brand && command(null, engine.saveAsBrand),
     },

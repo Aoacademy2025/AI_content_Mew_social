@@ -18,7 +18,7 @@ const fields = [
 const mascots = ["ผ้าพันคอ", "แว่นตา", "หมวกแก๊ป", "หุ่น AI"];
 const noWords = "ช่วงนี้ไม่มีคำพูด พิมพ์ข้อความในการ์ดหรือเลือกช่วงอื่น";
 
-function sceneChange(windowIndex: number, motionTemplate: MotionTemplateConfig) {
+export function sceneChange(windowIndex: number, motionTemplate: MotionTemplateConfig) {
   const keyword = motionTemplate.templateId;
   return { windowIndex, change: {
     src: buildMotionBrollUri(keyword), kind: "motion" as const, keyword, enabled: true, stillImage: false, motionTemplate,

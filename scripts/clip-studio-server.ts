@@ -43,6 +43,8 @@ export type StudioClipOptions = {
   windows?: Json[];
   /** What the render was told of (`preview.config`), beside the pictures. */
   config?: Json;
+  /** What else the preview knows, beside its words: a presenter who can be moved. */
+  preview?: Json;
 };
 
 const TILES = ["ayutthaya", "coffee-comic", "chaophraya", "tips", "unboxing", "news", "compare", "first-100k", "rainy-chat", "doodle"];
@@ -139,6 +141,9 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
     [/^\/api\/editor-projects\/([^/]+)\/pending-edit$/, route("editor-projects/[id]/pending-edit")],
     [/^\/api\/videos\/jobs$/, route("videos/jobs")],
     [/^\/api\/videos\/jobs\/(?!active$)([^/]+)$/, route("videos/jobs/[id]")],
+    [/^\/api\/editor-projects$/, route("editor-projects")],
+    [/^\/api\/user\/editor-style-presets$/, route("user/editor-style-presets")],
+    [/^\/api\/user\/editor-style-presets\/([^/]+)$/, route("user/editor-style-presets/[id]")],
     [/^\/api\/user\/brand-assets$/, route("user/brand-assets")],
     [/^\/api\/user\/brand-assets\/([^/]+)$/, route("user/brand-assets/[id]")],
   ];
@@ -215,7 +220,7 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
   let people = 0;
   await prisma.music.create({ data: { title: "Calm", filename: "calm.mp3" } });
 
-  async function clip({ lines, durationMs, uploaded = false, as, draft, windows: different = [], config = {}, example, title = "แมวขี้เกียจ" }: StudioClipOptions) {
+  async function clip({ lines, durationMs, uploaded = false, as, draft, windows: different = [], config = {}, example, preview, title = "แมวขี้เกียจ" }: StudioClipOptions) {
     const userId = `person-${people += 1}`;
     const mine = people;
     await prisma.user.create({ data: { id: userId, name: userId, email: `${userId}@example.test`, plan: "PRO", minutesLimit: 80 } });
@@ -263,6 +268,7 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
             words: captions.map(({ text: word, startMs, endMs }) => ({ word, startMs, endMs })),
             ...(uploaded ? { avatarMode: "direct", avatarVideoUrl: videoUrl } : { voiceUrl: voice }),
             config: { durationInFrames: Math.round(durationMs * 0.03), ...(uploaded ? {} : { voiceFile: voice }), bgVideos: windows, ...config },
+            ...preview,
           },
         }),
       },
@@ -318,13 +324,20 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
       return { status: 200, body: ordered.get(order)! };
     }
 
+    /** What puts the presenter in another place: the film of it is made elsewhere, and cost nothing. */
+    let seat: Json | null = null;
+    function presenter(method: string, path: string, body: Json): unknown {
+      if (path === "/api/heygen/preview-bg") return { previewUrl: null, seat: { scale: 1, offsetX: 0, offsetY: 40 } };
+      if (path.startsWith("/api/avatar-presets/")) return { layout: method === "PUT" ? (seat = body) : seat };
+      return path === "/api/heygen/composite" ? { videoUrl: newRender(`placed-${mine}-${files += 1}.mp4`) } : null;
+    }
+
     const plain: Record<string, () => unknown> = {
       "/api/user/me": () => ({
         id: userId, role: "USER", name: "Fixture", plan: "PRO", effectivePlan: "PRO", minuteQuota: true, minutesLimit: 80, minutesUsed: 3,
         newLookAvailable: true, brandLibraryAllowed: true, canUseLogoOverlay: true, internalAiTester: true,
       }),
       "/api/user/video-settings": () => ({ ttsProvider: "gemini", geminiVoiceName: "Kore" }),
-      "/api/user/editor-style-presets": () => ({ presets: [] }),
       "/api/videos/usage": () => ({
         plan: "PRO", used: 3, limit: 100, remaining: 97,
         resetAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
@@ -342,6 +355,8 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
       const what = /^\/api\/videos\/broll-window\/(search|select|upload|generate)$/.exec(path)?.[1];
       if (what) return picture(what, (typeof body === "object" && body ? body : {}) as Json);
       if (path in plain && method === "GET") return { status: 200, body: plain[path]!() };
+      const moved = presenter(method, path, (body ?? {}) as Json);
+      if (moved) return { status: 200, body: moved };
       for (const [address, handlers] of routes) {
         const found = address.exec(path);
         const handler = found && handlers[method];
@@ -404,7 +419,7 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
   async function serveMedia(page: Page) {
     const wire = await page.createCDPSession();
     wire.on("Fetch.requestPaused", ({ requestId, request }) => {
-      const url = request.url.replace(/\/api\/user\/brand-assets\/[^/]+\/image.*/, "/logo.png").replace(/\/api\/(stocks|renders|music)\//, "/$1/");
+      const url = request.method !== "GET" ? request.url : request.url.replace(/\/api\/user\/brand-assets\/[^/]+\/image.*/, "/logo.png").replace(/\/api\/(stocks|renders|music)\//, "/$1/");
       void wire.send("Fetch.continueRequest", { requestId, url }).catch(() => { /* the page has gone on */ });
     });
     await wire.send("Fetch.enable", { patterns: ["*/api/stocks/*", "*/api/renders/*", "*/api/music/*", "*/api/user/brand-assets/*/image*"].map((urlPattern) => ({ urlPattern })) });

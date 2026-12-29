@@ -5,7 +5,7 @@
  * - One line above the writing field of the headline
  * - Real headline looks only (the 6 system presets + style pack art direction when active) + "ไม่ใส่"
  * - Samples rendered by real `HeadlineHookView` (and `MiniClipSample` for placement)
- * - Time: "3 วิแรก", "5 วิแรก", and "ทั้งคลิป" for clips up to 20 s, else "20 วินาทีแรก"
+ * - Time: "3 วิแรก", "5 วิแรก", and "ทั้งคลิป" for clips up to 20 s, else "20 วิแรก"
  * - Place: บน (top, 18), กลาง (top, 50), ล่าง (bottom, 18) — shows where it really is if clamped
  * - Handles `PanelWish` `{ tab: "headline", part: "words" }` by focusing the headline input and calling `panel.done()`
  * - Under `MoreSettings` ("ปรับเพิ่ม"): AI suggestions, "Auto" time, font, weight, both sizes, exact height, saved looks
@@ -131,10 +131,10 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
     && headline.shownAtPercent !== null
     && Math.abs(headline.shownAtPercent - requestedCenter) >= 4;
 
-  // Time buttons per plan: "3 วิแรก", "5 วิแรก", and "ทั้งคลิป" (<= 20s) else "20 วินาทีแรก"
+  // Time buttons per plan: "3 วิแรก", "5 วิแรก", and "ทั้งคลิป" (<= 20s) else "20 วิแรก"
   const clipWithin20s = baseDurationMs <= MAX_HEADLINE_HOOK_DURATION_MS;
   const thirdTimeMs = clipWithin20s ? baseDurationMs : MAX_HEADLINE_HOOK_DURATION_MS;
-  const thirdTimeLabel = clipWithin20s ? "ทั้งคลิป" : "20 วินาทีแรก";
+  const thirdTimeLabel = clipWithin20s ? "ทั้งคลิป" : "20 วิแรก";
   const timeOptions = [
     { key: "3s", label: "3 วิแรก", ms: Math.min(3_000, baseDurationMs) },
     { key: "5s", label: "5 วิแรก", ms: Math.min(5_000, baseDurationMs) },
@@ -196,7 +196,8 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
           artDirection: undefined,
           headline: sampleText.headline,
           subheadline: sampleText.subheadline,
-          look: CURRENT_LOOK,
+          // The chosen one as it stands on the clip: a title from before looks were numbered keeps the one it had.
+          look: active ? hook.look : CURRENT_LOOK,
         };
         return (
           <button
@@ -310,8 +311,8 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
         />
       </div>
 
-      <div className="te-lk-stack-tight">
-        <h3>{matchesAnyTimePreset ? "แสดงช่วงไหน" : "ตั้งเองแล้ว"}</h3>
+      <div className="te-lk-stack-tight te-lk-head-time">
+        <h3>{matchesAnyTimePreset ? "แสดงช่วงไหน" : <><span className="te-lk-if-room">ตั้งเองแล้ว </span>กลับเป็น</>}</h3>
         <div className="te-lk-sg" role="group" aria-label="ช่วงเวลาแสดงพาดหัว">
           {timeOptions.map((opt) => (
             <button

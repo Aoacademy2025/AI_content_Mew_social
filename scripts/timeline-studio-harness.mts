@@ -2,6 +2,8 @@
  * The page of the detailed editor on the real session, routes, worker and draft of `clip-studio-server.ts`, for the
  * checks of its model (`verify-timeline-model.mts`, `verify-timeline-session.mts`). The parts of the page are not in it:
  * a probe stands in their places and hands the model to the check, so what is pressed there is what a part would press.
+ * With `whole` they are all there, and the check presses what a person presses (`verify-timeline-inventory.mts`,
+ * `verify-timeline-flow.mts`).
  *
  * CLIP_ONLY=<words>: see `clip-browser-harness.mts`. CLIP_PATIENCE=<ms>: a check that cannot pass says so sooner.
  */
@@ -19,7 +21,7 @@ declare global {
     model: TimelineEditorModel;
     clip: DetailedClipSession;
     /** The old editor at `/old-editor`: what its panels press. */
-    old: { editor: PostPhaseEditor; saving: string };
+    old: { editor: PostPhaseEditor; saving: string; project: Record<string, unknown> };
     /** Every model the page has drawn, and where it went. */
     models: Set<TimelineEditorModel>;
     gone: string[];
@@ -39,6 +41,9 @@ import { PARTS, TimelineEditorPage } from "./src/app/(dashboard)/video-editor/_v
 import { ClipStage } from "./src/app/(dashboard)/video-editor/_v2/timeline/ClipStage";
 import { useClipSession } from "./src/app/(dashboard)/video-editor/_v2/use-clip-session";
 import { usePostPhaseEditor } from "./src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor";
+import { AvatarAdjustOverlay } from "./src/app/(dashboard)/video-editor/_v2/AvatarAdjustOverlay";
+import { BrollWindowInspector } from "./src/app/(dashboard)/video-editor/_v2/BrollWindowInspector";
+import { SaveProjectLookPrompt } from "./src/app/(dashboard)/video-editor/_v2/SaveProjectLookPrompt";
 import { ClipGate } from "./src/components/clip/clip-gate";
 
 // The long waits of a page (asking how far a job is, saving once more) are eight times shorter here. Not how long one tab
@@ -72,7 +77,20 @@ const Stage = (given) => {
     ? <div style={{ width: 270, height: 480 }}><ClipStage {...given} phone={FILMS[film]} /></div>
     : <Film session={given.session} />;
 };
-Object.assign(PARTS, { TopBar: Probe, ClipStage: Stage, Notices: ({ model }) => { window.model = model; return <i data-notices={model.conflict ? "conflict" : ""} />; } });
+const Nothing = () => null;
+const real = { ...PARTS };
+/** The part itself, seen by the check as well. */
+const seen = (Part) => (given) => {
+  window.model = given.model;
+  if (given.session) window.clip = given.session;
+  return <Part {...given} />;
+};
+if (WHOLE) Object.assign(PARTS, { TopBar: seen(real.TopBar), ClipStage: seen(real.ClipStage), Notices: seen(real.Notices), PhoneEditor: seen(real.PhoneEditor) });
+else {
+  for (const name of Object.keys(PARTS)) if (!["panels", "ExportBox"].includes(name)) PARTS[name] = Nothing;
+  for (const tab of Object.keys(PARTS.panels)) PARTS.panels[tab] = Nothing;
+  Object.assign(PARTS, { TopBar: Probe, ClipStage: Stage, Notices: ({ model }) => { window.model = model; return <i data-notices={model.conflict ? "conflict" : ""} />; } });
+}
 
 /** The session as the clip pages open it. */
 const ClipPage = ({ projectId }) => {
@@ -80,11 +98,24 @@ const ClipPage = ({ projectId }) => {
   return <div data-clip-page="clip"><Film session={session} /></div>;
 };
 
-/** The old editor as a person gets it who comes from a clip page and has no new one ("detail=1" of page.tsx), without its panels. */
+/** The old editor as a person gets it who comes from a clip page and has no new one ("detail=1" of page.tsx), without its
+ *  panels but for those that ask the server themselves: the pictures of a window, the place of the presenter, the brand. */
 const OldFilm = ({ given, job, clipJob, saving }) => {
   const editor = usePostPhaseEditor(job, "", { ...given, onExportJob: clipJob.submitExport, onAdoptJob: clipJob.adoptJob, onNewProject() {}, surface: "desktop", brollEditAvailable: true });
-  window.old = { editor, saving };
-  return <video ref={editor.videoRef} src={editor.previewVideoUrl || undefined} muted playsInline preload="auto" />;
+  window.old = { editor, saving, project: given };
+  const { preview } = editor;
+  return <>
+    <video ref={editor.videoRef} src={editor.previewVideoUrl || undefined} muted playsInline preload="auto"
+      onTimeUpdate={(event) => editor.setTimeMs(event.currentTarget.currentTime * 1000)} onPlay={() => editor.setPlaying(true)} onPause={() => editor.setPlaying(false)} />
+    <SaveProjectLookPrompt projectId={given.projectId} videoJobId={job.jobId} brandLibraryAllowed={given.brandLibraryAllowed} />
+    <div data-old-pictures><BrollWindowInspector ed={editor} videoJobId={job.jobId} fullBrollEditEnabled sceneRerollEnabled /></div>
+    {editor.adjustingAvatar && <div style={{ position: "relative", width: 270, height: 480 }}><AvatarAdjustOverlay
+      avatarId={preview.avatarModel} avatarMode={preview.avatarMode} introSecs={preview.avatarIntroSecs ?? 5} tailSecs={preview.avatarTailSecs ?? 5}
+      avatarVideoUrl={preview.avatarVideoUrl} tailAvatarUrl={preview.tailAvatarUrl ?? null} bgVideoUrl={editor.compositeBaseUrl}
+      logoOverlay={editor.logoOverlay} logoAsset={editor.logo.asset} logoVisible={editor.layerVisibility.logo} jobId={job.jobId}
+      onClose={() => editor.setAdjustingAvatar(false)}
+      onDone={(url) => { editor.setBaseUrl(url); editor.setAdjustingAvatar(false); }} /></div>}
+  </>;
 };
 const OldEditor = () => {
   const { clipJob, draft, postPhaseProjectProps } = useClipSession({ savePictures: true });
@@ -95,12 +126,13 @@ const OldEditor = () => {
 const onLeave = (leaving) => { window.left.push(leaving); };
 const View = () => {
   const projectId = useSearchParams().get("projectId");
-  if (usePathname() === "/clip-page") return <ClipPage key={projectId} projectId={projectId} />;
-  if (usePathname() === "/old-editor") return <OldEditor key={projectId} />;
+  const path = usePathname();
+  if (path === "/clip-page") return <ClipPage key={projectId} projectId={projectId} />;
+  if (path === "/old-editor") return <OldEditor key={projectId} />;
   // A clip's own page, as a person sees it.
-  const [, own, edit] = /^\/clip\/(?!sample-clip$)([^/]+)(\/edit)?$/.exec(usePathname()) ?? [];
+  const [, own, edit] = /^\/clip\/(?!sample-clip$)([^/]+)(\/edit)?$/.exec(path) ?? [];
   if (own) return <ClipGate key={edit} projectId={own} page={edit ? "edit" : "finished"} />;
-  if (usePathname() !== "/video-editor" || !projectId || projectId === "sample-clip") return <main data-clip-page="away">another page</main>;
+  if (path !== "/video-editor" || !projectId || projectId === "sample-clip") return <main data-clip-page="away">another page</main>;
   return <div data-clip-page="detailed" className="flex min-h-0 flex-1 flex-col"><Toaster /><TimelineEditorPage key={projectId} projectId={projectId} onLeave={onLeave} /></div>;
 };`;
 const stubs = {
@@ -119,9 +151,9 @@ export const useRouter = () => router;`,
 export type Visit = OpenClip & { again: () => Promise<void> };
 const timeout = Number(process.env.CLIP_PATIENCE) || PATIENCE_MS;
 
-/** `charges`: see `openStudio`. */
-export async function openTimelineStudio(options: { charges?: boolean } = {}) {
-  const opening = openHarness({ frame: true, view, stubs });
+/** `charges`: see `openStudio`. `whole`: the page as a person gets it, with every part. */
+export async function openTimelineStudio({ whole = false, ...options }: { charges?: boolean; whole?: boolean } = {}) {
+  const opening = openHarness({ frame: true, view: `const WHOLE = ${whole};\n${view}`, stubs });
   const studio = await openStudio(opening, options);
   const harness = await opening;
 
@@ -134,7 +166,7 @@ export async function openTimelineStudio(options: { charges?: boolean } = {}) {
     });
     await land(page);
   };
-  async function visit(clip: StudioClip, { answer, open = true, film, ...options }: { answer?: Answerer; netErrors?: boolean; open?: boolean; film?: "desktop" | "phone"; beside?: Page } = {}): Promise<Visit> {
+  async function visit(clip: StudioClip, { answer, open = true, film, ...options }: { answer?: Answerer; netErrors?: boolean; open?: boolean; film?: "desktop" | "phone"; beside?: Page; size?: readonly [number, number]; moving?: boolean } = {}): Promise<Visit> {
     const opened = await harness.open("ready", { answer: answer ?? clip.answer, size: [1440, 900], ...options });
     const { page } = opened;
     await studio.serveMedia(page);
