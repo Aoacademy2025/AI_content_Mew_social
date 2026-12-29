@@ -239,9 +239,17 @@ check("progress in the closed button and reopened box, reloading during a job an
   await studio.prisma.videoJob.update({ where: { id: job.id }, data: { progress: 41 } });
   await again();
   await until(page, () => window.model.exporting.state.step === "making" && window.model.exporting.state.percent === 41);
+  await page.evaluate(() => { window.models.clear(); window.models.add(window.model); });
+  const polls = () => requests.filter((r) => r.path.endsWith("/" + job.id)).length;
+  const before = polls();
+  for (let i = 0; i < 80 && polls() < before + 3; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.ok(polls() >= before + 3);
+  assert.equal(await page.evaluate(() => new Set([...window.models].map((m) => m.exporting)).size), 1);
   await start(page);
   await open(page);
   assert.match(await words(page), /41%/);
+  await page.click(main);
+  assert.equal(await act(page, (m) => m.said?.words), "กำลังทำไฟล์อยู่");
   clip.go();
   await step(page, "ready");
   await until(page, () => window.model.exporting.handedOver);
@@ -249,29 +257,113 @@ check("progress in the closed button and reopened box, reloading during a job an
   await again();
   await until(page, () => window.clip.latestFile?.state === "ready");
   await open(page);
+  await land(page);
+  assert.equal(await act(page, (m) => m.exporting.state.step), "ready");
   assert.equal((await downloads(page)).length, 1);
   assert.equal(jobs(requests).length, 1);
   await close();
 });
 
-check("a picture order survives reload, then makes and hands over one file", async () => {
+for (const edit of ["none", "words", "headline"]) check("reload with ordered edits and later " + edit, async () => {
   const clip = await studio.clip(CLIP);
+  clip.rest();
+  const { page, requests, again, close } = await visit(clip);
+  await observe(page);
+  await act(page, (m) => m.words.setText(1, "คำในไฟล์"));
+  await saved(page);
+  await start(page);
+  await until(page, () => window.clip.latestFile?.state === "making");
+  await act(page, (m) => m.exporting.close());
+  await saved(page);
+  assert.ok(await clip.draft(), "ordered words wait until the worker completes");
+  if (edit === "words") await act(page, (m) => m.words.setText(1, "คำที่แก้ทีหลัง"));
+  if (edit === "headline") await act(page, (m) => m.headline.set({ enabled: true, headline: "พาดหัวใหม่" }));
+  await saved(page);
+  await again();
+  await step(page, "making");
+  clip.go();
+  await until(page, () => window.model.exporting.handedOver);
+  await land(page);
+  assert.equal((await downloads(page)).length, 1);
+  assert.equal(jobs(requests).length, 1);
+  assert.equal(await act(page, (m) => m.exporting.state.step), edit === "none" ? "ready" : "ask");
+  if (edit === "words") assert.equal((await texts(page))[1], "คำที่แก้ทีหลัง");
+  await open(page);
+  if (edit !== "none") assert.match(await words(page), /มีการแก้คลิป เริ่มส่งออกใหม่ได้เลย/);
+  await again();
+  await until(page, () => window.clip.latestFile?.state === "ready");
+  await land(page);
+  assert.equal(await act(page, (m) => m.exporting.state.step), edit === "none" ? "ready" : "ask");
+  assert.equal((await downloads(page)).length, 1);
+  await close();
+});
+
+for (const size of [[1440, 900], [390, 844]] as const) check("closed box reports failure and stop at " + size[0], async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await screen(clip, size);
+  const strip = '[data-notice-id="export"]';
+  async function read(reason: string, sentence: RegExp) {
+    await land(page);
+    assert.ok(await page.$(strip), reason);
+    assert.match(await page.$eval(strip, (el) => el.textContent!), sentence);
+    assert.equal(await page.$$eval(strip + " .te-notice-btn", (buttons) => buttons.length), 1);
+    await shoot(page, "closed-" + reason);
+    await page.click(strip + " .te-notice-btn");
+    await land(page);
+    assert.equal(await page.$(strip), null);
+    assert.match(await words(page), sentence);
+  }
+  clip.rest();
+  await start(page);
+  await step(page, "making");
+  await page.keyboard.press("Escape");
+  await act(page, (m) => m.words.setText(2, "แก้ระหว่างส่งออก"));
+  clip.breaks("ffmpeg exited with code 1");
+  clip.go();
+  await step(page, "failed");
+  await read("failed", /ทำไฟล์ไม่ได้/);
+  clip.breaks(null);
+  await act(page, (m) => m.picture.transitionDefault.set("cut"));
+  await until(page, () => window.model.save.state === "saved");
+  clip.rest();
+  await start(page);
+  await until(page, () => !window.model.picture.settings.available);
+  await page.keyboard.press("Escape");
+  await act(page, (m) => m.words.setText(2, "แก้ระหว่างใส่ภาพ"));
+  clip.go();
+  await step(page, "ask");
+  await read("stopped", /มีการแก้คลิป/);
+  assert.equal((await clip.jobs("export")).length, 1);
+  await start(page);
+  await step(page, "ready");
+  await page.keyboard.press("Escape");
+  await act(page, (m) => m.words.setText(2, "แก้หลังได้ไฟล์"));
+  await step(page, "ask");
+  assert.equal(await page.$(strip), null);
+  await close();
+});
+
+check("a picture order survives reload, then makes and hands over one file", async () => {
+  const clip = await studio.clip(MUSIC);
   const { page, requests, again, close } = await visit(clip);
   await observe(page);
   await act(page, (m, src) => m.picture.choose(1, { kind: "stock", src, keyword: "ข่าว", clipDuration: 7 }), clip.stock("news"));
   await saved(page);
+  await act(page, (m) => m.exporting.withoutMusicToo!.set(true));
   clip.rest();
   await start(page);
   await until(page, () => window.clip.puttingPicturesIn && window.clip.thenMakeFile);
   await until(page, () => Object.values(localStorage).some((v) => v.includes('"thenMakeFile":true')));
   await again();
   await step(page, "pictures");
+  await until(page, () => window.model.exporting.withoutMusicToo?.on === true);
   clip.go();
   await step(page, "ready");
   // A reload before the acknowledgement replays the same idempotent picture request.
   // There must be one picture job besides the base, and exactly one export.
   const sent = jobs(requests).map(({ body }) => body as { mode: string; idempotencyKey: string; mustBeFree?: boolean });
   assert.equal(sent.at(-1)?.mode, "export");
+  assert.equal((sent.at(-1) as { subtitleOverlayConfig?: { dualTikTokExport?: boolean } }).subtitleOverlayConfig?.dualTikTokExport, true);
   const pictures = sent.slice(0, -1);
   assert.ok(pictures[0]?.idempotencyKey);
   assert.ok(pictures.every((p) => p.mode === "broll-rerender" && p.mustBeFree && p.idempotencyKey === pictures[0].idempotencyKey));
@@ -320,10 +412,75 @@ for (const code of ["stale_revision", "stale_project", "too_many_jobs"]) check("
   const message = "มีงานค้างอยู่หลายชิ้นแล้ว รอให้เสร็จก่อนค่อยสั่งใหม่";
   const { page, close } = await visit(clip, { netErrors: true, answer: (request) =>
     jobs([request]).length ? { status: busy ? 429 : 409, body: { error: code, message } } : clip.answer(request) });
-  await start(page);
-  await until(page, (wanted) => document.querySelector(".te-file")?.textContent?.includes(wanted) === true,
-    busy ? message : "คลิปนี้ถูกแก้จากที่อื่น ดูแล้วกดอีกครั้ง");
+  await act(page, (m) => { m.exporting.start.run(); m.exporting.close(); });
+  await step(page, busy ? "failed" : "ask");
+  const expected = busy ? message : "คลิปนี้ถูกแก้จากที่อื่น ดูแล้วกดอีกครั้ง";
+  assert.equal(await act(page, (m) => m.notices.find((n) => n.id === "export")?.words), expected);
+  await act(page, (m) => m.notices.find((n) => n.id === "export")!.buttons[0].run());
+  assert.ok((await words(page)).includes(expected));
   assert.equal((await clip.jobs("export")).length, 0);
+  await close();
+});
+
+check("late empty caption or offline response gives a notice and reconnect clears it", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip, { netErrors: true });
+  const closedPress = () => act(page, (m) => { m.exporting.start.run(); m.exporting.close(); });
+  const strip = () => act(page, (m) => m.notices.find((n) => n.id === "export")?.words);
+  await act(page, (m) => m.words.setText(1, ""));
+  await closedPress();
+  await step(page, "empty-caption");
+  assert.equal(await strip(), "มีซับที่ยังว่างอยู่");
+  await act(page, (m) => m.words.setText(1, "มีคำแล้ว"));
+  await saved(page);
+  assert.equal(await strip(), undefined);
+  await page.setOfflineMode(true);
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await closedPress();
+  await step(page, "failed");
+  assert.equal(await act(page, (m) => m.notices[0]?.id), "export");
+  assert.match((await strip())!, /ไม่มีเน็ต/);
+  await page.setOfflineMode(false);
+  await until(page, () => !window.clip.offline);
+  await step(page, "ask");
+  assert.equal(await strip(), undefined);
+  await close();
+});
+
+check("expired sign-in gives the way back", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip, { netErrors: true, answer: (r) =>
+    jobs([r]).length ? { status: 401, body: { error: "Unauthorized" } } : clip.answer(r) });
+  await start(page);
+  await step(page, "failed");
+  assert.match(await words(page), /เข้าสู่ระบบอีกครั้ง/);
+  assert.ok(await page.$('.te-file a[href="/login"]'));
+  await close();
+});
+
+check("ready keeps focus, prevents undo behind the box and offers the TikTok choice again", async () => {
+  const clip = await studio.clip(MUSIC);
+  const { page, requests, close } = await screen(clip, [1440, 900]);
+  await act(page, (m) => m.words.setText(1, "คำก่อนส่งออก"));
+  await until(page, () => window.model.save.state === "saved");
+  await page.click(".te-go");
+  await land(page);
+  await page.focus(main);
+  await page.keyboard.press("Enter");
+  await step(page, "ready");
+  await land(page);
+  assert.ok(await page.$(".te-file :focus"));
+  await page.keyboard.down("Control");
+  await page.keyboard.press("z");
+  await page.keyboard.up("Control");
+  await land(page);
+  assert.equal((await texts(page))[1], "คำก่อนส่งออก");
+  await pressWords(page, "เปลี่ยนตัวเลือกส่งออก");
+  await step(page, "ask");
+  await page.click(file + " " + toggle);
+  await page.click(main);
+  await step(page, "ready");
+  assert.equal((jobs(requests).at(-1)!.body as { subtitleOverlayConfig: { dualTikTokExport: boolean } }).subtitleOverlayConfig.dualTikTokExport, true);
   await close();
 });
 
@@ -393,11 +550,13 @@ check("music, both downloads, schedule, expiring allowance, one dismissible firs
   assert.equal(url.searchParams.get("title"), await act(page, (m) => m.name));
   assert.equal(url.searchParams.get("durationSec"), "18");
   assert.ok(await page.evaluate(() => !!sessionStorage.getItem("pack")));
+  assert.equal(await act(page, (m) => m.said?.words), "คัดลอกแคปชันแล้ว");
   await page.keyboard.press("Escape");
   await open(page);
   assert.deepEqual(offers(), ["GET"]);
   await page.click(".te-file .of-x");
   await until(page, () => !document.querySelector(".of-x"));
+  assert.ok(await page.$(".te-file :focus"));
   await pressWords(page, "ดูในคลิปของฉัน");
   await until(page, () => window.gone.includes("/videos"));
   assert.deepEqual(offers(), ["GET", "POST"]);

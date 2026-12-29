@@ -17,7 +17,7 @@ import { CAN } from "./timeline-commands";
 import { TimelineEditor, TimelineFrame } from "./TimelineEditor";
 import { hasMusic, type TimelineEditorModel, type TimelineEditorPageProps, type TimelineParts } from "./types";
 import { useTimelineEditor } from "./use-timeline-editor";
-import { useTimelineExport, withPicturesLater } from "./use-timeline-export";
+import { useTimelineExport, withExportNotice } from "./use-timeline-export";
 
 /** A place whose part is not there yet. */
 const Empty = () => <div className="te-empty" />;
@@ -97,13 +97,12 @@ export function TimelineEditorPage({ projectId, onLeave }: TimelineEditorPagePro
     session, model: made, withoutMusicToo, socialPost,
     byItself: { wanted: project.autoExportAfterPreview, done: () => project.setAutoExportAfterPreview(false) },
   });
-  // The strip for pictures that cannot go in now is closed for this answer, not for the next one.
-  const isLater = exporting.state.step === "pictures-later";
+  // Dismiss just this answer, until the next order.
   const [closed, setClosed] = useState(false);
-  if (closed && !isLater) setClosed(false);
+  if (closed && (exporting.isOpen || !exporting.start.available)) setClosed(false);
   // The same thing while nothing of it changes: the parts are drawn again only for a change, not for every moment of the film.
   const model = useMemo<TimelineEditorModel>(
-    () => ({ ...made, notices: withPicturesLater(made.notices, exporting, closed ? null : () => setClosed(true)), exporting }), [made, exporting, closed],
+    () => ({ ...made, notices: withExportNotice(made.notices, exporting, closed ? null : () => setClosed(true)), exporting }), [made, exporting, closed],
   );
 
   // Only the last file is left, or nothing: the old shell has a screen for it. What was not saved yet gets a last chance.

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import Link from "next/link";
 import { OfferStrip } from "@/components/clip/offer-strip";
 import { GrantStrip } from "@/components/create/grant-strip";
 import { allowanceText } from "@/components/layout/poster/poster-account";
@@ -41,6 +42,9 @@ function Ready({ model, state }: Pick<ExportBoxProps, "model"> & { state: Extrac
       </button>
       {state.tiktokSound && <button type="button" className="te-file-row" onClick={state.tiktokSound}>
         <TeIcon name="music" />ไฟล์สำหรับใส่เสียงใน TikTok
+      </button>}
+      {state.changeOrder && <button type="button" className="te-file-row" onClick={state.changeOrder}>
+        <TeIcon name="pen" />เปลี่ยนตัวเลือกส่งออก
       </button>}
       {state.schedulePost && <button type="button" className="te-file-row" onClick={state.schedulePost}>
         <TeIcon name="bell" />ตั้งเวลาโพสต์
@@ -97,8 +101,9 @@ function Order({ model, phone }: ExportBoxProps) {
       {state.step === "failed" && state.plans && <button type="button" className="te-file-row" onClick={() => model.links.go("/pricing")}>
         <TeIcon name="star" />ดูแพ็กเกจ
       </button>}
+      {state.step === "failed" && state.signIn && <Link className="te-file-row" href="/login">เข้าสู่ระบบ</Link>}
       <button type="button" className="te-file-main" aria-disabled={!start.available || undefined}
-        onClick={() => { if (!busy) press(start, say); }}>
+        onClick={() => press(start, say)}>
         <span aria-live="polite">
           {state.step === "pictures" ? "กำลังใส่ภาพ…"
             : state.step === "making" ? state.percent === null ? "กำลังส่งออก…" : `กำลังส่งออก ${state.percent}%`
@@ -120,6 +125,18 @@ export function ExportBox({ model, phone }: ExportBoxProps) {
     open: visible, dialogRef, onEscape: close,
     fallbackFocus: () => document.querySelector<HTMLElement>(".te-ph-go, .te-go"),
   });
+  // Both the order button and the offer's own dismiss button can disappear while focused.
+  useEffect(() => {
+    const box = dialogRef.current;
+    if (!visible || !box) return;
+    const focus = new MutationObserver(() => {
+      if (box.isConnected && !box.closest("[hidden]") && document.activeElement === document.body) {
+        box.querySelector<HTMLElement>(".te-file-main")?.focus();
+      }
+    });
+    focus.observe(box, { childList: true, subtree: true });
+    return () => focus.disconnect();
+  }, [visible]);
   // Keep the same offer mounted across closing and reopening. Count it only when it can actually be seen.
   const [offered, setOffered] = useState(false);
   if (visible && ready && handedOver && !offered) setOffered(true);
