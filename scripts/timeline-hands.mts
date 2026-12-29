@@ -45,10 +45,12 @@ export function hands(page: Page) {
     await land(page).catch((error: Error) => { if (!/context was destroyed|navigation/i.test(error.message)) throw error; });
   }
   async function type(what: string, words: string) {
-    await (await find(what)).evaluate((it) => { it.scrollIntoView({ block: "center" }); it.focus(); });
-    await page.keyboard.down("Control");
-    await page.keyboard.press("KeyA");
-    await page.keyboard.up("Control");
+    await (await find(what)).evaluate((it) => {
+      it.scrollIntoView({ block: "center" });
+      it.focus();
+      // Headless Chromium on macOS does not select the field with Control+A.
+      (it as HTMLInputElement | HTMLTextAreaElement).select();
+    });
     await page.keyboard.type(words);
     await land(page);
   }
