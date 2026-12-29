@@ -33,7 +33,6 @@ function Tile({ film, src, time, x, width }: { film: StripReader; src: string; t
   const tile = useRef<HTMLElement>(null);
   useEffect(() => {
     const node = tile.current!;
-    node.style.backgroundImage = "";
     return film.watch({ src, still: false, startSec: time }, url => {
       node.style.backgroundImage = url ? `url("${url}")` : "";
     });

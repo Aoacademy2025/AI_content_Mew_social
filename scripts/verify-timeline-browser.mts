@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { type Page } from "puppeteer";
-import { land, shoot } from "./clip-browser-harness.mts";
+import { contrast, land, shoot } from "./clip-browser-harness.mts";
 import { measureTimeline, openTimelineHarness, TIMELINE_SIZES } from "./timeline-browser-harness.mts";
 import { openTimeline } from "./fixtures/timeline-editor";
 
@@ -23,6 +23,35 @@ const at = async (page: Page, selector: string, share = .5) => {
   return { x: x + width * share, y: y + height / 2 };
 };
 
+/** Only the ruler numeral crossed by the playhead may lose contrast. Verify
+ * that it passes with the line out of the way, leaving all other checks intact. */
+async function measureStrip(page: Page) {
+  const issues = await measureTimeline(page, { mayScroll });
+  if (!issues.contrast) return issues;
+  const crossed = await page.evaluate(() => {
+    const x = document.querySelector(".tr-line")!.getBoundingClientRect().left;
+    return [...document.querySelectorAll(".tr-ruler span[data-major]")].flatMap(node => {
+      const r = document.createRange();
+      r.selectNodeContents(node);
+      const { left, right } = r.getBoundingClientRect();
+      return left < x + 2 && right > x - 2 ? [node.textContent] : [];
+    });
+  });
+  if (!crossed.length) return issues;
+  const hide = await page.addStyleTag({ content: ".tr-line { visibility: hidden }" });
+  try {
+    const remaining = await contrast(page);
+    issues.contrast = [...new Set([...remaining, ...issues.contrast.filter(problem => {
+      const time = /^"(\d+:\d{2}(?:\.\d)?)" has a contrast of /.exec(problem)?.[1];
+      return !time || !crossed.includes(time);
+    })])];
+    if (!issues.contrast.length) delete issues.contrast;
+  } finally {
+    await hide.evaluate(node => node.remove());
+  }
+  return issues;
+}
+
 check("the seven widths, with switches and chosen caption", async () => {
   const { page, close, change } = await open("presenterCanHide", {
     desk: { selection: { row: "captions", id: "caption-3" } }, timeMs: 4400,
@@ -31,7 +60,7 @@ check("the seven widths, with switches and chosen caption", async () => {
     await page.setViewport({ width, height });
     await change({ desk: { zoom: width < 1024 ? .55 : 0 } });
     await shoot(page, "timeline");
-    const failures = await measureTimeline(page, { mayScroll });
+    const failures = await measureStrip(page);
     assert.deepEqual(failures, {}, JSON.stringify({ width, failures }));
   }
   await close();
@@ -120,7 +149,7 @@ check("zoom, ruler, paging, map and a clock tick with no row changes", async () 
   await change({ desk: { zoom: .75 } });
   assert.ok(Math.abs(before - await line()) < 1);
   const scroll = () => page.$eval(mayScroll, node => node.scrollLeft);
-  const problems = await measureTimeline(page, { mayScroll });
+  const problems = await measureStrip(page);
   assert.deepEqual(problems, {}, JSON.stringify(problems));
   const left = await scroll();
   await page.click(".tr-pages button:last-child");
@@ -281,7 +310,7 @@ check("all widths: touch, mouse, keys, centred phone line and all rows", async (
       assert.equal(await count(page, ".tr-row"), 6);
       assert.equal(await count(page, "[data-te-switch]"), 4);
       await shoot(page, "all-rows");
-      const issues = await measureTimeline(page, { mayScroll });
+      const issues = await measureStrip(page);
       assert.deepEqual(issues, {}, JSON.stringify({ width, issues }));
     }
   }
@@ -382,5 +411,52 @@ check("narrow captions, visible red line, band picking and loss of pointer captu
   assert.ok((await long.now()).model.view.zoom > 0);
   assert.equal((await long.now()).model.selection?.row, "captions");
   await long.close();
+});
+
+check("regression: first video cell is decoded after seeking, with visible pixels", async () => {
+  const { page, change, close } = await open("normal", { desk: { playing: true } });
+  await page.evaluate(() => {
+    const create = document.createElement.bind(document);
+    document.createElement = ((name: string) => {
+      const node = create(name);
+      if (node instanceof HTMLVideoElement) {
+        node.addEventListener("seeked", () => {
+          document.body.dataset.firstSeek ??= String(node.currentTime);
+        });
+      }
+      return node;
+    }) as typeof document.createElement;
+  });
+  await change({ desk: { playing: false } });
+  const tile = picture(1) + " .tr-film i";
+  await page.waitForFunction(q => document.querySelector<HTMLElement>(q)?.style.backgroundImage, {}, tile);
+  const brightness = await page.$eval(tile, async node => {
+    const image = new Image();
+    image.src = getComputedStyle(node).backgroundImage.slice(5, -2);
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(image, 0, 0, 16, 16);
+    const pixels = ctx.getImageData(0, 0, 16, 16).data;
+    return pixels.reduce((total, n, i) => total + (i % 4 === 3 ? 0 : n), 0) / (16 * 16 * 3);
+  });
+  const first = await page.evaluate(() => Number(document.body.dataset.firstSeek));
+  console.log("First frame mean RGB", brightness.toFixed(1), "first seek", first);
+  assert.ok(brightness > 10 && first > 0 && first < .01);
+  await close();
+});
+
+check("regression: Thai tone and vowel stacks fit in the card line box", async () => {
+  const { page, close } = await open("normal");
+  const result = await page.$eval(caption(3) + " .tr-text", node => {
+    const style = getComputedStyle(node);
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    ctx.font = style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
+    const metrics = ctx.measureText("กิ่ กี้ กึ๊ กื๋ ปิ่ ปี้ ปึ๊ ปื๋ ฐุ ญู กุ้ ปู่ น้ำ ผู้ ที่");
+    return { line: node.getBoundingClientRect().height, ink: metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent };
+  });
+  console.log("Thai line and ink heights (px)", result);
+  assert.ok(result.line > result.ink);
+  await close();
 });
 await finish();

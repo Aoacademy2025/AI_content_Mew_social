@@ -60,17 +60,17 @@ function reader() {
       if (!await wait(media, "loadeddata", () => { media.src = src; })) return "";
     }
     if (paused || media !== video || !media.videoWidth) return "";
-    const time = Math.max(0, Math.min(startSec, media.duration - .04));
-    if (Math.abs(time - media.currentTime) < .001) return capture(media);
-    const first = media.currentTime === 0 ? capture(media) : frames.get(key({ src, startSec: 0 }));
+    // loadeddata alone can still give a black canvas in Chromium. Seek even
+    // for the first cell and for the fallback, before reading any pixels.
+    const time = Math.max(.001, Math.min(startSec, media.duration - .04));
     if (await wait(media, "seeked", () => { media.currentTime = time; })) {
-      try { return capture(media); } catch { return first ?? ""; }
+      try { return capture(media); } catch { /* try the first frame below */ }
     }
     if (media !== video) return "";
-    // Never seek again on a timed-out reader. A fresh load gives the first frame.
+    // Never start a second seek on a timed-out reader.
     release();
-    if (first || paused || !time) return first ?? "";
-    return read({ src, still: false, startSec: 0 });
+    if (paused || time === .001) return "";
+    return frames.get(key({ src, startSec: 0 })) ?? read({ src, still: false, startSec: 0 });
   }
 
   const key = ({ src, startSec }: Pick<FilmStrip, "src" | "startSec">) => JSON.stringify([src, startSec]);
