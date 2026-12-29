@@ -25,7 +25,7 @@ function MiniCaptionRows({
 }: {
   model: TimelineEditorModel;
   editing: boolean;
-  onEditCaption: (index: number) => void;
+  onEditCaption: (cardId: string) => void;
 }) {
   const nowMs = useTime(model.transport.clock);
   const cards = model.rows.captions.cards;
@@ -64,7 +64,7 @@ function MiniCaptionRows({
               onClick={() => {
                 if (editing || isSelected) {
                   model.select({ row: "captions", id: card.id });
-                  onEditCaption(card.index);
+                  onEditCaption(card.id);
                 } else {
                   model.select({ row: "captions", id: card.id });
                   if (nowMs < card.startMs || nowMs >= card.endMs) {
@@ -95,7 +95,7 @@ function ToolSideContext({
 }: {
   model: TimelineEditorModel;
   low: boolean;
-  onEditCaption: (index: number) => void;
+  onEditCaption: (cardId: string) => void;
   onEditHeadline: (line: 1 | 2) => void;
 }) {
   const { tab } = model.panel;
@@ -189,10 +189,11 @@ function ToolSideContext({
         <button
           type="button"
           className="te-ph-word-btn"
+          data-phone-opener="write-caption"
           aria-label={`แก้คำซับ ${active.number}`}
           onClick={() => {
             model.select({ row: "captions", id: active.id });
-            onEditCaption(active.index);
+            onEditCaption(active.id);
           }}
         >
           <span data-te-dots>{active.text || "ซับว่าง"}</span>
@@ -233,11 +234,11 @@ function ToolSideContext({
     return (
       <div className="te-ph-tool-ctx">
         <span className="te-ph-chip">พาดหัว 0:00–{formatMinutesSeconds(endMs)}</span>
-        <button type="button" className="te-ph-word-btn" onClick={() => onEditHeadline(1)}>
+        <button type="button" className="te-ph-word-btn" data-phone-opener="write-headline-1" onClick={() => onEditHeadline(1)}>
           <span data-te-dots>{h.headline || "บรรทัด 1"}</span>
           <PhoneIcon name="pen" className="te-ph-cap-pen" />
         </button>
-        <button type="button" className="te-ph-word-btn" onClick={() => onEditHeadline(2)}>
+        <button type="button" className="te-ph-word-btn" data-phone-opener="write-headline-2" onClick={() => onEditHeadline(2)}>
           <span data-te-dots>{h.subheadline || "บรรทัด 2"}</span>
           <PhoneIcon name="pen" className="te-ph-cap-pen" />
         </button>
@@ -315,7 +316,7 @@ export function PhoneSideColumn({
   showToolStrip: boolean;
   onOpenList: () => void;
   onOpenFull: () => void;
-  onEditCaption: (index: number) => void;
+  onEditCaption: (cardId: string) => void;
   onEditHeadline: (line: 1 | 2) => void;
 }) {
   const fullScreenIconBtn = (
@@ -399,10 +400,11 @@ export function PhoneSideColumn({
           hideIcons={vp.low}
           headTrailing={mode === "rows" ? fullScreenIconBtn : undefined}
           onWriteCaption={() => {
-            const idx = model.selection?.row === "captions"
-              ? model.rows.captions.cards.find((c) => c.id === model.selection!.id)?.index ?? 0
-              : 0;
-            onEditCaption(idx);
+            const selectedId =
+              model.selection?.row === "captions"
+                ? model.selection.id
+                : model.rows.captions.cards[0]?.id;
+            if (selectedId) onEditCaption(selectedId);
           }}
           onWriteHeadline={() => onEditHeadline(1)}
         />

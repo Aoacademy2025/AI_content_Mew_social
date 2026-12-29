@@ -15,7 +15,7 @@ export function PhoneCaptionList({
   onClose,
 }: {
   model: TimelineEditorModel;
-  onEditCaption: (index: number) => void;
+  onEditCaption: (cardId: string) => void;
   onClose: () => void;
 }) {
   const nowMs = useTime(model.transport.clock);
@@ -104,10 +104,11 @@ export function PhoneCaptionList({
                     <button
                       type="button"
                       className="te-ph-ib"
+                      data-phone-edit-card={card.id}
                       aria-label={`แก้คำ ${card.text || `ซับ ${card.number}`}`}
                       onClick={() => {
                         model.select({ row: "captions", id: card.id });
-                        onEditCaption(card.index);
+                        onEditCaption(card.id);
                       }}
                     >
                       <PhoneIcon name="pen" />

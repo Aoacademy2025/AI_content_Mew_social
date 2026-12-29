@@ -4,8 +4,8 @@
  * Phone editor shell (`< 1024 px`, centered up to 700 px on tablets).
  *
  * Owns the mobile layout, modes (`home`, `rows`, `tool`, `list`, `export`, `write`, `full`),
- * touch gestures (pinch zoom on the timeline, no accidental page scroll/zoom), safe-area padding,
- * and `visualViewport` virtual-keyboard handling.
+ * accidental page-zoom guard (timeline pinch zoom belongs to task 2's `Timeline`), safe-area
+ * padding, `visualViewport` virtual-keyboard handling, focus restoration, and Escape dismissal.
  *
  * Receives `Timeline`, the six `panels`, `ExportBox`, `ClipStage`, `MoreMenu`, and `Notices`
  * through `parts` (per `PhoneEditorProps` in `../types.ts`) — never builds copies of them.
@@ -46,19 +46,22 @@ const TAB_TITLE: Record<TimelineTab, string> = {
 };
 
 type WriteState =
-  | { kind: "caption"; index: number }
+  | { kind: "caption"; cardId: string }
   | { kind: "headline"; line: 1 | 2 }
   | { kind: "name" };
+
+type OverlayLayer = "full" | "write" | "export" | "list" | "tool" | "rows";
+type FocusReturn = { node: HTMLElement | null; fallback: string };
 
 export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
   const { MoreMenu, Notices, ClipStage, Timeline, panels, ExportBox } = parts;
   const ActivePanel = panels[model.panel.tab];
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const timelineSlotRef = useRef<HTMLDivElement>(null);
   const panelBodyRef = useRef<HTMLDivElement>(null);
   const savedPanelScrollRef = useRef(0);
   const tabButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const openersRef = useRef<Partial<Record<OverlayLayer, FocusReturn>>>({});
 
   const [allRowsOpen, setAllRowsOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
@@ -67,6 +70,39 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
   const [handledWishTurn, setHandledWishTurn] = useState<number | null>(null);
   const [wasExportOpen, setWasExportOpen] = useState(model.exporting.isOpen);
   const [wasPanelOpen, setWasPanelOpen] = useState(model.panel.isOpen);
+  const [lostCaptionNotice, setLostCaptionNotice] = useState(0);
+
+  const rememberOpener = useCallback((layer: OverlayLayer, fallback: string) => {
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    openersRef.current[layer] = { node: active, fallback };
+  }, []);
+
+  const restoreFocus = useCallback((layer: OverlayLayer, defaultFallback?: string) => {
+    const saved = openersRef.current[layer];
+    delete openersRef.current[layer];
+    const fallback = saved?.fallback ?? defaultFallback;
+    requestAnimationFrame(() => {
+      if (saved?.node && saved.node.isConnected && saved.node.checkVisibility?.({ visibilityProperty: true })) {
+        saved.node.focus({ preventScroll: true });
+        return;
+      }
+      if (!fallback || !rootRef.current) return;
+      const target = rootRef.current.querySelector<HTMLElement>(fallback);
+      target?.focus({ preventScroll: true });
+    });
+  }, []);
+
+  // Look up the writing caption by stable card id on every render.
+  const writingCaptionCard =
+    writeState?.kind === "caption"
+      ? model.rows.captions.cards.find((card) => card.id === writeState.cardId) ?? null
+      : null;
+
+  // If the caption being edited disappears (agent change, undo, delete), close the bar and notify.
+  if (writeState?.kind === "caption" && !writingCaptionCard) {
+    setWriteState(null);
+    setLostCaptionNotice((n) => n + 1);
+  }
 
   // Sync local overlay flags during render when external model state opens export, panel, or headline wish.
   const headlineWish =
@@ -102,9 +138,26 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     }
   }, [headlineWish, model.panel, model.transport]);
 
+  const sayRef = useRef(model.say);
+  const announcedLostRef = useRef(0);
+  useEffect(() => {
+    sayRef.current = model.say;
+  }, [model.say]);
+
+  // Announce once when the caption being edited was removed underneath the write bar.
+  useEffect(() => {
+    if (lostCaptionNotice > announcedLostRef.current) {
+      announcedLostRef.current = lostCaptionNotice;
+      sayRef.current("ซับที่กำลังแก้ไม่อยู่แล้ว");
+      restoreFocus("write", '[data-phone-opener="write-caption"], .te-ph-all-btn');
+    }
+  }, [lostCaptionNotice, restoreFocus]);
+
+  const activeWriteState = writeState?.kind === "caption" && !writingCaptionCard ? null : writeState;
+
   const mode: PhoneMode = fullScreen
     ? "full"
-    : writeState
+    : activeWriteState
       ? "write"
       : model.exporting.isOpen
         ? "export"
@@ -116,7 +169,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
               ? "rows"
               : "home";
 
-  const writeKind: PhoneWriteKind | null = writeState?.kind ?? null;
+  const writeKind: PhoneWriteKind | null = activeWriteState?.kind ?? null;
 
   const showToolStrip =
     mode === "tool" &&
@@ -133,12 +186,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     showToolStrip,
   });
 
-  usePhoneTouchGuard({
-    rootRef,
-    timelineSlotRef,
-    zoom: model.view.zoom,
-    onZoom: model.view.setZoom,
-  });
+  usePhoneTouchGuard(rootRef);
 
   // When a real virtual keyboard opens for an input inside a tool panel, keep that input in view.
   useEffect(() => {
@@ -153,52 +201,91 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
   }, [vp.keyboardOpen, vp.height]);
 
   const openFullScreen = useCallback(() => {
+    rememberOpener("full", ".te-ph-fs-btn, .te-ph-fs-icon");
     savedPanelScrollRef.current = panelBodyRef.current?.scrollTop ?? 0;
     setFullScreen(true);
-  }, []);
+  }, [rememberOpener]);
 
   const closeFullScreen = useCallback(() => {
     setFullScreen(false);
+    restoreFocus("full", ".te-ph-fs-btn, .te-ph-fs-icon");
     requestAnimationFrame(() => {
       if (panelBodyRef.current) panelBodyRef.current.scrollTop = savedPanelScrollRef.current;
     });
-  }, []);
+  }, [restoreFocus]);
 
   const openCaptionWrite = useCallback(
-    (index: number) => {
+    (cardId: string) => {
       model.transport.pause();
-      const cards = model.rows.captions.cards;
-      const safeIdx = Math.max(0, Math.min(cards.length - 1, index));
-      const card = cards[safeIdx];
+      const card = model.rows.captions.cards.find((c) => c.id === cardId);
       if (!card) return;
+      rememberOpener("write", `[data-phone-edit-card="${card.id}"], [data-phone-opener="write-caption"]`);
       model.select({ row: "captions", id: card.id });
       const now = model.transport.clock.now();
       if (now < card.startMs || now >= card.endMs) {
         model.transport.seek(card.startMs + Math.min(200, Math.floor((card.endMs - card.startMs) / 3)));
       }
-      setWriteState({ kind: "caption", index: card.index });
+      setWriteState({ kind: "caption", cardId: card.id });
     },
-    [model],
+    [model, rememberOpener],
   );
 
   const openHeadlineWrite = useCallback(
     (line: 1 | 2) => {
+      rememberOpener("write", `[data-phone-opener="write-headline-${line}"], [data-phone-command="headline-write"]`);
       model.transport.pause();
       const endMs = Math.min(model.headline.value.durationMs, model.transport.durationMs);
       const now = model.transport.clock.now();
       if (now >= endMs) model.transport.seek(Math.min(300, Math.floor(endMs / 2)));
       setWriteState({ kind: "headline", line });
     },
-    [model],
+    [model, rememberOpener],
   );
 
   const openNameWrite = useCallback(() => {
+    rememberOpener("write", ".te-ph-title-btn");
     model.transport.pause();
     setWriteState({ kind: "name" });
-  }, [model.transport]);
+  }, [model.transport, rememberOpener]);
+
+  const closeWrite = useCallback(() => {
+    setWriteState(null);
+    restoreFocus("write", ".te-ph-title-btn");
+  }, [restoreFocus]);
+
+  const openList = useCallback(() => {
+    rememberOpener("list", ".te-ph-all-btn");
+    if (model.panel.isOpen) model.panel.close();
+    if (model.exporting.isOpen) model.exporting.close();
+    setAllRowsOpen(false);
+    setListOpen(true);
+  }, [model.exporting, model.panel, rememberOpener]);
+
+  const closeList = useCallback(() => {
+    setListOpen(false);
+    restoreFocus("list", ".te-ph-all-btn");
+  }, [restoreFocus]);
+
+  const openRows = useCallback(() => {
+    rememberOpener("rows", ".te-ph-rows-btn");
+    setAllRowsOpen(true);
+  }, [rememberOpener]);
+
+  const closeRows = useCallback(() => {
+    setAllRowsOpen(false);
+    restoreFocus("rows", ".te-ph-rows-btn");
+  }, [restoreFocus]);
 
   const openToolTab = useCallback(
     (tabId: TimelineTab) => {
+      if (!model.panel.isOpen) {
+        rememberOpener("tool", `[data-phone-tab="${tabId}"]`);
+      } else {
+        openersRef.current.tool = {
+          node: tabButtonRefs.current[TOOL_TABS.findIndex((t) => t.id === tabId)] ?? null,
+          fallback: `[data-phone-tab="${tabId}"]`,
+        };
+      }
       setFullScreen(false);
       setWriteState(null);
       setListOpen(false);
@@ -206,12 +293,43 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
       if (model.exporting.isOpen) model.exporting.close();
       model.panel.open(tabId);
     },
-    [model.exporting, model.panel],
+    [model.exporting, model.panel, rememberOpener],
   );
 
   const closeActiveTool = useCallback(() => {
+    const currentTab = model.panel.tab;
     model.panel.close();
-  }, [model.panel]);
+    restoreFocus("tool", `[data-phone-tab="${currentTab}"]`);
+  }, [model.panel, restoreFocus]);
+
+  const openExport = useCallback(() => {
+    rememberOpener("export", ".te-ph-go");
+    model.exporting.open();
+  }, [model.exporting, rememberOpener]);
+
+  const closeExport = useCallback(() => {
+    model.exporting.close();
+    restoreFocus("export", ".te-ph-go");
+  }, [model.exporting, restoreFocus]);
+
+  // Escape closes the topmost open overlay and returns focus to its opener.
+  useEffect(() => {
+    if (mode === "home") return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("dialog, [role='dialog'], [role='alertdialog'], [role='menu']")) return;
+      event.preventDefault();
+      if (mode === "full") closeFullScreen();
+      else if (mode === "write") closeWrite();
+      else if (mode === "export") closeExport();
+      else if (mode === "list") closeList();
+      else if (mode === "tool") closeActiveTool();
+      else if (mode === "rows") closeRows();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mode, closeFullScreen, closeWrite, closeExport, closeList, closeActiveTool, closeRows]);
 
   const stepZoom = useCallback(
     (delta: number) => {
@@ -238,12 +356,12 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     if (mode === "tool") openToolTab(nextTab.id);
   };
 
-  const selectedCaptionIdx =
+  const selectedCaptionId =
     model.selection?.row === "captions"
-      ? model.rows.captions.cards.find((card) => card.id === model.selection!.id)?.index ?? 0
-      : 0;
+      ? model.selection.id
+      : model.rows.captions.cards[0]?.id ?? null;
 
-  const showTopBar = mode !== "full" && !(mode === "write" && (vp.low || vp.keyboardOpen));
+  const showTopBar = mode !== "full" && !(mode === "write" && (vp.low || vp.keyboardOpen || vp.landscape));
   const showCommandBar = mode === "home";
   const showBottomTransport = mode === "home" && !vp.compact;
   const showTimeline = mode === "home" || mode === "rows";
@@ -258,6 +376,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
       ref={rootRef}
       className={[
         "te-ph",
+        vp.landscape ? "is-landscape" : "",
         vp.compact ? "is-compact" : "",
         vp.low ? "is-low" : "",
         vp.narrow ? "is-narrow" : "",
@@ -305,7 +424,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
             className="te-ph-frame"
             onClick={(event) => {
               const target = event.target instanceof Element ? event.target : null;
-              if (target?.closest("button, input, [role=slider]")) return;
+              if (target?.closest("button, input, textarea, [role=slider]")) return;
               if (model.presenter?.open) return;
               if (mode === "full") {
                 model.transport.toggle();
@@ -323,12 +442,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
             writeKind={writeKind}
             vp={vp}
             showToolStrip={showToolStrip}
-            onOpenList={() => {
-              if (model.panel.isOpen) model.panel.close();
-              if (model.exporting.isOpen) model.exporting.close();
-              setAllRowsOpen(false);
-              setListOpen(true);
-            }}
+            onOpenList={openList}
             onOpenFull={openFullScreen}
             onEditCaption={openCaptionWrite}
             onEditHeadline={openHeadlineWrite}
@@ -356,7 +470,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
           <PhoneCommandRow
             model={model}
             hideIcons={vp.narrow}
-            onWriteCaption={() => openCaptionWrite(selectedCaptionIdx)}
+            onWriteCaption={() => { if (selectedCaptionId) openCaptionWrite(selectedCaptionId); }}
             onWriteHeadline={() => openHeadlineWrite(1)}
           />
         </div>
@@ -366,7 +480,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
       {mode === "rows" && (
         <div className="te-ph-rows-head">
           {vp.veryLow ? (
-            <GoButton className="te-ph-go is-vlow" icon="down" onClick={model.exporting.open}>
+            <GoButton className="te-ph-go is-vlow" icon="down" onClick={openExport}>
               {exportButtonLabel(model)}
             </GoButton>
           ) : (
@@ -391,30 +505,22 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
             >
               <PhoneIcon name="zin" plate={model.view.zoom < 0.999} />
             </button>
-            <button type="button" className="te-ph-done" onClick={() => setAllRowsOpen(false)}>
+            <button type="button" className="te-ph-done" onClick={closeRows}>
               เสร็จ
             </button>
           </div>
         </div>
       )}
 
-      {/* Black timeline slot (task 2 plugged in here) */}
+      {/* Black timeline slot (task 2 plugged in here; task 2 owns timeline pinch zoom) */}
       {showTimeline && (
-        <section
-          ref={timelineSlotRef}
-          className="te-ph-tl-slot"
-          aria-label="เส้นเวลา"
-        >
+        <section className="te-ph-tl-slot" aria-label="เส้นเวลา">
           <div className="te-ph-tl-body">
             <Timeline model={model} phone rows={mode === "rows" ? ALL_ROWS : HOME_ROWS} />
           </div>
           {mode === "home" && (
             <div className="te-ph-tl-lane">
-              <button
-                type="button"
-                className="te-ph-rows-btn"
-                onClick={() => setAllRowsOpen(true)}
-              >
+              <button type="button" className="te-ph-rows-btn" onClick={openRows}>
                 <PhoneIcon name="rows" plate={false} />
                 <span>ทุกแถว</span>
               </button>
@@ -463,7 +569,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
         <PhoneCaptionList
           model={model}
           onEditCaption={openCaptionWrite}
-          onClose={() => setListOpen(false)}
+          onClose={closeList}
         />
       )}
 
@@ -473,14 +579,14 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
       </div>
 
       {/* Keyboard-docked writing bar */}
-      {mode === "write" && writeState && (
+      {mode === "write" && activeWriteState && (
         <PhoneWriteBar
-          key={`${writeState.kind}-${writeState.kind === "caption" ? writeState.index : 0}`}
+          key={activeWriteState.kind === "caption" ? `caption-${activeWriteState.cardId}` : activeWriteState.kind}
           model={model}
-          kind={writeState.kind}
-          captionIndex={writeState.kind === "caption" ? writeState.index : selectedCaptionIdx}
-          headlineFocusLine={writeState.kind === "headline" ? writeState.line : 1}
-          onDone={() => setWriteState(null)}
+          kind={activeWriteState.kind}
+          captionCard={writingCaptionCard}
+          headlineFocusLine={activeWriteState.kind === "headline" ? activeWriteState.line : 1}
+          onDone={closeWrite}
         />
       )}
 
@@ -513,7 +619,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
       {/* Main export button (standard home only; compact home & rows render it in the side column/header) */}
       {showBottomExport && (
         <div className="te-ph-go-row">
-          <GoButton className="te-ph-go" icon="down" onClick={model.exporting.open}>
+          <GoButton className="te-ph-go" icon="down" onClick={openExport}>
             {exportButtonLabel(model)}
           </GoButton>
         </div>

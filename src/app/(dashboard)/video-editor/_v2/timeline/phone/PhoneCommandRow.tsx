@@ -94,7 +94,7 @@ export function PhoneCommandRow({
       </div>
       <div className="te-ph-cmd-list">
         {selectedCaption && (
-          <button type="button" className="te-ph-cmd-btn" onClick={onWriteCaption}>
+          <button type="button" className="te-ph-cmd-btn" data-phone-opener="write-caption" onClick={onWriteCaption}>
             {!hideIcons && <PhoneIcon name="pen" />}
             <span>แก้คำ</span>
           </button>
