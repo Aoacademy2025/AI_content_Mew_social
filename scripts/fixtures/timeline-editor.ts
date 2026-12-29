@@ -15,13 +15,13 @@ import type {
   CommandPreview, PanelWish, PictureInClip, PictureSettings, TimelineCommand, TimelineCommandId, TimelineEditorModel, TimelineExportState, TimelineMove,
   TimelineNotice, TimelineRowId, TimelineRows, TimelineSelection, TimelineTab,
 } from "../../src/app/(dashboard)/video-editor/_v2/timeline/types";
-import { commandPointer, TIMELINE } from "../../src/app/(dashboard)/video-editor/_v2/timeline/types";
+import { commandPointer, hasMusic, TIMELINE } from "../../src/app/(dashboard)/video-editor/_v2/timeline/types";
 import { PICTURE_KEYS } from "../../src/app/(dashboard)/video-editor/_v2/pending-edit-view";
 import type { ClipPicture, ClipSession, ClipSpan, ClipWindow } from "../../src/app/(dashboard)/video-editor/_v2/clip-session-types";
 import {
   mergeCaptionWithNext, splitCaption, type V2Caption, type V2CardLen, type V2CardOverrides, type V2SubConfig,
 } from "../../src/app/(dashboard)/video-editor/_v2/subtitle-style";
-import { speechSegments, type BackgroundMusicEdit } from "../../src/lib/background-music";
+import { backgroundMusicTrackFilename, speechSegments, type BackgroundMusicEdit } from "../../src/lib/background-music";
 import { moveBrollBoundary } from "../../src/lib/broll-timeline-boundary";
 import { avatarLayerUnavailableReason } from "../../src/lib/editor-layer-visibility";
 import {
@@ -48,7 +48,10 @@ export type SampleClip = {
   cardLen: V2CardLen;
   headline: HeadlineHookConfig;
   logo: LogoOverlayConfig | null;
-  music: BackgroundMusicEdit;
+  /** Null: the music the clip was made with. */
+  music: BackgroundMusicEdit | null;
+  /** What `music` was before it was switched off. */
+  musicBefore: BackgroundMusicEdit | null;
   style: ActiveStylePackId | null;
   hidden: { presenter: boolean; captions: boolean; logo: boolean };
   /** Cards an agent changed. */
@@ -87,6 +90,8 @@ type Desk = {
 type Facts = {
   base: ClipSampleName;
   uploaded: boolean;
+  /** What the clip was made with: a song of the library, one that is only in its film, or none. */
+  madeWith: "song" | "own song" | "no song";
   /** Null: no presenter. */
   presenter: { canHide: boolean } | null;
   picturesOff: string | null;
@@ -172,6 +177,9 @@ const cutShort = ({ captions }: SampleClip): Partial<SampleClip> => {
   });
   return { captions: short, captionIds: short.map((_, place) => `caption-${place}`), cardLen: "2" };
 };
+/** The music was switched off. */
+const QUIET_SONG: BackgroundMusicEdit = { track: null, volume: .25, ducking: false };
+const fourthEmpty = ({ captions }: SampleClip): Partial<SampleClip> => ({ captions: captions.map((one, place) => place === 3 ? { ...one, text: "" } : one) });
 const withLogo = (): Partial<SampleClip> => ({ logo: { enabled: true, assetId: "sample-logo", position: "top-right", sizePct: 18, opacity: .9 } });
 const READY: Extract<TimelineExportState, { step: "ready" }> = {
   step: "ready", again: nothing, tiktokSound: null, schedulePost: nothing, followUp: { ...CAN, run: nothing }, keptUntil: "2099-12-26T05:00:00.000Z",
@@ -191,7 +199,12 @@ export const TIMELINE_SAMPLES = {
   presenterPlace: { facts: { base: "presenter", presenter: { canHide: true } }, desk: () => ({ presenterTool: "place" }) },
   /** The person's own film: no pictures, no change of the music, a presenter who is part of the film. */
   ownUpload: { facts: { base: "ownUpload", uploaded: true, presenter: { canHide: false } } },
-  noMusic: { clip: ({ music }) => ({ music: { ...music, track: null } }), desk: tab("music") },
+  /** Made without music, and none was put on it. */
+  noMusic: { facts: { madeWith: "no song" }, desk: tab("music") },
+  /** There is music in the film, and no name and no file for it. */
+  musicOnlyInFilm: { facts: { madeWith: "own song" }, desk: choose("music") },
+  /** Another song, louder, and then switched off. */
+  musicOff: { clip: () => ({ music: QUIET_SONG, musicBefore: { track: "/music/other.mp3", volume: .25, ducking: false } }), desk: choose("music") },
   noHeadline: { clip: ({ headline }) => ({ headline: { ...headline, enabled: false } }), desk: tab("headline") },
   noLogoRight: { facts: { base: "free" }, desk: tab("logo") },
   logoRightNotKnown: { desk: tab("logo") },
@@ -214,7 +227,7 @@ export const TIMELINE_SAMPLES = {
       }],
     }),
   },
-  emptyCaption: { clip: ({ captions }) => ({ captions: captions.map((one, place) => place === 3 ? { ...one, text: "" } : one) }), desk: choose("captions", 3) },
+  emptyCaption: { clip: fourthEmpty, desk: choose("captions", 3) },
   savedLooks: { facts: { saved: true, base: "withLogo" }, clip: withLogo, desk: tab("subtitle") },
   longName: { facts: { base: "longName" } },
 
@@ -262,7 +275,7 @@ export const TIMELINE_SAMPLES = {
   // Making the file
   exportAsk: box({ step: "ask", note: null }),
   exportAskAgain: box({ step: "ask", note: "มีการแก้คลิป เริ่มส่งออกใหม่ได้เลย" }),
-  exportNoMusic: { clip: ({ music }) => ({ music: { ...music, track: null } }), desk: () => ({ exportOpen: true }) },
+  exportNoMusic: { clip: () => ({ music: QUIET_SONG }), desk: () => ({ exportOpen: true }) },
   exportPictures: { facts: { puttingPicturesIn: true }, clip: waits(2), desk: () => ({ exportOpen: true, exporting: { step: "pictures" } }) },
   exportMakingNoNumber: box({ step: "making", percent: null }),
   exportMaking: box({ step: "making", percent: 40 }),
@@ -272,7 +285,7 @@ export const TIMELINE_SAMPLES = {
   exportReadyWithAll: box({ ...READY, tiktokSound: nothing }),
   exportFailed: box({ step: "failed", words: "ทำไฟล์ไม่ได้ ลองอีกครั้งนะ", plans: false }),
   exportNotInPlan: box({ step: "failed", words: "คลิปยาวเกินที่แพ็กเกจนี้ทำได้", plans: true }),
-  exportEmptyCaption: { desk: (clip) => ({ ...choose("captions", 3)!(clip), exportOpen: true, exporting: { step: "empty-caption", cardId: clip.captionIds[3] } }) },
+  exportEmptyCaption: { clip: fourthEmpty, desk: (clip) => ({ ...choose("captions", 3)!(clip), exportOpen: true, exporting: { step: "empty-caption", cardId: clip.captionIds[3] } }) },
 } satisfies Record<string, TimelineSample>;
 export type TimelineSampleName = keyof typeof TIMELINE_SAMPLES;
 
@@ -315,17 +328,19 @@ export type LiveTimeline = {
 export function openTimeline(name: TimelineSampleName, tell: () => void = nothing, note: (path: string, ...given: unknown[]) => void = nothing): LiveTimeline {
   const sample: TimelineSample = TIMELINE_SAMPLES[name];
   const facts: Facts = {
-    base: "ready", uploaded: false, presenter: null, picturesOff: null, puttingPicturesIn: false, saved: false, agent: false, ...sample.facts,
+    base: "ready", uploaded: false, madeWith: "song", presenter: null, picturesOff: null, puttingPicturesIn: false, saved: false, agent: false, ...sample.facts,
   };
   const base = CLIP_SAMPLES[facts.base]().session;
   const { durationMs } = base;
+  const madeMusic = facts.madeWith === "song" ? base.music
+    : { value: { ...base.music.value, track: null }, changed: false, baseHasMusic: facts.madeWith === "own song" };
   const videoRef = base.player.videoRef as { current: HTMLVideoElement | null };
 
   let clip: SampleClip = {
     captions: base.captions, captionIds: base.captions.map((_, place) => `caption-${place}`), overrides: base.overrides, windows: base.windows,
     settings: Object.fromEntries(base.windows.map(({ index }) => [index, { fit: "cover", transition: "cut", followsDefault: true, enabled: true }])),
     transitionDefault: "cut", tailHoldMs: 0, look: base.look, cardLen: base.cardLen,
-    headline: base.headline as HeadlineHookConfig, logo: base.logo, music: base.music.value, style: null,
+    headline: base.headline as HeadlineHookConfig, logo: base.logo, music: null, musicBefore: null, style: null,
     hidden: { presenter: false, captions: false, logo: false }, byAgent: [],
   };
   clip = { ...clip, ...sample.clip?.(clip) };
@@ -401,17 +416,19 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     clip = { ...clip, ...next };
     desk = {
       ...desk, save: "saving",
-      selection: desk.selection && cardsOf(desk.selection.row).some(({ id }) => id === desk.selection!.id) ? desk.selection : null,
+      selection: stillThere(),
       exporting: desk.exporting.step === "ready" || desk.exporting.step === "failed" || desk.exporting.step === "empty-caption" ? { step: "ask", note: null } : desk.exporting,
     };
     draw();
   };
+  /** Undo and redo. What was chosen stays chosen while it is there. */
   const step = (from: SampleClip[], to: SampleClip[]) => {
     const next = from.at(-1);
     if (!next) return null;
     typing = null;
     const now = clip;
     clip = next;
+    desk = { ...desk, selection: stillThere() };
     return { from: from.slice(0, -1), to: [...to, now] };
   };
 
@@ -420,9 +437,16 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
   const headlineEnd = (of = clip) => Math.min(of.headline.durationMs, durationMs);
   const pictureReason = () => facts.picturesOff ?? (facts.puttingPicturesIn ? "กำลังใส่ภาพใหม่ รอสักครู่" : null);
   const musicReason = () => base.rights.music ? null : "คลิปนี้เปลี่ยนเพลงไม่ได้";
+  const musicNow = ({ music }: Pick<SampleClip, "music">): ClipSession["music"] => ({ ...madeMusic, value: music ?? madeMusic.value, changed: music !== null });
+  const withoutMusic = (of: SampleClip): Partial<SampleClip> =>
+    hasMusic(musicNow(of)) ? { music: { ...musicNow(of).value, track: null, ducking: false }, musicBefore: of.music } : {};
+  /** What plays, or would when it is switched on again. Null: there is nothing. */
+  const songOf = (of: SampleClip) => [musicNow(of), musicNow({ music: of.musicBefore })].find(hasMusic)?.value ?? null;
+  const setMusic = (patch: Partial<BackgroundMusicEdit>) =>
+    edit(patch.track === null ? withoutMusic(clip) : { music: { ...musicNow(clip).value, ...(patch.track ? { ducking: true } : {}), ...patch } });
   const still = { start: null, end: null, whole: null };
   const memo = kept();
-  const rowsNow = () => memo("rows", [clip.captions, clip.captionIds, clip.windows, clip.headline, clip.music, clip.hidden, clip.byAgent, clip.settings], () => rowsOf(clip));
+  const rowsNow = () => memo("rows", [clip.captions, clip.captionIds, clip.windows, clip.headline, clip.music, clip.musicBefore, clip.hidden, clip.byAgent, clip.settings], () => rowsOf(clip));
   /** `of`: the clip, or a copy of it with a command done. */
   const rowsOf = (of: SampleClip): TimelineRows => {
     const byAgent = (id: string) => of.byAgent.includes(id);
@@ -438,6 +462,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
       };
     });
     const spans = facts.uploaded ? [wholeClip()] : base.presenterSpans;
+    const song = songOf(of);
     return {
       pictures: { shown: null, cards: pictures },
       captions: {
@@ -464,22 +489,28 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
         cards: [{ ...wholeClip(), id: "voice-0", spoken: speechSegments({ captions: first.captions }), src: facts.uploaded ? null : "/voice/sample.mp3", moves: still, byAgent: false }],
       },
       music: {
-        shown: base.music.value.track ? {
-          ...able(musicReason()), on: of.music.track !== null,
-          set: (on) => { if (!musicReason()) edit({ music: { ...clip.music, track: on ? first.music.track ?? base.music.value.track : null } }); },
-        } : null,
-        cards: of.music.track ? [{ ...wholeClip(), id: "music-0", title: "เพลงสบาย ๆ", src: of.music.track, moves: still, byAgent: false }] : [],
+        shown: song && {
+          ...able(musicReason()), on: hasMusic(musicNow(of)),
+          set: (on) => { if (!musicReason() && on !== hasMusic(musicNow(clip))) edit(on ? { music: clip.musicBefore } : withoutMusic(clip)); },
+        },
+        cards: song ? [{
+          ...wholeClip(), id: "music-0", src: song.track, moves: still, byAgent: false,
+          title: song.track === null ? "เพลงของคลิปนี้" : song.track === base.music.value.track ? "เพลงสบาย ๆ" : backgroundMusicTrackFilename(song.track)!.filename.replace(/\.\w+$/, ""),
+        }] : [],
       },
     };
   };
   const cardsOf = (row: TimelineRowId) => rowsNow()[row]?.cards ?? [];
+  const stillThere = () => desk.selection && cardsOf(desk.selection.row).some(({ id }) => id === desk.selection!.id) ? desk.selection : null;
 
   const move = (what: TimelineMove): number | null => {
     if (what.row === "captions") {
       const captions = clip.captions.slice();
-      for (const { index, startMs, endMs: end } of what.cards) {
-        const from = Math.max(0, captions[index - 1] && !what.cards.some((one) => one.index === index - 1) ? captions[index - 1].endMs : 0, startMs);
-        captions[index] = { ...captions[index], startMs: from, endMs: Math.min(durationMs, Math.max(from + TIMELINE.captionMinMs, end)) };
+      // From the first on: each stays between the one before it and the next one that does not move.
+      for (const { index, startMs, endMs: end } of [...what.cards].sort((one, other) => one.index - other.index)) {
+        const until = what.cards.some((one) => one.index === index + 1) ? durationMs : captions[index + 1]?.startMs ?? durationMs;
+        const from = Math.max(captions[index - 1]?.endMs ?? 0, Math.min(startMs, until - TIMELINE.captionMinMs));
+        captions[index] = { ...captions[index], startMs: from, endMs: Math.min(until, Math.max(from + TIMELINE.captionMinMs, end)) };
       }
       const [{ index }] = what.cards;
       const before = clip.captions[index];
@@ -520,7 +551,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     };
     if (id === "headline-remove") return { headline: { ...clip.headline, enabled: false } };
     if (id === "presenter-shown") return clip.hidden.presenter ? null : { hidden: { ...clip.hidden, presenter: true } };
-    if (id === "music-remove") return { music: { ...clip.music, track: null } };
+    if (id === "music-remove") return withoutMusic(clip);
     return null;
   };
   const command = (id: TimelineCommandId, name: string, reason: string | null, run: () => void): TimelineCommand =>
@@ -607,7 +638,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
       name: "เพลง",
       commands: [
         command("music-change", "เปลี่ยนเพลง", musicReason(), () => wish({ tab: "music", part: "songs" })),
-        command("music-remove", "เอาออก", musicReason(), () => edit(madeBy("music-remove")!)),
+        command("music-remove", "เอาออก", musicReason() ?? (hasMusic(musicNow(clip)) ? null : "คลิปนี้ไม่มีเพลงแล้ว"), () => edit(madeBy("music-remove")!)),
       ],
     };
   };
@@ -674,7 +705,8 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
   };
 
   // ── The model ──
-  const addReason = () => clip.captions.some((one) => timeMs > one.startMs - TIMELINE.captionMinMs && timeMs < one.endMs) ? "ตรงนี้มีซับแล้ว" : null;
+  const addReason = () => clip.captions.some((one) => timeMs > one.startMs - TIMELINE.captionMinMs && timeMs < one.endMs) ? "ตรงนี้มีซับแล้ว"
+    : timeMs > durationMs - TIMELINE.captionMinMs ? "ท้ายคลิปเหลือเวลาไม่พอ" : null;
   const savedLooks = <Look,>(list: Look[], use: (look: Look) => void) =>
     ({ loading: false, busy: false, list: facts.saved ? list : [], use, save: { ...CAN, run: async () => true }, remove: async () => {} });
   const make = (): TimelineEditorModel => {
@@ -740,7 +772,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
         activeId: clip.style, music: able(musicReason()),
         use: { ...CAN, run: (id, { music }) => edit({
           style: id, look: { ...clip.look, ...stylePackSubtitlePreset(activeStylePacks().find((pack) => pack.id === id)!) },
-          headline: { ...clip.headline, artDirection: id }, ...(music && !musicReason() ? { music: { ...clip.music, track: `/music/${id}.mp3` } } : {}),
+          headline: { ...clip.headline, artDirection: id }, ...(music && !musicReason() ? { music: { ...musicNow(clip).value, track: `/music/${id}.mp3` } } : {}),
         }) },
         openMotion: { ...able(facts.picturesOff), run: (themeId) => set({ tab: "picture", toolOpen: true, wish: { tab: "picture", part: "motion", themeId, turn: turns += 1 } }) },
       },
@@ -860,8 +892,9 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
       },
       music: {
         right: able(musicReason()), ownFile: able(rights.ownFile ? null : "แพ็กเกจนี้ใช้ไฟล์ของตัวเองไม่ได้"),
-        value: clip.music, isFirst: clip.music === first.music, set: (patch) => edit({ music: { ...clip.music, ...patch } }),
-        backToFirst: base.music.baseHasMusic ? { ...able(clip.music === first.music ? "ใช้เพลงแรกอยู่แล้ว" : null), run: () => edit({ music: first.music }) } : null,
+        isOn: hasMusic(musicNow(clip)), value: musicNow(clip).value, isFirst: clip.music === null, set: setMusic,
+        level: able(musicReason() ?? (musicNow(clip).value.track ? null : hasMusic(musicNow(clip)) ? "เพลงนี้ปรับความดังไม่ได้" : "ยังไม่มีเพลง")),
+        backToFirst: madeMusic.baseHasMusic ? { ...able(clip.music === null ? "ใช้เพลงแรกอยู่แล้ว" : null), run: () => { if (clip.music) edit({ music: null }); } } : null,
         sceneSound: { ...CAN, on: clip.look.sfxMode === "subtle", set: (on) => edit({ look: { ...clip.look, sfxMode: on ? "subtle" : "none" } }) },
       },
       presenter: facts.presenter && {
@@ -878,8 +911,8 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
       conflict: desk.conflict && { ...desk.conflict, keepMine: () => set({ conflict: null }), takeNewest: () => set({ conflict: null }) },
       exporting: {
         isOpen: desk.exportOpen, open: () => set({ exportOpen: true }), close: () => set({ exportOpen: false }), state: desk.exporting,
-        hasMusic: clip.music.track !== null,
-        withoutMusicToo: clip.music.track === null ? null : { ...CAN, on: desk.withoutMusicToo, set: (withoutMusicToo) => set({ withoutMusicToo }) },
+        hasMusic: hasMusic(musicNow(clip)),
+        withoutMusicToo: !hasMusic(musicNow(clip)) ? null : { ...CAN, on: desk.withoutMusicToo, set: (withoutMusicToo) => set({ withoutMusicToo }) },
         start: {
           ...able(desk.exporting.step === "making" || desk.exporting.step === "pictures" ? "กำลังทำไฟล์อยู่" : null),
           run: () => {
@@ -931,7 +964,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     session = lay({
       ...base, name: desk.name, captions: clip.captions, overrides: clip.overrides, shown: { captions: clip.captions, overrides: clip.overrides },
       windows: clip.windows, look: clip.look, cardLen: clip.cardLen, tailHoldMs: clip.tailHoldMs, headline: clip.headline, logo: clip.logo,
-      logoFile: { ...base.logoFile, asset: clip.logo ? TILE_LOGO : null }, music: { ...base.music, value: clip.music, changed: clip.music !== first.music },
+      logoFile: { ...base.logoFile, asset: clip.logo ? TILE_LOGO : null }, music: musicNow(clip),
       save: desk.save, puttingPicturesIn: facts.puttingPicturesIn,
       agentChanges: facts.agent ? { windows: [clip.windows[1].index], text: [clip.captions[4]], other: ["headline"] } : null,
       player: {

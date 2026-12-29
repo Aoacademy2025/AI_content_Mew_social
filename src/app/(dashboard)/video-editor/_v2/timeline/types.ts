@@ -13,7 +13,8 @@
  * - A setter shows its change at once and returns nothing, unless it says so. The page saves by itself (`save`), and
  *   every change is one step of `history`. Changes of one hand movement (a slider, a card, the subtitles on the clip)
  *   stand between `drag.start()` and `drag.commit()` and are one step together.
- * - Times are whole milliseconds of the clip unless a name says seconds.
+ * - Times are whole milliseconds of the clip unless a name says seconds. Two come from the old editor and are seconds too:
+ *   `clipDuration` of a picture (`PictureChoice`, `WindowEdit`: how long its film is) and `ClipPicture.atSec`.
  * - The model keeps its identity while only the time runs, and `rows`, `words.captions` and `picture.windows` theirs
  *   until something in them changes, so parts and rows can be memoised. Whoever shows the time reads `clock` (`useTime`).
  * - While pointer or keyboard focus is on a command, a computer shows what it would do (`commandPreview`). The model holds
@@ -180,7 +181,12 @@ export type VoiceCard = TimelineCard & {
   src: string | null;
 };
 /** One, over the whole clip: the song begins again when it is shorter. */
-export type MusicCard = TimelineCard & { title: string; src: string | null };
+export type MusicCard = TimelineCard & {
+  /** The name of the song. "เพลงของคลิปนี้" for the clip's own when that is no file of the library. */
+  title: string;
+  /** Its file, for its wave. Null: it is only inside the film. */
+  src: string | null;
+};
 
 export type TimelineRow<Card extends TimelineCard = TimelineCard> = {
   cards: Card[];
@@ -200,7 +206,10 @@ export type TimelineRows = {
   /** Null: the clip has no presenter, the row is not drawn. */
   presenter: TimelineRow<PresenterCard> | null;
   voice: TimelineRow<VoiceCard>;
-  /** No card: no music. */
+  /**
+   * `shown.on` is `MusicTool.isOn`. Off, the card is the song that comes back. No card, and `shown` null: there is no
+   * music and no song to bring back.
+   */
   music: TimelineRow<MusicCard>;
 };
 
@@ -364,7 +373,7 @@ export function commandPointer({ may, show }: { may: (id: TimelineCommandId) => 
 }
 
 export type TimelineHistory = {
-  /** "ย้อนกลับ": Ctrl/Cmd+Z */
+  /** "ย้อนกลับ": Ctrl/Cmd+Z. Like `redo` it leaves chosen what is still there; when that card is gone nothing is chosen. */
   undo: Command;
   /** "ทำซ้ำ": Ctrl/Cmd+Shift+Z, Ctrl+Y */
   redo: Command;
@@ -437,7 +446,11 @@ export type SubtitleTool = {
    * thickness 1 to 8, shadow, height 10 to 95, `highlightKeywords`, `numberPoints`, `statCards`.
    */
   set: (patch: Partial<V2SubConfig>) => void;
-  /** "ใช้กับ": all cards, or only the chosen one. `one` is off limits while no caption is chosen. */
+  /**
+   * "ใช้กับ": all cards, or only the chosen one. `one` is off limits while no caption is chosen. A card can have only two
+   * things of its own, text and accent colour (`V2CardOverrides`). Font, weight (400, 600, 900), size and everything else
+   * of `set` is always for all cards.
+   */
   scope: { value: "all" | "one"; set: (value: "all" | "one") => void; one: Able };
   /** The colours the scope has now. */
   colors: { textColor: string; accentColor: string };
@@ -494,18 +507,32 @@ export type LogoTool = {
   saved: SavedLooks<LogoEditorStylePreset>;
 };
 
+/**
+ * Is there music in the clip? The one rule for the row, the panel and the file. `track` alone does not say it: the clip's
+ * own song may be no file of the library. It has `track: null` too, and plays until the music is changed.
+ */
+export const hasMusic = ({ value, changed, baseHasMusic }: ClipSession["music"]) => value.track !== null || (baseHasMusic && !changed);
+
 /** เพลง. The part asks `/api/music` for the songs, stops them when `transport.playing` begins and pauses the clip before it plays one. */
 export type MusicTool = {
   /** Can the music of this clip be changed at all? */
   right: Able;
   /** Own files. Off limits with the words about the plan. */
   ownFile: Able;
-  /** `track: null` is no music. */
+  /** There is music (`hasMusic`): `rows.music.shown.on` and `exporting.hasMusic` say the same. */
+  isOn: boolean;
+  /** `track: null` while it is on: the clip's own song, which has no name in the library. */
   value: BackgroundMusicEdit;
-  /** The clip was made with a song and nothing was changed: `value.track` may be null although it plays. */
+  /** Nothing was changed: the music the clip was made with, or none when it was made without. */
   isFirst: boolean;
-  /** Song, loudness, lower under speech (`ducking`). */
+  /**
+   * Song, loudness, lower under speech (`ducking`). `track: null` ("ไม่ใส่เพลง"), the switch of the row and "เอาออก" are
+   * the same: the song goes quiet. The switch brings back what played last, with its loudness and `ducking`; if the page
+   * does not know that any more, the song the clip was made with.
+   */
   set: (patch: Partial<BackgroundMusicEdit>) => void;
+  /** Loudness and `ducking`. Off limits without a song of the library: a change would take away the clip's own. */
+  level: Able;
   /** Back to the music the clip was made with. Null: it had none. */
   backToFirst: Command | null;
   /** ปรับเพิ่ม: a soft sound when the scene changes (`sfxMode`). */
@@ -552,7 +579,8 @@ export type PictureTool = {
   /** For the requests of the part. An attempt to make an AI picture is kept per account, project and window. */
   request: Pick<ClipSession, "accountId" | "projectId"> & { videoJobId: string } & ClipSession["pictureSearch"];
   /**
-   * Shows the picture in clip and time line at once, also where it was switched off. A choice that the clip cannot take
+   * Shows the picture in clip and time line at once, also where it was switched off. `choice.clipDuration` is in SECONDS:
+   * the length of the film as the search or the upload gave it, for a still that of its place. A choice that the clip cannot take
    * now is kept and given again by the model. False: this picture cannot be used at all, and the reason was said.
    */
   choose: (windowIndex: number, choice: PictureChoice) => boolean;
@@ -622,7 +650,7 @@ export type TimelineWords = {
   overrides: V2CardOverrides;
   /** Typing in one card is one step until another card or tool is touched. */
   setText: (index: number, text: string) => void;
-  /** "เพิ่มซับ", at the red line. The new card is chosen and open. */
+  /** "เพิ่มซับ", at the red line. The new card is chosen and open. Off limits where fewer than `captionMinMs` are free. */
   add: Command;
   /** Never cut inside one of these: borrowed words and names. */
   loanwordSpans: (text: string) => LoanwordSpan[];
@@ -720,7 +748,7 @@ export type TimelineExport = {
   /** The work goes on, and "ส่งออกคลิป" shows its progress. */
   close: () => void;
   state: TimelineExportState;
-  /** "ไฟล์ปกติ มีเพลง" or "ไฟล์ปกติ ไม่มีเพลง" */
+  /** "ไฟล์ปกติ มีเพลง" or "ไฟล์ปกติ ไม่มีเพลง": `MusicTool.isOn` */
   hasMusic: boolean;
   /** "คลิปแถมไม่มีเพลง สำหรับ TikTok". Null: the clip has no music, so there is nothing to leave out. */
   withoutMusicToo: Switch | null;
