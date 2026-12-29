@@ -847,12 +847,18 @@ export function usePostPhaseEditor(
     const music = changedMusic ?? { ...baseMusic.edit, ducking: true };
     return changedVoiceVolume === 0 ? { ...music, ducking: false } : music;
   }, [changedMusic, changedVoiceVolume, baseMusic]);
+  // Where the voice has a level to choose, another song alone is heard at the level of the film too: the first touch of
+  // the voice is no jump there either. Everywhere else a song alone plays as ever.
+  const hearsLevel = changedVoiceVolume !== undefined || (clip?.detailed === true && !!changedMusic && madeVoiceVolume > 0);
+  const sameMusic = !changedMusic || (changedMusic.track === null && !baseMusic.hasMusic);
   const voiceEdit = useMemo<VoiceEdit | undefined>(
-    () => (changedVoiceVolume === undefined ? undefined : { volume: changedVoiceVolume, made: madeVoiceVolume, likeFilm: !changedMusic }),
-    [changedVoiceVolume, madeVoiceVolume, changedMusic],
+    () => (hearsLevel ? { volume: changedVoiceVolume ?? madeVoiceVolume, made: madeVoiceVolume, filmStandsIn: sameMusic } : undefined),
+    [hearsLevel, changedVoiceVolume, madeVoiceVolume, sameMusic],
   );
+  // The server takes the voice of the config first. A level is measured on that very file.
+  const heardVoiceSrc = voiceEdit && typeof configVoiceFile === "string" && configVoiceFile.startsWith("/") ? configVoiceFile : musicVoiceSrc;
   const madeMusicFile = preview?.config?.bgmFile;
-  const madeMusicSrc = voiceEdit?.likeFilm && !baseMusic.edit.track && typeof madeMusicFile === "string" && /^(\/|https?:)/.test(madeMusicFile)
+  const madeMusicSrc = voiceEdit && !changedMusic && !baseMusic.edit.track && typeof madeMusicFile === "string" && /^(\/|https?:)/.test(madeMusicFile)
     ? madeMusicFile : undefined;
   const bgmPreviewActive = Boolean(heardMusic && musicVoiceSrc);
   const previewListenerIntent = useMemo<PreviewListenerIntent>(
@@ -875,7 +881,7 @@ export function usePostPhaseEditor(
   useBackgroundMusicPreview({
     videoRef,
     music: heardMusic,
-    voiceSrc: musicVoiceSrc,
+    voiceSrc: heardVoiceSrc,
     segments: musicSegments,
     listenerIntent: previewListenerIntent,
     onListenerIntentChange: handleBgmListenerIntentChange,

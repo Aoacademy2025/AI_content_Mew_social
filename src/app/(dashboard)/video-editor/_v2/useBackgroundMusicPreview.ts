@@ -36,14 +36,16 @@ import {
  * The video stays muted while a change is active, so its native mute / volume controls are read
  * as the creator's intent (`nextPreviewListenerIntent`) and applied to the voice and the music.
  *
- * A changed VOICE level plays the same way, with `voiceEdit`. The film is near -14 LUFS and the voice file is not, so with
- * the clip's own music both are brought to the film's level first: the level that was made sounds as before, and louder is
- * louder (ADR 0076). Louder than the file needs Web Audio. Until the voice is measured and ready, or where it cannot be,
- * the film itself plays, quieter if that was asked. A silent voice is silent there too.
+ * A changed VOICE level plays the same way, with `voiceEdit`. The film is near -14 LUFS and the voice file is not, so voice
+ * and music are both brought to the film's level first, whatever song there is: the level that was made sounds as before,
+ * and louder is louder (ADR 0076). Louder than the file needs Web Audio. Until the voice is measured and ready, or where it
+ * cannot be, the film itself plays if it has the same music, quieter if that was asked. A silent voice is silent there too.
  */
 
 const DRIFT_SEC = 0.25;
 const RETRY_AFTER_ERROR_MS = 1_000;
+/** A voice that could not be measured is asked for again after these. */
+const MEASURE_AGAIN_MS = [2_000, 8_000, 30_000];
 /** How long the voice may sit unbuffered while the video plays before the preview gives up on it. */
 const VOICE_STALL_MS = 5_000;
 /** HTMLMediaElement.HAVE_FUTURE_DATA: enough buffered to keep playing. */
@@ -58,8 +60,8 @@ export type VoiceEdit = {
   /** 0 to 2, and what the clip was made with. */
   volume: number;
   made: number;
-  /** The clip's own music plays, so this has to sound like the film. Beside another song the levels are as ever. */
-  likeFilm: boolean;
+  /** The film has the very music that plays, so it can stand in until the voice is ready. */
+  filmStandsIn: boolean;
 };
 
 type AudioContextCtor = typeof AudioContext;
@@ -112,8 +114,14 @@ export function useBackgroundMusicPreview({
   useEffect(() => {
     if (!measures) return;
     let gone = false;
-    void measuredLoudness(measures).then((lufs) => { if (!gone) setHeard({ src: measures, lufs }); });
-    return () => { gone = true; };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = (attempt: number) => void measuredLoudness(measures).then((lufs) => {
+      if (gone) return;
+      setHeard({ src: measures, lufs });
+      if (lufs === null && attempt < MEASURE_AGAIN_MS.length) timer = setTimeout(ask, MEASURE_AGAIN_MS[attempt], attempt + 1);
+    });
+    ask(0);
+    return () => { gone = true; clearTimeout(timer); };
   }, [measures]);
   /** How loud the voice file is. Only a file that could be read may go through Web Audio. */
   const voiceLufs = measures && heard?.src === measures ? heard.lufs : null;
@@ -156,6 +164,7 @@ export function useBackgroundMusicPreview({
           }
         }
       } catch {
+        void ctx?.close().catch(() => {});
         ctx = null;
         gain = null;
         voiceGain = null;
@@ -258,7 +267,7 @@ export function useBackgroundMusicPreview({
     const applyListenerLevel = (t: number) => {
       const live = liveRef.current;
       const edit = live.voiceEdit;
-      const toFilm = edit?.likeFilm && voiceLufs !== null ? gainToFilm(voiceLufs, edit.made) : 1;
+      const toFilm = edit && voiceLufs !== null ? gainToFilm(voiceLufs, edit.made) : 1;
       const level = previewListenerLevel(intent);
       setVoice(!edit ? level : voiceGain ? level * edit.volume * toFilm : level * Math.min(1, edit.volume));
       if (live.music) {
@@ -316,8 +325,8 @@ export function useBackgroundMusicPreview({
       const edit = live.voiceEdit;
       const silentVoice = edit?.volume === 0;
       const voiceDone = silentVoice || (Number.isFinite(voice.duration) && t >= voice.duration - 0.05);
-      // Beside the clip's own music the film goes on until the voice can take over at the same level.
-      const waits = !silentVoice && edit?.likeFilm === true
+      // The film goes on until the voice can take over at the same level.
+      const waits = !silentVoice && edit?.filmStandsIn === true
         && (!voiceGain || ctx?.state !== "running" || (!voiceDone && voice.readyState < HAVE_FUTURE_DATA));
       filmPlays = waits;
       // A silent voice needs no voice file: only its music plays.

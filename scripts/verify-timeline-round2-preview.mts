@@ -7,7 +7,7 @@
  * Run: node --conditions=react-server --import tsx scripts/verify-timeline-round2-preview.mts
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import type { Page } from "puppeteer";
 import sharp from "sharp";
@@ -18,7 +18,7 @@ import { shoot } from "./clip-browser-harness.mts";
 import type { StudioClip } from "./clip-studio-server.ts";
 import { CLIP, openTimelineStudio } from "./timeline-studio-harness.mts";
 
-declare global { interface Window { heard: { rms: () => number; contexts: number } } }
+declare global { interface Window { heard: { wave: () => number[]; contexts: number } } }
 
 const ffmpeg = getFfmpegPath();
 const { studio, harness, check, until, visit, saved, act, undo, choose, command } = await openTimelineStudio();
@@ -35,18 +35,21 @@ const still = (name: string, colour: string) => {
   return `/api/stocks/${name}`;
 };
 const STILLS = COLOURS.map((colour, at) => still(`broll-ai-colour-${at}.mp4`, colour));
-/** Pink noise, brought to a loudness: 16 bit, one channel. */
+/** Pink noise, brought to a loudness: 16 bit, one channel, never packed smaller (that would make it quieter). */
 const RATE = 48_000;
 const noise = execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", `anoisesrc=c=pink:r=${RATE}:a=0.3:d=18:seed=7`, "-f", "f32le", "-ac", "1", "-"], { maxBuffer: 64_000_000 });
 const samples = new Float32Array(noise.buffer.slice(noise.byteOffset, noise.byteOffset + noise.length));
 const loudness = integratedLoudness([samples], RATE);
 const at = (lufs: number) => samples.map((value) => value * 10 ** ((lufs - loudness) / 20));
-const sound = (name: string, values: Float32Array) => { writeFileSync("sound.raw", Buffer.from(values.buffer, values.byteOffset, values.byteLength)); make("-f", "f32le", "-ar", String(RATE), "-ac", "1", "-i", "sound.raw", name); };
+const sound = (name: string, values: Float32Array) => { writeFileSync("sound.raw", Buffer.from(values.buffer, values.byteOffset, values.byteLength)); make("-f", "f32le", "-ar", String(RATE), "-ac", "1", "-i", "sound.raw", "-f", "wav", name); };
 const rms = (values: Float32Array) => Math.sqrt(values.reduce((sum, value) => sum + value * value, 0) / values.length);
 const FILM = at(-14);
 sound("film.wav", FILM);
 sound("public/voice.mp3", at(-26));
 sound("public/music/calm.mp3", at(-20));
+/** What another program says of these files, one channel out of both speakers: the page reads them with our own. */
+const measuredByFfmpeg = (file: string) => Number(/I:\s+(-?[\d.]+) LUFS\s+Threshold/.exec(spawnSync(ffmpeg, ["-hide_banner", "-i", file, "-af", "ebur128=dualmono=true", "-f", "null", "-"], { encoding: "utf8" }).stderr.split("Summary:").at(-1)!)![1]);
+for (const [file, lufs] of [["film.wav", -14], ["public/voice.mp3", -26], ["public/music/calm.mp3", -20]] as const) assert.ok(Math.abs(measuredByFfmpeg(file) - lufs) <= .3, `${file}: ${measuredByFfmpeg(file)}`);
 make(...COLOURS.flatMap((colour) => ["-f", "lavfi", "-t", "3", "-i", `color=${colour.replace("#", "0x")}:s=270x480:r=30`]), "-i", "film.wav",
   "-filter_complex", "[0][1][2][3][4][5]concat=n=6:v=1:a=0[v]", "-map", "[v]", "-map", "6:a", "-pix_fmt", "yuv420p", "-g", "15", "-c:a", "aac", "-b:a", "192k", "film.mp4");
 
@@ -161,16 +164,18 @@ check("a late headline comes at its start and goes at its end; the subtitles wai
 // ── What is heard ──────────────────────────────────────────────────────────
 
 /** Everything that Web Audio gives to the speakers is measured on its way. */
-const listen = (page: Page) => page.evaluate(() => {
+const listening = () => {
   const connect = AudioNode.prototype.connect as (this: AudioNode, ...given: unknown[]) => unknown;
   let ear: AnalyserNode | null = null;
   window.heard = {
     contexts: 0,
-    rms: () => {
-      if (!ear) return 0;
+    /** Its energy now, from when to when in the clip. */
+    wave: () => {
+      const { currentTime } = window.clip.player.videoRef.current!;
+      if (!ear) return [0, currentTime, currentTime];
       const wave = new Float32Array(ear.fftSize);
       ear.getFloatTimeDomainData(wave);
-      return Math.sqrt(wave.reduce((sum, value) => sum + value * value, 0) / wave.length);
+      return [wave.reduce((sum, value) => sum + value * value, 0) / wave.length, currentTime - wave.length / ear.context.sampleRate, currentTime];
     },
   };
   AudioNode.prototype.connect = function (this: AudioNode, ...given: unknown[]) {
@@ -181,19 +186,30 @@ const listen = (page: Page) => page.evaluate(() => {
     }
     return connect.apply(this, given);
   } as never;
-});
+};
+const listen = (page: Page) => page.evaluate(listening);
 type Heard = { film: number; graph: number };
-/** Plays a second and a half from here and tells what the film gives by itself and what comes beside it, as levels of the film. */
+/** Plays two seconds from here and tells what the film gives by itself and what comes beside it, as levels of the film in the
+ *  very same stretches of the clip: noise is not equally loud all the time. */
 async function hear(page: Page, from = 1_000): Promise<Heard> {
   await act(page, ({ transport }, to) => { transport.pause(); transport.seek(to); }, from);
   await act(page, ({ transport }) => transport.toggle());
   await until(page, () => window.clip.player.playing);
-  await new Promise((done) => setTimeout(done, 1_800));
-  const film = rms(FILM);
-  const found = await page.evaluate(() => { const video = window.clip.player.videoRef.current!; return { film: video.muted ? 0 : video.volume, graph: window.heard.rms(), playing: !video.paused }; });
+  const found = await page.evaluate(async () => {
+    const video = window.clip.player.videoRef.current!;
+    const waves = [];
+    // One second for the voice to take over, then stretches of 0.7 s that lie side by side.
+    for (const wait of [1_700, 700, 700]) {
+      await new Promise((done) => setTimeout(done, wait));
+      waves.push(window.heard.wave());
+    }
+    return { film: video.muted ? 0 : video.volume, waves, playing: !video.paused };
+  });
   await act(page, ({ transport }) => transport.pause());
   assert.ok(found.playing);
-  return { film: found.film, graph: found.graph / film };
+  const graph = found.waves.reduce((sum, [energy]) => sum + energy!, 0);
+  const film = found.waves.reduce((sum, [, start, end]) => sum + (end! > start! ? rms(FILM.subarray(Math.round(start! * RATE), Math.round(end! * RATE))) ** 2 : 0), 0);
+  return { film: found.film, graph: graph && Math.sqrt(graph / film) };
 }
 const dB = (ratio: number) => 20 * Math.log10(ratio);
 const near = (found: number, wanted: number, tolerance: number, words: string) => assert.ok(Math.abs(dB(found / wanted)) <= tolerance, `${words}: ${dB(found).toFixed(1)} dB of the film, wanted ${dB(wanted).toFixed(1)}`);
@@ -210,7 +226,9 @@ check("the voice: no jump at the first touch, louder is louder, quieter is quiet
   assert.equal(touched.film, 0);
   near(touched.graph, 1, 1.2, "just touched");
   await voice(page, .5);
-  near((await hear(page)).graph, .5, 1.2, "half");
+  const half = await hear(page);
+  near(half.graph, .5, 1.2, "half");
+  near(half.graph / touched.graph, .5 / .99, .6, "half of what it was");
   await voice(page, 1.5);
   const louder = await hear(page);
   assert.ok(dB(louder.graph / touched.graph) > 2, `louder: ${dB(louder.graph / touched.graph)}`);
@@ -220,6 +238,45 @@ check("the voice: no jump at the first touch, louder is louder, quieter is quiet
   await voice(page, 1);
   assert.equal((await hear(page)).film, 1, "back at the level it was made with the film plays again");
   await saved(page);
+  await close();
+});
+
+check("the voice keeps its level through a song, no song, undo and a reload, and a song alone does not make it another", async () => {
+  const clip = await clipOf();
+  const { page, close, again } = await open(clip);
+  await listen(page);
+  await voice(page, 1.5);
+  await hear(page);
+  const chosen = (await hear(page)).graph;
+  assert.ok(dB(chosen) > 2, `louder than the film: ${dB(chosen)}`);
+  const same = async (words: string) => {
+    const now = await hear(page);
+    assert.equal(now.film, 0, words);
+    near(now.graph, chosen, 1, words);
+  };
+  // Quiet enough beside the voice to change next to nothing.
+  await act(page, ({ music }) => music.set({ track: "/music/calm.mp3", volume: .1, ducking: true }));
+  await same("beside a song");
+  await act(page, ({ music }) => music.set({ track: null }));
+  await same("with no song again");
+  await undo(page);
+  await same("undone to the song");
+  await undo(page);
+  await same("undone to no song ever chosen");
+  await act(page, ({ music }) => music.set({ track: null }));
+  await saved(page);
+  await page.evaluateOnNewDocument(listening);
+  await again();
+  await hear(page);
+  await same("after a reload");
+  // The voice as it was made, beside a song: touching its level is no jump.
+  await voice(page, 1);
+  await act(page, ({ music }) => music.set({ track: "/music/calm.mp3", volume: .1, ducking: true }));
+  await hear(page);
+  const alone = (await hear(page)).graph;
+  near(alone, 1, 1.2, "a song beside the voice as it was made");
+  await voice(page, .99);
+  near((await hear(page)).graph, alone, .6, "just touched beside a song");
   await close();
 });
 
@@ -242,7 +299,7 @@ check("without Web Audio it still plays: quieter is quieter, mute is mute, loude
   const clip = await clipOf();
   const { page, close } = await open(clip);
   await page.evaluate(() => {
-    window.heard = { contexts: 0, rms: () => 0 };
+    window.heard = { contexts: 0, wave: () => [0, 0, 0] };
     for (const name of ["AudioContext", "webkitAudioContext", "OfflineAudioContext"]) Object.defineProperty(window, name, { value: undefined, configurable: true });
   });
   await voice(page, .5);

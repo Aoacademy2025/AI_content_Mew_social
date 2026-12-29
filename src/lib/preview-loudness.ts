@@ -5,10 +5,13 @@
 
 /** What every finished file is brought to (`LOUDNESS_TARGET_I` of `loudness-normalize.ts`). */
 export const FILM_LUFS = -14;
-/** Enough for a level, and a third of the memory. */
-const MEASURED_AT_HZ = 16_000;
+/** A lower rate loses the high tones, up to 1.4 dB. A longer voice is read at it all the same: a third of the memory. */
+const MEASURED_AT_HZ = 48_000;
+const LONG_AT_HZ = 16_000;
+const LONG_SECONDS = 180;
 /** A longer voice would fill the memory of a phone. Without a number the film itself is played. */
 const MOST_BYTES = 60_000_000;
+const MOST_SECONDS = 900;
 
 /** The two filters of the standard, for any rate. */
 function weightedLike(rate: number) {
@@ -54,23 +57,66 @@ export function integratedLoudness(channels: readonly Float32Array[], rate: numb
   return lufs(mean(heard.filter((block) => lufs(block) > gate)));
 }
 
-async function measure(src: string): Promise<number | null> {
-  const answer = await fetch(src);
-  // From another place it may not go through Web Audio: it would come out silent.
-  if (!answer.ok || new URL(answer.url || src, location.href).origin !== location.origin) return null;
+/** The file, or null when it is too big. The length a server names need not be true. */
+async function bytesOf(answer: Response): Promise<Blob | null> {
   if (Number(answer.headers.get("content-length") ?? 0) > MOST_BYTES) return null;
-  const file = await answer.arrayBuffer();
-  const decode = (rate: number) => new OfflineAudioContext(1, 1, rate).decodeAudioData(file.slice(0));
-  const sound = await decode(MEASURED_AT_HZ).catch(() => decode(44_100));
+  const reader = answer.body?.getReader();
+  if (!reader) return null;
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  for (let size = 0; ;) {
+    const { done, value } = await reader.read();
+    if (done) return new Blob(parts);
+    size += value.byteLength;
+    if (size > MOST_BYTES) {
+      void reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+}
+
+/** In seconds, read before the whole sound is unpacked. NaN: it does not say. */
+function lengthOf(file: Blob): Promise<number> {
+  const address = URL.createObjectURL(file);
+  const audio = new Audio();
+  return new Promise<number>((resolve) => {
+    audio.preload = "metadata";
+    audio.onloadedmetadata = () => resolve(audio.duration);
+    audio.onerror = () => resolve(NaN);
+    setTimeout(resolve, 5_000, NaN);
+    audio.src = address;
+  }).finally(() => {
+    audio.removeAttribute("src");
+    URL.revokeObjectURL(address);
+  });
+}
+
+/** Throws when it may go better another time. */
+async function measure(src: string): Promise<number | null> {
+  // From another place it may not go through Web Audio: it would come out silent. So it is not even asked for, and a
+  // redirect to another place is an error of `fetch` itself.
+  if (new URL(src, location.href).origin !== location.origin) return null;
+  const answer = await fetch(src, { mode: "same-origin" });
+  if (!answer.ok) {
+    if (answer.status >= 500 || answer.status === 429 || answer.status === 408) throw new Error(`voice not read: ${answer.status}`);
+    return null;
+  }
+  const file = await bytesOf(answer);
+  const seconds = file ? await lengthOf(file) : NaN;
+  if (!file || !(seconds <= MOST_SECONDS)) return null;
+  const bytes = await file.arrayBuffer();
+  const decode = (rate: number) => new OfflineAudioContext(1, 1, rate).decodeAudioData(bytes.slice(0));
+  const sound = await decode(seconds > LONG_SECONDS ? LONG_AT_HZ : MEASURED_AT_HZ).catch(() => decode(44_100)).catch(() => null);
+  if (!sound) return null;
   const lufs = integratedLoudness(Array.from({ length: Math.min(2, sound.numberOfChannels) }, (_, at) => sound.getChannelData(at)), sound.sampleRate);
   return Number.isFinite(lufs) ? lufs : null;
 }
 
 const measured = new Map<string, Promise<number | null>>();
 
-/** Null: it cannot be read here. Each file is measured once. */
+/** Null: it cannot be read here. Each file is measured once; one that could not be reached is asked for again next time. */
 export function measuredLoudness(src: string): Promise<number | null> {
-  const known = measured.get(src) ?? measure(src).catch(() => null);
+  const known = measured.get(src) ?? measure(src).catch(() => { measured.delete(src); return null; });
   measured.set(src, known);
   return known;
 }
