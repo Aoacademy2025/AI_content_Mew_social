@@ -266,6 +266,26 @@ export function jointBy(windows: readonly ClipWindow[], place: number, ms: numbe
 }
 
 const SHORTEST_PICTURE_MS = MIN_BROLL_TIMELINE_WINDOW_MS;
+type CutRoom = { fromMs: number; toMs: number } | null;
+/** By the pictures of a clip as they are now: they are another object after every change. */
+const cutRooms = new WeakMap<ClipFacts["base"], Map<string, CutRoom>>();
+/** Where this window can be cut, by a trial at both ends of the room. Asked with every step of the red line, so it is found
+ *  once for each layout. Null: nowhere. */
+function cutRoom({ base }: ClipFacts, { index, startMs, endMs }: ClipWindow): CutRoom {
+  const rooms = cutRooms.get(base) ?? new Map<string, CutRoom>();
+  cutRooms.set(base, rooms);
+  const name = `${index} ${startMs} ${endMs}`;
+  const known = rooms.get(name);
+  if (known !== undefined) return known;
+  const [first, last] = [startMs + SHORTEST_PICTURE_MS, endMs - SHORTEST_PICTURE_MS];
+  // The film may stand between two milliseconds there.
+  const canCut = (ms: number) => ms >= first && ms <= last && splitWindow(base.windows, base.edits, index, ms) !== null;
+  const fromMs = [first, first + 1].find(canCut);
+  const toMs = [last, last - 1].find(canCut);
+  const room = fromMs === undefined || toMs === undefined ? null : { fromMs, toMs };
+  rooms.set(name, room);
+  return room;
+}
 /** Why the chosen picture cannot be cut at this time. */
 export function pictureSplitReason({ clip, facts, selection }: Pick<ClipView, "clip" | "facts" | "selection">, timeMs: number): string | null {
   const window = clip.windows[chosenPicture({ clip, selection })];
@@ -278,7 +298,9 @@ export function pictureSplitReason({ clip, facts, selection }: Pick<ClipView, "c
   if (cutMs < window.startMs || cutMs > window.endMs) return "เลื่อนเส้นแดงมาที่ภาพนี้ก่อน";
   if (window.endMs - window.startMs < 2 * SHORTEST_PICTURE_MS) return "ภาพนี้สั้นเกินจะแยก";
   if (cutMs - window.startMs < SHORTEST_PICTURE_MS || window.endMs - cutMs < SHORTEST_PICTURE_MS) return "เส้นแดงใกล้ขอบภาพเกินไป";
-  return splitWindow(facts.base.windows, facts.base.edits, index, cutMs) ? null : "แยกภาพตรงนี้ไม่ได้";
+  const room = cutRoom(facts, window);
+  if (!room) return "แยกภาพตรงนี้ไม่ได้";
+  return cutMs < room.fromMs || cutMs > room.toMs ? "เส้นแดงใกล้ขอบภาพเกินไป" : null;
 }
 /** Why the chosen picture cannot go. */
 function pictureDeleteReason({ clip, facts, selection }: Pick<ClipView, "clip" | "facts" | "selection">): string | null {

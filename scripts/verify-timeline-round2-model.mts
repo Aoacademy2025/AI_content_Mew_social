@@ -42,7 +42,7 @@ const seek = (page: Page, ms: number) => act(page, ({ transport }, to) => transp
 const reasons = (page: Page) => act(page, ({ chosen }) => Object.fromEntries(chosen!.commands.map(({ id, reason }) => [id, reason])));
 const title = (page: Page, words = "แมวครองโลก") => act(page, (model, text) => model.headline.set({ headline: text, enabled: true }), words);
 /** The answer about movement and voice is there. */
-const known = (page: Page) => until(page, () => window.model.picture.windows.every(({ canMove }) => canMove !== undefined));
+const known = (page: Page) => until(page, () => typeof (window.clip as { voiceAvailable?: boolean | null }).voiceAvailable === "boolean");
 const cuts = (now: { pictures: number[][] }) => now.pictures.map(([from, to]) => [from, to]);
 
 check("a split: two cards at the red line, the second one chosen, one step, saved, and in a second browser", async () => {
