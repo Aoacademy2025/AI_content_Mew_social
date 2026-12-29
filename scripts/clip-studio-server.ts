@@ -163,6 +163,12 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
   async function runJob(id: string, userId: string, projectId: string) {
     const caller = {
       async post(path: string, body: Json) {
+        // A picture job with a presenter re-composites the new background for free.
+        if (path === "/api/heygen/composite") {
+          const videoUrl = newRender(`recomp-${made += 1}.mp4`);
+          await recordChargedClip(userId, videoUrl, 0);
+          return { videoUrl };
+        }
         if (path === "/api/videos/render") {
           if (broken.has(userId)) throw new Error(broken.get(userId));
           const videoUrl = newRender(`out-${made += 1}.mp4`);

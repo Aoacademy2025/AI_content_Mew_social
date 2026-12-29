@@ -719,6 +719,8 @@ export type TimelineWords = {
 export type PresenterTool = {
   /** The tool that lies over the clip: "ย้ายมุม" or "ปรับตำแหน่ง". Null: closed. The commands open it. */
   open: "corner" | "place" | null;
+  /** Also while a finished placement waits for the answer to a save conflict. */
+  placing?: boolean;
   close: () => void;
   /** What the tool works on. Null: this clip's presenter cannot be moved, and the commands say why. */
   given: Omit<ComponentProps<typeof AvatarAdjustOverlay>, "onDone" | "onClose"> | null;

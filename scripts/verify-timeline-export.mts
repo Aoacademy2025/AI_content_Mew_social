@@ -23,7 +23,7 @@ import { TopBar } from "./src/app/(dashboard)/video-editor/_v2/timeline/TopBar";
 import { ClipStage } from "./src/app/(dashboard)/video-editor/_v2/timeline/ClipStage";
 import { PhoneEditor } from "./src/app/(dashboard)/video-editor/_v2/timeline/phone/PhoneEditor";
 import { Notices } from "./src/app/(dashboard)/video-editor/_v2/timeline/Notices";
-Object.assign(PARTS, { TopBar, ClipStage, PhoneEditor, Notices: (props) => {
+Object.assign(PARTS, { TopBar, ClipStage: (props) => { window.clip = props.session; return <ClipStage {...props} />; }, PhoneEditor, Notices: (props) => {
   window.model = props.model;
   return <Notices {...props} />;
 } });
@@ -171,19 +171,22 @@ const PRESENTER = { ...CLIP, preview: {
   avatarModel: "presenter-1", avatarMode: "bookend", avatarVideoUrl: "/create/tips/small.mp4",
   compositeBaseUrl: "/create/doodle/small.mp4", avatarIntroSecs: 5, avatarTailSecs: 0,
 } };
-async function placePresenter(page: Page) {
+async function beginPlacement(page: Page) {
   await choose(page, "presenter", 0);
   await command(page, "presenter-place");
   await page.focus("[data-te-presenter-tool] input[type=range]");
   await page.keyboard.press("ArrowRight");
   await page.focus("[data-te-presenter-tool] button:last-child:not([title])");
   await page.keyboard.press("Enter");
+}
+async function placePresenter(page: Page) {
+  await beginPlacement(page);
   await until(page, () => !window.model.presenter?.open);
 }
 
-for (const size of [[1280, 720], [390, 844]] as const) check(`presenter placement retires the last file at ${size[0]}`, async () => {
-  const clip = await studio.clip(PRESENTER);
-  const { page, close } = await screen(clip, size, false, async request => {
+function presenterAnswer(clip: StudioClip, wait?: Promise<void>): Answerer {
+  return async request => {
+    if (request.path === "/api/heygen/composite") await wait;
     const reply = await clip.answer(request);
     if (request.path === "/api/heygen/composite" && reply) {
       // Like the real composite route, mark its new URL as paid by the original render.
@@ -191,7 +194,111 @@ for (const size of [[1280, 720], [390, 844]] as const) check(`presenter placemen
       await studio.prisma.chargedClip.create({ data: { userId: clip.userId, outputUrl: videoUrl } });
     }
     return reply;
-  });
+  };
+}
+
+async function placing() {
+  const clip = await studio.clip(PRESENTER);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const opened = await screen(clip, [1280, 720], false, presenterAnswer(clip, promise));
+  return { ...opened, clip, finish: async () => {
+    resolve();
+    await until(opened.page, () => !document.querySelector("[data-te-presenter-tool] input:disabled"));
+    await land(opened.page);
+  } };
+}
+
+for (const answer of ["keepMine", "takeNewest"] as const) check("placement during conflict " + answer, async () => {
+  const { clip, page, close, finish } = await placing();
+  const other = await visit(clip);
+  await beginPlacement(page);
+  await act(other.page, m => m.headline.set({ enabled: true, headline: "ของอีกหน้าต่าง" }));
+  await saved(other.page);
+  await other.close();
+  await act(page, m => m.headline.set({ enabled: true, headline: "ของฉัน" }));
+  await until(page, () => !!window.model.conflict);
+  const before = await page.evaluate(() => window.clip.changes);
+  await finish();
+  assert.equal(await act(page, m => m.history.undo.available), true, "keep history until this placement can be applied");
+  assert.notEqual(await act(page, m => m.said?.words), "ย้ายพิธีกรแล้ว");
+  await act(page, (m, choice) => m.conflict![choice](), answer);
+  await until(page, () => !window.model.conflict && !window.model.presenter?.open);
+  await saved(page);
+  await start(page);
+  await step(page, "ready");
+  assert.match((clip.burns()[0] as { videoUrl: string }).videoUrl, /placed-/);
+  assert.equal(await act(page, m => m.said?.words), "ย้ายพิธีกรแล้ว");
+  assert.equal(await page.evaluate(() => window.clip.changes), before + 1);
+  assert.equal(await act(page, m => m.history.undo.available), false);
+  await charged(clip);
+  await close();
+});
+
+for (const what of ["export", "automatic", "job", "film"]) check("placement in progress blocks " + what, async () => {
+  const { clip, page, close, finish, requests } = await placing();
+  if (what === "export" || what === "job") {
+    await act(page, (m, src) => m.picture.choose(1, { kind: "stock", src, keyword: "ข่าว", clipDuration: 7 }), clip.stock("news"));
+    await saved(page);
+  }
+  await beginPlacement(page);
+  if (what === "job" || what === "film") {
+    // A replacement can still arrive independently of the export button.
+    if (what === "job") await page.evaluate(() => window.clip.editor.putPicturesIn());
+    else await page.evaluate(() => window.clip.editor.setBaseUrl("/create/tips/small.mp4"));
+    await land(page);
+    const newer = await page.evaluate(() => window.clip.editor.baseUrl);
+    assert.doesNotMatch(newer, /base-/);
+    await finish();
+    assert.equal(await page.evaluate(() => window.clip.editor.baseUrl), newer);
+    assert.equal(requests.some(r => r.method === "PATCH" && r.path.startsWith("/api/videos/jobs/")), false);
+    assert.match(await act(page, m => m.said?.words ?? ""), /คลิป.*เปลี่ยน.*ลอง/);
+  } else {
+    if (what === "automatic") await page.evaluate(() => window.clip.project.setAutoExportAfterPreview(true));
+    else {
+      await page.focus(".te-go");
+      await page.keyboard.press("Enter");
+      await land(page);
+      if (await page.$(main)) await page.click(main);
+      await start(page);
+    }
+    await land(page);
+    const locked = await act(page, m => ({ available: m.exporting.start.available, reason: m.exporting.start.reason, open: m.exporting.isOpen }));
+    const tooltip = await page.$eval(".te-go", button => button.getAttribute("title"));
+    await finish();
+    assert.equal(jobs(requests).length, 0);
+    assert.equal(locked.available, false);
+    assert.match(locked.reason ?? "", /พิธีกร/);
+    assert.equal(tooltip, locked.reason);
+    assert.equal(locked.open, false);
+    assert.equal(await act(page, m => m.exporting.start.available), true);
+    if (what === "export") {
+      await start(page);
+      await step(page, "ready");
+      assert.match((clip.burns()[0] as { videoUrl: string }).videoUrl, /recomp-/);
+    }
+    await charged(clip);
+  }
+  await close();
+});
+
+check("failed placement releases export and opening the box closes the idle tool", async () => {
+  const clip = await studio.clip(PRESENTER);
+  const { page, close } = await screen(clip, [1280, 720], false, request =>
+    request.path === "/api/heygen/composite" ? { status: 500, body: { error: "ลองอีกครั้ง" } } : clip.answer(request));
+  await beginPlacement(page);
+  await until(page, () => !!document.querySelector("[data-te-presenter-tool] input:enabled"));
+  assert.equal(await act(page, m => m.exporting.start.available), true);
+  await page.click(".te-go");
+  await land(page);
+  assert.equal(await act(page, m => m.presenter?.open), null);
+  assert.equal(await act(page, m => m.exporting.isOpen), true);
+  assert.equal((await clip.jobs("export")).length, 0);
+  await close();
+});
+
+for (const size of [[1280, 720], [390, 844]] as const) check(`presenter placement retires the last file at ${size[0]}`, async () => {
+  const clip = await studio.clip(PRESENTER);
+  const { page, close } = await screen(clip, size, false, presenterAnswer(clip));
   await act(page, m => m.words.setText(1, "ฝากไว้"));
   await saved(page);
   await open(page);

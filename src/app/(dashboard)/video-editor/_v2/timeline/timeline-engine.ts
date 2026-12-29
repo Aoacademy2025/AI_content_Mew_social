@@ -69,6 +69,7 @@ export type Desk = {
   /** The last picture stays after the film: the red line runs without it. */
   staying: boolean;
   presenterTool: "corner" | "place" | null;
+  placement: { jobId: string | null; baseUrl: string; result?: { videoUrl: string; kept: boolean } } | null;
   /** The presenter was moved, and the clip could not keep it. */
   unplaced: boolean;
   said: { turn: number; words: string } | null;
@@ -163,7 +164,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
   // ── The desk ──
   let desk: Desk = {
     selection: null, tab: "style", toolOpen: false, wish: null, zoom: 0, snap: true, scope: "all", opening: false, dark: false, staying: false,
-    presenterTool: null, unplaced: false, said: null, question: null, pointed: null, closed: [], agreed: null, goingBack: false,
+    presenterTool: null, placement: null, unplaced: false, said: null, question: null, pointed: null, closed: [], agreed: null, goingBack: false,
     kept: [], keptAgain: [], files: [], songs: null,
   };
   let turns = 0;
@@ -713,10 +714,29 @@ export function createTimelineEngine(first: DetailedClipSession) {
     if (joint) move({ row: "pictures", leftIndex: joint.left.index, timeMs: joint.toMs });
   };
   const openPresenter = (tool: "corner" | "place") => {
-    if (!view || refused(view.facts.canMovePresenter)) return;
+    if (desk.placement || !view || refused(view.facts.canMovePresenter)) return;
     pause();
     pointer.end();
     set({ presenterTool: tool });
+  };
+  const sameFilm = () => desk.placement?.jobId === session.baseJobId && desk.placement.baseUrl === session.editor.baseUrl;
+  const applyPlacement = () => {
+    const placement = desk.placement;
+    if (!placement?.result || !canTake()) return;
+    const { videoUrl, kept } = placement.result;
+    // Taking the newest version can already have read our own PATCH on the same job.
+    if (!sameFilm() && !(kept && placement.jobId === session.baseJobId && session.editor.baseUrl === videoUrl)) {
+      set({ placement: null, presenterTool: null });
+      say("ย้ายพิธีกรไม่ได้ เพราะคลิปเปลี่ยนไป ลองอีกครั้งนะ");
+      return;
+    }
+    if (!atOnce(() => session.change((editor) => editor.setBaseUrl(videoUrl)))) return;
+    // ClipWork cannot undo a replacement film. Only end history once the clip accepted it.
+    history.clear();
+    set({ placement: null, presenterTool: null, unplaced: !kept, keptAgain: [] });
+    const video = film();
+    if (video) { video.load(); clock.seek(0); }
+    if (kept) say("ย้ายพิธีกรแล้ว");
   };
 
   /**
@@ -895,6 +915,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
         if (desk.staying) set({ staying: false });
       }
       if (wasPlaying && !session.player.playing && film()?.ended && session.tailHoldMs > 0 && !desk.opening) stay();
+      if (desk.placement?.result && canTake()) queueMicrotask(applyPlacement);
       if (desk.kept.length && canTake()) queueMicrotask(giveKept);
     },
     /** Before any part has effects: the browser runs what listens to `beforeunload` in the order it was added. */
@@ -1037,17 +1058,17 @@ export function createTimelineEngine(first: DetailedClipSession) {
     firstMusic: () => { if (session.music.changed && !refused(musicOff())) change((editor) => editor.resetBackgroundMusic()); },
     setSceneSound: (on: boolean) => { change((editor) => editor.setCfg((look) => restyleSubtitles(look, { sfxMode: on ? "subtle" : "none" }))); },
 
-    closePresenter: () => set({ presenterTool: null }),
-    presenterPlaced: (videoUrl: string, kept: boolean) => {
-      // Placement replaces the job's film. ClipWork cannot restore an earlier base.
-      session.change((editor) => editor.setBaseUrl(videoUrl));
-      history.clear();
-      set({ presenterTool: null, unplaced: !kept, keptAgain: [] });
-      const video = film();
-      if (video) { video.load(); clock.seek(0); }
-      if (kept) say("ย้ายพิธีกรแล้ว");
+    closePresenter: () => { if (!desk.placement) set({ presenterTool: null }); },
+    sameFilm,
+    presenterBusy: (busy: boolean) => {
+      if (busy) set({ placement: { jobId: session.baseJobId, baseUrl: session.editor.baseUrl } });
+      else if (desk.placement && !desk.placement.result) set({ placement: null });
     },
-
+    presenterPlaced: (videoUrl: string, kept: boolean) => {
+      if (!desk.placement) return;
+      // The conflict dialog owns the clip until the person chooses a version.
+      set({ placement: { ...desk.placement, result: { videoUrl, kept } }, presenterTool: null });
+    },
     placeAgain: () => { set({ unplaced: false }); openPresenter("place"); },
     placeSeen: () => set({ unplaced: false }),
 

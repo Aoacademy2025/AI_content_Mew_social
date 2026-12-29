@@ -141,6 +141,8 @@ export function TopBar({ model, menu }: TopBarProps) {
           icon="down"
           className="te-go"
           aria-expanded={model.exporting.isOpen}
+          aria-disabled={model.presenter?.placing || undefined}
+          title={model.presenter?.placing ? model.exporting.start.reason ?? undefined : undefined}
           onClick={() => (model.exporting.isOpen ? model.exporting.close() : model.exporting.open())}
         >
           {exportText}

@@ -383,9 +383,11 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
       voiceVolume: { ...able(voiceOff), value: ed.voiceVolume.value, set: engine.setVoice },
       sceneSound: { ...CAN, on: cfg.sfxMode !== "none", set: engine.setSceneSound },
     },
-    presenter: facts.presenterSpans && {
+    presenter: (facts.presenterSpans || desk.placement) && {
+      placing: !!desk.placement,
       open: desk.presenterTool, close: engine.closePresenter, placed: engine.presenterPlaced,
       given: ed.canAdjustAvatar && preview?.avatarModel && preview.avatarMode && preview.avatarVideoUrl && ed.compositeBaseUrl ? {
+        onBusyChange: engine.presenterBusy, canKeep: engine.sameFilm,
         avatarId: preview.avatarModel, avatarMode: preview.avatarMode, introSecs: preview.avatarIntroSecs ?? 5, tailSecs: preview.avatarTailSecs ?? 5,
         avatarVideoUrl: preview.avatarVideoUrl, tailAvatarUrl: preview.tailAvatarUrl ?? null, bgVideoUrl: ed.compositeBaseUrl,
         logoOverlay: session.logo ?? undefined, logoAsset: logoFile.asset, logoVisible: ed.layerVisibility.logo, jobId: session.baseJobId,

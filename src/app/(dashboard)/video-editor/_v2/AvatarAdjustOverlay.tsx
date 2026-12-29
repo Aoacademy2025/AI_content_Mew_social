@@ -23,7 +23,7 @@ const DEFAULT_LAYOUT: AvatarLayout = { scale: 1, offsetX: 0, offsetY: 0 };
 /** Nobody has placed this presenter: the composite seats it on the bottom edge by itself. */
 const isUnplaced = (l: AvatarLayout) => l.scale === 1 && l.offsetX === 0 && l.offsetY === 0;
 
-export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs, avatarVideoUrl, tailAvatarUrl, bgVideoUrl, logoOverlay, logoAsset, logoVisible = true, jobId, onDone, onClose, silentToast = false }: {
+export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs, avatarVideoUrl, tailAvatarUrl, bgVideoUrl, logoOverlay, logoAsset, logoVisible = true, jobId, onDone, onClose, onBusyChange, canKeep, silentToast = false }: {
   avatarId: string;
   avatarMode: string;              // full | bookend | bookend-both
   introSecs: number;
@@ -40,6 +40,9 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
   jobId: string | null;
   onDone: (newVideoUrl: string, kept?: boolean) => void;
   onClose: () => void;
+  /** The detailed editor blocks export and checks the original film before updating its job. */
+  onBusyChange?: (busy: boolean) => void;
+  canKeep?: () => boolean;
   /** When true, the caller reports success or failure (used by the detailed editor). */
   silentToast?: boolean;
 }) {
@@ -253,6 +256,7 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
   async function apply() {
     if (busy) return;
     setBusy(true);
+    onBusyChange?.(true);
     let presetSaved = false;
     try {
       // 1) save preset ก่อน — ต่อให้ composite พังก็ยังได้ประโยชน์รอบหน้า (spec: error handling)
@@ -285,8 +289,8 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
       if (!res.ok || !d?.videoUrl) throw new Error(d?.error ?? `composite failed (${res.status})`);
 
       // 3) persist ลง job — resume งานที่ยังไม่ export จะเห็นตำแหน่งใหม่ (best-effort)
-      let kept = true;
-      if (jobId) {
+      let kept = canKeep?.() ?? true;
+      if (jobId && kept) {
         const patched = await fetch(`/api/videos/jobs/${encodeURIComponent(jobId)}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -304,6 +308,7 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
       const msg = e instanceof Error ? e.message : "re-composite ไม่สำเร็จ";
       toast.error(presetSaved ? `${msg} — ตำแหน่งถูกบันทึกไว้แล้ว จะถูกใช้ในการเรนเดอร์ครั้งหน้า` : msg);
     } finally {
+      onBusyChange?.(false);
       setBusy(false);
     }
   }
