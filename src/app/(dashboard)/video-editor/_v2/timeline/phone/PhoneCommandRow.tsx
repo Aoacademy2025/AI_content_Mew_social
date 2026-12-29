@@ -73,7 +73,7 @@ export function PhoneCommandRow({
   compactHead?: boolean;
   hideIcons?: boolean;
   headTrailing?: React.ReactNode;
-  onWriteCaption: () => void;
+  onWriteCaption: (cardId: string) => void;
   onWriteHeadline: () => void;
 }) {
   const { chosen, selection, say, words, transport } = model;
@@ -360,7 +360,7 @@ export function PhoneCommandRow({
       )}
       <div className="te-ph-cmd-list">
         {selectedCaption && (
-          <button type="button" className="te-ph-cmd-btn" data-phone-opener="write-caption" onClick={onWriteCaption}>
+          <button type="button" className="te-ph-cmd-btn" data-phone-opener="write-caption" onClick={() => onWriteCaption(selectedCaption.id)}>
             {!hideIcons && <PhoneIcon name="pen" />}
             <span>แก้คำ</span>
           </button>
