@@ -247,12 +247,13 @@ export function useGivePictures(given: {
 }) {
   const { projectId } = given;
   const [keeper] = useState(createHomeKeeper);
-  const [page] = useState<Page>(() => ({
+  const own = useRef<Page>({
     projectId, accountId: null, layout: { jobId: "", windows: [] }, pathname: null, take: () => false, tellLeft: () => {}, fetched: [],
-  }));
+  });
   const moved = useRef(false);
   // Before anything else of the page looks: nothing may be drawn from here.
   useInsertionEffect(() => {
+    const page = own.current;
     const { accountId, baseJobId, windows, setPicture, setAiPictureLeft } = given;
     const isNew = page.accountId !== accountId || !page.layout.windows.length;
     Object.assign(page, { projectId, accountId, take: setPicture, tellLeft: setAiPictureLeft });
@@ -271,18 +272,21 @@ export function useGivePictures(given: {
     if (step || isNew) moved.current = true;
   });
   useInsertionEffect(() => {
-    page.pathname = window.location.pathname;
-    pages.set(projectId, page);
-  }, [page, projectId]);
+    own.current.pathname = window.location.pathname;
+    pages.set(projectId, own.current);
+  }, [projectId]);
   useLayoutEffect(() => {
     if (moved.current) { moved.current = false; under = [...under]; tell(); }
   });
-  useLayoutEffect(() => () => {
-    if (pages.get(page.projectId) === page) pages.delete(page.projectId);
-    under = under.filter((one) => one.page !== page);
-    forgetPlaced(clipOfPage(page));
-    tell();
-  }, [page]);
+  useLayoutEffect(() => {
+    const page = own.current;
+    return () => {
+      if (pages.get(page.projectId) === page) pages.delete(page.projectId);
+      under = under.filter((one) => one.page !== page);
+      forgetPlaced(clipOfPage(page));
+      tell();
+    };
+  }, []);
   useEffect(giveAgain);
 }
 
