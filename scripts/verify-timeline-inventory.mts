@@ -1169,10 +1169,12 @@ const projectsOf = async (clip: StudioClip) => (await studio.prisma.editorProjec
 const nowAt = (page: Page) => page.evaluate(() => { const at = new URL(location.href); return at.pathname + (at.searchParams.get("projectId") ? " " + at.searchParams.get("projectId") : ""); });
 const idOf = async (clip: StudioClip, title: string) => (await studio.prisma.editorProject.findFirstOrThrow({ where: { userId: clip.userId, title } })).id;
 /** Nothing is asked of the server about a project after it was taken away. */
+const isDelete = ({ method, path }: { method: string; path: string }, id: string) => method === "DELETE" && path === "/api/editor-projects/" + id;
+/** When the page had its answer. A save that was sent while it waited for that is no save into a project that is gone. */
+const deletedAt = new Map<string, number>();
 const askedAfterDelete = (asked: Asked[], id: string) => {
-  const from = asked.findIndex(({ method, path }) => method === "DELETE" && path === "/api/editor-projects/" + id);
-  assert.ok(from >= 0, "the project was taken away");
-  return asked.slice(from + 1).filter(({ method, path }) => method !== "GET" && path.includes(id)).map(({ method, path }) => method + " " + path);
+  assert.ok(asked.some((one) => isDelete(one, id)) && deletedAt.has(id), "the project was taken away");
+  return asked.slice(deletedAt.get(id)).filter(({ method, path }) => method !== "GET" && path.includes(id)).map(({ method, path }) => method + " " + path);
 };
 
 around("New project: all is saved first, then an empty one is made and opened", {
@@ -1236,6 +1238,15 @@ around("Project menu: another project opens, and what was typed before is saved"
 });
 
 for (const last of [false, true]) around("Project menu: the OPEN project is taken away with something not saved, " + (last ? "and it was the only one" : "and the next one opens"), {
+  answer: (clip) => {
+    let asked = 0;
+    return async (request) => {
+      asked += 1;
+      const answer = await library(clip)(request);
+      if (isDelete(request, clip.id)) deletedAt.set(clip.id, asked);
+      return answer;
+    };
+  },
   first: last ? undefined : moreProjects, old: null,
   now: async (now) => {
     const { id } = now.clip;
