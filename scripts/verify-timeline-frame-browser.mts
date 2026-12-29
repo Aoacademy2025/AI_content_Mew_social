@@ -927,6 +927,237 @@ check("Notices: single strip at a time, spokenLength listen, darkOpening advice,
   await cMine.close();
 });
 
+check("Fix round 2 #1: stacked modal dialogs (drawer/MoreMenu + conflict/question), no call-stack overflow, Esc & focus return", async () => {
+  const questionPayload = {
+    words: "ออกจากหน้านี้ไหม",
+    more: "งานที่แก้ไว้ยังไม่ได้บันทึก",
+    yes: { name: "ออกเลย", run: () => {} },
+    no: { name: "อยู่ต่อ", run: () => {} },
+    busy: false,
+  };
+  const conflictPayload = {
+    mine: { name: "ฉบับในเครื่อง", changedAt: "2026-12-29T05:00:00.000Z" },
+    newest: { name: "ฉบับบนระบบ", changedAt: "2026-12-29T05:05:00.000Z" },
+    error: null,
+    busy: null,
+    refresh: null,
+    keepMine: () => {},
+    takeNewest: () => {},
+  };
+
+  for (const base of [
+    { name: "CaptionList drawer", size: [1024, 768] as const, trigger: ".te-list-toggle", selector: ".te-list-drawer" },
+    { name: "MoreMenu", size: [1440, 900] as const, trigger: ".te-mo", selector: ".te-mp" },
+  ]) {
+    // Pair A: base dialog + question on top
+    const qRun = await open("chosenCaption", { size: [base.size[0], base.size[1]] });
+    await qRun.page.click(base.trigger);
+    await qRun.page.waitForSelector(base.selector);
+    await qRun.change({ desk: { question: questionPayload } });
+    await qRun.page.waitForSelector("[data-te-question]");
+    await assertModalFocusTrap(qRun.page, "[data-te-question]", `${base.name} + question`);
+
+    // Esc closes ONLY the question; base dialog stays open and regains working focus trap
+    await qRun.page.keyboard.press("Escape");
+    await land(qRun.page);
+    assert.equal(await qRun.page.$("[data-te-question]"), null, `${base.name} + question: Esc closes question`);
+    assert.ok(await qRun.page.$(base.selector), `${base.name} + question: base dialog remains open`);
+    const focusInBaseQ = await qRun.page.$eval(base.selector, (el) => el.contains(document.activeElement));
+    assert.equal(focusInBaseQ, true, `${base.name} + question: focus returns into base dialog`);
+    await assertModalFocusTrap(qRun.page, base.selector, `${base.name} after question closed`);
+    await qRun.close();
+
+    // Pair B: base dialog + conflict (two versions) on top
+    const cRun = await open("chosenCaption", { size: [base.size[0], base.size[1]] });
+    await cRun.page.click(base.trigger);
+    await cRun.page.waitForSelector(base.selector);
+    await cRun.change({ desk: { conflict: conflictPayload } });
+    await cRun.page.waitForSelector("[data-te-conflict]");
+    await shoot(cRun.page, `frame-r2-stacked-${base.size[0]}`);
+    await assertModalFocusTrap(cRun.page, "[data-te-conflict]", `${base.name} + conflict`);
+
+    // Esc on two versions closes NOTHING (neither conflict nor base dialog underneath)
+    await cRun.page.keyboard.press("Escape");
+    await land(cRun.page);
+    assert.ok(await cRun.page.$("[data-te-conflict]"), `${base.name} + conflict: Esc must not close conflict`);
+    assert.ok(await cRun.page.$(base.selector), `${base.name} + conflict: Esc must not close base dialog underneath`);
+
+    // Closing conflict via button leaves base dialog open and working again
+    await cRun.page.click("[data-te-conflict] .te-bt");
+    await land(cRun.page);
+    assert.equal(await cRun.page.$("[data-te-conflict]"), null, `${base.name} + conflict: button closes conflict`);
+    assert.ok(await cRun.page.$(base.selector), `${base.name} + conflict: base dialog stays open`);
+    const focusInBaseC = await cRun.page.$eval(base.selector, (el) => el.contains(document.activeElement));
+    assert.equal(focusInBaseC, true, `${base.name} + conflict: focus returns into base dialog`);
+    await assertModalFocusTrap(cRun.page, base.selector, `${base.name} after conflict closed`);
+    await cRun.close();
+  }
+
+  // Out-of-order close: close caption drawer underneath conflict (via viewport widen >= 1280px) while conflict stays open
+  const ooo = await open("chosenCaption", { size: [1024, 768] });
+  await ooo.page.click(".te-list-toggle");
+  await ooo.page.waitForSelector(".te-list-drawer");
+  await ooo.change({ desk: { conflict: conflictPayload } });
+  await ooo.page.waitForSelector("[data-te-conflict]");
+  await ooo.page.setViewport({ width: 1440, height: 900 });
+  await land(ooo.page);
+  assert.equal(await ooo.page.$(".te-list-drawer"), null, "drawer unmounted out of order underneath conflict");
+  await assertModalFocusTrap(ooo.page, "[data-te-conflict]", "conflict after out-of-order base close");
+  await ooo.page.click("[data-te-conflict] .te-bt");
+  await land(ooo.page);
+  assert.equal(await ooo.page.$("[data-te-conflict]"), null);
+  await ooo.close();
+});
+
+check("Fix round 2 #2, #3, #4: tenMinutes no skipped captions down/up, scroll-23 top cap above selected, thumb focus clear", async () => {
+  // #2: tenMinutes at 1280x720 — press "อีก N แผ่น" until the end, then "ก่อนหน้า N แผ่น" back to start: zero skipped captions
+  const ten = await open("tenMinutes", { size: [1280, 720] });
+  await land(ten.page);
+  const total = await ten.page.$$eval(".te-rows [data-caption-id]", (els) => els.length);
+  assert.ok(total > 50, `tenMinutes has many captions (${total})`);
+
+  const whollyVisibleIndices = () => ten.page.evaluate(() => {
+    const rows = document.querySelector<HTMLElement>(".te-rows")!;
+    const rowsRect = rows.getBoundingClientRect();
+    const topCap = document.querySelector<HTMLElement>("[data-te-cap-up]");
+    const botCap = document.querySelector<HTMLElement>("[data-te-cap-down]");
+    const visibleTop = topCap ? topCap.getBoundingClientRect().bottom : rowsRect.top;
+    const visibleBottom = botCap ? botCap.getBoundingClientRect().top : rowsRect.bottom;
+    const items = [...rows.querySelectorAll<HTMLElement>("[data-caption-id]")];
+    const seen: number[] = [];
+    items.forEach((el, idx) => {
+      const r = el.getBoundingClientRect();
+      if (r.top >= visibleTop - 1.5 && r.bottom <= visibleBottom + 1.5) seen.push(idx);
+    });
+    return { seen, hasDown: Boolean(botCap), hasUp: Boolean(topCap) };
+  });
+
+  const seenDown = new Set<number>();
+  let stepsDown = 0;
+  while (stepsDown < 150) {
+    const snap = await whollyVisibleIndices();
+    snap.seen.forEach((i) => seenDown.add(i));
+    if (stepsDown === 2) await shoot(ten.page, "frame-r2-tenminutes-caps");
+    if (!snap.hasDown) break;
+    await ten.page.click(".te-mr-bottom .te-mr-btn");
+    await land(ten.page);
+    stepsDown += 1;
+  }
+  assert.ok(stepsDown < 150, `downward paging finished in ${stepsDown} presses`);
+  const missedDown = Array.from({ length: total }, (_, i) => i).filter((i) => !seenDown.has(i));
+  assert.deepEqual(missedDown, [], `tenMinutes downward อีก N แผ่น skipped captions: ${missedDown.slice(0, 10)}`);
+
+  const seenUp = new Set<number>();
+  let stepsUp = 0;
+  while (stepsUp < 150) {
+    const snap = await whollyVisibleIndices();
+    snap.seen.forEach((i) => seenUp.add(i));
+    if (!snap.hasUp) break;
+    await ten.page.click(".te-mr-top .te-mr-btn");
+    await land(ten.page);
+    stepsUp += 1;
+  }
+  assert.ok(stepsUp < 150, `upward paging finished in ${stepsUp} presses`);
+  const missedUp = Array.from({ length: total }, (_, i) => i).filter((i) => !seenUp.has(i));
+  assert.deepEqual(missedUp, [], `tenMinutes upward ก่อนหน้า N แผ่น skipped captions: ${missedUp.slice(0, 10)}`);
+  await ten.close();
+
+  // #3: chosenCaption at 1280x720 scrolled 23px — no cut row above selected, cap & number present, selected row uncovered
+  const sc23 = await open("chosenCaption", { size: [1280, 720] });
+  await sc23.page.evaluate(() => {
+    const rows = document.querySelector<HTMLElement>(".te-rows")!;
+    rows.scrollTop = 23;
+    rows.dispatchEvent(new Event("scroll"));
+  });
+  await land(sc23.page);
+  await shoot(sc23.page, "frame-r2-chosen-scroll23");
+  const sc23Report = await assertNoCutCaptionRows(sc23.page, "chosenCaption 1280x720 scrolled 23px");
+  assert.equal(sc23Report.up, 1, "chosenCaption scrolled 23px shows ก่อนหน้า 1 แผ่น");
+  const selectedUncovered = await sc23.page.evaluate(() => {
+    const topCap = document.querySelector<HTMLElement>("[data-te-cap-up]");
+    const sel = document.querySelector<HTMLElement>('[data-selected="true"]');
+    if (!topCap || !sel) return false;
+    return sel.getBoundingClientRect().top >= topCap.getBoundingClientRect().bottom - 1;
+  });
+  assert.equal(selectedUncovered, true, "selected row stays completely clear below top cap at scrollTop=23");
+  await sc23.close();
+
+  // #4: shortCards at 1440x900 — picture buttons never lie partly under bottom/top cap while focused
+  const thumbs = await open("shortCards", { size: [1440, 900] });
+  await land(thumbs.page);
+  await thumbs.page.focus('.te-rows [data-caption-id="caption-0"]');
+  let checkedThumbs = 0;
+  let shotThumb = false;
+  for (let step = 0; step < 50; step += 1) {
+    await thumbs.page.keyboard.press("Tab");
+    await land(thumbs.page);
+    const info = await thumbs.page.evaluate(() => {
+      const rows = document.querySelector<HTMLElement>(".te-rows");
+      const active = document.activeElement as HTMLElement | null;
+      if (!rows || !active || !rows.contains(active)) return null;
+      const ar = active.getBoundingClientRect();
+      const topCap = document.querySelector<HTMLElement>("[data-te-cap-up]")?.getBoundingClientRect() ?? null;
+      const botCap = document.querySelector<HTMLElement>("[data-te-cap-down]")?.getBoundingClientRect() ?? null;
+      return {
+        isThumb: active.classList.contains("te-cap-thumb"),
+        label: active.getAttribute("aria-label") || active.innerText.slice(0, 20),
+        coveredBottom: Boolean(botCap && ar.bottom > botCap.top + 1.5),
+        coveredTop: Boolean(topCap && ar.top < topCap.bottom - 1.5),
+      };
+    });
+    if (!info) break;
+    if (info.isThumb) {
+      checkedThumbs += 1;
+      if (!shotThumb && checkedThumbs >= 2) {
+        shotThumb = true;
+        await shoot(thumbs.page, "frame-r2-thumb-focus");
+      }
+    }
+    assert.equal(info.coveredBottom, false, `focused ${info.label} must not lie under bottom cap`);
+    assert.equal(info.coveredTop, false, `focused ${info.label} must not lie under top cap`);
+  }
+  assert.ok(checkedThumbs >= 3, `verified ${checkedThumbs} picture buttons while tabbing shortCards`);
+  await thumbs.close();
+});
+
+check("Fix round 2 #5: subtitle drag follows pointer 1:1 at 1440x900 and 1024x768", async () => {
+  for (const [width, height] of [[1440, 900], [1024, 768]] as const) {
+    const run = await open("picturesWait", { size: [width, height] });
+    const subTimeMs = (await run.now()).model.rows.captions.cards.find((c) => c.startMs >= 5_500)?.startMs ?? 6_200;
+    const atSubMs = subTimeMs + 100;
+    await run.change({ timeMs: atSubMs });
+    await wind(run.page, atSubMs);
+    await run.page.waitForFunction(() => {
+      const el = document.querySelector<HTMLElement>(".te-stage-sub-drag > div");
+      return Boolean(el && !el.classList.contains("hidden") && el.getBoundingClientRect().height > 0);
+    });
+    await land(run.page);
+    const before = await run.page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>(".te-stage-sub-drag > div")!;
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    const dragPx = 60;
+    await run.page.mouse.move(before.x, before.y);
+    await run.page.mouse.down();
+    await run.page.mouse.move(before.x, before.y - dragPx, { steps: 6 });
+    await run.page.mouse.up();
+    await land(run.page);
+    await shoot(run.page, `frame-r2-sub-drag-${width}`);
+    const after = await run.page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>(".te-stage-sub-drag > div")!;
+      const r = el.getBoundingClientRect();
+      return { y: r.top + r.height / 2 };
+    });
+    const movedPx = Math.round(before.y - after.y);
+    assert.ok(
+      Math.abs(movedPx - dragPx) <= 6,
+      `subtitle drag at ${width}x${height} must track pointer 1:1 (asked ${dragPx}px, moved ${movedPx}px)`,
+    );
+    await run.close();
+  }
+});
+
 // Keep TIMELINE_SIZES referenced for consistency
 assert.ok(TIMELINE_SIZES.length === 7 && typeof everyWidth === "function");
 
