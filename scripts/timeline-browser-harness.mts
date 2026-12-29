@@ -820,6 +820,36 @@ async function checkItself() {
     await close();
   });
 
+  check("the window becomes narrow under the pointer: the preview goes, and none comes after it", async () => {
+    const { page, calls, now, close } = await open("chosenCaption");
+    const shown = async () => (await now()).model.commandPreview.shown?.id ?? null;
+    const asPhone = async () => { await page.setViewport({ width: 390, height: 844 }); await page.waitForFunction(() => !document.querySelector("[data-save]")); };
+    const asComputer = async () => { await page.setViewport({ width: 1440, height: 900 }); await page.waitForSelector("[data-save]"); };
+    const merge = "[data-command=caption-merge]";
+    await page.hover(merge);
+    await page.waitForFunction(() => document.querySelector("[data-save]")!.textContent === "ถ้ากดรวมกับถัดไป", { timeout: 5_000 });
+    await asPhone();
+    assert.equal(await shown(), null);
+    await asComputer();
+    await wait(LONG);
+    assert.equal(await shown(), null, "wide again");
+
+    // While its time still runs. It is made longer here, or the window would not be narrow before it is over.
+    await page.hover("h1");
+    await page.evaluate((after) => {
+      const own = window.setTimeout.bind(window);
+      window.setTimeout = ((run: () => void, ms: number) => own(run, ms === after ? 1_500 : ms)) as typeof window.setTimeout;
+    }, TIMELINE.previewAfterMs);
+    const told = async () => (await calls("commandPreview.point")).map(([, id]) => id).at(-1);
+    await page.hover(merge);
+    assert.deepEqual([await told(), await shown()], ["caption-merge", null]);
+    await asPhone();
+    assert.equal(await told(), null, "the frame says that nothing is pointed at");
+    await wait(1_600);
+    assert.equal(await shown(), null);
+    await close();
+  });
+
   check("a picture of this clip at another place too: one step, and its numbers follow", async () => {
     const live = openTimeline("pictureUsedTwice");
     const list = () => live.now().model.picture.reuse.list.map(({ numbers, inUse }) => [numbers.join(", "), inUse]);

@@ -295,8 +295,9 @@ export type TimelineCommandPreview = {
   /** Null: none is shown. The model is another one when it comes and when it goes, not in between. */
   shown: CommandPreview | null;
   /**
-   * Pointer or focus is on this command; null: on it no more. Not called directly: `pointsAt`. The model decides what
-   * comes of it, by the rules of `commandPointer`.
+   * Pointer or focus is on this command; null: on it no more. Buttons do not call it directly: `pointsAt`. The model
+   * decides what comes of it, by the rules of `commandPointer`. The frame says null when the computer layout goes, because
+   * a button that is taken away under the pointer cannot say so.
    */
   point: (id: TimelineCommandId | null, where?: PointerPlace) => void;
 };
@@ -327,7 +328,8 @@ export function pointsAt({ commandPreview: { point } }: Pick<TimelineEditorModel
  * It comes after `previewAfterMs`, and at once when another one was there until just now. `end` takes it away: before
  * every change of the clip (a press too, and undo), and when something is chosen, a tab is opened, the red line goes
  * elsewhere, the clip plays, a drag starts or the page goes away. After that the same command shows nothing until it was left and the
- * pointer has really moved: a button that comes to lie under a resting pointer is not pointed at.
+ * pointer has really moved: a button that comes to lie under a resting pointer is not pointed at. `point(null)` also stops
+ * the time that is still running.
  */
 export function commandPointer({ may, show }: { may: (id: TimelineCommandId) => boolean; show: (id: TimelineCommandId | null) => void }) {
   type At = { id: TimelineCommandId; where?: PointerPlace };

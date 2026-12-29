@@ -168,6 +168,10 @@ function Computer({ model, session, parts }: TimelineEditorProps) {
   const { list, panel, timeline } = layout.sizes;
   const { TopBar, MoreMenu, Notices, CaptionList, ClipStage, MiddleBar, PanelRail, Timeline, ExportBox } = parts;
   const Panel = parts.panels[model.panel.tab];
+  const now = useRef(model);
+  useEffect(() => { now.current = model; }, [model]);
+  // The window becomes narrow or the page goes: a button that is taken away under the pointer does not say that it was left.
+  useEffect(() => () => now.current.commandPreview.point(null), []);
   // `session` is another one with every tick of the time and only the clip needs it. The rest is not gone through again.
   const top = useMemo(() => (
     <>
