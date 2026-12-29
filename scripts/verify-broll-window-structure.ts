@@ -25,6 +25,8 @@ function merge(source: unknown[], edits: WindowEdit[]) {
 }
 
 function rules() {
+  assert.deepEqual(mergeWindowEdits(base, [{ index: 3, enabled: false }]),
+    { error: "ตำแหน่งช่วง b-roll เกินจำนวนที่มี (3 ช่วง)" });
   const before = structuredClone(base);
   const { bgVideos, layout } = merge(base, [split, remove]);
   assert.deepEqual(base, before);

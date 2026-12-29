@@ -88,13 +88,14 @@ export async function GET(req: Request) {
   if (!url) return missing();
   const local = /^\/api\/renders\/(ai-image-[a-z0-9-]+\.(?:png|jpg|webp))$/i.exec(url);
   const cacheControl = "private, no-store";
-  if (local) return serveMediaGet(req, { area: "renders", filename: local[1], storage: runtimeMediaStorage(), cors: {}, cacheControl });
+  const headers = { "X-Content-Type-Options": "nosniff" };
+  if (local) return serveMediaGet(req, { area: "renders", filename: local[1], storage: runtimeMediaStorage(), cors: headers, cacheControl });
   // Production originals can live on a different origin. Only the stored URL is used, with the media import limits.
   if (!url.startsWith("https://")) return missing();
   try {
     const file = await fetchMediaToTempFile(url, { accept: { image: 25 * 1024 * 1024 }, signal: req.signal, deadlineMs: 30_000 });
     try {
-      return new Response(await fs.promises.readFile(file.path), { headers: { "Content-Type": file.mime, "Cache-Control": cacheControl } });
+      return new Response(await fs.promises.readFile(file.path), { headers: { ...headers, "Content-Type": file.mime, "Cache-Control": cacheControl } });
     } finally {
       safeUnlink(file.path);
     }

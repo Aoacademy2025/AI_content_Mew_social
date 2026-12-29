@@ -960,6 +960,20 @@ async function main() {
     } finally {
       process.chdir(ROOT);
     }
+    const original = await aiPicture(target.root.id, 0);
+    const remote = join(dir, "remote.png");
+    writeFileSync(remote, "image");
+    writeFileSync(join(dir, "public", "renders", "ai-image-test.png"), "image");
+    const pictureRoute = loadRoute("src/app/api/videos/broll-window/generate/route.ts", {
+      "@/lib/media-import/fetch": () => ({ fetchMediaToTempFile: async () => ({ path: remote, mime: "image/png" }) }),
+    });
+    for (const outputUrl of ["/api/renders/ai-image-test.png", "https://example.test/remote.png"]) {
+      await prisma.aiGenerationJob.update({ where: { id: original.imageJobId }, data: { outputUrl } });
+      const response = await pictureRoute.GET(new Request(`https://example.test/api/videos/broll-window/generate?imageJobId=${original.imageJobId}`),
+        { params: Promise.resolve({ id: "" }) });
+      check(`GET: nosniff on ${outputUrl}`, response.status === 200 && await response.text() === "image"
+        && response.headers.get("X-Content-Type-Options") === "nosniff", response.status);
+    }
     const pictures = [0, 1, 2, 3].map((index) => ({ index, src: index % 2 === 0 ? FIRST_SRC[index] : null, stillImage: false }));
     check("GET: the first pictures, null where the file is gone", same((await get()).body, { revision: 0, firstPictures: pictures }), await get());
     const media = storage.runtimeMediaStorage();
