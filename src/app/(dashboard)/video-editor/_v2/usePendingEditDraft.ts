@@ -143,8 +143,8 @@ export function usePendingEditDraft(
           if (webOnly) {
             // Pictures that were not in the save are still in the draft.
             const own = known?.webOnly ? known : null;
-            const { windowEdits = [], windowMedia = [], requiredWindows = [] } = own ?? {};
-            return { revision, baseJobId, draft: { ...saved, webOnly, windowEdits, windowMedia, requiredWindows, ...pictures(own) } };
+            const { windowEdits = [], windowMedia = [], requiredWindows = [], brollTransition } = own ?? {};
+            return { revision, baseJobId, draft: { ...saved, webOnly, windowEdits, windowMedia, requiredWindows, brollTransition, ...pictures(own) } };
           }
           // Over an agent's draft the save replaced these fields and nothing else.
           return current && {

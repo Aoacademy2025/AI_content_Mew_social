@@ -73,12 +73,12 @@ export function PhoneClipPreview({ model, session }: ClipStageProps) {
   return (
     <div ref={stageRef} className="te-ph-clip-screen">
       <SubtitleFonts />
+      {/* No `muted` here: the session decides when the film itself is heard. Beside a changed song it stays quiet. */}
       <video
         ref={videoRef}
         src={previewVideoUrl || undefined}
         aria-label={model.name || "วิดีโอตัวอย่าง"}
         playsInline
-        muted={model.transport.muted}
         onTimeUpdate={(event) => {
           const video = event.currentTarget;
           if (video.seeking) return;

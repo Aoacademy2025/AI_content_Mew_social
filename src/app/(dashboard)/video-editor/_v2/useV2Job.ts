@@ -114,6 +114,8 @@ export type SubmitExportInput = {
   /** T8 (ADR 0064, G21): the Pending Edit Draft revision the Post phase loaded, if any —
    *  omitted when no draft was loaded. A mismatch on the server comes back as `staleRevision`. */
   expectedPendingRevision?: number;
+  /** The detailed editor: the version of the project it shows. Another one on the server is a `staleRevision` too. */
+  expectedProjectRevision?: number;
   /** Asked once after a `stale_revision` refusal: the newer revision, when it is the page's own
    *  save of exactly this text. The export then goes out once more with it. "none" (clip pages):
    *  the page's own export has cleared the draft, so it goes out once more without a revision. */
@@ -124,6 +126,8 @@ export type SubmitExportInput = {
 
 export type SubmitResult = {
   ok: boolean;
+  /** Nothing was sent: the person has changed what the file is to be made of. */
+  stopped?: boolean;
   message?: string;
   warning?: string;
   code?: ProviderErrorCode | "render_receipt_changed";
@@ -581,6 +585,7 @@ export function useV2Job(p: V2Project, clip?: {
       ...(input.script ? { script: input.script } : {}),
       ...(typeof input.sceneCount === "number" ? { exportSceneCount: input.sceneCount } : {}),
       ...(typeof expectedPendingRevision === "number" ? { expectedPendingRevision } : {}),
+      ...(typeof input.expectedProjectRevision === "number" ? { expectedProjectRevision: input.expectedProjectRevision } : {}),
       ...(input.backgroundMusic ? { backgroundMusic: input.backgroundMusic } : {}),
       ...(forClip ? { reuseUnchanged: true } : {}),
     });
@@ -653,7 +658,7 @@ export function useV2Job(p: V2Project, clip?: {
             ok: false,
             message: quota ? quotaExceededText(quota, fallback) : apiErrorMessage(d, fallback),
             ...(quota ? { quota } : {}),
-            ...(errorCode === "stale_revision" ? { staleRevision: true } : {}),
+            ...(errorCode === "stale_revision" || errorCode === "stale_project" ? { staleRevision: true } : {}),
             ...(forClip ? { status: res.status } : {}),
           };
         }

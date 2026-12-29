@@ -1,4 +1,4 @@
-import { draftHasBrollChanges, parsePendingEditDraft, pendingEditForWebResolved } from "@/lib/mcp/pending-edit-draft";
+import { draftHasBrollChanges, parsePendingEditDraft, pendingEditForWebResolved, stillFreeOnly } from "@/lib/mcp/pending-edit-draft";
 import { validateExternalMediaExport, validateExternalWindowEdits } from "@/lib/external-media.server";
 import type { VideoJob } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -160,6 +160,11 @@ export async function enqueueEditorExport(input: {
    */
   expectedPendingRevision?: number;
   /**
+   * The web's detailed editor: the version of the project (`EditorProject.draftRevision`: headline, logo, music, style)
+   * that this page shows. With another one on the server no file is made (`stale_project`). Absent: not asked.
+   */
+  expectedProjectRevision?: number;
+  /**
    * EP5 U7: the music chosen after creation (`BackgroundMusicEdit`; `undefined`/`null` = keep the
    * base render's own audio, today's export). Validated here and turned into the burn's
    * `audioMix` from server-held data; a client-sent `audioMix` is never trusted.
@@ -280,6 +285,15 @@ export async function enqueueEditorExport(input: {
     && await otherSubtitlesSaved(user.id, sourceProjectId, sourceJobId, editSnapshot)
   ) {
     return refuse(409, "stale_revision", EDITOR_STALE_REVISION_MESSAGE);
+  }
+  if (typeof input.expectedProjectRevision === "number") {
+    const project = await prisma.editorProject.findFirst({
+      where: { id: sourceProjectId, userId: user.id },
+      select: { draftRevision: true },
+    });
+    if (project?.draftRevision !== input.expectedProjectRevision) {
+      return refuse(409, "stale_project", EDITOR_STALE_REVISION_MESSAGE);
+    }
   }
   if (
     input.reuseUnchanged && effectivePendingEditRevision === undefined
@@ -443,6 +457,12 @@ export async function enqueueBrollRerender(input: {
    */
   mcpExportAfter?: { appliedDraftWindowEdits: unknown[] };
   expectedPendingRevision?: number;
+  /**
+   * The web's detailed editor: refuse rather than charge. Asked here, before a job is made, and once more by the render
+   * route, because the free budget may be used up in between. The same goes, whoever asks, for changes the draft
+   * holds as chosen there (`FreeOnlyChanges`).
+   */
+  mustBeFree?: boolean;
 }): Promise<EditorEnqueueResult> {
   const { user, sourceJobId } = input;
   if (!sourceJobId) return refuse(400, "invalid_source", SOURCE_NOT_FOUND_MESSAGE);
@@ -472,6 +492,7 @@ export async function enqueueBrollRerender(input: {
   const unknownFile = await windowWithUnknownFile(user.id, sourceJobId, requestRes.windowEdits);
   if (unknownFile !== null) return { ...refuse(400, "invalid_window_media", UNKNOWN_WINDOW_FILE_MESSAGE), windowIndices: [unknownFile] };
   let webPendingEditRevision: number | undefined;
+  let mustBeFree = input.mustBeFree === true;
   if (!input.rootJobId && srcJob.projectId) {
     await assertCurrentEditorExportSource(user.id, srcJob.projectId, sourceJobId);
     const project = await prisma.editorProject.findFirst({ where: { id: srcJob.projectId, userId: user.id }, select: { pendingEditJson: true, pendingEditRevision: true } });
@@ -482,8 +503,23 @@ export async function enqueueBrollRerender(input: {
     // Saved subtitles follow the project to the new base even when this page never loaded them
     // (the read failed, or they were saved on another device since it opened).
     else if (pending?.baseJobId === sourceJobId) webPendingEditRevision = project?.pendingEditRevision;
+    // Chosen in the detailed editor and still in the draft: that promise holds on every page.
+    if (pending?.baseJobId === sourceJobId && stillFreeOnly(pending.freeOnly, requestRes)) mustBeFree = true;
   }
   if (await inflightCapReached(user.id)) return refuse(429, "too_many_jobs", TOO_MANY_JOBS_MESSAGE);
+
+  if (mustBeFree) {
+    const { assertMcpRenderFree, McpRenderNotFreeError, webRerenderNotFree } = await import("@/lib/mcp/render-free");
+    const source = await prisma.videoJob.findUnique({ where: { id: sourceJobId }, select: { outputJson: true } });
+    const { videoUrl, preview } = parseVideoJobOutput(source?.outputJson ?? null) ?? {};
+    try {
+      await assertMcpRenderFree({ userId: user.id, baseVideoUrl: videoUrl, rerender: { sourceConfig: preview?.config as Record<string, unknown> | undefined } });
+    } catch (error) {
+      if (!(error instanceof McpRenderNotFreeError)) throw error;
+      const { code, message } = webRerenderNotFree(error.reason === "rerender_budget_exhausted");
+      return refuse(409, code, message);
+    }
+  }
 
   // Inherit the SOURCE job's projectId (server-trusted — never a body projectId) so the
   // new job re-links the EditorProject on finish (finishJob sets activeJobId only when
@@ -500,6 +536,7 @@ export async function enqueueBrollRerender(input: {
       ...(requestRes.brollTransition ? { brollTransition: requestRes.brollTransition } : {}),
       ...(typeof requestRes.punchZoom === "boolean" ? { punchZoom: requestRes.punchZoom } : {}),
       ...rootLinkInput(input.rootJobId),
+      ...(mustBeFree ? { mcpMustBeFree: true } : {}),
       ...(input.rootJobId && input.mcpExportAfter
         ? {
             mcpExportAfterRerender: true,

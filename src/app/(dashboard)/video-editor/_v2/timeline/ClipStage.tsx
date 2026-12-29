@@ -51,14 +51,6 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
     return () => watch.disconnect();
   }, []);
 
-  // Sync mute & volume from model.transport onto the video element
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    video.muted = model.transport.muted;
-    video.volume = Math.max(0, Math.min(1, model.transport.volume));
-  }, [videoRef, model.transport.muted, model.transport.volume]);
-
   // Wrap subtitle & headline drags lazily in one undo step (`drag.start` on first move, `drag.commit` on release)
   // so a plain press creates zero undo steps.
   const subDownRef = useRef(false);
@@ -106,12 +98,12 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
   const screen = (
     <div ref={screenRef} className="te-stage-screen" data-phone={phone ? "true" : undefined}>
       <SubtitleFonts />
+      {/* No `muted` here: the session decides when the film itself is heard. Beside a changed song it stays quiet. */}
       <video
         ref={videoRef}
         src={previewVideoUrl || undefined}
         className="te-stage-video"
         aria-label={model.name || "ตัวอย่างคลิป"}
-        muted={model.transport.muted}
         playsInline
         onTimeUpdate={(event) => player.setTimeMs(event.currentTarget.currentTime * 1_000)}
         onPlay={() => player.setPlaying(true)}

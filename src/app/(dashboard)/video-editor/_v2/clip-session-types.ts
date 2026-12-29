@@ -10,6 +10,7 @@
 import type { BackgroundMusicEdit } from "@/lib/background-music";
 import type { WindowEdit as ServerWindowEdit } from "@/lib/broll-rerender";
 import type { BrollRegionPreference } from "@/lib/broll-preferences";
+import type { BrollTransition } from "@/lib/broll-window-style";
 import type { HeadlineHookConfig } from "@/lib/headline-hook";
 import type { LogoOverlayConfig } from "@/lib/logo-overlay";
 import type { Look } from "@/lib/look";
@@ -19,7 +20,8 @@ import type { ProjectStylePack } from "./project-style-pack";
 import type { SUBTITLE_DRAFT_RESTORE_COPY } from "./subtitle-draft-storage";
 import type { V2Caption, V2CardLen, V2CardOverrides, V2SubConfig } from "./subtitle-style";
 import type { LogoOverlayEditor } from "./useLogoOverlayEditor";
-import type { PostPhaseEditor, WindowEdit } from "./usePostPhaseEditor";
+import type { ClipWorkParts, PostPhaseEditor, WindowEdit } from "./usePostPhaseEditor";
+import type { useV2Project } from "./useV2Project";
 
 // ── Rows, pictures, words ──────────────────────────────────────────────────
 
@@ -130,7 +132,8 @@ export type ClipLatestFile = {
 /**
  * Why a press gave no file job.
  * `empty_row`: `captionIndex` says which. `stale_revision`: changed from somewhere else. `pictures_failed`: putting the
- * pictures in failed. `pictures_stopped`: it was stopped. `offline`: no net or no answer. `failed`: anything else.
+ * pictures in failed. `pictures_stopped`: it was stopped. `pictures_later`: they can go in for nothing only so often an
+ * hour, and this page never pays for it; what was chosen stays. `offline`: no net or no answer. `failed`: anything else.
  */
 export type ClipExportCode =
   | "empty_row"
@@ -139,6 +142,7 @@ export type ClipExportCode =
   | "stale_revision"
   | "pictures_failed"
   | "pictures_stopped"
+  | "pictures_later"
   | "offline"
   | "failed";
 
@@ -183,7 +187,14 @@ export type WebDraftOverlays = {
 };
 
 /** What the body of `PUT /api/editor-projects/:id/subtitle-draft` may carry beside the words. */
-export type WebDraftAdditions = { windows?: WebWindowEntry[]; overlays?: WebDraftOverlays };
+export type WebDraftAdditions = {
+  windows?: WebWindowEntry[];
+  /** How one picture gives way to the next in the whole clip. Null: as the clip was made. */
+  brollTransition?: BrollTransition | null;
+  overlays?: WebDraftOverlays;
+  /** The detailed editor chose these pictures: putting them in never costs a minute, whatever page does it. */
+  freeOnly?: true;
+};
 
 /** Body of `DELETE /api/editor-projects/:id/pending-edit` ("กลับไปก่อน AI แก้"). */
 export type DiscardPendingEditRequest = { expectedRevision: number };
@@ -345,6 +356,15 @@ export type ClipSession = {
   subtitleNote: string | null;
   /** This browser has newer subtitles than the server. Null: it has not. */
   restore: (typeof SUBTITLE_DRAFT_RESTORE_COPY & { restore: () => void; discard: () => void }) | null;
+  /** This browser has changes of the detailed editor that no server has. Only that editor can bring them back. Null: it has
+   *  none, or this is that editor (`restore` offers them there). */
+  detailedEdits: {
+    /** `keep` was pressed before. */
+    told: boolean;
+    /** They go on waiting, and need not be mentioned again. */
+    keep: () => void;
+    discard: () => void;
+  } | null;
   expiringGrant: NonNullable<MeData["expiringGrant"]> | null;
 
   rights: ClipRights;
@@ -378,6 +398,50 @@ export type ClipSessionOptions = {
   forClip: true;
   /** Picture changes go to the server too. Off: they are only shown. */
   savePictures?: boolean;
+  /** The detailed editor (`DetailedClipSession`). There from the first render, or never. */
+  detailed?: boolean;
+};
+
+/**
+ * Two versions of the project: its headline, logo, music, style and name were changed here, and somewhere else meanwhile.
+ * Until one is chosen nothing of the project is saved, nothing can be changed and no file is made.
+ */
+export type ClipConflict = {
+  /** ISO. Null: not known. */
+  mineChangedAt: string | null;
+  newestChangedAt: string | null;
+  /** Which answer is on its way. `refresh`: the newest is being read again. */
+  resolving: false | "local" | "server" | "refresh";
+  /** The newest is not known for certain: `refresh` first, then a choice. */
+  mustRefresh: boolean;
+  error: string | null;
+  keepMine: () => Promise<void>;
+  takeNewest: () => Promise<void>;
+  refresh: () => Promise<void>;
+};
+
+/** What the session of the detailed editor has beyond the one of the clip pages. */
+export type DetailedClipSession = ClipSessionFromHook & {
+  project: ReturnType<typeof useV2Project>;
+  /** The hook of the old editor. To look at; what is changed with it goes through `change`. */
+  editor: PostPhaseEditor;
+  /**
+   * The one way for a change made with `editor`, so that the session counts it (`changes`, "then make the file"). `run` gets
+   * the newest editor and gives false when it changed nothing. False: nothing was changed, also while the clip is not ready
+   * or `conflict` waits for an answer.
+   */
+  change: (run: (editor: PostPhaseEditor) => unknown) => boolean;
+  /**
+   * What a hand had moved and let go of goes back. Also while `conflict` waits for an answer, where nothing else can be
+   * changed: the version of this page is without it then. False: it cannot now, and is to be asked for again.
+   */
+  takeBack: (parts: ClipWorkParts) => boolean;
+  /** A picture was chosen that the clip cannot take now. A press on its way makes no file without it (`pictures_stopped`). */
+  pictureWaits: () => void;
+  /** Null: there is one version. */
+  conflict: ClipConflict | null;
+  /** Why no AI picture can be made for this clip, in the server's words. Null: it can, or nobody said why not. */
+  aiPictureReason: string | null;
 };
 
 export type UseClipSessionForClip = (options: ClipSessionOptions) => ClipSessionFromHook;

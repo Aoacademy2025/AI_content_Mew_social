@@ -972,6 +972,67 @@ async function checkItself() {
     assert.equal(bare.now().model.picture.reuse.use(one.index, two.picture!.src), true);
     assert.equal(bare.now().model.picture.windows[0].picture!.src, two.picture!.src);
   });
+  check("the first picture that was put aside in the film comes back as the first one, not as another file", async () => {
+    const live = openTimeline("normal");
+    const now = () => live.now().model;
+    const { index, picture: made } = now().picture.windows[0];
+    now().picture.choose(index, { kind: "stock", src: "/found.mp4", keyword: "ฝน", clipDuration: 12.5 });
+    now().exporting.start.run();
+    live.change({ picturesAreIn: true });
+    assert.equal(now().picture.reuse.use(index, made!.src), true);
+    const [window] = now().picture.windows;
+    assert.deepEqual([window.picture, window.edit!.original, window.first], [made, true, { state: "shown" }]);
+  });
+  check("undo of the last picture that waits takes the refusal away too", async () => {
+    const live = openTimeline("picturesLater");
+    const now = () => live.now().model;
+    const later = now().exporting.state;
+    for (const { index } of now().picture.windows.filter(({ edit }) => edit)) now().picture.choose(index, { kind: "original" });
+    const { index } = now().picture.windows[0];
+    now().picture.choose(index, { kind: "stock", src: "/found.mp4", keyword: "ฝน", clipDuration: 12.5 });
+    now().exporting.start.run();
+    assert.deepEqual(now().exporting.state, later);
+    now().history.undo.run();
+    assert.deepEqual([now().picture.windows.some(({ edit }) => edit), now().exporting.state, now().notices], [false, { step: "ask", note: null }, []]);
+  });
+  check("a drag that is given up under an undo keeps the undo, and the clip as it was before the step", async () => {
+    const live = openTimeline("normal");
+    const now = () => live.now().model;
+    const { captions } = now().words;
+    now().words.setText(0, "ก่อนลาก");
+    now().drag.start();
+    now().drag.change({ row: "captions", cards: [{ index: 1, startMs: captions[1].startMs, endMs: captions[1].endMs - 300 }] });
+    now().history.undo.run();
+    now().drag.cancel();
+    assert.deepEqual([now().words.captions, now().history.undo.available], [captions, false]);
+    now().history.redo.run();
+    assert.deepEqual(now().words.captions, captions.map((caption, at) => at ? caption : { ...caption, text: "ก่อนลาก" }));
+  });
+  check("a caption's own colours are taken away, and a whole logo brings the logo back: a step each, and nothing when there is nothing to do", async () => {
+    const live = openTimeline("chosenCaption");
+    const now = () => live.now().model;
+    now().subtitle.scope.set("one");
+    now().subtitle.clearColor!();
+    assert.equal(now().history.undo.available, false);
+    const { overrides } = now().words;
+    now().subtitle.setColor("textColor", "#ff0000");
+    assert.notDeepEqual(now().words.overrides, overrides);
+    now().subtitle.clearColor!();
+    assert.deepEqual([now().words.overrides, now().subtitle.colors.textColor], [overrides, now().subtitle.look.textColor]);
+    now().history.undo.run();
+    now().history.undo.run();
+    assert.equal(now().history.undo.available, false);
+
+    now().logo.set(null);
+    now().logo.set({ position: "top-left" });
+    assert.deepEqual([now().logo.value, now().history.undo.available], [null, false]);
+    const whole = { enabled: true, assetId: "sample-logo", position: "bottom-left", sizePct: 20, opacity: .8 } as const;
+    now().logo.set(whole);
+    assert.deepEqual(now().logo.value, whole);
+    now().logo.set(null);
+    now().history.undo.run();
+    assert.deepEqual(now().logo.value, whole);
+  });
   check("the hour's free turns are used up: no file, nothing is lost, and words, box and strip say it", async () => {
     const live = openTimeline("picturesLater");
     const now = () => live.now().model;
@@ -1187,11 +1248,20 @@ async function checkEntry() {
   const { openStudio } = await import("./clip-studio-server.ts");
   type Clip = Awaited<ReturnType<Awaited<ReturnType<typeof openStudio>>["clip"]>>;
   const opening = openHarness({ frame: true, view: ENTRY, stubs: ENTRY_STUBS });
-  // The page alone, with a session that is what the check says.
+  // The page alone, with the sample clip in the state the check says.
   const alone = openTimelineHarness({
     view: `import { TimelineEditorPage } from "${TIMELINE_FOLDER}/TimelineEditorPage";
-const View = ({ props }) => { window.__status = props.status; return <TimelineEditorPage projectId="p" onLeave={(why) => window.__timeline.calls.push(["onLeave", why])} />; };`,
-    stubs: { "../use-clip-session": `export const useClipSession = () => ({ status: window.__status, baseJobId: "job-1", reload: () => window.__timeline.calls.push(["reload"]) });` },
+const called = (...what) => { window.__timeline.calls.push(what); };
+const ways = { baseJobId: "job-1", reload: () => called("reload"), saveNow: async () => { called("saveNow"); return true; }, project: {}, editor: {} };
+const onLeave = (why) => called("onLeave", why);
+const View = ({ model, session, props }) => {
+  window.__given = { model, session: { ...session, ...ways, status: props.status } };
+  return <TimelineEditorPage projectId="p" onLeave={onLeave} />;
+};`,
+    stubs: {
+      "../use-clip-session": "export const useClipSession = () => window.__given.session;",
+      "./use-timeline-editor": "export const useTimelineEditor = () => window.__given;",
+    },
   });
   const studio = await openStudio(Promise.all([opening, alone]));
   const { check, open, finish } = await opening;
@@ -1666,9 +1736,9 @@ const View = ({ props }) => { window.__status = props.status; return <TimelineEd
       await said.close();
     }
   });
-  for (const status of ["file_only", "gone"]) check(`the page gives the shell back once: ${status}`, async () => {
+  for (const status of ["file_only", "gone"]) check(`the page gives the shell back once, after a last chance to save: ${status}`, async () => {
     const { calls, close } = await openPage("normal", { answer: words, props: { status } });
-    assert.deepEqual(await calls(), [["onLeave", { why: status, jobId: "job-1" }]]);
+    assert.deepEqual(await calls(), [["saveNow"], ["onLeave", { why: status, jobId: "job-1" }]]);
     await close();
   });
   await finish();

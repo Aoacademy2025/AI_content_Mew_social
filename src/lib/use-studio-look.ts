@@ -5,14 +5,14 @@ import { askMe, fetchMe, type MeData } from "@/lib/use-me";
 import {
   LOOK_AVAILABLE_KEY,
   LOOK_PREFERENCE_KEY,
+  NEW_EDITOR_KEY,
   readStudioLook,
   rememberLookAvailable,
   rememberLookPreference,
   type StudioLook,
 } from "@/lib/studio-look";
 
-/** STUDIO_NEW_EDITOR, as an account last answered in this browser: "1" or "0". Missing: none has been asked yet. */
-export const NEW_EDITOR_KEY = "studio-new-editor-available";
+export { NEW_EDITOR_KEY };
 
 const listeners = new Set<() => void>();
 /** The account has answered, or could not. */
@@ -127,6 +127,11 @@ export function newEditorKnown(): boolean | null {
   const known = storage.getItem(NEW_EDITOR_KEY);
   if (known !== "1" && known !== "0") return null;
   return known === "1" && currentStudioLook() === "poster";
+}
+
+/** `newEditorKnown`, followed as it changes. */
+export function useNewEditorKnown(): boolean | null {
+  return useSyncExternalStore(subscribe, newEditorKnown, () => null);
 }
 
 export function rememberNewEditor(available: boolean) {
