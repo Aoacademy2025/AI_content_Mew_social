@@ -15,9 +15,11 @@ import type {
   CommandPreview, PanelWish, PictureInClip, PictureSettings, TimelineCommand, TimelineCommandId, TimelineEditorModel, TimelineExportState, TimelineMove,
   TimelineNotice, TimelineRowId, TimelineRows, TimelineSelection, TimelineTab,
 } from "../../src/app/(dashboard)/video-editor/_v2/timeline/types";
-import { commandPointer, hasMusic, TIMELINE } from "../../src/app/(dashboard)/video-editor/_v2/timeline/types";
+import { commandPointer, hasMusic, PICTURES_LATER, TIMELINE } from "../../src/app/(dashboard)/video-editor/_v2/timeline/types";
 import { PICTURE_KEYS } from "../../src/app/(dashboard)/video-editor/_v2/pending-edit-view";
-import type { ClipPicture, ClipSession, ClipSpan, ClipWindow } from "../../src/app/(dashboard)/video-editor/_v2/clip-session-types";
+import type { ClipPicture, ClipSession, ClipSpan, ClipWindow, FirstPicture } from "../../src/app/(dashboard)/video-editor/_v2/clip-session-types";
+import type { WindowEdit } from "../../src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor";
+import type { HeadlineEditorStylePreset, LogoEditorStylePreset, SubtitleEditorStylePreset } from "../../src/lib/editor-style-preset-contract";
 import {
   mergeCaptionWithNext, splitCaption, type V2Caption, type V2CardLen, type V2CardOverrides, type V2SubConfig,
 } from "../../src/app/(dashboard)/video-editor/_v2/subtitle-style";
@@ -95,7 +97,10 @@ type Facts = {
   /** Null: no presenter. */
   presenter: { canHide: boolean } | null;
   picturesOff: string | null;
+  /** From the beginning: what waits was sent already. */
   puttingPicturesIn: boolean;
+  /** Pictures were put in ten times this hour. */
+  hourIsFull: boolean;
   saved: boolean;
   agent: boolean;
 };
@@ -106,13 +111,22 @@ export type TimelineSample = {
   desk?: (clip: SampleClip) => Partial<Desk>;
 };
 
-/** Plain data only: it travels into the browser. `model` and `session` lie over what the sample makes, name by name. */
-export type TimelineChange = { model?: object; session?: object; clip?: Partial<SampleClip>; desk?: Partial<Desk>; timeMs?: number };
+/**
+ * Plain data only: it travels into the browser. `model` and `session` lie over what the sample makes, name by name.
+ * `picturesAreIn`: the job that puts pictures in is done. What it took is in the clip, what was chosen meanwhile waits.
+ */
+export type TimelineChange = {
+  model?: object; session?: object; clip?: Partial<SampleClip>; desk?: Partial<Desk>; timeMs?: number; picturesAreIn?: true;
+};
 
 const cannot = (reason: string) => ({ available: false, reason }) as const;
 const CAN = { available: true, reason: null } as const;
 const able = (reason: string | null) => reason === null ? CAN : cannot(reason);
 const nothing = () => {};
+/** How long the films of the samples are. */
+const FILM_SEC = 6.9;
+const GOING_IN = "กำลังใส่ภาพใหม่ รอสักครู่";
+const OFFLINE: TimelineNotice = { id: "offline", tone: "trouble", words: "ไม่มีเน็ต งานยังอยู่ในเครื่องนี้", buttons: [], dismiss: null };
 
 const TILE_LOGO = {
   id: "sample-logo", displayName: "logo", mimeType: "image/webp" as const, sizeBytes: 4_000, width: 400, height: 400, imageUrl: "/logo.svg",
@@ -144,14 +158,14 @@ const waits = (place: number) => (clip: SampleClip): Partial<SampleClip> => ({
   windows: clip.windows.map((window, at) => at !== place ? window : {
     ...window, picture: { src: "/create/coffee-comic/small.mp4", still: false }, keyword: "กาแฟ",
     first: window.picture ? { state: "there", picture: window.picture } : { state: "gone" },
-    edit: { src: "/create/coffee-comic/small.mp4", kind: "stock", keyword: "กาแฟ", clipDuration: 6.9 },
+    edit: { src: "/create/coffee-comic/small.mp4", kind: "stock", keyword: "กาแฟ", clipDuration: FILM_SEC },
   }),
 });
 /** The picture of one place is chosen for another one too. */
 const usedAgain = (from: number, at: number) => (clip: SampleClip): Partial<SampleClip> => ({
   windows: clip.windows.map((window, place) => place !== at ? window : {
     ...window, picture: clip.windows[from].picture, keyword: clip.windows[from].keyword, first: { state: "there", picture: window.picture! },
-    edit: { src: clip.windows[from].picture!.src, clipDuration: 6.9 },
+    edit: { src: clip.windows[from].picture!.src, clipDuration: FILM_SEC },
   }),
 });
 /** Scenes drawn by code, and one AI picture that waits. */
@@ -160,7 +174,7 @@ const nothingToReuse = ({ windows }: SampleClip): Partial<SampleClip> => ({
     const picture: ClipPicture = { src: SCENES, still: false, atSec: (window.startMs + window.endMs) / 2_000 };
     if (place !== 1) return { ...window, picture, keyword: null };
     const { src } = window.picture!;
-    return { ...window, picture: { src, still: true }, keyword: null, first: { state: "there", picture }, edit: { src, kind: "ai", clipDuration: 6.9, imageJobId: "sample-image" } };
+    return { ...window, picture: { src, still: true }, keyword: null, first: { state: "there", picture }, edit: { src, kind: "ai", clipDuration: FILM_SEC, imageJobId: "sample-image" } };
   }),
 });
 /** The pointer is on a command of the chosen thing. */
@@ -184,6 +198,8 @@ const withLogo = (): Partial<SampleClip> => ({ logo: { enabled: true, assetId: "
 const READY: Extract<TimelineExportState, { step: "ready" }> = {
   step: "ready", again: nothing, tiktokSound: null, schedulePost: nothing, followUp: { ...CAN, run: nothing }, keptUntil: "2099-12-26T05:00:00.000Z",
 };
+
+const LATER: TimelineExportState = { step: "pictures-later", words: PICTURES_LATER };
 
 export const TIMELINE_SAMPLES = {
   /** Six pictures, 18.7 s, voice, song, headline, no presenter, no logo; nothing is chosen. */
@@ -212,6 +228,8 @@ export const TIMELINE_SAMPLES = {
   picturesFixed: { facts: { picturesOff: "คลิปนี้เปลี่ยนภาพไม่ได้" }, desk: choose("pictures", 1) },
   /** One picture was changed and waits. */
   picturesWait: { clip: waits(2), desk: choose("pictures", 2) },
+  /** The file was asked for, and the ten free turns of this hour are used up. The box was closed. */
+  picturesLater: { facts: { hourIsFull: true }, clip: waits(2), desk: (clip) => ({ ...choose("pictures", 2)!(clip), exporting: LATER }) },
   puttingPicturesIn: { facts: { puttingPicturesIn: true }, clip: waits(2), desk: choose("pictures", 1) },
   /** Pictures 2 and 5 are the same one, 5 is chosen. The one it had before is at no place now. */
   pictureUsedTwice: { clip: usedAgain(1, 4), desk: choose("pictures", 4) },
@@ -254,12 +272,12 @@ export const TIMELINE_SAMPLES = {
   // What is said over the page
   saving: { desk: () => ({ save: "saving" }) },
   saveFailed: { desk: () => ({ save: "unsaved", notices: notice({ id: "save-failed", tone: "trouble", words: "ยังบันทึกไม่ได้", buttons: ["ลองอีกครั้ง"] }).desk!({} as SampleClip).notices }) },
-  offline: { desk: () => ({ save: "unsaved", notices: notice({ id: "offline", tone: "trouble", words: "ไม่มีเน็ต งานยังอยู่ในเครื่องนี้" }).desk!({} as SampleClip).notices }) },
+  offline: { desk: () => ({ save: "unsaved", notices: [OFFLINE] }) },
   newerSubtitles: notice({ id: "newer-subtitles", tone: "news", words: "มีซับที่แก้ค้างไว้ในเครื่องนี้", buttons: ["กู้คืน", "ไม่ใช้"] }),
   subtitleNote: notice({ id: "subtitle-note", tone: "news", words: "ซับบางช่วงใช้เวลาโดยประมาณ ตรวจซับกับเสียงก่อนส่งออก", closes: true }),
   spokenLength: notice({ id: "spoken-length", tone: "news", words: "เสียงยาว 58 วินาที เกินที่ตั้งไว้", buttons: ["แก้สคริปต์", "ทำใหม่"], listen: "/voice/sample.mp3", closes: true }),
   /** Two at once: only the first is shown. */
-  twoNotices: { desk: (clip) => ({ notices: [...TIMELINE_SAMPLES.offline.desk(clip).notices!, ...notice({ id: "subtitle-note", tone: "news", words: "ซับบางช่วงใช้เวลาโดยประมาณ", closes: true }).desk!(clip).notices!] }) },
+  twoNotices: { desk: (clip) => ({ notices: [OFFLINE, ...notice({ id: "subtitle-note", tone: "news", words: "ซับบางช่วงใช้เวลาโดยประมาณ", closes: true }).desk!(clip).notices!] }) },
   darkOpening: { desk: () => ({ advice: true }) },
   question: { desk: () => ({ question: { words: "ออกจากหน้านี้ไหม", more: "งานล่าสุดยังไม่ได้บันทึก", yes: { name: "ออกเลย", run: nothing }, no: { name: "อยู่ต่อ", run: nothing }, busy: false } }) },
   twoVersions: {
@@ -277,6 +295,7 @@ export const TIMELINE_SAMPLES = {
   exportAskAgain: box({ step: "ask", note: "มีการแก้คลิป เริ่มส่งออกใหม่ได้เลย" }),
   exportNoMusic: { clip: () => ({ music: QUIET_SONG }), desk: () => ({ exportOpen: true }) },
   exportPictures: { facts: { puttingPicturesIn: true }, clip: waits(2), desk: () => ({ exportOpen: true, exporting: { step: "pictures" } }) },
+  exportPicturesLater: { facts: { hourIsFull: true }, clip: waits(2), desk: () => ({ exportOpen: true, exporting: LATER }) },
   exportMakingNoNumber: box({ step: "making", percent: null }),
   exportMaking: box({ step: "making", percent: 40 }),
   /** The box was closed meanwhile. */
@@ -328,7 +347,8 @@ export type LiveTimeline = {
 export function openTimeline(name: TimelineSampleName, tell: () => void = nothing, note: (path: string, ...given: unknown[]) => void = nothing): LiveTimeline {
   const sample: TimelineSample = TIMELINE_SAMPLES[name];
   const facts: Facts = {
-    base: "ready", uploaded: false, madeWith: "song", presenter: null, picturesOff: null, puttingPicturesIn: false, saved: false, agent: false, ...sample.facts,
+    base: "ready", uploaded: false, madeWith: "song", presenter: null, picturesOff: null, puttingPicturesIn: false, hourIsFull: false,
+    saved: false, agent: false, ...sample.facts,
   };
   const base = CLIP_SAMPLES[facts.base]().session;
   const { durationMs } = base;
@@ -355,8 +375,6 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
   /** The clip as it was before the movement that is under way. */
   let held: SampleClip | null = null;
   let typing: string | null = null;
-  /** Stock and own files that were chosen, wherever they are now. */
-  let chosenFiles: Pick<ClipWindow, "picture" | "keyword">[] = [];
   let turns = 0;
   let over: Pick<TimelineChange, "model" | "session"> = {};
 
@@ -417,8 +435,9 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     desk = {
       ...desk, save: "saving",
       selection: stillThere(),
-      exporting: desk.exporting.step === "ready" || desk.exporting.step === "failed" || desk.exporting.step === "empty-caption" ? { step: "ask", note: null } : desk.exporting,
+      exporting: /^(ready|failed|empty-caption|pictures-later)$/.test(desk.exporting.step) ? { step: "ask", note: null } : desk.exporting,
     };
+    if (goingIn) goingIn = { ...goingIn, changed: true };
     draw();
   };
   /** Undo and redo. What was chosen stays chosen while it is there. */
@@ -429,13 +448,16 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     const now = clip;
     clip = next;
     desk = { ...desk, selection: stillThere() };
+    if (goingIn) goingIn = { ...goingIn, changed: true };
     return { from: from.slice(0, -1), to: [...to, now] };
   };
 
   // ── Rows ──
   const wholeClip = () => ({ startMs: 0, endMs: durationMs });
   const headlineEnd = (of = clip) => Math.min(of.headline.durationMs, durationMs);
-  const pictureReason = () => facts.picturesOff ?? (facts.puttingPicturesIn ? "กำลังใส่ภาพใหม่ รอสักครู่" : null);
+  const pictureReason = () => facts.picturesOff ?? (goingIn ? GOING_IN : null);
+  /** Says why edges and settings of pictures cannot be changed now. */
+  const fixed = () => { const reason = pictureReason(); if (reason) say(reason); return reason !== null; };
   const musicReason = () => base.rights.music ? null : "คลิปนี้เปลี่ยนเพลงไม่ได้";
   const musicNow = ({ music }: Pick<SampleClip, "music">): ClipSession["music"] => ({ ...madeMusic, value: music ?? madeMusic.value, changed: music !== null });
   const withoutMusic = (of: SampleClip): Partial<SampleClip> =>
@@ -446,7 +468,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     edit(patch.track === null ? withoutMusic(clip) : { music: { ...musicNow(clip).value, ...(patch.track ? { ducking: true } : {}), ...patch } });
   const still = { start: null, end: null, whole: null };
   const memo = kept();
-  const rowsNow = () => memo("rows", [clip.captions, clip.captionIds, clip.windows, clip.headline, clip.music, clip.musicBefore, clip.hidden, clip.byAgent, clip.settings], () => rowsOf(clip));
+  const rowsNow = () => memo("rows", [clip.captions, clip.captionIds, clip.windows, clip.headline, clip.music, clip.musicBefore, clip.hidden, clip.byAgent, clip.settings, goingIn === null], () => rowsOf(clip));
   /** `of`: the clip, or a copy of it with a command done. */
   const rowsOf = (of: SampleClip): TimelineRows => {
     const byAgent = (id: string) => of.byAgent.includes(id);
@@ -534,8 +556,16 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     });
     return moved.boundaryMs;
   };
-  const withoutColoursFrom = (index: number, by: number) => Object.fromEntries(Object.entries(clip.overrides)
-    .flatMap(([at, colours]) => Number(at) < index ? [[at, colours]] : Number(at) + by > index ? [[Number(at) + by, colours]] : []));
+  /** Colours of single cards, when one comes (1) or goes (-1) at this place: those behind it keep theirs. */
+  const withoutColoursFrom = (index: number, by: 1 | -1): V2CardOverrides => {
+    const next: V2CardOverrides = {};
+    for (const [key, colours] of Object.entries(clip.overrides)) {
+      const at = Number(key);
+      if (at < index) next[at] = colours;
+      else if (by === 1 || at > index) next[at + by] = colours;
+    }
+    return next;
+  };
 
   // ── Commands of the chosen thing ──
   const chosenCaption = () => desk.selection?.row === "captions" ? clip.captionIds.indexOf(desk.selection.id) : -1;
@@ -688,27 +718,152 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     show: (pointed) => { if (pointed !== desk.pointed) { desk = { ...desk, pointed }; draw(); } },
   });
 
-  // ── "ใช้ซ้ำจากคลิปนี้" ──
-  /** Not an AI picture that waits, and not a scene drawn by code. */
+  // ── Pictures ──
+  type File = { picture: ClipPicture; keyword: string | null; clipDuration?: number };
+  type InFilm = Pick<ClipWindow, "picture" | "keyword" | "enabled">;
+  /** A scene has no file of its own: two of them are the same only when they are one. */
+  const same = (one: ClipPicture | null, other: ClipPicture | null) =>
+    one === other || (!!one && !!other && one.atSec === undefined && other.atSec === undefined && one.src === other.src);
+  const seconds = ({ startMs, endMs }: ClipSpan) => (endMs - startMs) / 1_000;
+  const isPicture = (key: string) => PICTURE_KEYS.some((one) => one === key);
+  const partOf = (edit: WindowEdit | null | undefined, picture: boolean): WindowEdit =>
+    Object.fromEntries(Object.entries(edit ?? {}).filter(([key]) => isPicture(key) === picture));
+  const hasPicture = (edit: WindowEdit | null | undefined) => !!edit && !!(edit.src || edit.motionTemplate || edit.original);
+
+  /** What each place was made with. `first`: how that is said while something else is shown there. */
+  let madeWithAt = new Map<number, InFilm & { first: FirstPicture }>();
+  /** What the film shows now. */
+  let film = new Map<number, InFilm>();
+  /** Stock and own files among them that were chosen, now or before the page was opened. They are offered again. */
+  const chosenFiles = new Set<string>();
+  /** Every file this page has met, with what the server or the search said about it. */
+  let files = new Map<string, File>();
+  const meet = (file: File) => { if (file.picture.atSec === undefined && !files.has(file.picture.src)) files = new Map(files).set(file.picture.src, file); };
+  const readWindows = () => {
+    for (const { picture, keyword } of base.windows) if (picture) meet({ picture, keyword, clipDuration: picture.still ? undefined : FILM_SEC });
+    madeWithAt = new Map(clip.windows.map(({ index, picture, keyword, enabled, first }) => {
+      if (first.state === "shown") return [index, { picture, keyword, enabled, first: { state: "there", picture } }];
+      const made = first.state === "there" ? first.picture : null;
+      return [index, { picture: made, keyword: files.get(made?.src ?? "")?.keyword ?? null, enabled, first }];
+    }));
+    film = new Map(clip.windows.map((window) => [window.index, hasPicture(window.edit) ? madeWithAt.get(window.index)! : window]));
+    for (const { picture, keyword, edit } of clip.windows) {
+      if (!picture || !edit?.src) continue;
+      if (edit.kind !== "ai") chosenFiles.add(picture.src);
+      meet({ picture, keyword, clipDuration: picture.still ? undefined : edit.clipDuration });
+    }
+  };
+  readWindows();
+
+  /** What is being put in: the changes as they were sent, and the film as it will be. `steps`: how many were made before. */
+  let goingIn: { sent: Map<number, WindowEdit>; film: typeof film; steps: number; changed: boolean } | null = null;
+  const send = () => {
+    const sent = new Map(clip.windows.flatMap(({ index, edit }) => edit ? [[index, edit] as const] : []));
+    const next = new Map(clip.windows.map((window) => {
+      const { index, picture, keyword, enabled, edit } = window;
+      const scene = edit?.motionTemplate && !picture ? { src: SCENES, still: false, atSec: (window.startMs + window.endMs) / 2_000 } : picture;
+      return [index, hasPicture(edit) ? { picture: scene, keyword, enabled } : { ...film.get(index)!, enabled }] as const;
+    }));
+    goingIn = { sent, film: next, steps: past.length, changed: false };
+  };
+  if (facts.puttingPicturesIn) send();
+  /** The same clip over the new film: what went in waits no more, and what is not in it does. */
+  const onNewFilm = (of: SampleClip, { sent, film: next }: NonNullable<typeof goingIn>): SampleClip => ({
+    ...of,
+    windows: of.windows.map((window) => {
+      const now = next.get(window.index)!;
+      const gone = sent.get(window.index);
+      const isIn = window.edit?.motionTemplate ? window.edit.motionTemplate === gone?.motionTemplate : same(window.picture, now.picture);
+      const others = Object.entries(partOf(window.edit, false)).filter(([key, value]) => gone?.[key as keyof WindowEdit] !== value);
+      return withEdit({ ...window, ...(isIn && { picture: now.picture }) }, {
+        ...Object.fromEntries(others),
+        ...(isIn ? {} : hasPicture(window.edit) ? partOf(window.edit, true) : backTo(window)),
+      });
+    }),
+  });
+  const picturesAreIn = () => {
+    if (!goingIn) return;
+    const job = goingIn;
+    goingIn = null;
+    film = job.film;
+    // Undo never goes past pictures that are in, and redo ends where undo ends.
+    if (past.length < job.steps) future = [];
+    [past, future] = [past.slice(job.steps), future].map((steps) => steps.map((one) => onNewFilm(one, job)));
+    clip = onNewFilm(clip, job);
+    held &&= onNewFilm(held, job);
+    if (desk.exporting.step === "pictures") desk = {
+      ...desk, exporting: job.changed ? { step: "ask", note: "มีการแก้คลิป เริ่มส่งออกใหม่ได้เลย" } : { step: "making", percent: null },
+    };
+  };
+
+  const withEdit = (window: ClipWindow, edit: WindowEdit): ClipWindow => ({ ...window, edit: Object.keys(edit).length ? edit : null });
+  /** The change that brings a picture back that is not in the film: the one the place was made with. */
+  const backTo = ({ picture }: Pick<ClipWindow, "picture">): WindowEdit =>
+    ({ original: true, ...(picture && { src: picture.src, stillImage: picture.still, ...(picture.still ? {} : { clipDuration: FILM_SEC }) }) });
+  /**
+   * Another picture at one place. Nothing of it waits when the film shows it already, or will after the job that is under
+   * way. What else waits there (a moved edge) stays. A picture that is chosen is seen: switched off it comes on again.
+   */
+  const put = (window: ClipWindow, given: InFilm & { edit: WindowEdit }): ClipWindow => {
+    const made = madeWithAt.get(window.index)!;
+    const now = (goingIn?.film ?? film).get(window.index)!;
+    const others = partOf(window.edit, false);
+    delete others.enabled;
+    const asSent = !given.edit.motionTemplate && same(given.picture, now.picture);
+    return withEdit({
+      ...window, picture: given.picture, keyword: given.keyword, enabled: given.enabled,
+      first: !given.edit.motionTemplate && same(given.picture, made.picture) ? { state: "shown" } : window.first.state === "shown" ? made.first : window.first,
+    }, {
+      ...others, ...(asSent ? partOf(goingIn?.sent.get(window.index), true) : given.edit), ...(given.enabled === now.enabled ? {} : { enabled: given.enabled }),
+    });
+  };
+  const putAt = (index: number, given: Omit<Parameters<typeof put>[1], "enabled">) => edit({
+    windows: clip.windows.map((window) => window.index === index ? put(window, { ...given, enabled: true }) : window),
+    settings: { ...clip.settings, [index]: { ...clip.settings[index], enabled: true } },
+  });
+
+  /** "ใช้ซ้ำจากคลิปนี้". Not an AI picture that has never been in the clip, and not a scene drawn by code. */
   const reusable = (): PictureInClip[] => {
     const at = chosenPicture();
     const all = new Map<string, PictureInClip>();
-    const put = (picture: ClipPicture | null, number?: number) => {
+    const add = (picture: ClipPicture | null, number?: number) => {
       if (!picture || picture.atSec !== undefined) return;
       const one = all.get(picture.src) ?? { src: picture.src, picture, numbers: [], inUse: false };
       all.set(picture.src, number ? { ...one, numbers: [...one.numbers, number], inUse: one.inUse || number === at + 1 } : one);
     };
-    clip.windows.forEach(({ picture, edit: waiting }, place) => { if (waiting?.kind !== "ai") put(picture, place + 1); });
-    [...clip.windows, ...first.windows].forEach((window) => { if (window.first.state === "there") put(window.first.picture); });
-    [...first.windows.filter(({ edit: waiting }) => waiting?.kind !== "ai"), ...chosenFiles].forEach(({ picture }) => put(picture));
+    clip.windows.forEach(({ picture, edit: waiting }, place) => { if (waiting?.kind !== "ai") add(picture, place + 1); });
+    [madeWithAt, film].forEach((places) => places.forEach(({ picture }) => add(picture)));
+    chosenFiles.forEach((src) => add(files.get(src)!.picture));
     return [...all.values()];
   };
 
   // ── The model ──
   const addReason = () => clip.captions.some((one) => timeMs > one.startMs - TIMELINE.captionMinMs && timeMs < one.endMs) ? "ตรงนี้มีซับแล้ว"
     : timeMs > durationMs - TIMELINE.captionMinMs ? "ท้ายคลิปเหลือเวลาไม่พอ" : null;
-  const savedLooks = <Look,>(list: Look[], use: (look: Look) => void) =>
+  type SavedLook = SubtitleEditorStylePreset | HeadlineEditorStylePreset | LogoEditorStylePreset;
+  const savedLooks = <Look extends SavedLook>(list: Look[], use: (look: Look) => void) =>
     ({ loading: false, busy: false, list: facts.saved ? list : [], use, save: { ...CAN, run: async () => true }, remove: async () => {} });
+  const startFile = () => {
+    if (desk.exporting.step === "making" || desk.exporting.step === "pictures") return;
+    const empty = clip.captions.findIndex(({ text }) => !text.trim());
+    if (empty >= 0) {
+      set({ exporting: { step: "empty-caption", cardId: clip.captionIds[empty] } });
+      return select({ row: "captions", id: clip.captionIds[empty] });
+    }
+    if (!goingIn && !clip.windows.some((window) => window.edit)) return set({ exporting: { step: "making", percent: null } });
+    if (!goingIn && facts.hourIsFull) return set({ exporting: LATER });
+    if (!goingIn) send();
+    set({ exporting: { step: "pictures" } });
+  };
+  const noticesNow = (): TimelineNotice[] => {
+    const all = desk.notices.map((item) => item.dismiss ? { ...item, dismiss: () => set({ notices: desk.notices.filter(({ id }) => id !== item.id) }) } : item);
+    if (desk.exporting.step !== "pictures-later" || desk.exportOpen) return all;
+    const urgent = all.filter(({ id }) => id === "save-failed" || id === "offline");
+    return [...urgent, {
+      id: "pictures-later", tone: "news", words: desk.exporting.words, dismiss: () => set({ exporting: { step: "ask", note: null } }),
+      buttons: [{ ...CAN, name: "ลองอีกครั้ง", run: () => { set({ exportOpen: true }); startFile(); } }],
+    }, ...all.filter((item) => !urgent.includes(item))];
+  };
   const make = (): TimelineEditorModel => {
     const rows = rowsNow();
     const [pictureAt, captionAt, chosen] = [chosenPicture(), chosenCaption(), commandsNow()];
@@ -787,68 +942,56 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
           shorter: chosen!.commands.find(({ id }) => id === "picture-shorter")!, longer: chosen!.commands.find(({ id }) => id === "picture-longer")!,
         },
         reuse: {
-          list: memo("reuse", [clip.windows, chosenFiles, pictureAt], reusable),
+          list: memo("reuse", [clip.windows, files, film, madeWithAt, pictureAt], reusable),
           use: (index, src) => {
-            const reason = pictureReason();
-            if (reason) { say(reason); return false; }
-            const known = [...clip.windows, ...first.windows, ...chosenFiles].find((item) => item.picture?.src === src);
-            const picture = reusable().find((item) => item.src === src)?.picture;
-            const now = clip.windows.find((window) => window.index === index);
-            if (!picture || !now) return false;
-            if (now.picture?.src === src) return true;
-            const made = first.windows.find((window) => window.index === index)!;
-            const back = now.first.state === "there" && now.first.picture.src === src;
-            const kept = Object.fromEntries(Object.entries(now.edit ?? {}).filter(([key]) => !PICTURE_KEYS.some((one) => one === key)));
-            edit({
-              settings: settings(index, { enabled: true }),
-              windows: clip.windows.map((window): ClipWindow => window.index !== index ? window : back
-                ? { ...window, enabled: true, picture, keyword: made.keyword, first: { state: "shown" }, edit: Object.keys(kept).length ? kept : null }
-                : {
-                    ...window, enabled: true, picture, keyword: known?.keyword ?? null,
-                    edit: { ...kept, src, clipDuration: 6.9, stillImage: picture.still, ...(now.enabled ? {} : { enabled: true }) },
-                    first: window.first.state === "shown" && window.picture ? { state: "there", picture: window.picture } : window.first,
-                  }),
-            });
+            if (facts.picturesOff) { say(facts.picturesOff); return false; }
+            const window = clip.windows.find((one) => one.index === index);
+            const picture = reusable().find((one) => one.src === src)?.picture;
+            if (!window || !picture) { say("ใช้ภาพนี้ไม่ได้"); return false; }
+            if (window.picture?.src === src && window.enabled) return true;
+            const { keyword = null, clipDuration = seconds(window) } = files.get(src) ?? {};
+            putAt(index, { picture, keyword, edit: { src, ...(keyword !== null && { keyword }), clipDuration, stillImage: picture.still } });
             return true;
           },
         },
         request: { accountId: base.accountId, projectId: base.projectId, videoJobId: base.baseJobId!, ...base.pictureSearch },
         choose: (index, choice) => {
           if (facts.picturesOff) { say(facts.picturesOff); return false; }
-          if (choice.kind === "stock" || choice.kind === "upload") chosenFiles = [...chosenFiles, {
-            picture: { src: choice.src, still: choice.kind === "upload" && !!choice.stillImage }, keyword: choice.kind === "stock" ? choice.keyword : null,
-          }];
-          edit({
-            windows: clip.windows.map((window) => {
-              if (window.index !== index) return window;
-              const made = first.windows.find((one) => one.index === index)!;
-              if (choice.kind === "original") return { ...window, picture: made.picture, edit: null, first: { state: "shown" } };
-              const isStill = choice.kind === "ai" || (choice.kind === "upload" && choice.stillImage);
-              return {
-                ...window, enabled: true, picture: { src: choice.src, still: isStill }, keyword: choice.kind === "stock" ? choice.keyword : null,
-                first: { state: "there", picture: made.picture }, edit: { ...window.edit, src: choice.src, kind: choice.kind, clipDuration: choice.clipDuration },
-              };
-            }),
-            settings: settings(index, { enabled: true }),
-          });
+          const made = madeWithAt.get(index)!;
+          if (choice.kind === "original") {
+            if (made.first.state === "gone") { say("ภาพแรกของช่องนี้ไม่อยู่แล้ว"); return false; }
+            putAt(index, { picture: made.picture, keyword: made.keyword, edit: backTo(made) });
+            return true;
+          }
+          const still = choice.kind === "ai" || (choice.kind === "upload" && choice.stillImage);
+          const file = { picture: { src: choice.src, still }, keyword: choice.kind === "stock" ? choice.keyword : null, clipDuration: still ? undefined : choice.clipDuration };
+          if (choice.kind !== "ai") chosenFiles.add(choice.src);
+          meet(file);
+          putAt(index, { ...file, edit: { ...choice, stillImage: still } });
           return true;
         },
         change: (changes) => {
-          const reason = pictureReason();
+          const brings = changes.every(({ change }) => hasPicture(change) && change.startSec === undefined && change.endSec === undefined);
+          const reason = brings ? facts.picturesOff : pictureReason();
           if (reason) { say(reason); return false; }
           let next = clip.settings;
           const windows = clip.windows.map((window) => {
             const change = changes.find(({ windowIndex }) => windowIndex === window.index)?.change;
             if (!change) return window;
-            const { fit, enabled } = change;
-            next = { ...next, [window.index]: { ...next[window.index], ...(fit && { fit }), ...(enabled !== undefined && { enabled }) } };
-            return { ...window, edit: { ...window.edit, ...change }, enabled: enabled ?? window.enabled, picture: change.src ? { src: change.src, still: !!change.stillImage } : change.motionTemplate ? null : window.picture };
+            const { fit, enabled = window.enabled, src, stillImage, keyword = null, clipDuration, kind } = change;
+            next = { ...next, [window.index]: { ...next[window.index], ...(fit && { fit }), enabled } };
+            const others = { ...window, enabled, edit: { ...window.edit, ...partOf(change, false) } };
+            if (!hasPicture(change)) return others;
+            const picture = src ? { src, still: !!stillImage } : null;
+            if (picture && kind !== "ai") chosenFiles.add(picture.src);
+            if (picture) meet({ picture, keyword, clipDuration });
+            return put(others, { picture, keyword, enabled, edit: partOf(change, true) });
           });
           edit({ windows, settings: next });
           return true;
         },
-        setTransition: (index, transition) => edit({ settings: settings(index, transition === "default" ? { followsDefault: true } : { followsDefault: false, transition }) }),
-        transitionDefault: { value: clip.transitionDefault, set: (transitionDefault) => edit({ transitionDefault }) },
+        setTransition: (index, transition) => fixed() || edit({ settings: settings(index, transition === "default" ? { followsDefault: true } : { followsDefault: false, transition }) }),
+        transitionDefault: { value: clip.transitionDefault, set: (transitionDefault) => { if (!fixed()) edit({ transitionDefault }); } },
         ownFile: able(rights.ownFile ? null : "แพ็กเกจนี้ใช้ไฟล์ของตัวเองไม่ได้"),
         ai: rights.aiPicture, aiReason: rights.aiPicture ? null : "คลิปนี้สร้างภาพด้วย AI ไม่ได้", setAiLeft: nothing,
         motion: {
@@ -877,7 +1020,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
         shownAtPercent: !clip.headline.enabled ? null : clip.headline.anchor === "bottom" ? 100 - headlineHookOffsetPercent(clip.headline) : headlineHookOffsetPercent(clip.headline),
         automaticTime: { on: !clip.headline.timeChosen, use: () => edit({ headline: { ...clip.headline, durationMs: autoHeadlineHookDurationMs(durationMs), timeChosen: undefined } }) },
         ideas: { state: "idle", words: null, list: [], ask: { ...CAN, run: nothing }, use: (idea) => edit({ headline: { ...clip.headline, ...idea, enabled: true } }) },
-        saved: savedLooks([{ id: "saved-2", kind: "headline" as const, name: "พาดหัวข่าว", createdAt: DAY, updatedAt: DAY, config: { preset: "viral", durationMs: 3_000, topPercent: 18 } }], (look) => edit({ headline: { ...clip.headline, ...look.config } })),
+        saved: savedLooks<HeadlineEditorStylePreset>([{ id: "saved-2", kind: "headline" as const, name: "พาดหัวข่าว", createdAt: DAY, updatedAt: DAY, config: { preset: "viral", durationMs: 3_000, topPercent: 18 } }], (look) => edit({ headline: { ...clip.headline, ...look.config } })),
       },
       logo: {
         right: { state: name === "logoRightNotKnown" ? "resolving" : rights.logo ? "eligible" : "locked", retry: null },
@@ -904,7 +1047,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
           bgVideoUrl: base.player.previewVideoUrl, logoOverlay: clip.logo ?? undefined, logoAsset: clip.logo ? TILE_LOGO : null, jobId: base.baseJobId,
         },
       },
-      say, said: desk.said, notices: desk.notices.map((item) => item.dismiss ? { ...item, dismiss: () => set({ notices: desk.notices.filter(({ id }) => id !== item.id) }) } : item),
+      say, said: desk.said, notices: noticesNow(),
       question: desk.question && {
         ...desk.question, yes: { ...desk.question.yes, run: () => set({ question: null }) }, no: { ...desk.question.no, run: () => set({ question: null }) },
       },
@@ -915,13 +1058,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
         withoutMusicToo: !hasMusic(musicNow(clip)) ? null : { ...CAN, on: desk.withoutMusicToo, set: (withoutMusicToo) => set({ withoutMusicToo }) },
         start: {
           ...able(desk.exporting.step === "making" || desk.exporting.step === "pictures" ? "กำลังทำไฟล์อยู่" : null),
-          run: () => {
-            if (desk.exporting.step === "making" || desk.exporting.step === "pictures") return;
-            const empty = clip.captions.findIndex(({ text }) => !text.trim());
-            if (empty < 0) return set({ exporting: { step: clip.windows.some((window) => window.edit) ? "pictures" : "making", percent: null } as TimelineExportState });
-            set({ exporting: { step: "empty-caption", cardId: clip.captionIds[empty] } });
-            select({ row: "captions", id: clip.captionIds[empty] });
-          },
+          run: startFile,
         },
         handedOver: desk.exporting.step === "ready", expiringGrant: null,
       },
@@ -958,14 +1095,14 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
   let drawn: unknown[] = [];
   function refresh() {
     pressed = [addReason(), ...(commandsNow()?.commands.map(({ reason }) => reason) ?? [])].join("|");
-    const from = [clip, desk, past, future, held, pressed, over];
+    const from = [clip, desk, past, future, held, pressed, over, files, film, goingIn];
     if (!drawn.length || drawn.some((one, place) => one !== from[place])) model = noted(lay(make(), over.model), "") as TimelineEditorModel;
     drawn = from;
     session = lay({
       ...base, name: desk.name, captions: clip.captions, overrides: clip.overrides, shown: { captions: clip.captions, overrides: clip.overrides },
       windows: clip.windows, look: clip.look, cardLen: clip.cardLen, tailHoldMs: clip.tailHoldMs, headline: clip.headline, logo: clip.logo,
       logoFile: { ...base.logoFile, asset: clip.logo ? TILE_LOGO : null }, music: musicNow(clip),
-      save: desk.save, puttingPicturesIn: facts.puttingPicturesIn,
+      save: desk.save, puttingPicturesIn: goingIn !== null,
       agentChanges: facts.agent ? { windows: [clip.windows[1].index], text: [clip.captions[4]], other: ["headline"] } : null,
       player: {
         ...base.player, timeMs, playing: desk.playing, previewMuted: desk.muted, brollTransitionDefault: clip.transitionDefault,
@@ -985,6 +1122,8 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     change: (next) => {
       over = { model: next.model ? lay(over.model ?? {}, next.model) : over.model, session: next.session ? lay(over.session ?? {}, next.session) : over.session };
       if (next.clip) clip = { ...clip, ...next.clip };
+      if (next.clip?.windows) readWindows();
+      if (next.picturesAreIn) picturesAreIn();
       if (next.desk) desk = { ...desk, ...next.desk };
       if (next.timeMs === undefined) draw();
       else stand(next.timeMs, true);

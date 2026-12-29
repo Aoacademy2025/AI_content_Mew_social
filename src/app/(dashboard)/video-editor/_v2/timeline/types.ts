@@ -563,7 +563,29 @@ export type PictureInClip = {
   inUse: boolean;
 };
 
-/** ภาพ. Its requests (search, upload, AI) are the part's own. */
+/** Waiting pictures cannot go in now: `TimelineExportState` "pictures-later" and the notice of that name. */
+export const PICTURES_LATER = "ใส่ภาพใหม่ครบ 10 ครั้งในชั่วโมงนี้แล้ว ลองใหม่อีกครั้งภายหลัง ภาพที่เลือกไว้ยังอยู่";
+
+/**
+ * ภาพ. Its requests (search, upload, AI) are the part's own.
+ *
+ * What is free: to choose, reuse, move, set and save pictures costs no credits and no minutes. (An AI picture is paid for
+ * when it is made.) They go into the clip before a file is made (`exporting.start`), all that wait in one job. The server
+ * gives a person 10 such jobs an hour for nothing, all clips, today's editor and AI agents counted together
+ * (`src/lib/rerender-skip-budget.ts`), and takes minutes for the next one. THIS editor never spends a minute on it: the
+ * eleventh is refused, nothing is charged, and the pictures stay chosen and saved. `PICTURES_LATER` says so, and it can
+ * be tried again later. A clip without waiting pictures needs no such job: its file can be made all the same.
+ *
+ * For task 3, because the server cannot do that yet:
+ * - `POST /api/videos/jobs` with `mode: "broll-rerender"` takes one more, optional field, which only the detailed editor
+ *   sends. With it the job is marked as those of agents are (`mcpMustBeFree`, read by `videoJobMustBeFree`), so it is
+ *   refused before anything is reserved. Better still is to ask before a job is made. Without it nothing changes.
+ * - The refusal has a code of its own, so that the page can tell it from a job that failed (`pictures_failed`).
+ *   `PICTURES_LATER` is only for the full hour. A job that is not free for another reason is a failure with other words.
+ * - Test over the real routes: ten jobs in an hour go in and the eleventh is refused. After it minutes, credits and usage
+ *   are what they were, and the draft still has its pictures. An hour later the same pictures go in. The same eleventh
+ *   job without the field is charged as today.
+ */
 export type PictureTool = {
   /** May pictures of this clip be changed? With the words of the plan when not. */
   right: Able;
@@ -574,8 +596,9 @@ export type PictureTool = {
    */
   chosen: { window: ClipWindow; number: number; settings: PictureSettings; shorter: TimelineCommand; longer: TimelineCommand } | null;
   /**
-   * Edges and settings, off limits while pictures are being put into the clip ("กำลังใส่ภาพใหม่ รอสักครู่"). A picture
-   * can be chosen meanwhile: it waits.
+   * Edges and settings (`fit`, `enabled`, how a picture ends), off limits while pictures are being put into the clip
+   * ("กำลังใส่ภาพใหม่ รอสักครู่"). Only they are: another picture can be chosen or reused meanwhile. It is shown at once,
+   * waits, and goes in once, with the next job.
    */
   settings: Able;
   /** For the requests of the part. An attempt to make an AI picture is kept per account, project and window. */
@@ -583,7 +606,8 @@ export type PictureTool = {
   /**
    * Shows the picture in clip and time line at once, also where it was switched off. `choice.clipDuration` is in SECONDS:
    * the length of the film as the search or the upload gave it, for a still that of its place. A choice that the clip cannot take
-   * now is kept and given again by the model. False: this picture cannot be used at all, and the reason was said.
+   * now is kept and given again by the model. False: this picture cannot be used at all, and the reason was said. That
+   * pictures are being put in is no such reason.
    */
   choose: (windowIndex: number, choice: PictureChoice) => boolean;
   /** "ใช้ซ้ำจากคลิปนี้": a picture that is in this clip already, at the chosen place too. */
@@ -592,30 +616,38 @@ export type PictureTool = {
      * Each file once, in the order of the clip, then those that are at no place now: what the clip was made with, what is
      * covered by a waiting picture, and stock and own files chosen since the page was opened. Every kind that the server
      * takes at another place is in it: stock film and photo, own file, and an AI picture that is in the clip. Not in it:
-     * - an AI picture that still waits: it is bound to the place it was made for until it has been put into the clip;
+     * - an AI picture that still waits, also when another choice covers it: it is bound to the place it was made for
+     *   until it has been put into the clip;
      * - a scene drawn by code: it has no file, and its words belong to its place;
      * - the person's own film under the clip: at another place it would not fit the voice.
      * []: there is nothing to reuse, and the choice is not drawn.
      */
     list: PictureInClip[];
     /**
-     * As `choose`: shown at once, waits, one step. It costs nothing, no credits and no minutes. The picture in use stays
-     * as it is, and the place's own first picture is `{ kind: "original" }`. False: not now, the reason was said.
+     * As `choose` in everything: shown at once, waits, goes in once, one step, also while other pictures are being put in.
+     * To choose it is free; what is not free for ever is to put it in (above). The picture in use stays as it is, and the
+     * place's own first picture is `{ kind: "original" }`. False: this picture cannot be used at all, the reason was said.
      *
      * For task 3: it is a change of the window with the file's own `src`, `clipDuration`, `stillImage` and `keyword`,
-     * `enabled: true` where it was switched off, and without `kind` and `imageJobId`. With a `kind` the server looks for
-     * what was found or made for that very place, and refuses.
+     * `enabled: true` where it was switched off, and without `kind` and `imageJobId`. Without a `kind` the server
+     * (`src/lib/pending-broll-media.server.ts`) takes every file of the list, whatever it is. With one it takes only what
+     * it has on record as just that: "stock" what the person picked in the search, "upload" their own upload, "ai" with
+     * its `imageJobId` a picture made for this very place or one that has been put into a clip. (The file that stands at
+     * this place already is taken either way.) So a `kind` is right for some files and refused for others, above all for
+     * the pictures the clip was made with.
      */
     use: (windowIndex: number, src: string) => boolean;
   };
   /**
    * Changes of one or more pictures as one step: a motion scene, `fit`, on and off, one source for many, two that change
-   * places. What a change does not name stays as it is. False: not now, the reason was said.
+   * places. What a change does not name stays as it is. False: not now, the reason was said. While pictures are being put
+   * in, a list in which every change brings a picture or a scene, and none moves an edge, goes the way of `choose`. Any
+   * other is off limits (`settings`).
    */
   change: (changes: { windowIndex: number; change: WindowEdit }[]) => boolean;
-  /** `default`: ends as the project says again. */
+  /** `default`: ends as the project says again. A setting too: not while pictures are being put in. */
   setTransition: (windowIndex: number, transition: BrollTransitionEdit) => void;
-  /** How every picture ends that has no end of its own. */
+  /** How every picture ends that has no end of its own. Likewise. */
   transitionDefault: { value: BrollTransition; set: (value: BrollTransition) => void };
   /** "ใช้ไฟล์ของฉัน". Off limits with the words about the plan. */
   ownFile: Able;
@@ -676,10 +708,12 @@ export type PresenterTool = {
 
 /**
  * One strip under the top bar. Most urgent first, and only the first is shown:
- * the save failed, no net, newer subtitles on this device, changes of an AI agent, a note about the subtitles, spoken length.
+ * the save failed, no net, pictures that cannot go in now, newer subtitles on this device, changes of an AI agent, a note
+ * about the subtitles, spoken length.
  */
 export type TimelineNotice = {
-  id: "save-failed" | "offline" | "newer-subtitles" | "agent" | "subtitle-note" | "spoken-length" | "presenter-place" | "pictures-failed";
+  /** "pictures-later": the export box was closed on that state. Its words are `PICTURES_LATER`. */
+  id: "save-failed" | "offline" | "newer-subtitles" | "agent" | "subtitle-note" | "spoken-length" | "presenter-place" | "pictures-failed" | "pictures-later";
   tone: "trouble" | "news";
   words: string;
   /** At most two. */
@@ -741,6 +775,11 @@ export type TimelineExportState =
     }
   /** 6. `words`: the server's own Thai sentence, else "ทำไฟล์ไม่ได้ ลองอีกครั้งนะ". `plans`: a link to the prices helps. */
   | { step: "failed"; words: string; plans: boolean }
+  /**
+   * 6. No file was made: pictures wait, and none can be put in for nothing this hour. `words` is `PICTURES_LATER`. Nothing
+   * is lost and nothing was charged. `start` ("ลองอีกครั้ง") can be pressed and may bring the same answer.
+   */
+  | { step: "pictures-later"; words: string }
   /** 6. "มีซับที่ยังว่างอยู่". The page has gone to the card already. */
   | { step: "empty-caption"; cardId: string };
 

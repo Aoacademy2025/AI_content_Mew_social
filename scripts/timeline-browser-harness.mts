@@ -36,7 +36,7 @@ import { pathToFileURL } from "node:url";
 import type { Video } from "@prisma/client";
 import type { Page } from "puppeteer";
 import type { TimelineEditorModel, TimelineLayout, TimelineLeaving } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
-import { commandPointer, hasMusic, press, TIMELINE } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
+import { commandPointer, hasMusic, PICTURES_LATER, press, TIMELINE } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
 import { LOOK_AVAILABLE_KEY } from "../src/lib/studio-look";
 import { NEW_EDITOR_KEY } from "../src/lib/use-studio-look";
 import { fingerprintVideoJobRequest } from "../src/lib/video-job-idempotency";
@@ -542,6 +542,13 @@ async function checkItself() {
       assert.equal(now().words.captions, captions);
     }
 
+    // Colours of single cards stay with their cards.
+    now().select({ row: "captions", id: now().rows.captions.cards[1].id });
+    timeline.change({ clip: { overrides: { 0: { textColor: "#000000" }, 1: { textColor: "#111111" }, 2: { textColor: "#222222" } } } });
+    now().chosen!.commands.find(({ id }) => id === "caption-delete")!.run();
+    assert.deepEqual(now().words.overrides, { 0: { textColor: "#000000" }, 1: { textColor: "#222222" } });
+    now().history.undo.run();
+
     // The last one goes, and a new one may stand in its place, but not in the last moment of the clip.
     const last = now().words.captions.at(-1)!;
     now().select({ row: "captions", id: now().rows.captions.cards.at(-1)!.id });
@@ -868,9 +875,123 @@ async function checkItself() {
     live.now().model.history.undo.run();
     assert.deepEqual(list()[1], ["2, 5", true]);
     assert.deepEqual(openTimeline("picturesNotReusable").now().model.picture.reuse.list, []);
-    const busy = openTimeline("puttingPicturesIn");
-    assert.equal(busy.now().model.picture.reuse.use(busy.now().model.picture.windows[1].index, busy.now().model.picture.reuse.list[0].src), false);
-    assert.equal(busy.now().model.said!.words, "กำลังใส่ภาพใหม่ รอสักครู่");
+  });
+  check("while pictures are being put in, one that is chosen is shown at once, waits, and goes in once", async () => {
+    const STOCK = { kind: "stock", src: "/found.mp4", keyword: "ฝน", clipDuration: 12.5 } as const;
+    const ways: Record<string, (picture: TimelineEditorModel["picture"], at: number) => boolean> = {
+      "ใช้ซ้ำจากคลิปนี้": ({ reuse, windows }, at) => reuse.use(at, windows[4].picture!.src),
+      "a search": ({ choose }, at) => choose(at, STOCK),
+      "a picture among other changes": ({ change, windows }, at) => change([{ windowIndex: at, change: { src: windows[4].picture!.src, clipDuration: 6.9 } }]),
+    };
+    for (const [how, use] of Object.entries(ways)) for (const place of [1, 2]) {
+      const live = openTimeline("puttingPicturesIn");
+      const now = () => live.now().model;
+      const waiting = () => now().rows.pictures.cards.filter(({ waits }) => waits).map(({ number }) => number);
+      const title = `${how}, picture ${place + 1}`;
+      const before = now().picture.windows;
+      assert.deepEqual([waiting(), live.now().session.puttingPicturesIn], [[3], true]);
+      assert.equal(use(now().picture, before[place].index), true, title);
+      const src = how === "a search" ? STOCK.src : before[4].picture!.src;
+      assert.deepEqual([now().picture.windows[place].picture!.src, now().rows.pictures.cards[place].strip!.src, now().said], [src, src, null], `${title}: shown at once`);
+      assert.deepEqual(waiting(), place === 1 ? [2, 3] : [3], title);
+      now().history.undo.run();
+      assert.deepEqual([now().picture.windows, now().history.undo.available], [before, false], `${title}: one step`);
+      now().history.redo.run();
+
+      // The first job is done. What it took is in the clip, and the new one still waits for the next.
+      live.change({ picturesAreIn: true });
+      assert.deepEqual([waiting(), live.now().session.puttingPicturesIn, now().picture.settings.available], [[place + 1], false, true], title);
+      assert.equal(now().picture.windows[place].picture!.src, src, title);
+      now().exporting.start.run();
+      assert.deepEqual([now().exporting.state.step, live.now().session.puttingPicturesIn], ["pictures", true], title);
+      live.change({ picturesAreIn: true });
+      assert.deepEqual([waiting(), now().exporting.state.step, now().picture.windows[place].picture!.src], [[], "making", src], `${title}: once`);
+      assert.equal(now().history.undo.available, false, "never past pictures that are in");
+    }
+    // Edges and settings are off limits, and only they.
+    const live = openTimeline("puttingPicturesIn");
+    const now = () => live.now().model;
+    const { picture, rows, chosen, words } = now();
+    const { index } = picture.windows[1];
+    assert.deepEqual([picture.settings.reason, rows.pictures.cards[1].moves.end!.reason, picture.right.available], ["กำลังใส่ภาพใหม่ รอสักครู่", "กำลังใส่ภาพใหม่ รอสักครู่", true]);
+    assert.deepEqual(chosen!.commands.map(({ id, available }) => [id, available]), [["picture-change", true], ["picture-shorter", false], ["picture-longer", false]]);
+    for (const change of [{ fit: "contain" }, { enabled: false }] as const) assert.equal(picture.change([{ windowIndex: index, change }]), false);
+    picture.setTransition(index, "dissolve");
+    picture.transitionDefault.set("dissolve");
+    assert.deepEqual([now().history.undo.available, now().said!.words], [false, "กำลังใส่ภาพใหม่ รอสักครู่"]);
+    words.setText(1, "ฝนตก");
+    assert.equal(now().history.undo.available, true);
+
+    // The file was asked for, and then something was changed: none is made of it by itself.
+    const made = openTimeline("normal");
+    const { picture: { choose, windows }, exporting } = made.now().model;
+    choose(windows[0].index, STOCK);
+    exporting.start.run();
+    assert.deepEqual([made.now().model.exporting.state, made.now().session.puttingPicturesIn], [{ step: "pictures" }, true]);
+    made.now().model.history.undo.run();
+    assert.equal(made.now().model.picture.windows[0].edit, null);
+    made.change({ picturesAreIn: true });
+    const { picture: { windows: [after] }, exporting: { state }, history } = made.now().model;
+    assert.deepEqual(state, { step: "ask", note: "มีการแก้คลิป เริ่มส่งออกใหม่ได้เลย" });
+    assert.deepEqual([after.picture, after.edit?.original], [windows[0].picture, true], "the film has the other one now, and this one waits");
+    assert.deepEqual([history.undo.available, history.redo.available], [false, false]);
+  });
+  check("what is offered again: no AI picture that waits, the film's own length and word, and a first picture that nobody has", async () => {
+    // An AI picture waits, and another one is chosen over it. It has never been in the clip.
+    const over = openTimeline("picturesNotReusable");
+    const { index } = over.now().model.picture.windows[1];
+    const offered = (live: typeof over) => live.now().model.picture.reuse.list.map(({ src }) => src);
+    over.now().model.picture.choose(index, { kind: "stock", src: "/found.mp4", keyword: "ฝน", clipDuration: 12.5 });
+    assert.deepEqual(offered(over), ["/found.mp4"]);
+    over.now().model.picture.choose(index, { kind: "original" });
+    assert.deepEqual([over.now().model.picture.windows[1].edit, over.now().model.picture.windows[1].first], [null, { state: "shown" }], "the first one is the scene");
+    assert.deepEqual(offered(over), ["/found.mp4"]);
+    // In the clip it is a picture like any other.
+    const live = openTimeline("normal");
+    const now = () => live.now().model.picture;
+    const [first, second, third] = now().windows;
+    const ai = "/made-by-ai.jpg";
+    now().choose(first.index, { kind: "ai", src: ai, clipDuration: 3, imageJobId: "sample-image" });
+    assert.ok(!offered(live).includes(ai));
+    live.now().model.exporting.start.run();
+    now().choose(first.index, { kind: "stock", src: "/found.mp4", keyword: "ฝน", clipDuration: 12.5 });
+    assert.ok(!offered(live).includes(ai), "it is on its way into the clip");
+    live.change({ picturesAreIn: true });
+    assert.ok(offered(live).includes(ai));
+
+    now().choose(first.index, { kind: "original" });
+    assert.equal(now().reuse.use(second.index, "/found.mp4"), true);
+    assert.deepEqual([now().windows[1].keyword, now().windows[1].edit], ["ฝน", { src: "/found.mp4", keyword: "ฝน", clipDuration: 12.5, stillImage: false }]);
+    now().reuse.use(third.index, first.picture!.src);
+    assert.deepEqual([now().windows[2].keyword, now().windows[2].edit!.keyword], [first.keyword, first.keyword]);
+
+    // The first picture is known to be there, with nothing to show of it.
+    const bare = openTimeline("normal");
+    bare.change({ clip: { windows: bare.now().model.picture.windows.map((window, place) => place ? window : { ...window, first: { state: "there", picture: null } }) } });
+    const [one, two] = bare.now().model.picture.windows;
+    assert.equal(bare.now().model.picture.reuse.use(one.index, two.picture!.src), true);
+    assert.equal(bare.now().model.picture.windows[0].picture!.src, two.picture!.src);
+  });
+  check("the hour's free turns are used up: no file, nothing is lost, and words, box and strip say it", async () => {
+    const live = openTimeline("picturesLater");
+    const now = () => live.now().model;
+    const strip = () => now().notices.map(({ id, words }) => [id, words]);
+    const { windows } = now().picture;
+    assert.deepEqual([now().exporting.isOpen, strip()], [false, [["pictures-later", PICTURES_LATER]]]);
+    now().exporting.open();
+    assert.deepEqual([now().exporting.state, strip(), now().exporting.start.available], [{ step: "pictures-later", words: PICTURES_LATER }, [], true], "in the box while it is open");
+    now().exporting.start.run();
+    assert.deepEqual([now().exporting.state.step, live.now().session.puttingPicturesIn], ["pictures-later", false], "still too early");
+    assert.deepEqual([now().picture.windows, now().rows.pictures.cards[2].waits, now().save.state, now().history.undo.available], [windows, true, "saved", false], "chosen and saved");
+    now().exporting.close();
+    now().notices[0].dismiss!();
+    assert.deepEqual([strip(), now().exporting.state], [[], { step: "ask", note: null }]);
+    // Pictures can be chosen all the same, and without any that wait the file is made.
+    assert.equal(now().picture.reuse.use(windows[0].index, windows[1].picture!.src), true);
+    now().history.undo.run();
+    now().picture.choose(windows[2].index, { kind: "original" });
+    now().exporting.start.run();
+    assert.equal(now().exporting.state.step, "making");
   });
 
   check("the keys of the page: space plays or presses, arrows go a second, and a field keeps its own", async () => {
