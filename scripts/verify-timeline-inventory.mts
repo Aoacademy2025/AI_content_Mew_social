@@ -617,6 +617,9 @@ row("Logo: file, corner, size, default for which projects", {
     await now.keys('[aria-label="ขนาด"]', "End");
     await now.tap("ตั้งเป็นโลโก้หลัก");
     await until(now.page, () => !window.model.logo.file.saving);
+    // The old editor tells of this in its page, not in its hook.
+    await land(now.page);
+    assert.equal(events(now.told).filter((one) => one.includes("logo_overlay_panel_opened")).length, 1);
   },
 });
 

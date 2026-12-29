@@ -261,6 +261,32 @@ check("By keyboard alone: each kind of edit, undo and the file", async () => {
 
 // ── 3. The presses the design was tried with ───────────────────────────────
 
+for (const [device, size] of [["computer", COMPUTER], ["phone", PHONE]] as const) {
+  check("Words written for an AI picture stay while the page is open, for each picture its own: " + device, async () => {
+    const clip = await studio.clip(OWN);
+    const { page, close } = await visit(clip, { size, moving: true });
+    const now = hands(page);
+    const field = '[aria-label="เล่าภาพที่อยากได้"]';
+    const written = () => page.$eval(field, (one) => (one as HTMLInputElement).value);
+    const away = () => now.tap(now.phone ? ".te-ph-panel-done" : "[data-te-tab=music]");
+    const open = async (picture: string) => {
+      await now.card(picture);
+      await now.tool("picture");
+      await now.tap('[aria-label="ภาพ AI"]');
+    };
+    await open("picture-0");
+    await now.type(field, "แมวสวมหมวกนั่งริมหน้าต่าง");
+    await away();
+    assert.equal(await page.$(field), null, "the tool is closed");
+    await open("picture-1");
+    assert.equal(await written(), "", "another picture begins without words");
+    await away();
+    await open("picture-0");
+    assert.equal(await written(), "แมวสวมหมวกนั่งริมหน้าต่าง");
+    await close();
+  });
+}
+
 check("The design's own presses: list, clip and timeline say the same, each command names what it will do", async () => {
   const clip = await studio.clip(OWN);
   const opened = await visit(clip, { size: COMPUTER, moving: true });
