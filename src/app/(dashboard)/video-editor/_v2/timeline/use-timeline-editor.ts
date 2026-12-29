@@ -19,7 +19,7 @@ import { motionWindowCopy } from "@/lib/picked-motion-insert";
 import { loanwordSpans } from "@/lib/thai-loanwords";
 import type { AgentChanges, ClipSpan, DetailedClipSession } from "../clip-session-types";
 import { PENDING_EDIT_BANNER_TEXT } from "../pending-edit-view";
-import { enforceV2ExportCardLineBudget } from "../subtitle-style";
+import { captionCutPlaces, enforceV2ExportCardLineBudget } from "../subtitle-style";
 import {
   able, addReason, CAN, chosenCaption, chosenPicture, commandsOf, GOING_IN, previewOf, rowsOf, cardOf, reusable, splitReason,
   type ClipFacts, type ClipNow, type ClipView, type PictureFile,
@@ -160,6 +160,15 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
   const shownWords = useMemo<ClipFacts["shownWords"]>(() => (words) => enforceV2ExportCardLineBudget(
     words.captions, words.overrides, effectiveWords, effectiveFullText, cardLen, cfg.fontSize, { look: lineLook },
   ), [cardLen, cfg.fontSize, effectiveFullText, effectiveWords, lineLook]);
+  // Asked for the chosen card with every step of the red line, so what is known of a text is kept.
+  const { wordLook } = session;
+  const canCut = useMemo<ClipFacts["canCut"]>(() => {
+    const known = new Map<string, boolean>();
+    return (text) => {
+      if (!known.has(text)) known.set(text, withLookText(wordLook, () => captionCutPlaces(text, loanwordSpans(text)).length > 0));
+      return known.get(text)!;
+    };
+  }, [wordLook]);
   const songTitle = useMemo<ClipFacts["songTitle"]>(() => (track) =>
     desk.songs?.find((song) => track !== null && song.track === track)?.title ?? (track ? "เพลงที่เลือกไว้" : "เพลงของคลิปนี้"), [desk.songs]);
   const isOn = hasMusic(session.music);
@@ -180,7 +189,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
     canMovePresenter: ed.canAdjustAvatar ? null : uploaded ? "พิธีกรอยู่ในวิดีโอที่อัปโหลด ย้ายไม่ได้" : "คลิปนี้ย้ายพิธีกรไม่ได้",
     canChangePictures: picturesOff, canSetPictures: settingsOff, canChangeMusic: musicOff,
     voice: { src: preview?.voiceUrl ?? null, spoken },
-    songTitle, songFile: previewSrcForTrack, byAgent: session.agentChanges, shownWords, subtitleTop: cfg.verticalPos,
+    songTitle, songFile: previewSrcForTrack, byAgent: session.agentChanges, shownWords, canCut, subtitleTop: cfg.verticalPos,
   });
   const rows = engine.same("rows", rowsOf(clip, facts, engine.switches));
   const selection = desk.selection && cardOf(rows, desk.selection) ? desk.selection : null;

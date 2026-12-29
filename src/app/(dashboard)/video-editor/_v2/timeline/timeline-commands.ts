@@ -58,6 +58,8 @@ export type ClipFacts = {
   byAgent: AgentChanges | null;
   /** Subtitle cards as the file shows them. */
   shownWords: (words: ClipWords) => ClipWords;
+  /** There is a place in these words where a card can be cut in two. */
+  canCut: (text: string) => boolean;
   /** Where the subtitles stand, in % from the top. */
   subtitleTop: number;
 };
@@ -256,9 +258,10 @@ function madeBy(id: TimelineCommandId, { clip, selection }: ClipView): ClipNow |
   }
 }
 
-/** Why the chosen caption cannot be cut at this time, as far as the time says it. */
-export const splitReason = (view: Pick<ClipView, "clip" | "selection">, timeMs: number): string | null => {
-  const reason = splitTimeReason(view.clip.captions[chosenCaption(view)], timeMs);
+/** Why the chosen caption cannot be cut at this time. */
+export const splitReason = (view: Pick<ClipView, "clip" | "facts" | "selection">, timeMs: number): string | null => {
+  const card = view.clip.captions[chosenCaption(view)];
+  const reason = splitTimeReason(card, timeMs) ?? (card && !view.facts.canCut(card.text) ? "one-word" : null);
   return reason && SPLIT_REASONS[reason];
 };
 

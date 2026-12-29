@@ -309,6 +309,16 @@ export type CaptionSplit = { captions: V2Caption[]; reason?: undefined } | { cap
 export const splitTimeReason = (card: Pick<V2Caption, "startMs" | "endMs"> | undefined, timeMs: number): "off-card" | "short" | null =>
   !card || timeMs < card.startMs || timeMs >= card.endMs ? "off-card" : card.endMs - card.startMs < 2 * MIN_CAPTION_CARD_MS ? "short" : null;
 
+const halvesAt = (text: string, place: number) => [text.slice(0, place).trim(), text.slice(place).trim()] as const;
+/** Where a card may be cut in two: at a word, with something to read on both sides, never inside a borrowed word. */
+export function captionCutPlaces(text: string, loanSpans: readonly { start: number; end: number }[]): number[] {
+  const usable = (places: readonly number[]) => places.filter((place) =>
+    !loanSpans.some(({ start, end }) => place > start && place < end) && halvesAt(text, place).every((half) => /[\p{L}\p{N}]/u.test(half)));
+  // Where the pipeline would end a card, and only without such a place where any word begins.
+  const cuts = usable(cardCutBoundaries(text));
+  return cuts.length ? cuts : usable(tokenizeWords(text).map(({ startChar }) => startChar));
+}
+
 /**
  * Cuts a card where the red line stands: the time at the line, moved so that both halves keep the shortest length, and
  * the text at the start of the word that is said closest to it. When the clip does not know its words, or this card says
@@ -325,12 +335,7 @@ export function splitCaptionAt(
   const reason = splitTimeReason(card, timeMs);
   if (reason) return { reason };
   const { text, startMs, endMs } = card;
-  const halves = (place: number) => [text.slice(0, place).trim(), text.slice(place).trim()] as const;
-  const usable = (places: readonly number[]) => places.filter((place) =>
-    !loanSpans.some(({ start, end }) => place > start && place < end) && halves(place).every((half) => /[\p{L}\p{N}]/u.test(half)));
-  // Where the pipeline would end a card, and only without such a place where any word begins.
-  const cuts = usable(cardCutBoundaries(text));
-  const places = cuts.length ? cuts : usable(tokenizeWords(text).map(({ startChar }) => startChar));
+  const places = captionCutPlaces(text, loanSpans);
   if (!places.length) return { reason: "one-word" };
 
   // One frame is one millisecond here.
@@ -348,7 +353,7 @@ export function splitCaptionAt(
     return endMs;
   };
   const place = places.reduce((best, one) => (Math.abs(saidAt(one) - timeMs) < Math.abs(saidAt(best) - timeMs) ? one : best));
-  const [before, after] = halves(place);
+  const [before, after] = halvesAt(text, place);
   const cutMs = Math.max(startMs + MIN_CAPTION_CARD_MS, Math.min(endMs - MIN_CAPTION_CARD_MS, Math.round(timeMs)));
   return {
     captions: [
