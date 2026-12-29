@@ -5,13 +5,18 @@
  *
  * It opens the session, says what is the matter when there is nothing to edit, and hands the clip to `TimelineEditor`.
  */
-import { useEffect } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { GoButton } from "@/components/create/kit";
+import { clipRows } from "@/lib/clip-rows";
 import { useDynamicThaiLoanwords } from "@/lib/use-dynamic-thai-loanwords";
+import type { ClipSession } from "../clip-session-types";
 import { useClipSession } from "../use-clip-session";
-import { TimelineFrame } from "./TimelineEditor";
-import type { TimelineEditorPageProps, TimelineParts } from "./types";
+import { CAN } from "./timeline-commands";
+import { TimelineEditor, TimelineFrame } from "./TimelineEditor";
+import { hasMusic, type TimelineEditorModel, type TimelineEditorPageProps, type TimelineParts } from "./types";
+import { useTimelineEditor } from "./use-timeline-editor";
+import { useTimelineExport, withPicturesLater } from "./use-timeline-export";
 
 /** A place whose part is not there yet. */
 const Empty = () => <div className="te-empty" />;
@@ -57,12 +62,59 @@ function NoClip({ state, title, button, onPress }: { state: "load_failed" | "not
 export function TimelineEditorPage({ projectId, onLeave }: TimelineEditorPageProps) {
   useDynamicThaiLoanwords();
   const router = useRouter();
-  const session = useClipSession({ projectId, forClip: true, savePictures: true });
-  const { status, baseJobId, reload } = session;
+  const opened = useClipSession({ projectId, forClip: true, savePictures: true, detailed: true });
+  const { status, baseJobId, reload, project, editor } = opened;
 
-  // Only the last file is left, or nothing: the old shell has a screen for it.
+  const go = useCallback((href: string) => router.push(href), [router]);
+  const load = useCallback((href: string) => window.location.assign(href), []);
+  const ways = useMemo(() => ({ onLeave, go, load }), [onLeave, go, load]);
+  const { model: made, session: shown } = useTimelineEditor({ session: opened, ways });
+
+  // Rows as the preview of the clip pages knows them. A film that does not load is tried once more: only then the clip is gone.
+  const { windows, captions, durationMs, presenterSpans, wordLook, player } = shown;
+  const rows = useMemo(() => clipRows({ windows, captions, durationMs, presenterSpans, wordLook }), [windows, captions, durationMs, presenterSpans, wordLook]);
+  const triedAgain = useRef<string | null>(null);
+  const onVideoError = () => {
+    const { previewVideoUrl, videoRef } = player;
+    if (triedAgain.current === previewVideoUrl) return player.onVideoError();
+    triedAgain.current = previewVideoUrl;
+    setTimeout(() => videoRef.current?.load(), 800);
+  };
+  const session: ClipSession = { ...shown, rows, player: { ...player, onVideoError } };
+
+  const { dualTikTokExport, setDualTikTokExport } = editor;
+  const music = hasMusic(shown.music);
+  const withoutMusicToo = useMemo(
+    () => (music ? { ...CAN, on: dualTikTokExport, set: setDualTikTokExport } : null), [music, dualTikTokExport, setDualTikTokExport],
+  );
+  const { name, headline: { headline }, tailHoldMs } = shown;
+  const socialPost = useMemo(
+    () => ({ title: name, script: captions.map(({ text }) => text).join("\n"), headline, durationSec: Math.round((durationMs + tailHoldMs) / 1_000) || undefined }),
+    [name, captions, headline, durationMs, tailHoldMs],
+  );
+  const exporting = useTimelineExport({
+    session, model: made, withoutMusicToo, socialPost,
+    byItself: { wanted: project.autoExportAfterPreview, done: () => project.setAutoExportAfterPreview(false) },
+  });
+  // The strip for pictures that cannot go in now is closed for this answer, not for the next one.
+  const isLater = exporting.state.step === "pictures-later";
+  const [closed, setClosed] = useState(false);
+  if (closed && !isLater) setClosed(false);
+  // The same thing while nothing of it changes: the parts are drawn again only for a change, not for every moment of the film.
+  const model = useMemo<TimelineEditorModel>(
+    () => ({ ...made, notices: withPicturesLater(made.notices, exporting, closed ? null : () => setClosed(true)), exporting }), [made, exporting, closed],
+  );
+
+  // Only the last file is left, or nothing: the old shell has a screen for it. What was not saved yet gets a last chance.
+  const saveNow = useRef(opened.saveNow);
+  useEffect(() => { saveNow.current = opened.saveNow; });
   useEffect(() => {
-    if (status === "file_only" || status === "gone") onLeave({ why: status, jobId: baseJobId });
+    if (status !== "file_only" && status !== "gone") return;
+    let here = true;
+    const leave = () => { if (here) { here = false; onLeave({ why: status, jobId: baseJobId }); } };
+    const late = setTimeout(leave, 4_000);
+    void saveNow.current().then(leave, leave);
+    return () => { here = false; clearTimeout(late); };
   }, [status, baseJobId, onLeave]);
 
   if (status === "load_failed") {
@@ -71,6 +123,12 @@ export function TimelineEditorPage({ projectId, onLeave }: TimelineEditorPagePro
   if (status === "not_found") {
     return <NoClip state={status} title="ไม่พบคลิปนี้" button="ดูคลิปของฉัน" onPress={() => router.push("/videos")} />;
   }
-  // A clip that is ready stands here until task 3 of the plan makes the model of it: `<TimelineEditor model session parts={PARTS} />`.
-  return <Opening />;
+  if (status === "ready") return <TimelineEditor model={model} session={session} parts={PARTS} />;
+  // Two versions of the project are asked about before the clip can be opened.
+  return (
+    <>
+      <Opening />
+      {model.conflict && <PARTS.Notices model={model} phone={false} />}
+    </>
+  );
 }
