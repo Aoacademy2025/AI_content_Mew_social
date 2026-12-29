@@ -1067,6 +1067,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
         saved: savedLooks([{ id: "saved-1", kind: "subtitle" as const, name: "ซับประจำร้าน", createdAt: DAY, updatedAt: DAY, config: { ...stylePackSubtitlePreset(activeStylePacks()[0]) } }], (look) => edit({ look: { ...clip.look, ...look.config } })),
       },
       headline: {
+        wholeClip: { ...CAN, on: !!clip.headline.wholeClip, set: (wholeClip) => edit({ headline: { ...clip.headline, wholeClip } }) },
         value: clip.headline, set: (patch) => edit({ headline: { ...clip.headline, ...patch } }),
         shownAtPercent: !clip.headline.enabled ? null : clip.headline.anchor === "bottom" ? 100 - headlineHookOffsetPercent(clip.headline) : headlineHookOffsetPercent(clip.headline),
         automaticTime: { on: !clip.headline.timeChosen, use: () => edit({ headline: { ...clip.headline, durationMs: autoHeadlineHookDurationMs(durationMs), timeChosen: undefined } }) },

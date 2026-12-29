@@ -93,6 +93,26 @@ chosen in the new editor and is not in a file yet still never costs a minute, al
 Checks: `verify:studio-editor-switch`, `verify:timeline-*`. `verify:timeline-inventory` does each tool in the old and in the new
 editor and compares what is sent, `verify:timeline-flow` goes the whole way. Both take a part such as `-- 1/3`, and `CLIP_ONLY=<words>`.
 
+### Round two in the detailed editor
+
+- **ภาพ** — แยกตรงเส้นแดง needs at least one second on each side. ลบ gives the time to the picture before it, or the next one for the first picture. Keep at least one picture. Apply a pending split before splitting its new half again. การขยับ appears only for eligible still pictures. Changing the picture or choosing to show it in full clears its movement.
+- **พาดหัว** — Drag either edge to change the length, or the middle to keep the length. Arrow keys move 0.1 s, Shift and an arrow move 1 s. ย้ายมาตรงเส้นแดง starts it at the playhead where space allows. ทั้งคลิป includes the held end. Press again to restore the previous timing during this visit. After reload the fallback is automatic timing.
+- **เสียงพูด** — The row switch silences the voice and restores the last audible setting of this visit. Under เพลง the voice slider runs from 0 (silent) to 2. The middle and กลับค่าเดิม restore the original sound. Peak protection can limit increases. A voice baked into an uploaded video cannot be adjusted separately. The speaker beside Play controls monitoring only.
+- **เพลง** — Switching the row off keeps the song and its level for when it is switched back on. The song and the voice have independent controls.
+
+`EDITOR_WINDOW_STRUCTURE` is a separate server switch for both web and MCP. Unset allows splits and deletions.
+Set it to `0` and restart the app with updated environment to stop new structural edits. Existing saved changes can
+still be read, applied or discarded, and jobs already running finish. If a save receives 503, undo unsaved splits
+or deletions and retry before expecting other picture changes to save. Remove the override and restart to reopen.
+Closing `STUDIO_NEW_EDITOR` changes access to the page only.
+
+For the team trial, split a still, choose a different movement on each half, remove a different picture, place the
+headline mid-clip, lower the voice and export. Compare both halves, the headline boundaries and sound with the preview.
+Repeat on a real iPhone and Android phone. Browser coverage lives in `verify:timeline-round2-controls`, alongside
+`verify:timeline-round2-fields`, `verify:timeline-round2-model`, `verify:timeline-round2-session` and
+`verify:timeline-round2-preview`. The file checks are `verify:broll-window-structure`, `verify:broll-movement`,
+`verify:headline-start` and `verify:voice-loudness`. Use system ffmpeg and ffprobe.
+
 ## One release
 
 1. Check the merged commit's CI, the current production revision, and both previous switch values.

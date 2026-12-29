@@ -12,7 +12,9 @@ export const names = {
 };
 
 export function RowName({ row, rows, model }: { row: TimelineRowId; rows: TimelineRows; model: TimelineEditorModel }) {
-  const shown = rows[row]?.shown;
+  const voice = model.music.voiceVolume;
+  const shown = rows[row]?.shown ?? (row === "voice" && voice && !voice.available
+    ? { ...voice, on: voice.value > 0, set: () => model.say(voice.reason) } : null);
   const audio = row === "music" || row === "voice";
   const on = row === "music" && rows === model.rows ? model.music.isOn : shown?.on;
   return <div className="tr-name" data-te-small>

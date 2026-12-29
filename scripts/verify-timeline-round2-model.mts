@@ -299,7 +299,7 @@ check("the voice: a loudness of its own that no song takes away, muted and back,
   assert.equal(story.at(-1)!.voice, 1.5, "no song keeps it");
   await next(async () => { await choose(page, "voice", 0); await command(page, "voice-muted"); });
   assert.equal(story.at(-1)!.voice, 0);
-  assert.equal(await act(page, ({ rows, chosen }) => `${rows.voice.shown!.on} ${chosen!.commands[0]!.name}`), "false เปิดเสียง");
+  assert.equal(await act(page, ({ rows, chosen }) => `${rows.voice.shown!.on} ${chosen!.commands[0]!.name}`), "false เปิดเสียงพูด");
   await next(() => act(page, ({ rows }) => rows.voice.shown!.set(true)));
   assert.equal(story.at(-1)!.voice, 1.5, "back to the level it had");
   await saved(page);

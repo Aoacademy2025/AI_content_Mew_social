@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { BROLL_MOVEMENTS, movementPose } from "@/lib/broll-window-style";
 import { KitIcon } from "@/components/create/kit";
 import { changeAiOrder, clipOf, endAiOrder, openAiOrder, putAiOrder, requestOf, type AiPictureOrder } from "@/lib/ai-picture-orders";
 import { TREATMENT_PRESETS, type TreatmentPresetId } from "@/lib/brand-treatment-catalog";
@@ -74,6 +75,45 @@ function Thumb({ picture }: { picture: Slot["picture"] }) {
   // eslint-disable-next-line @next/next/no-img-element -- stock thumbnails or the person's file
   if (picture.still) return <img className="te-photo" src={picture.src} loading="lazy" alt="" />;
   return <video className="te-photo" src={picture.src + "#t=" + (picture.atSec ?? .1)} muted playsInline preload="metadata" />;
+}
+
+const movementLabels = {
+  still: "นิ่ง", in: "เข้าใกล้", out: "ถอยออก", left: "ไปซ้าย", right: "ไปขวา", up: "ขึ้นบน",
+};
+const movementSigns = {
+  still: "M6 4h4v16H6zm8 0h4v16h-4z",
+  in: "M3 7l4-4 4 4 2-2v8H5l2-2zM21 17l-4 4-3-3-2 2v-7h7l-2 2z",
+  out: "M3 3h9L9 6l4 4-3 3-4-4-3 3zm18 18h-9l3-3-4-4 3-3 4 4 3-3z",
+  left: "M2 12l10-9v6h10v6H12v6z", right: "M22 12L12 3v6H2v6h10v6z", up: "M12 2L3 12h6v10h6V12h6z",
+};
+
+function MovementChoices({ model, slot }: { model: PanelProps["model"]; slot: Slot }) {
+  const { movement, settings } = model.picture;
+  if (!movement) return null;
+  return <div className="te-movements" role="group" aria-label="การขยับ">
+    {BROLL_MOVEMENTS.map((path) => {
+      const from = movementPose(path, 0);
+      const to = movementPose(path, 1);
+      const origin = ({ x, y }: typeof from) => `${100 * x}% ${100 * y}%`;
+      const frame = ({ x, y, scale }: typeof from) => {
+        const size = 100 / scale;
+        return { width: size + "%", height: size + "%", left: (100 - size) * x + "%", top: (100 - size) * y + "%" };
+      };
+      return <button key={path} type="button" className="te-tile" data-path-choice={path}
+        aria-pressed={movement.value === path} aria-disabled={!settings.available}
+        onClick={() => settings.available ? movement.set(path) : model.say(settings.reason)}>
+        <span className="te-art" style={{
+          "--from-scale": from.scale, "--to-scale": to.scale, "--from-origin": origin(from), "--to-origin": origin(to),
+        } as React.CSSProperties}>
+          <Thumb picture={slot.picture} />
+          {from.scale > 1 && path !== "still" && <i style={frame(from)} />}
+          {path !== "still" && <i style={frame(to)} />}
+        </span>
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={movementSigns[path]} /></svg>
+        <b>{movementLabels[path]}</b>
+      </button>;
+    })}
+  </div>;
 }
 
 function sourceEdit({ src, picture, clipDuration, keyword }: PictureInClip, target: Slot) {
@@ -185,7 +225,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
   const input = useRef<HTMLInputElement>(null);
   const description = useRef<HTMLInputElement>(null);
   const file = useRef<HTMLInputElement>(null);
-  const [mode, setMode] = useState<"library" | "reuse" | "ai">("library");
+  const [mode, setMode] = useState<"library" | "reuse" | "ai" | "movement">("library");
   const [seed] = useState(() => (seedSearchKeyword(slot.keyword) || picture.motion.wordsOf(index)).trim().slice(0, 200));
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState({ words: seed });
@@ -204,7 +244,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
   const setPrompt = (prompt: string) => work.update({ prompt });
   const [asking, setAsking] = useState(false);
   const wantsMotion = panel.wish?.tab === "picture" && panel.wish.part === "motion";
-  const shown = mode === "reuse" && !reuse.list.length ? "library" : mode;
+  const shown = (mode === "reuse" && !reuse.list.length) || (mode === "movement" && !picture.movement) ? "library" : mode;
   const aiBlock = !ai ? picture.aiReason ?? "คลิปนี้สร้างภาพด้วย AI ไม่ได้"
     : !slot.enabled ? "เปิดภาพนี้ก่อนสร้างภาพ AI" : slot.edit?.kind === "upload" ? "ไฟล์อัปโหลดยังเปลี่ยนเป็นภาพ AI ไม่ได้" : null;
   const trial = ai?.allowanceLeft;
@@ -339,12 +379,14 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
 
   const tabs = <div className="te-tools-row te-options">
     <button type="button" aria-pressed={shown === "library"} onClick={() => setMode("library")}>จากคลัง</button>
-    {!!reuse.list.length && <button type="button" aria-pressed={shown === "reuse"} onClick={() => setMode("reuse")}>ใช้ซ้ำจากคลิปนี้</button>}
+    {!!reuse.list.length && <button type="button" aria-pressed={shown === "reuse"} onClick={() => setMode("reuse")}>{phone && picture.movement ? "ในคลิปนี้" : "ใช้ซ้ำจากคลิปนี้"}</button>}
+    {picture.movement && <button type="button" data-movement-tab aria-pressed={shown === "movement"}
+      onClick={() => setMode("movement")}>การขยับ</button>}
   </div>;
   const making = busy === "กำลังสร้างภาพ";
   const showOrders = shown === "ai" && (making || orders.length > 0);
   /** On a computer the ordered pictures take the place of the others, on a phone they stand above them. */
-  const showLibrary = !showOrders || phone;
+  const showLibrary = shown !== "movement" && (!showOrders || phone);
   const found = searching || (problem && problem !== noResults) ? [] : results.items;
   const showCurrent = slot.picture && (slot.edit?.kind === "ai" || slot.edit?.kind === "upload");
   const capacity = (phone ? 8 : 12) - Number(first.state !== "gone") - Number(!!showCurrent);
@@ -377,7 +419,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
         }}>{pending && !making ? "ใส่ภาพนี้" : "สร้าง " + price}</button>
       {!showOrders && !phone && left && <span className="te-left">{left}</span>}
       {(stop || aiBlock) && !pending && <p>{aiBlock || stop}</p>}
-    </div> : <>
+    </div> : phone && shown === "movement" ? null : <>
       <form className="te-tools-row te-search" onSubmit={(event) => {
         event.preventDefault();
         searchFor(search.trim());
@@ -471,6 +513,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
       {offerReuse && <h3>ภาพอื่นในคลิป</h3>}
     </>}
     {shown === "library" && !problem && phone && !!found.length && <strong>พบ {found.length} ภาพ</strong>}
+    {shown === "movement" && <MovementChoices model={model} slot={slot} />}
     {showLibrary && <div className="te-pictures">
       {shown === "reuse" || offerReuse ? reuse.list.map(({ src, picture: pic, numbers, inUse }) => (
         <button type="button" key={src} aria-pressed={inUse} aria-disabled={!!busy} className="te-tile" data-reuse={src}
@@ -496,7 +539,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
       <button className="te-more-pictures" type="button" onClick={() => setExpanded(true)}>
         <TeIcon name="dn" />อีก {found.length - visible.length} ภาพ
       </button>}
-    {phone && <div className="te-tools-row">
+    {phone && shown !== "movement" && <div className="te-tools-row">
       <strong>ภาพที่ {chosen.number}</strong><div className="te-length">ความยาว {lengthButton(chosen.shorter)}
         <b>{seconds(slot).toFixed(1)} วิ</b>{lengthButton(chosen.longer)}</div>
     </div>}

@@ -5,7 +5,7 @@
  * - One line above the writing field of the headline
  * - Real headline looks only (the 6 system presets + style pack art direction when active) + "ไม่ใส่"
  * - Samples rendered by real `HeadlineHookView` (and `MiniClipSample` for placement)
- * - Time: "3 วิแรก", "5 วิแรก", and "ทั้งคลิป" for clips up to 20 s, else "20 วิแรก"
+ * - Time: "3 วิแรก", "5 วิแรก", and "ทั้งคลิป"
  * - Place: บน (top, 18), กลาง (top, 50), ล่าง (bottom, 18) — shows where it really is if clamped
  * - Handles `PanelWish` `{ tab: "headline", part: "words" }` by focusing the headline input and calling `panel.done()`
  * - Under `MoreSettings` ("ปรับเพิ่ม"): AI suggestions, "Auto" time, font, weight, both sizes, exact height, saved looks
@@ -135,17 +135,13 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
     && headline.shownAtPercent !== null
     && Math.abs(headline.shownAtPercent - requestedCenter) >= 4;
 
-  // Time buttons per plan: "3 วิแรก", "5 วิแรก", and "ทั้งคลิป" (<= 20s) else "20 วิแรก"
-  const clipWithin20s = baseDurationMs <= MAX_HEADLINE_HOOK_DURATION_MS;
-  const thirdTimeMs = clipWithin20s ? baseDurationMs : MAX_HEADLINE_HOOK_DURATION_MS;
-  const thirdTimeLabel = clipWithin20s ? "ทั้งคลิป" : "20 วิแรก";
+  const whole = headline.wholeClip;
   const timeOptions = [
     { key: "3s", label: "3 วิแรก", ms: Math.min(3_000, baseDurationMs) },
     { key: "5s", label: "5 วิแรก", ms: Math.min(5_000, baseDurationMs) },
-    { key: "long", label: thirdTimeLabel, ms: thirdTimeMs },
   ];
   const matchesTimeOption = (ms: number) => hook.enabled && !timed && Math.abs(shownMs - ms) < 150;
-  const matchesAnyTimePreset = timeOptions.some((opt) => matchesTimeOption(opt.ms));
+  const matchesAnyTimePreset = whole?.on || timeOptions.some((opt) => matchesTimeOption(opt.ms));
 
   const switchAnchor = (nextAnchor: HeadlineHookAnchor) => {
     if (nextAnchor === anchor) return;
@@ -329,6 +325,13 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
               {opt.label}
             </button>
           ))}
+          {whole && <button
+            type="button"
+            data-te-control="head-time-long"
+            aria-pressed={whole.on}
+            aria-disabled={!whole.available}
+            onClick={() => whole.available ? whole.set(!whole.on) : say(whole.reason)}
+          >ทั้งคลิป</button>}
         </div>
       </div>
     </div>
@@ -479,7 +482,7 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
                   aria-pressed={headline.automaticTime.on}
                   onClick={() => headline.automaticTime.use()}
                 >
-                  Auto
+                  อัตโนมัติ
                 </button>
               </div>
             </div>
