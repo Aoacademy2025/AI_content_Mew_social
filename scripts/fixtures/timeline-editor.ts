@@ -29,7 +29,7 @@ import { avatarLayerUnavailableReason } from "../../src/lib/editor-layer-visibil
 import {
   autoHeadlineHookDurationMs, clampHeadlineHookDurationMs, headlineHookOffsetPercent, type HeadlineHookConfig,
 } from "../../src/lib/headline-hook";
-import type { LogoOverlayConfig } from "../../src/lib/logo-overlay";
+import { normalizeLogoOverlayConfig, type LogoOverlayConfig } from "../../src/lib/logo-overlay";
 import { activeStylePacks, stylePackSubtitlePreset, type ActiveStylePackId } from "../../src/lib/style-pack-catalog";
 import { loanwordSpans } from "../../src/lib/thai-loanwords";
 import { CLIP_SAMPLES, type ClipSampleName } from "./clip-session";
@@ -447,19 +447,23 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
     desk = {
       ...desk, save: "saving",
       selection: stillThere(),
-      exporting: /^(ready|failed|empty-caption|pictures-later)$/.test(desk.exporting.step) ? { step: "ask", note: null } : desk.exporting,
+      exporting: afterChange(),
     };
     if (goingIn) goingIn = { ...goingIn, changed: true };
     draw();
   };
-  /** Undo and redo. What was chosen stays chosen while it is there. */
+  /** What the box said of the clip before this change is not said of it now. */
+  const afterChange = (): TimelineExportState =>
+    /^(ready|failed|empty-caption|pictures-later)$/.test(desk.exporting.step) ? { step: "ask", note: null } : desk.exporting;
+  /** Undo and redo. What was chosen stays chosen while it is there. A drag that is under way loses what it changed, no more. */
   const step = (from: SampleClip[], to: SampleClip[]) => {
+    if (held) [clip, held] = [held, null];
     const next = from.at(-1);
     if (!next) return null;
     typing = null;
     const now = clip;
     clip = next;
-    desk = { ...desk, selection: stillThere() };
+    desk = { ...desk, selection: stillThere(), exporting: afterChange() };
     if (goingIn) goingIn = { ...goingIn, changed: true };
     return { from: from.slice(0, -1), to: [...to, now] };
   };
@@ -963,6 +967,9 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
             const picture = reusable().find((one) => one.src === src)?.picture;
             if (!window || !picture) { say("ใช้ภาพนี้ไม่ได้"); return false; }
             if (window.picture?.src === src && window.enabled) return true;
+            // Its own first one is no other file, also when the film has something else by now.
+            const made = madeWithAt.get(index)!;
+            if (same(picture, made.picture)) { putAt(index, { picture: made.picture, keyword: made.keyword, edit: backTo(made) }); return true; }
             const { keyword = null, clipDuration = seconds(window) } = files.get(src) ?? {};
             putAt(index, { picture, keyword, edit: { src, ...(keyword !== null && { keyword }), clipDuration, stillImage: picture.still } });
             return true;
@@ -1025,6 +1032,11 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
         setColor: (which, colour) => edit(one
           ? { overrides: { ...clip.overrides, [captionAt]: { ...clip.overrides[captionAt], [which]: colour } } }
           : { look: { ...clip.look, [which]: colour } }),
+        clearColor: () => {
+          if (!one || !clip.overrides[captionAt]) return;
+          const { [captionAt]: _, ...others } = clip.overrides;
+          edit({ overrides: others });
+        },
         cardLen: clip.cardLen, setCardLen: (cardLen) => edit({ cardLen }),
         found: { pointNumbers: false, statCards: { count: 0, words: null } },
         saved: savedLooks([{ id: "saved-1", kind: "subtitle" as const, name: "ซับประจำร้าน", createdAt: DAY, updatedAt: DAY, config: { ...stylePackSubtitlePreset(activeStylePacks()[0]) } }], (look) => edit({ look: { ...clip.look, ...look.config } })),
@@ -1038,7 +1050,11 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
       },
       logo: {
         right: { state: name === "logoRightNotKnown" ? "resolving" : rights.logo ? "eligible" : "locked", retry: null },
-        value: clip.logo, set: (patch) => edit({ logo: patch && clip.logo ? { ...clip.logo, ...patch } : null }),
+        value: clip.logo, set: (patch) => {
+          // The whole of an earlier one brings it back. A part of one is nothing without a file.
+          const logo = patch && normalizeLogoOverlayConfig({ ...clip.logo, ...patch });
+          if (logo || (!patch && clip.logo)) edit({ logo });
+        },
         shown: { ...able(clip.logo ? null : "คลิปนี้ยังไม่มีโลโก้"), on: !!clip.logo && !clip.hidden.logo, set: (on) => edit({ hidden: { ...clip.hidden, logo: !on } }) },
         file: {
           asset: clip.logo ? TILE_LOGO : null, loading: false, saving: false, unsaved: false, error: null,
