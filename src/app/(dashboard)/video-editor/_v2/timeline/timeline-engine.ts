@@ -790,7 +790,10 @@ export function createTimelineEngine(first: DetailedClipSession) {
     automaticHeadlineTime: () => { change((editor) => editor.setHeadlineHook(automaticTitleTime(editor.headlineHook, editor.totalDurationMs))); },
     askIdeas: () => { void session.editor.generateHeadlineSuggestions(); },
     useIdea: (idea: HeadlineHookSuggestion) => { change((editor) => editor.selectHeadlineSuggestion(idea)); },
-    useSaved: (look: EditorStylePreset) => { change((editor) => editor.stylePresets.apply(look)); },
+    useSaved: (look: EditorStylePreset) => {
+      if (look.kind === "logo" && !session.rights.logo) return say(NO_LOGO_RIGHT);
+      change((editor) => editor.stylePresets.apply(look));
+    },
     saveLooks: { subtitle: saveLook("subtitle"), headline: saveLook("headline"), logo: saveLook("logo") },
     removeLook: (look: EditorStylePreset) => session.editor.stylePresets.remove(look),
 

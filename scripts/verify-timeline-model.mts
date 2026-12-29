@@ -585,6 +585,46 @@ check("a logo is one step each: put on with its file, changed, taken off, put ba
 
 // ── Music and rows ─────────────────────────────────────────────────────────
 
+check("saved looks: one is one step, 20 are the most, and what the server says of them has this page's word", async () => {
+  const clip = await studio.clip(CLIP);
+  const day = "2026-12-01T00:00:00.000Z";
+  const { config } = await elsewhere(clip, (page) => act(page, ({ subtitle, headline }) => ({ config: { ...subtitle.look, cardLen: subtitle.cardLen }, top: headline.value.topPercent })));
+  const saved = (kind: string, place: number, over: object) => ({ id: `${kind}-${place}`, kind, name: `ชุดที่ ${place + 1}`, createdAt: day, updatedAt: day, config: over });
+  let full = false;
+  const asked: string[] = [];
+  const { page, close } = await visit(clip, { netErrors: true, answer: async (request) => {
+    if (!request.path.startsWith("/api/user/editor-style-presets")) return clip.answer(request);
+    asked.push(`${request.method} ${request.path}`);
+    if (request.method === "GET") return { body: { presets: [
+      ...Array.from({ length: 19 }, (_, place) => saved("subtitle", place, { ...config, fontSize: 80 + place })), saved("headline", 0, { preset: "viral", durationMs: 2_500, topPercent: 30 }),
+    ] } };
+    if (request.method === "DELETE") return { body: { ok: true } };
+    const { kind, name, config: given } = request.body as { kind: string; name: string; config: object };
+    return full ? { status: 409, body: { error: "limit_reached", message: "บันทึกได้สูงสุด 20 พรีเซ็ตต่อประเภท" } } : { body: { preset: { ...saved(kind, 40, given), name } } };
+  } });
+  await page.waitForFunction(() => window.model.subtitle.saved.list.length === 19);
+  const first = await seen(page);
+  await act(page, ({ subtitle: { saved } }) => saved.use(saved.list[3]!));
+  await act(page, ({ headline: { saved } }) => saved.use(saved.list[0]!));
+  assert.deepEqual(await act(page, ({ subtitle, headline: { value } }) => [subtitle.look.fontSize, value.preset, value.topPercent]), [83, "viral", 30]);
+  assert.equal(await steps(page, "undo"), 2);
+  assert.deepEqual(await seen(page), first);
+
+  full = true;
+  assert.equal(await act(page, ({ headline }) => headline.saved.save.run("พาดหัวของร้าน")), false);
+  await page.waitForFunction(() => /บันทึกได้สูงสุด/.test(document.body.innerText));
+  assert.deepEqual(await page.evaluate(() => [/20 ชุดต่อประเภท/.test(document.body.innerText), /พรีเซ็ต/.test(document.body.innerText)]), [true, false]);
+  full = false;
+  assert.deepEqual(await act(page, ({ subtitle }) => subtitle.saved.save.available), true);
+  assert.equal(await act(page, ({ subtitle }) => subtitle.saved.save.run("ซับของร้าน")), true);
+  await page.waitForFunction(() => window.model.subtitle.saved.list.length === 20 && !window.model.subtitle.saved.busy);
+  assert.deepEqual(await act(page, ({ subtitle: { saved: { save, list } } }) => [save.available, save.reason, list[0]!.name]), [false, "บันทึกไว้ครบ 20 ชุดแล้ว ลบชุดเก่าก่อน", "ซับของร้าน"]);
+  await act(page, ({ subtitle: { saved } }) => saved.remove(saved.list[1]!));
+  await page.waitForFunction(() => window.model.subtitle.saved.list.length === 19);
+  assert.equal(asked.at(-1), "DELETE /api/user/editor-style-presets/subtitle-0");
+  await close();
+});
+
 check("music switched off and on: the last song is back with its loudness, else the clip's own", async () => {
   const clip = await studio.clip({ ...CLIP, config: { bgmFile: "/music/calm.mp3", bgmVolume: .3 } });
   const { page, close } = await visit(clip, { answer: withSongs(clip) });

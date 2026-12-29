@@ -25,8 +25,9 @@ type PresetApiResponse = {
   message?: string;
 };
 
-function apiMessage(data: PresetApiResponse | null, fallback: string): string {
-  return data?.message || data?.error || fallback;
+/** `word`: what the page calls one of them, also in what the server says. */
+function apiMessage(data: PresetApiResponse | null, fallback: string, word: string): string {
+  return (data?.message || data?.error || fallback).replaceAll("พรีเซ็ต", word);
 }
 
 export function useEditorStylePresets(input: {
@@ -61,7 +62,7 @@ export function useEditorStylePresets(input: {
           cache: "no-store",
         });
         const data = await response.json().catch(() => null) as PresetApiResponse | null;
-        if (!response.ok) throw new Error(apiMessage(data, `โหลด${word}ไม่สำเร็จ`));
+        if (!response.ok) throw new Error(apiMessage(data, `โหลด${word}ไม่สำเร็จ`, word));
         const values = Array.isArray(data?.presets) ? data.presets : [];
         setPresets(values.map(parseEditorStylePreset).filter((preset): preset is EditorStylePreset => Boolean(preset)));
       } catch (error) {
@@ -104,7 +105,7 @@ export function useEditorStylePresets(input: {
         body: JSON.stringify({ kind, name, config }),
       });
       const data = await response.json().catch(() => null) as PresetApiResponse | null;
-      if (!response.ok) throw new Error(apiMessage(data, `บันทึก${word}ไม่สำเร็จ`));
+      if (!response.ok) throw new Error(apiMessage(data, `บันทึก${word}ไม่สำเร็จ`, word));
       const preset = parseEditorStylePreset(data?.preset);
       if (!preset) throw new Error(`ข้อมูล${word}ที่บันทึกไม่สมบูรณ์`);
       setPresets((current) => [
@@ -164,7 +165,7 @@ export function useEditorStylePresets(input: {
         }),
       });
       const data = await response.json().catch(() => null) as PresetApiResponse | null;
-      if (!response.ok) throw new Error(apiMessage(data, `กู้คืน${word}ไม่สำเร็จ`));
+      if (!response.ok) throw new Error(apiMessage(data, `กู้คืน${word}ไม่สำเร็จ`, word));
       const restored = parseEditorStylePreset(data?.preset);
       if (!restored) throw new Error(`ข้อมูล${word}ที่กู้คืนไม่สมบูรณ์`);
       setPresets((current) => [
@@ -186,7 +187,7 @@ export function useEditorStylePresets(input: {
         { method: "DELETE" },
       );
       const data = await response.json().catch(() => null) as PresetApiResponse | null;
-      if (!response.ok) throw new Error(apiMessage(data, `ลบ${word}ไม่สำเร็จ`));
+      if (!response.ok) throw new Error(apiMessage(data, `ลบ${word}ไม่สำเร็จ`, word));
       setPresets((current) => current.filter((item) => item.id !== preset.id));
       toast(`ลบ${word} “${preset.name}” แล้ว`, {
         duration: 8000,

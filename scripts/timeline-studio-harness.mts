@@ -30,6 +30,7 @@ export const CLIP: StudioClipOptions = { lines: LINES, durationMs: 18_000 };
 
 const view = String.raw`
 import { useEffect } from "react";
+import { Toaster } from "sonner";
 import { usePathname, useSearchParams } from "next/navigation";
 import { PARTS, TimelineEditorPage } from "./src/app/(dashboard)/video-editor/_v2/timeline/TimelineEditorPage";
 import { useClipSession } from "./src/app/(dashboard)/video-editor/_v2/use-clip-session";
@@ -68,7 +69,7 @@ const View = () => {
   const projectId = useSearchParams().get("projectId");
   if (usePathname() === "/clip-page") return <ClipPage projectId={projectId} />;
   if (usePathname() !== "/video-editor" || !projectId || projectId === "sample-clip") return <main data-clip-page="away">another page</main>;
-  return <div data-clip-page="detailed" className="flex min-h-0 flex-1 flex-col"><TimelineEditorPage key={projectId} projectId={projectId} onLeave={onLeave} /></div>;
+  return <div data-clip-page="detailed" className="flex min-h-0 flex-1 flex-col"><Toaster /><TimelineEditorPage key={projectId} projectId={projectId} onLeave={onLeave} /></div>;
 };`;
 const stubs = {
   "@/components/subtitle-fonts": "export const SubtitleFonts = () => null;",
