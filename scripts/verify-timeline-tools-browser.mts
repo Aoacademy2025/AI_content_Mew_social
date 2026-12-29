@@ -337,6 +337,7 @@ for (const size of sizes) {
     assert.equal((ask(h)[1].body as { requestId: string }).requestId, requestId);
     await last(h, "picture.setAiLeft", { balance: 12, allowanceLeft: null });
     await last(h, "picture.choose", slot.index, { kind: "ai", src: ai.src, imageJobId: ai.imageJobId, clipDuration: (slot.endMs - slot.startMs) / 1000 });
+    await press(page, label("กลับไปคลังภาพ"));
     await h.change({ model: { picture: { ai: { allowanceLeft: 2 } } } });
     await press(page, label("ภาพ AI"), true);
     await press(page, byText("สร้าง สิทธิ์ทดลอง 1 ภาพ"));
@@ -740,5 +741,87 @@ harness.check("search replies out of order keep only the newest pictures", async
   assert.equal((h.requests.find((r) => r.path.endsWith("/select"))?.body as { keyword: string }).keyword, "ใหม่");
   await h.close();
 });
+
+for (const size of sizes) {
+  harness.check(`empty search alternatives, count and AI confirmation ${size[0]}`, async () => {
+    const more = [...candidates, { ...candidates[0], title: "ตัวเลือก 12", id: "item-12" }];
+    const h = await harness.open("chosenPicture", { size, model: paid, answer: (r) =>
+      r.path.endsWith("/search") && (r.body as { keyword: string }).keyword !== "ว่าง"
+        ? { body: { candidates: more } } : answer(r) });
+    const { page } = h;
+    const tiles = () => page.$$(".te-pictures [aria-label^=ตัวเลือก]");
+    const hidden = more.length - (await tiles()).length;
+    assert.ok(hidden > 0);
+    await press(page, byText("อีก " + hidden + " ภาพ"), true);
+    assert.equal((await tiles()).length, more.length);
+    assert.equal(await page.$(".te-more-pictures"), null);
+    const searchEmpty = async () => {
+      await replaceText(page, label("ค้นหาภาพ"), "ว่าง");
+      await press(page, label("ค้นหา"));
+      await text(page, "ไม่เจอภาพที่ตรง ลองคำอื่น");
+      await text(page, "ภาพอื่นจากคลัง");
+    };
+    await searchEmpty();
+    assert.deepEqual(await measureTimeline(page), {});
+    await shoot(page, "empty");
+    await press(page, byText("ดอกไม้"), true);
+    assert.equal((h.requests.at(-1)?.body as { keyword: string }).keyword, "ดอกไม้");
+    await searchEmpty();
+    await press(page, label("ตัวเลือก 2"));
+    assert.equal((h.requests.at(-1)?.body as { keyword: string }).keyword, "ดอกไม้");
+    await press(page, byText("สร้างภาพนี้ด้วย AI 7 เครดิต"), true);
+    await text(page, "สร้างภาพใหม่ใช้ 7 เครดิต");
+    assert.equal(ask(h).length, 0);
+    await press(page, byText("ไม่ใช้"));
+    assert.equal(ask(h).length, 0);
+    assert.equal(await page.$eval(label("เล่าภาพที่อยากได้"), (el) => (el as HTMLInputElement).value), "ว่าง");
+    await press(page, label("กลับไปคลังภาพ"));
+    await h.change({ model: { picture: { ai: { allowanceLeft: 2 } } } });
+    await press(page, byText("สร้างภาพนี้ด้วย AI สิทธิ์ทดลอง 1 ภาพ"));
+    await text(page, "ใช้ภาพ AI 1 ภาพ จากที่เหลือ 2 ภาพ");
+    assert.equal(ask(h).length, 0);
+    await press(page, byText("สร้างเลย"));
+    assert.equal((ask(h)[0].body as { prompt: string }).prompt, "ว่าง");
+    await h.close();
+  });
+
+  harness.check(`AI examples, striped order and using an earlier picture ${size[0]}`, async () => {
+    const slow = delayed("/generate");
+    const h = await harness.open("chosenPicture", { model: paid, size, answer: slow.respond });
+    const { page } = h;
+    await press(page, label("ภาพ AI"));
+    await text(page, "ลองเล่าแบบนี้");
+    const examples = await page.$$eval(".te-examples button", (buttons) => buttons.map((el) => el.innerText));
+    assert.equal(examples.length, 3);
+    for (const words of examples) {
+      await press(page, byText(words), true);
+      assert.equal(await page.$eval(label("เล่าภาพที่อยากได้"), (el) => (el as HTMLInputElement).value), words);
+    }
+    assert.equal(ask(h).length, 0);
+    await press(page, byText("สร้าง 7 เครดิต"));
+    await press(page, byText("สร้างเลย"));
+    await text(page, "ภาพ AI ที่ขอไว้");
+    assert.match(await page.$eval(".te-making .te-art", (el) => getComputedStyle(el).backgroundImage), /gradient/);
+    assert.deepEqual(await measureTimeline(page), {});
+    await shoot(page, "making");
+    await slow.finish(page, { body: { ...ai, imageJobId: "first", src: "/create/news/small.mp4" } });
+    assert.equal(await page.$(".te-making"), null);
+    await press(page, byText(examples[0]));
+    await press(page, byText("สร้าง 7 เครดิต"));
+    await press(page, byText("สร้างเลย"));
+    assert.equal((await page.$$(".te-orders button")).length, 2);
+    await shoot(page, "gallery");
+    assert.deepEqual(await measureTimeline(page), {});
+    await selectWindow(h, 0);
+    await press(page, label("ภาพ AI"));
+    assert.equal(await page.$(".te-orders"), null);
+    await selectWindow(h, 1);
+    await press(page, label("ภาพ AI"));
+    await press(page, label("ใช้ภาพนี้ " + examples[2]), true);
+    assert.equal(ask(h).length, 2);
+    assert.equal((await h.now()).model.picture.chosen?.window.edit?.imageJobId, "first");
+    await h.close();
+  });
+}
 
 await harness.finish();

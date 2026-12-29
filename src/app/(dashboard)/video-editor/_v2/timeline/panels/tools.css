@@ -97,6 +97,25 @@
 .te-left { color: var(--te-quiet); }
 .te-pictures, .te-scene-grid { width: 100%; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
 .te-pictures .te-art b { position: absolute; inset: auto auto 5px; background: var(--pk-ink); color: var(--pk-paper); padding: 1px 4px; }
+.te-find .te-spark { flex: none; margin: auto 9px; }
+.te-order-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; }
+.te-picture .te-orders { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.te-orders .te-tile { gap: 10px; }
+.te-orders .te-tile > span:last-child { line-height: var(--hit); }
+.te-tools[data-phone] .te-orders .te-art { aspect-ratio: 9 / 12; }
+.te-making .te-art {
+  border: 2px dashed var(--pk-ink);
+  background: repeating-linear-gradient(135deg, var(--pk-paper-shade) 0 10px, #e8d5b6 10px 20px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .te-making .te-art { animation: te-stripes 1.6s linear infinite; }
+}
+@keyframes te-stripes { to { background-position: 28.284px 0; } }
+.te-orders [aria-pressed=false] > span:last-child {
+  background: var(--pk-paper-shade); width: 100%;
+  box-shadow: 0 3px var(--pk-ink); border-radius: 3px;
+}
+.te-more-pictures { display: flex; align-self: flex-start; align-items: center; gap: 8px; }
 .te-scene-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .te-copy { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .te-copy label:nth-child(3), .te-copy label:nth-child(4) { grid-column: 1 / -1; }

@@ -20,6 +20,7 @@ type Slot = Chosen["window"];
 type Generation = Parameters<ReturnType<typeof useBrollWindowTools>["fetch"]>[1];
 const seconds = (slot: Slot) => (slot.endMs - slot.startMs) / 1000;
 const trialUsed = "ใช้สิทธิ์ทดลอง Hero AI Image ครบ 8 ภาพแล้ว อัปเกรดเพื่อสร้างต่อหรือเปลี่ยนไปใช้ Stock ฟรี";
+const noResults = "ไม่เจอภาพที่ตรง ลองคำอื่น";
 const noAnswer = "เชื่อมต่อไม่สำเร็จ";
 const ownPlan = "ใช้ไฟล์ของตัวเองได้ในแผน Pro";
 
@@ -60,14 +61,16 @@ function keepOrder(key: string, request: Generation | null) {
 
 // A panel is replaced on every switch. The editor owns each window's work,
 // so a new editor never inherits a lock or a late reply from the old one.
+type AiChoice = Extract<Parameters<PictureTool["choose"]>[1], { kind: "ai" }>;
 type Work = {
+  orders: { choice: AiChoice; words: string }[];
   busy: string;
   notice: string;
   pending: Generation | null;
   picked?: { src: string; id: string };
 };
 function windowWork(root: Element | null, key: string) {
-  let state: Work = { busy: "", notice: "", pending: root && readOrder(key) };
+  let state: Work = { orders: [], busy: "", notice: "", pending: root && readOrder(key) };
   const listeners = new Set<() => void>();
   return {
     get: () => state,
@@ -206,16 +209,19 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
   const key = "timeline-picture:" + JSON.stringify([accountId, projectId, index]);
   const tools = useBrollWindowTools({ brollRegionPreference, stockMood: stockMood ?? undefined });
   const input = useRef<HTMLInputElement>(null);
+  const description = useRef<HTMLInputElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<"library" | "reuse" | "ai">("library");
   const [seed] = useState(() => (seedSearchKeyword(slot.keyword) || picture.motion.wordsOf(index)).trim().slice(0, 200));
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState({ words: seed });
-  const [found, setFound] = useState<SearchCandidate[]>([]);
+  // An empty search can still show the last results, with their own keyword.
+  const [results, setResults] = useState<{ words: string; items: SearchCandidate[] }>({ words: "", items: [] });
+  const [expanded, setExpanded] = useState(false);
   const [searching, setSearching] = useState(!!seed);
   const [problem, setProblem] = useState("");
   const [keys, setKeys] = useState(false);
-  const { attach, work, state: { busy, notice, pending, picked } } = useWindowWork(key);
+  const { attach, work, state: { busy, notice, pending, picked, orders } } = useWindowWork(key);
   const setNotice = (notice: string) => work.update({ notice });
   const [prompt, setPrompt] = useState("");
   const [style, setStyle] = useState<TreatmentPresetId | "">("");
@@ -245,8 +251,9 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
     tools.search(query.words, signal).then(({ data, status, ok }) => {
       if (signal.aborted) return;
       if (ok && Array.isArray(data?.candidates)) {
-        setFound(data.candidates);
-        if (!data.candidates.length) setProblem("ไม่เจอภาพที่ตรง ลองคำอื่น");
+        setProblem(data.candidates.length ? "" : noResults);
+        setKeys(false);
+        if (data.candidates.length) setResults({ words: query.words, items: data.candidates });
       } else {
         setProblem(status === 429 || data?.error === "managed_stock_rate_limited"
           ? "ค้นถี่ไปนิด รอสักครู่แล้วลองใหม่" : customerApiErrorMessage(data, noAnswer));
@@ -262,7 +269,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
     setMode("library");
     setNotice("");
     setSearching(true);
-    setFound([]);
+    setExpanded(false);
     setProblem("");
     setKeys(false);
     setQuery({ words });
@@ -278,7 +285,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
     }
     const isThere = work.start(upload ? "กำลังอัปโหลด" : "กำลังเปลี่ยนภาพ");
     try {
-      const { data, ok, status } = await (upload ? tools.upload(source) : tools.select(source, query.words));
+      const { data, ok, status } = await (upload ? tools.upload(source) : tools.select(source, results.words));
       if (!isThere()) return;
       if (!ok || !data?.src) {
         if (status === 413) return setNotice("รูปไม่เกิน 20 MB วิดีโอไม่เกิน 200 MB");
@@ -290,7 +297,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
       const stillImage = data.stillImage === true;
       const clipDuration = stillImage || !(data.clipDuration > 0) ? seconds(slot) : data.clipDuration;
       if (upload) picture.choose(index, { kind: "upload", src, clipDuration, stillImage });
-      else if (picture.choose(index, { kind: "stock", src, clipDuration, keyword: query.words })) work.update({ picked: { src, id: source.id } });
+      else if (picture.choose(index, { kind: "stock", src, clipDuration, keyword: results.words })) work.update({ picked: { src, id: source.id } });
     } catch { if (isThere()) setNotice(noAnswer); }
     finally { work.update({ busy: "" }); }
   }
@@ -314,9 +321,10 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
       if (!isThere()) return;
       if (ok && data?.src && data.imageJobId) {
         picture.setAiLeft({ balance: data.balanceAfter ?? null, allowanceLeft: data.allowanceRemaining ?? null });
-        if (picture.choose(index, { kind: "ai", src: data.src, imageJobId: data.imageJobId, clipDuration: data.clipDuration || seconds(slot) })) {
+        const choice: AiChoice = { kind: "ai", src: data.src, imageJobId: data.imageJobId, clipDuration: data.clipDuration || seconds(slot) };
+        if (picture.choose(index, choice)) {
+          work.update({ orders: [{ choice, words: order.prompt ?? "" }, ...orders.filter((item) => item.choice.imageJobId !== choice.imageJobId)] });
           finish();
-          setMode("library");
           say("ใส่ภาพ AI แล้ว");
         }
         return;
@@ -339,26 +347,39 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
     <button type="button" aria-pressed={shown === "library"} onClick={() => setMode("library")}>จากคลัง</button>
     {!!reuse.list.length && <button type="button" aria-pressed={shown === "reuse"} onClick={() => setMode("reuse")}>ใช้ซ้ำจากคลิปนี้</button>}
   </div>;
+  const making = busy === "กำลังสร้างภาพ";
+  const showOrders = shown === "ai" && (making || orders.length > 0);
+  const found = searching || (problem && problem !== noResults) ? [] : results.items;
+  const showCurrent = slot.picture && (slot.edit?.kind === "ai" || slot.edit?.kind === "upload");
+  const capacity = (phone ? 8 : 12) - Number(first.state !== "gone") - Number(!!showCurrent);
+  const visible = expanded ? found : found.slice(0, capacity);
+  const offerReuse = shown === "library" && problem === noResults && !found.length && reuse.list.length > 0;
+  const back = <button className="te-action" type="button" aria-label="กลับไปคลังภาพ"
+    onClick={() => { setMode("library"); setNotice(""); }}><KitIcon name="back" />{phone ? "คลังภาพ" : "กลับ"}</button>;
   const original = first.state === "there" ? first.picture : slot.picture;
   return <section ref={attach} className="te-tools te-picture" data-phone={phone || undefined} aria-label="ภาพ">
-    {phone && shown !== "ai" && <div className="te-tools-head">{tabs}</div>}
-    {(!phone || shown === "ai") && <div className="te-tools-head">
-      <h2>ภาพที่ {chosen.number}</h2>
-      {!phone && <div className="te-length">ความยาว {lengthButton(chosen.shorter)}
-        <b>{seconds(slot).toFixed(1)} วิ</b>{lengthButton(chosen.longer)}</div>}
-    </div>}
+    <div className="te-tools-head">
+      {phone ? shown === "ai" ? <div className="te-tools-row">{back}<h2>ภาพ AI</h2></div> : tabs : <>
+        <h2>ภาพที่ {chosen.number}</h2>
+        <div className="te-length">ความยาว {lengthButton(chosen.shorter)}
+          <b>{seconds(slot).toFixed(1)} วิ</b>{lengthButton(chosen.longer)}</div>
+      </>}
+    </div>
     {shown === "ai" ? <div className="te-tools-row">
-      <button className="te-action" type="button" aria-label="กลับไปคลังภาพ" onClick={() => { setMode("library"); setNotice(""); }}><KitIcon name="back" /></button>
-      <input aria-label="เล่าภาพที่อยากได้" placeholder="เล่าภาพที่อยากได้" maxLength={MAX_HERO_BROLL_CUSTOM_PROMPT_LENGTH}
-        value={pending?.prompt ?? prompt} readOnly={!!pending} onChange={(e) => setPrompt(e.target.value)} />
+      {!phone && back}
+      <div className="te-find">
+        <span className="te-spark" />
+        <input ref={description} aria-label="เล่าภาพที่อยากได้" placeholder="เล่าภาพที่อยากได้" maxLength={MAX_HERO_BROLL_CUSTOM_PROMPT_LENGTH}
+          value={pending?.prompt ?? prompt} readOnly={!!pending} onChange={(e) => setPrompt(e.target.value)} />
+      </div>
       <button type="button" className="te-action" aria-disabled={!!busy || (!pending && !!(aiBlock || stop))}
         onClick={() => {
           if (busy) return say(busy);
           if (pending) return void generate();
           if (aiBlock || stop) return say(aiBlock || stop!);
           setAsking(true);
-        }}>{pending ? "ใส่ภาพนี้" : "สร้าง " + price}</button>
-      {left && <span>{left}</span>}
+        }}>{pending && !making ? "ใส่ภาพนี้" : "สร้าง " + price}</button>
+      {!showOrders && left && <span className="te-left">{left}</span>}
       {(stop || aiBlock) && !pending && <p>{aiBlock || stop}</p>}
     </div> : <>
       <form className="te-tools-row te-search" onSubmit={(event) => {
@@ -393,7 +414,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
     </>}
     {asking && <Confirmation words={trial != null ? `ใช้ภาพ AI 1 ภาพ จากที่เหลือ ${trial} ภาพ` : "สร้างภาพใหม่ใช้ " + price}
       back={() => setAsking(false)} agree={() => void generate()} />}
-    {busy && <p role="status">{busy}</p>}
+    {busy && !(making && showOrders) && <p role="status">{busy}</p>}
     {notice && <p role="alert">{notice}</p>}
     {((stop && shown === "ai") || notice === ownPlan || notice.startsWith("เครดิตไม่พอ") || notice === trialUsed) &&
       <button className="te-action" type="button" onClick={() => model.links.go("/pricing")}>ดูแพ็กเกจ</button>}
@@ -403,28 +424,81 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
       {keys && <button type="button" className="te-action" onClick={() => model.links.go(MANAGED_STOCK_BROLL_HINT_HREF)}>ตั้งค่าคลังภาพ</button>}
       {problem === noAnswer && <button type="button" onClick={() => searchFor(query.words)}>ลองอีกครั้ง</button>}
     </div>}
-    {shown === "library" && phone && !!found.length && <strong>พบ {found.length} ภาพ</strong>}
-    <div className="te-pictures">
-      {shown === "reuse" ? reuse.list.map(({ src, picture: pic, numbers, inUse }) => (
+    {shown === "ai" && <>
+      {showOrders && <>
+        <div className="te-order-head"><h3>ภาพ AI ที่ขอไว้</h3><span className="te-left">{left}</span></div>
+        <div className="te-pictures te-orders">
+          {making && <div className="te-tile te-making" role="status"><span className="te-art" /><span>กำลังสร้าง</span></div>}
+          {orders.map(({ choice, words }, i) => {
+            const inUse = choice.src === slot.picture?.src;
+            const action = inUse ? "ใช้อยู่" : "ใช้ภาพนี้";
+            return <button key={choice.imageJobId} className="te-tile" type="button" aria-pressed={inUse}
+              aria-label={action + " " + (words || "ภาพ AI " + (i + 1))} title={words} aria-disabled={!!busy}
+              onClick={() => busy ? say(busy) : picture.choose(index, choice)}>
+              <span className="te-art"><Thumb picture={{ src: choice.src, still: !/\.mp4($|[?#])/i.test(choice.src) }} /></span>
+              <span>{action}</span>
+            </button>;
+          })}
+        </div>
+      </>}
+      {!pending && <>
+        <h3>ลองเล่าแบบนี้</h3>
+        <div className="te-tools-row te-examples">
+          {["ป่าสนกลางหมอก", "สวนดอกไม้ยามเช้า", "ถนนหลังฝนตก"].map((words) =>
+            <button type="button" className="te-action" key={words} onClick={() => {
+              setPrompt(words);
+              description.current?.focus();
+            }}>{words}</button>)}
+        </div>
+      </>}
+      {!showOrders && <h3>เปลี่ยนเป็นภาพจากคลัง</h3>}
+    </>}
+    {shown === "library" && problem === noResults && <>
+      <div className="te-tools-row te-try">
+        {["ป่า", "ดอกไม้", "ถนน"].map((word) =>
+          <button type="button" className="te-action" key={word} onClick={() => {
+            setSearch(word);
+            searchFor(word);
+          }}><KitIcon name="search" />{word}</button>)}
+      </div>
+      {ai && !pending && <div className="te-tools-row">
+        <button className="te-action" type="button" aria-disabled={!!(busy || aiBlock || stop)}
+          onClick={() => {
+            if (busy || aiBlock || stop) return say(busy || aiBlock || stop!);
+            setPrompt(query.words);
+            setMode("ai");
+            setAsking(true);
+          }}><span className="te-spark" />สร้างภาพนี้ด้วย AI {price}</button>
+      </div>}
+      {found.length > 0 && <h3>ภาพอื่นจากคลัง</h3>}
+      {offerReuse && <h3>ภาพอื่นในคลิป</h3>}
+    </>}
+    {shown === "library" && !problem && phone && !!found.length && <strong>พบ {found.length} ภาพ</strong>}
+    {!showOrders && <div className="te-pictures">
+      {shown === "reuse" || offerReuse ? reuse.list.map(({ src, picture: pic, numbers, inUse }) => (
         <button type="button" key={src} aria-pressed={inUse} aria-disabled={!!busy} className="te-tile" data-reuse={src}
           onClick={() => busy ? say(busy) : reuse.use(index, src)}>
           <span className="te-art"><Thumb picture={pic} /></span>
           {numbers.length ? "ภาพ " + numbers.join(", ") : "เคยใช้"}
         </button>
       )) : <>
-        {slot.picture && (slot.edit?.kind === "ai" || slot.edit?.kind === "upload") &&
+        {showCurrent &&
           <span className="te-art te-current"><Thumb picture={slot.picture} /><b>ใช้อยู่</b></span>}
         {first.state !== "gone" && <button className="te-tile" type="button" aria-pressed={first.state === "shown"} aria-disabled={!!busy}
           onClick={() => busy ? say(busy) : picture.choose(index, { kind: "original" })}>
           <span className="te-art"><Thumb picture={original} /><b>ภาพเดิม</b></span>
         </button>}
-        {found.map((one, i) => <button className="te-tile" type="button" key={one.id} aria-label={one.title || "ภาพจากคลัง " + (i + 1)}
+        {visible.map((one, i) => <button className="te-tile" type="button" key={one.id} aria-label={one.title || "ภาพจากคลัง " + (i + 1)}
           aria-pressed={picked?.id === one.id && picked.src === slot.picture?.src} aria-disabled={!!busy}
           onClick={() => void replace(one)}>
           <span className="te-art"><Thumb picture={{ src: one.thumb || one.videoUrl, still: !!one.thumb }} /></span>
         </button>)}
       </>}
-    </div>
+    </div>}
+    {!showOrders && shown !== "reuse" && visible.length < found.length &&
+      <button className="te-more-pictures" type="button" onClick={() => setExpanded(true)}>
+        <KitIcon name="down" />อีก {found.length - visible.length} ภาพ
+      </button>}
     {phone && <div className="te-tools-row">
       <strong>ภาพที่ {chosen.number}</strong><div className="te-length">ความยาว {lengthButton(chosen.shorter)}
         <b>{seconds(slot).toFixed(1)} วิ</b>{lengthButton(chosen.longer)}</div>
