@@ -43,13 +43,22 @@ export function encodeEditorProjectDraft(value: unknown): string | null | undefi
   if (value === undefined) return undefined;
   if (value === null) return null;
 
+  // JSON.stringify turns an overflowing JSON number into null, which would
+  // otherwise silently clear a saved gain.
+  if (typeof value === "object" && "voiceVolume" in value && typeof value.voiceVolume === "number" && !Number.isFinite(value.voiceVolume)) {
+    throw Object.assign(new Error("invalid_voice_volume"), { code: "invalid_voice_volume" });
+  }
   const raw = typeof value === "string" ? value : JSON.stringify(value);
-  JSON.parse(raw);
+  const parsed = JSON.parse(raw);
 
   if (Buffer.byteLength(raw, "utf8") > MAX_EDITOR_PROJECT_DRAFT_BYTES) {
     const err = new Error("draft_too_large");
     (err as { code?: string }).code = "draft_too_large";
     throw err;
+  }
+  if (parsed?.voiceVolume === null) {
+    delete parsed.voiceVolume;
+    return JSON.stringify(parsed);
   }
   return raw;
 }
@@ -393,11 +402,16 @@ export async function updateEditorProject(
         }
         if (saved?.voiceVolume !== undefined) {
           if (!isVoiceVolume(saved.voiceVolume)) throw Object.assign(new Error("invalid_voice_volume"), { code: "invalid_voice_volume" });
-          const project = await tx.editorProject.findFirst({ where: { id: projectId, userId }, select: { activeJobId: true } });
-          const id = data.activeJobId === undefined ? project?.activeJobId : data.activeJobId;
-          const source = id && await tx.videoJob.findFirst({ where: { id, projectId, userId, status: "done" }, select: { outputJson: true } });
-          const preview = source && parseVideoJobOutput(source.outputJson)?.preview;
-          if (!preview || !backgroundMusicVoiceFile(preview)) throw Object.assign(new Error(VOICE_UNAVAILABLE), { code: "voice_unavailable" });
+          const project = await tx.editorProject.findFirst({
+            where: { id: projectId, userId }, select: { activeJobId: true, draftJson: true },
+          });
+          // A queued or failed replacement must not block unrelated autosaves.
+          if (saved.voiceVolume !== JSON.parse(project?.draftJson ?? "null")?.voiceVolume) {
+            const id = data.activeJobId === undefined ? project?.activeJobId : data.activeJobId;
+            const source = id && await tx.videoJob.findFirst({ where: { id, projectId, userId, status: "done" }, select: { outputJson: true } });
+            const preview = source && parseVideoJobOutput(source.outputJson)?.preview;
+            if (!preview || !backgroundMusicVoiceFile(preview)) throw Object.assign(new Error(VOICE_UNAVAILABLE), { code: "voice_unavailable" });
+          }
         }
       }
       const updated = await tx.editorProject.updateMany({

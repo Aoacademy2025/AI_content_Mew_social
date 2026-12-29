@@ -1,6 +1,6 @@
 // node --conditions=react-server --import tsx scripts/verify-voice-loudness.ts
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { DEFAULT_V2_SUB } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
@@ -15,6 +15,8 @@ async function server() {
   const api = load("../src/lib/mcp/edit-tools") as typeof import("../src/lib/mcp/edit-tools");
   const draft = load("../src/lib/mcp/pending-edit-draft") as typeof import("../src/lib/mcp/pending-edit-draft");
   const { buildBackgroundMusicAudioMix } = load("../src/lib/background-music.server") as typeof import("../src/lib/background-music.server");
+  const { encodeEditorProjectDraft } = load("../src/lib/editor-projects") as typeof import("../src/lib/editor-projects");
+  assert.throws(() => encodeEditorProjectDraft({ voiceVolume: Infinity }), /invalid_voice_volume/);
   const track = "/music/calm.mp3";
   const music = { track, volume: 0.35, ducking: true };
   const fields = { captions: [{ text: "hello", startMs: 0, endMs: 5000, tag: "body" as const }],
@@ -27,11 +29,13 @@ async function server() {
   const state = () => api.getEditStateTool(user.id, jobId);
   const before = await state();
   assert("voiceVolume" in before && before.voiceVolume === 0.8);
+  assert.equal(before.voiceBaseVolume, 0.8);
   assert.deepEqual(before.allowed.voiceVolume, { min: 0, max: 2 });
   const source = await buildBackgroundMusicAudioMix(user.id, music, preview);
   assert(source.ok);
   assert.deepEqual(source.audioMix, { voiceFile: config.voiceFile, voiceVolume: 0.8, bgmFile: track,
     bgmVolume: 0.35, ducking: true, duckSegments: [{ startMs: 0, endMs: 5000 }] });
+  assert.deepEqual(await buildBackgroundMusicAudioMix(user.id, music, preview, 0.8), source);
   const muted = await buildBackgroundMusicAudioMix(user.id, undefined, preview, 0);
   assert(muted.ok && !muted.audioMix.ducking && !muted.audioMix.duckSegments && muted.audioMix.bgmFile === track);
   const set = (args: object) => api.setBackgroundMusicTool(user.id, { jobId, ...args });
@@ -84,10 +88,48 @@ async function server() {
   const input = JSON.parse(job.inputJson);
   assert(input.mcpMustBeFree && input.subtitleOverlayConfig.audioMix.voiceEdited);
   assert.equal(input.subtitleOverlayConfig.audioMix.voiceVolume, 2);
+  assert.equal(input.subtitleOverlayConfig.audioMix.voiceBaseVolume, 0.8);
   assert.equal(input.subtitleOverlayConfig.headlineHook.startMs, 1500);
   assert.equal(JSON.parse((await clip.row()).draftJson!).voiceVolume, 2);
   assert.equal((await clip.jobs("create")).length, 1);
-  const uploaded = await studio.clip({ lines: ["direct"], durationMs: 5000, uploaded: true });
+
+  clip.rest();
+  const replacement = await studio.prisma.videoJob.create({
+    data: { type: "create", userId: user.id, projectId: clip.id, status: "queued", inputJson: "{}" },
+  });
+  async function save(script: string, voiceVolume: unknown) {
+    const revision = (await clip.row()).draftRevision;
+    return clip.answer({ method: "PATCH", path: `/api/editor-projects/${clip.id}`, query: "",
+      body: { draft: { script, voiceVolume }, draftRevision: revision + 1, expectedDraftRevision: revision } });
+  }
+  for (const status of ["queued", "failed", "absent"]) {
+    if (status === "failed") await studio.prisma.videoJob.update({ where: { id: replacement.id }, data: { status } });
+    await studio.prisma.editorProject.update({ where: { id: clip.id }, data: { activeJobId: status === "absent" ? null : replacement.id } });
+    const script = "new text " + status;
+    const saved = await save(script, 2);
+    assert.equal(saved?.status, 200, JSON.stringify(saved));
+    const changed = await save("refused", 1.5);
+    assert.equal(changed?.status, 400);
+    assert.match(JSON.stringify(changed?.body), /voice_unavailable/);
+    for (const invalid of ["2", 2.5]) assert.equal((await save("invalid", invalid))?.status, 400);
+    assert.deepEqual(JSON.parse((await clip.row()).draftJson!), { script, voiceVolume: 2 });
+  }
+  assert.equal((await save("clear", null))?.status, 200);
+  assert.deepEqual(JSON.parse((await clip.row()).draftJson!), { script: "clear" });
+
+  const reset = await studio.clip({ lines: ["hello"], durationMs: 5000, config: { voiceVolume: 0.8, sfxMode: "subtle" } });
+  assert("ok" in await api.setBackgroundMusicTool(reset.userId, { jobId: reset.root.id, voiceVolume: 0.8 }));
+  const resetDraft = (await reset.draft())!;
+  const base = JSON.parse(reset.root.outputJson!);
+  const unchanged = { ...resetDraft, voiceVolume: undefined };
+  assert.deepEqual(draft.toBurnConfig(resetDraft, base), draft.toBurnConfig(unchanged, base));
+  assert.deepEqual(draft.toEditorSnapshotDraft(resetDraft, base.preview), draft.toEditorSnapshotDraft(unchanged, base.preview));
+  const resetUser = await studio.prisma.user.findUniqueOrThrow({ where: { id: reset.userId } });
+  assert("status" in await api.exportVideoTool(resetUser, reset.root.id));
+  const resetInput = JSON.parse((await reset.jobs("export"))[0]!.inputJson);
+  assert.equal(resetInput.subtitleOverlayConfig.audioMix, undefined);
+
+  const uploaded = await studio.clip({ lines: ["direct"], durationMs: 5000, uploaded: true, draft: { voiceVolume: 0.4 } });
   const direct = await api.getEditStateTool(uploaded.userId, uploaded.root.id);
   assert("voiceAvailable" in direct && !direct.voiceAvailable && !("voiceVolume" in direct.allowed));
   const refused = await api.setBackgroundMusicTool(uploaded.userId, { jobId: uploaded.root.id, voiceVolume: 0 });
@@ -96,48 +138,96 @@ async function server() {
     body: { ...fields, baseJobId: uploaded.root.id, expectedRevision: 0, overlays: { voiceVolume: 2 } } });
   assert.equal(webRefusal?.status, 400);
   assert.match(JSON.stringify(webRefusal?.body), /voice_unavailable/);
+  const stale = await uploaded.answer({ method: "POST", path: "/api/videos/jobs", query: "",
+    body: { mode: "export", sourceJobId: uploaded.root.id, idempotencyKey: "stale-voice-export",
+      subtitleOverlayConfig: { videoUrl: JSON.parse(uploaded.root.outputJson!).videoUrl, keywordPopups: [], durationInFrames: 150 },
+      voiceVolume: 0.4 } });
+  assert(stale && stale.status < 300, JSON.stringify(stale));
+  assert.equal(JSON.parse((await uploaded.jobs("export"))[0]!.inputJson).subtitleOverlayConfig.audioMix, undefined);
+  console.log("PASS project saves during replacement, null reset, source gain reuse and obsolete project gain");
   console.log("PASS voice capability, hostile input, web-only, CAS, overlay merge, discard and free MCP export");
 }
 
 async function audio() {
   const { withMovie, media, audioBytes } = await import("./timeline-render-fixture");
+  const { buildBackgroundMusicAudioMix } = await import("../src/lib/background-music.server");
   function measure(file: string) {
-    const bytes = media("-i", file, "-ss", "0.35", "-t", "0.5", "-ac", "2", "-ar", "48000", "-f", "f32le", "-");
+    const report = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-af",
+      "loudnorm=I=-14:TP=-1.5:print_format=json", "-f", "null", "-"], { stdio: ["ignore", "ignore", "pipe"] });
+    assert.equal(report.status, 0, report.stderr.toString());
+    const stats = JSON.parse(report.stderr.toString().match(/\{[^{}]+\}/g)!.at(-1)!);
+    const db = (value: string) => value === "-inf" ? -Infinity : Number(value);
+    return { level: db(stats.input_i), peak: db(stats.input_tp) };
+  }
+  function tone(file: string, hz: number) {
+    const bytes = media("-i", file, "-ss", "0.4", "-t", "0.5", "-ac", "2", "-ar", "48000", "-f", "f32le", "-");
     const pcm = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
-    let peak = 0, power = 0;
-    for (const value of pcm) { peak = Math.max(peak, Math.abs(value)); power += value ** 2; }
-    assert(peak < 0.99, `clipped ${peak}`);
-    return Math.sqrt(power / pcm.length);
+    let x = 0, y = 0;
+    for (let i = 0; i < pcm.length / 2; i++) {
+      const phase = i * 2 * Math.PI * hz / 48000;
+      x += pcm[2 * i] * Math.cos(phase);
+      y += pcm[2 * i] * Math.sin(phase);
+    }
+    return Math.hypot(x, y) * 4 / pcm.length;
   }
   await withMovie(async ({ url, render }) => {
-    const levels: number[] = [];
-    let fastBytes: Buffer | undefined;
-    for (const [fast, voiceVolume, loud] of [[true, 0], [true, 0.5], [true, 2], [false, 2], [true, 2, true]] as const) {
-      const { video, companion } = await render({
-        videoUrl: url + "/base.mp4", keywordPopups: [], durationInFrames: 36, dualTikTokExport: true,
-        audioMix: { voiceFile: url + (loud ? "/loud.wav" : "/voice.wav"), voiceVolume, voiceEdited: true,
-          bgmVolume: 0, ducking: false },
-      }, fast);
-      assert(companion);
-      const ordinary = measure(video), tiktok = measure(companion);
-      console.log({ fast, voiceVolume, loud, ordinary, tiktok });
-      assert(Math.abs(ordinary - tiktok) < 0.012);
-      if (voiceVolume === 0) assert(ordinary < 0.0001 && tiktok < 0.0001);
-      if (loud) assert(ordinary > 0.4 && tiktok > 0.4);
-      if (fast && !loud && voiceVolume === 2) fastBytes = audioBytes(video);
-      if (!fast) assert(audioBytes(video).equals(fastBytes!));
-      levels.push(ordinary);
+    for (const name of ["voice", "normal", "loud"]) for (const music of [false, true]) {
+      const voiceFile = url + "/" + name + ".wav";
+      const bgmFile = "/music/calm.mp3";
+      const preview = { config: { voiceFile, bgmFile, voiceVolume: 1 }, voiceUrl: voiceFile,
+        captions: [{ text: "test", startMs: 0, endMs: 2000 }] };
+      const rows = [];
+      for (const level of [undefined, 0.5, 1, 1.05, 1.5, 2, 0]) {
+        // Keep a fixed music choice (including an explicit "none") while editing only voice.
+        const mix = await buildBackgroundMusicAudioMix("", { track: music ? bgmFile : null, volume: 0.4, ducking: false }, preview, level);
+        assert(mix.ok);
+        const audioMix = { ...mix.audioMix, ...(music ? { bgmFile: url + "/music.wav" } : {}) };
+        const props = { videoUrl: url + "/base.mp4", keywordPopups: [], durationInFrames: 60, dualTikTokExport: true, audioMix };
+        const { video, companion } = await render(props, true);
+        assert(companion);
+        const files = [video, companion];
+        const readings = files.map(measure);
+        console.log("LUFS", name, music ? "music" : "dry", level ?? "original", ...readings.flatMap(r => [r.level, r.peak]));
+        const voice = tone(video, 440), bed = tone(video, 880);
+        rows.push({ readings, files, audioMix, voice, bed });
+        if (level === 2 && name === "normal" && music) {
+          const fallback = await render(props, false);
+          assert(fallback.companion);
+          for (const [i, file] of [fallback.video, fallback.companion].entries()) {
+            assert(audioBytes(file).equals(audioBytes(files[i])));
+          }
+        }
+      }
+      const [original, half, reset, small, medium, double, mute] = rows;
+      assert.deepEqual(reset.audioMix, original.audioMix);
+      for (let i = 0; i < 2; i++) {
+        assert(audioBytes(reset.files[i]).equals(audioBytes(original.files[i])));
+        const baseline = original.readings[i].level;
+        assert(half.readings[i].level < baseline - 2, JSON.stringify({ name, music, i, baseline, half: half.readings[i] }));
+        assert(Math.abs(baseline + 14) < 0.6);
+        let last = baseline;
+        for (const row of [small, medium, double]) {
+          const level = row.readings[i].level;
+          assert(level >= baseline - 0.6 && level >= last - 0.1, JSON.stringify({ name, music, i, level, baseline, last }));
+          last = level;
+        }
+        for (const row of rows) assert(row.readings[i].peak <= -1);
+        if (i || !music) assert.equal(mute.readings[i].level, -Infinity);
+      }
+      assert(mute.voice < 0.0001);
+      if (music) {
+        assert(medium.voice / medium.bed > 1.4 * original.voice / original.bed);
+        assert(Math.abs(20 * Math.log10(mute.bed / original.bed)) < 0.6);
+      }
     }
-    assert(levels[1] > 0.015 && Math.abs(levels[2] / levels[1] - 4) < 0.1);
-    // Equal-amplitude source tones. Muted speech leaves the music at its full
-    // chosen gain, while the music-free file carries silence.
-    const { video, companion } = await render({
-      videoUrl: url + "/base.mp4", keywordPopups: [], durationInFrames: 60, dualTikTokExport: true,
-      audioMix: { voiceFile: url + "/voice.wav", voiceVolume: 0, voiceEdited: true,
-        bgmFile: url + "/music.wav", bgmVolume: 0.5, ducking: false },
-    }, true);
-    assert(companion && measure(companion) < 0.0001);
-    assert(Math.abs(measure(video) - levels[1]) < 0.002);
+    const hot = await render({ videoUrl: url + "/base.mp4", keywordPopups: [], durationInFrames: 60, dualTikTokExport: true,
+      audioMix: { voiceFile: url + "/hot.wav", voiceVolume: 2, voiceEdited: true, voiceBaseVolume: 1, bgmVolume: 0, ducking: false } }, true);
+    assert(hot.companion);
+    for (const file of [hot.video, hot.companion]) {
+      const { level, peak } = measure(file);
+      console.log("Peak-limited", level, peak);
+      assert(peak <= -1 && peak > -2.5);
+    }
   });
 }
 

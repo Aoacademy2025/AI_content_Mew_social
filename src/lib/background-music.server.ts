@@ -147,8 +147,10 @@ export async function buildBackgroundMusicAudioMix(
       message: "คลิปนี้เปลี่ยนเพลงไม่ได้ เพราะไม่พบไฟล์เสียงพากย์แยก — ส่งออกด้วยเพลงเดิมได้ตามปกติ",
     };
   }
-  const voiceVolume = requestedVoice ?? baseVoiceVolume(preview.config);
-  const ducking = edit.ducking && requestedVoice !== 0;
+  const voiceBaseVolume = baseVoiceVolume(preview.config);
+  const voiceVolume = requestedVoice ?? voiceBaseVolume;
+  const edited = voiceVolume !== voiceBaseVolume;
+  const ducking = edit.ducking && !(edited && voiceVolume === 0);
   const duckSegments = ducking && edit.track
     ? speechSegments({ words: preview.words, captions: preview.captions })
     : [];
@@ -157,7 +159,7 @@ export async function buildBackgroundMusicAudioMix(
     audioMix: {
       voiceFile,
       voiceVolume,
-      ...(requestedVoice !== undefined ? { voiceEdited: true } : {}),
+      ...(edited ? { voiceEdited: true, voiceBaseVolume } : {}),
       ...(edit.track ? { bgmFile: edit.track } : {}),
       bgmVolume: edit.volume,
       ducking,

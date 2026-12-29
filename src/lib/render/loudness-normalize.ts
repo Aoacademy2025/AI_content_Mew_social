@@ -167,3 +167,43 @@ async function runNormalizePasses(
   }
   return { applied: true, beforeLufs: inputI, targetLufs: LOUDNESS_TARGET_I };
 }
+
+/** Edited voice mixes stay floating point through the final pass. Applying
+ * the measured gain in the mux avoids clipping on the way into an AAC file.
+ * Both files are interleaved 48 kHz stereo float PCM. */
+export function floatMixInput(file: string): string[] {
+  return ["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", file];
+}
+
+export async function voiceLoudnessArgs(edited: string, reference: string, signal?: AbortSignal): Promise<string[]> {
+  const deadline = AbortSignal.timeout(OVERALL_TIMEOUT_MS);
+  const measureSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  async function measure(file: string) {
+    const { stderr } = await execFileAsync(getFfmpegPath(), [
+      "-hide_banner", "-nostats", ...floatMixInput(file),
+      "-af", `loudnorm=I=${LOUDNESS_TARGET_I}:TP=${LOUDNESS_TARGET_TP}:print_format=json`,
+      "-f", "null", "-",
+    ], { signal: measureSignal });
+    const stats = parseLoudnormJson(stderr);
+    if (!stats) throw new Error("Unable to measure voice mix");
+    const level = stats.input_i === "-inf" ? -Infinity : Number(stats.input_i);
+    const peak = stats.input_tp === "-inf" ? -Infinity : Number(stats.input_tp);
+    if (!(level < Infinity && peak < Infinity)) throw new Error("Invalid voice loudness measurement");
+    return { level, peak };
+  }
+
+  const actual = await measure(edited);
+  if (actual.peak === -Infinity) return []; // Digital silence, including a muted voice without music.
+  // A very short signal may have a peak but no integrated reading.
+  const headroom = LOUDNESS_TARGET_TP - actual.peak;
+  const volume = (gain: number) => ["-af", `volume=${gain.toFixed(5)}dB:precision=float`];
+  if (actual.level === -Infinity) return headroom < 0 ? volume(headroom) : [];
+  const start = await measure(reference);
+  // Preserve the balance change relative to the same bed at the original
+  // voice gain. A silent starting mix has no reference loudness.
+  const delta = Number.isFinite(start.level) ? actual.level - start.level : 0;
+  const target = Math.min(-5, Math.max(-70, LOUDNESS_TARGET_I + delta));
+  // A constant linear gain, capped by the measured true peak. Asking loudnorm
+  // for an unreachable target would silently switch it into dynamic mode.
+  return volume(Math.min(target - actual.level, headroom));
+}

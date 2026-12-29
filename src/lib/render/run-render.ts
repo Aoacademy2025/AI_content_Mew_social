@@ -967,6 +967,8 @@ export async function runRender(
     // EP5 backlog #8 + HERO-141: final export audio loudness (isSubtitleOverlay) AND ShortVideo
     // preview / broll-rerender parity (-14 LUFS, opt-out via PREVIEW_AUDIO_LOUDNORM=0).
     // Fails open: a skip or an error here never fails the render.
+    // A voice edit already received its final loudness pass on floating point
+    // PCM before the first AAC encode. Never normalize that result a second time.
     const shouldNormalizeAudio =
       (isSubtitleOverlay && !voiceEdited) || (isShortVideo && process.env.PREVIEW_AUDIO_LOUDNORM !== "0");
     let telemetryLoudnormMs: number | null = null;
@@ -1028,7 +1030,7 @@ export async function runRender(
         durationSec: Math.max(1, effectiveDurationFrames / effectiveFps),
         voiceSource: voiceSrc,
         voiceVolume: voiceVol,
-        ...(voiceEdited ? { voiceEdited: true } : {}),
+        ...(voiceEdited ? { voiceEdited: true, voiceBaseVolume: activeCfg.audioMix.voiceBaseVolume } : {}),
         clipAudioSources,
         sfxCues: Array.isArray(activeCfg?.sfxCues) ? activeCfg.sfxCues : undefined,
         sfxMode: activeCfg?.sfxMode,

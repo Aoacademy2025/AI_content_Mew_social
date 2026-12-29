@@ -77,6 +77,20 @@ function rules() {
     }
   }
   assert.equal(planTransitionSfxCues({ sfxMode: "subtle", headlineStartMs: 1000, brollStartTimesSec: [1] })[0].timeSec, 1.08);
+  for (const frames of [1, 2, 3]) {
+    const popup = { start: 0, end: 90 + frames * 2, topPercent: 30 };
+    const pieces = coordinateSubtitlePopups({ popups: [popup], fps: 30,
+      headlineHook: { ...later, startMs: Math.floor(frames * 1000 / 30) }, hookEndFrame: 90 + frames });
+    assert.deepEqual(pieces.map(p => p.dur), frames < 3 ? [] : [3, 3]);
+    const legacy = coordinateSubtitlePopups({ popups: [popup], fps: 30, headlineHook: old, hookEndFrame: 90 + frames });
+    assert.deepEqual(legacy.map(p => p.dur), [frames]);
+  }
+  const trimmed = coordinateSubtitlePopups({ popups: [
+    { start: 0, end: 121, text: "already visible", topPercent: 30 },
+    { start: 121, end: 140, text: "next", topPercent: 30 },
+  ], fps: 30, headlineHook: later, hookEndFrame: 120 });
+  assert.deepEqual(trimmed.map(p => p.dur), [30, 19]);
+  assert.equal(trimmed[1].saidBefore, undefined);
   assert.equal(headlineStartFrame(later, 30), 30);
   assert.equal(headlineHookEndFrame(later, 30, 150), 120);
   console.log("PASS timing, hold, opening, both caption pieces, face and height sweep");

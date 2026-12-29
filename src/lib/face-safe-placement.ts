@@ -507,7 +507,7 @@ export function coordinateSubtitlePopups<
         && subtitleWaitsForHeadline(subTop, headlineHook),
     );
     if (collidesWithHook) {
-      if (vStart < hookStart) {
+      if (hookStart - vStart >= 3) {
         // A card can straddle both edges. Keep its word clock and show both pieces.
         out.push({
           popup: subTop === p.topPercent ? p : { ...p, topPercent: subTop },
@@ -515,12 +515,12 @@ export function coordinateSubtitlePopups<
           topPercent: subTop, ...(unseen ? { saidBefore: unseen } : {}),
         });
         unseen = "";
-        if (vEnd <= hookEndFrame) continue;
+        if (vEnd - hookEndFrame < 3) continue;
       }
       vStart = Math.max(vStart, hookEndFrame);
     }
     const dur = vEnd - vStart;
-    if (dur <= 0) {
+    if (dur <= 0 || (collidesWithHook && hookStart > 0 && dur < 3)) {
       unseen += p.text ?? "";
       continue;
     }

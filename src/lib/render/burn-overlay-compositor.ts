@@ -18,6 +18,7 @@ import {
   normalizeFaceBoxes,
   type FaceBox,
 } from "@/lib/face-safe-placement";
+import { floatMixInput, voiceLoudnessArgs } from "./loudness-normalize";
 import { getFfmpegPath } from "@/lib/ffmpeg-path";
 import { headlineHookEndFrame, headlineStartFrame, titleEnterMs } from "@/lib/headline-hook";
 import { settleCaptions } from "@/lib/overlay-caption-placement";
@@ -1377,7 +1378,7 @@ function writeStereo16BitWav(filePath: string, stereoInterleaved: Float32Array):
 type PreparedBurnAudio =
   | { mode: "silent" }
   | { mode: "base_audio" }
-  | { mode: "wav_file"; wavPath: string }
+  | { mode: "wav_file"; input: string[]; gain: string[] }
   | { mode: "fallback_required"; reason: string };
 
 async function prepareBurnAudio(opts: {
@@ -1439,6 +1440,7 @@ async function prepareBurnAudio(opts: {
   const baseSamples = Math.max(1, Math.round((baseDurationInFrames / fps) * SAMPLE_RATE));
   const totalDurationMs = (durationInFrames / fps) * 1_000;
   const mixBuf = new Float32Array(totalSamples * CHANNELS);
+  let editedVoice: Float32Array | undefined;
 
   if (mix) {
     const localVoicePath = await resolveBurnMediaPath({
@@ -1456,6 +1458,7 @@ async function prepareBurnAudio(opts: {
       signal,
       liveChildren,
     });
+    if (mix.voiceEdited) editedVoice = voicePcm;
     const voiceVol = mix.voiceVolume;
     const limit = Math.min(mixBuf.length, voicePcm.length);
     for (let i = 0; i < limit; i += 1) {
@@ -1562,19 +1565,22 @@ async function prepareBurnAudio(opts: {
     }
   }
 
-  // Leave AAC headroom before quantizing. Apply one common gain to the
-  // entire mix only when necessary, preserving the requested balance.
-  if (mix?.voiceEdited) {
-    let peak = 0;
-    for (const sample of mixBuf) peak = Math.max(peak, Math.abs(sample));
-    if (peak > 0.85) {
-      const gain = 0.85 / peak;
-      for (let i = 0; i < mixBuf.length; i++) mixBuf[i] *= gain;
-    }
+  if (mix?.voiceEdited && editedVoice) {
+    const edited = path.join(tmpDir, "voice-edited.f32");
+    const reference = path.join(tmpDir, "voice-reference.f32");
+    fs.writeFileSync(edited, new Uint8Array(mixBuf.buffer));
+    // Reuse the exact same music, duck envelope and effects. Only replace
+    // the gain contribution of the voice, without decoding any track twice.
+    const difference = (mix.voiceBaseVolume ?? 1) - mix.voiceVolume;
+    const count = Math.min(editedVoice.length, mixBuf.length);
+    for (let i = 0; i < count; i++) mixBuf[i] += editedVoice[i]! * difference;
+    fs.writeFileSync(reference, new Uint8Array(mixBuf.buffer));
+    const gain = await voiceLoudnessArgs(edited, reference, signal);
+    return { mode: "wav_file", input: floatMixInput(edited), gain };
   }
   const wavPath = path.join(tmpDir, "burn-audio.wav");
   writeStereo16BitWav(wavPath, mixBuf);
-  return { mode: "wav_file", wavPath };
+  return { mode: "wav_file", input: ["-i", wavPath], gain: [] };
 }
 
 /** Remotion's normal mix may saturate before encoding. For an explicit
@@ -1595,7 +1601,7 @@ export async function muxEditedVoice(
     });
     if (audio.mode !== "wav_file") throw new Error("Voice audio unavailable");
     await runTrackedExecFile(getFfmpegPath(), [
-      "-v", "error", "-y", "-i", video, "-i", audio.wavPath, "-map", "0:v:0", "-map", "1:a:0",
+      "-v", "error", "-y", "-i", video, ...audio.input, "-map", "0:v:0", "-map", "1:a:0", ...audio.gain,
       "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output,
     ], context);
     fs.renameSync(output, video);
@@ -1770,7 +1776,7 @@ export async function renderFastSubtitleBurn(opts: {
     let audioInputIdx = -1;
     if (preparedAudio.mode === "wav_file") {
       audioInputIdx = nextInputIdx++;
-      inputArgs.push("-i", preparedAudio.wavPath);
+      inputArgs.push(...preparedAudio.input);
     }
 
     const filterParts: string[] = [];
@@ -1796,6 +1802,7 @@ export async function renderFastSubtitleBurn(opts: {
       mapAndAudioArgs.push(
         "-map",
         `${audioInputIdx}:a:0`,
+        ...preparedAudio.gain,
         "-c:a",
         "aac",
         "-b:a",

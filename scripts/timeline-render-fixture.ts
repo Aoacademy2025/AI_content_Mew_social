@@ -19,7 +19,7 @@ export async function withMovie(run: (fixture: {
   render: (props: SubtitleOverlayConfig, fast: boolean) => Promise<{ video: string; companion?: string }>;
 }) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "timeline-media-"));
-  const names = ["base.mp4", "voice.wav", "music.wav", "loud.wav"];
+  const names = ["base.mp4", "voice.wav", "music.wav", "loud.wav", "normal.wav", "hot.wav"];
   const server = createServer((req, res) => {
     const name = basename(req.url ?? "");
     if (!names.includes(name)) return res.writeHead(404).end();
@@ -32,8 +32,12 @@ export async function withMovie(run: (fixture: {
   try {
     media("-f", "lavfi", "-i", "color=black:s=540x960:r=30:d=5", "-f", "lavfi", "-i", "sine=f=997:r=48000:d=5",
       "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", join(dir, names[0]));
-    for (const [i, freq] of [440, 880, 440].entries()) {
-      media("-f", "lavfi", "-i", `sine=f=${freq}:r=48000:d=5`, "-af", i === 2 ? "volume=7" : "volume=1", "-ac", "2", join(dir, names[i + 1]));
+    // The last source has a brief high peak so the peak ceiling is exercised.
+    for (const [file, freq, gain] of [
+      ["voice.wav", 440, 1], ["music.wav", 880, 1], ["loud.wav", 440, 3.125], ["normal.wav", 440, 1.78],
+      ["hot.wav", 440, "'if(lt(t,0.022),7,0.55)':eval=frame"],
+    ] as const) {
+      media("-f", "lavfi", "-i", `sine=f=${freq}:r=48000:d=5`, "-af", `volume=${gain}`, "-ac", "2", join(dir, file));
     }
     await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
     const address = server.address();

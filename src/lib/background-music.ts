@@ -31,8 +31,9 @@ export type SpeechSegment = { startMs: number; endMs: number };
 export type SubtitleAudioMix = {
   voiceFile: string;
   voiceVolume: number;
-  /** Only an explicit fader edit bypasses final loudness normalization. */
+  /** Present together only for a change from the starting gain. */
   voiceEdited?: true;
+  voiceBaseVolume?: number;
   bgmFile?: string;
   bgmVolume: number;
   ducking: boolean;
@@ -315,7 +316,7 @@ export function normalizeAudioMix(value: unknown): SubtitleAudioMix | null {
   return {
     voiceFile: raw.voiceFile,
     voiceVolume,
-    ...(raw.voiceEdited === true ? { voiceEdited: true } : {}),
+    ...(raw.voiceEdited === true ? { voiceEdited: true, voiceBaseVolume: isVoiceVolume(raw.voiceBaseVolume) ? raw.voiceBaseVolume : 1 } : {}),
     ...(typeof raw.bgmFile === "string" && raw.bgmFile.trim() ? { bgmFile: raw.bgmFile } : {}),
     bgmVolume,
     ducking: raw.ducking === true,

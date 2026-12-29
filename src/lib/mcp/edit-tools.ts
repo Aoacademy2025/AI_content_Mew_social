@@ -253,7 +253,7 @@ const HEADLINE_HOOK_FONT_VALUES = HEADLINE_HOOK_FONTS.map((font) => font.value);
 
 const startField = z.number().int().optional().describe("เวลาเริ่มพาดหัวเป็น ms จากต้นคลิป ระบบเลื่อนกลับให้พอดีถ้าเกินท้ายคลิป");
 const wholeField = z.boolean().optional().describe("แสดงทั้งคลิปรวมเวลาค้างท้าย แทนเวลาเริ่มและความยาว");
-const voiceField = z.number().optional().describe("ความดังเสียงพูด 0-2 (0 ปิด, 1 ปกติ) เมื่อ voiceAvailable เป็น true");
+const voiceField = z.number().optional().describe("ความดังเสียงพูด 0-2 (0 ปิด ส่งค่า voiceBaseVolume จาก get_edit_state เพื่อคืนระดับเดิม) เมื่อ voiceAvailable เป็น true");
 
 export const setHeadlineHookInputShape = {
   startMs: startField,
@@ -611,7 +611,7 @@ function effectiveBackgroundMusic(draft: PendingEditDraft, preview: VideoJobPrev
  *  %, and `changed` = the draft overrides the preview's own music. */
 function voiceView(draft: PendingEditDraft, preview: VideoJobPreviewData) {
   return backgroundMusicVoiceFile(preview)
-    ? { voiceAvailable: true, voiceVolume: draft.voiceVolume ?? baseVoiceVolume(preview.config) }
+    ? { voiceAvailable: true, voiceBaseVolume: baseVoiceVolume(preview.config), voiceVolume: draft.voiceVolume ?? baseVoiceVolume(preview.config) }
     : { voiceAvailable: false };
 }
 

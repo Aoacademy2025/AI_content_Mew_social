@@ -2,21 +2,21 @@
 
 Proposed 2026-12-29. Extends ADRs 0064, 0066 and 0073.
 
-A voice-only clip normalized to a fixed loudness sounds much the same at
-half and twice the gain. Applying gain after encoding can also clip a loud
-recording. An editor needs the same choice to survive export with music and
-export for adding a sound in TikTok.
+A fixed −14 LUFS target cancels a voice edit on speech alone. Skipping the
+pass can make a small increase quieter than the unedited export.
 
-Store an optional linear gain from 0 to 2 beside the music choice. Only the
-server chooses the voice source. Only an explicit choice sets
-`audioMix.voiceEdited`. Leave this marker out of old mixes, even though
-they already contain a voice gain from the preview.
+Store an optional linear gain from 0 to 2 beside the music choice. Only
+the server chooses the voice file and its starting gain. Returning to that
+gain restores the original export path and cache inputs.
 
-For that choice, both picture engines use the burn compositor's floating
-point audio mix. Scale the mix together if its peak exceeds 0.85 before
-writing PCM. The music-free companion keeps its own source selection and
-uses a 0.85 limiter without make-up gain. Skip final loudness normalization
-for these two outputs. A protected peak can reduce the effective gain.
+For a change, each file compares two floating point mixes that differ only
+in voice gain. Keep the same music, ducking and effects within each pair.
+Add the difference in integrated loudness (edited minus starting) to −14
+LUFS, bounded to −70 through −5. Apply constant gain before AAC encoding,
+limited by −1.5 dBTP. Peaks can restrict an increase. Skip silence. If the
+starting mix alone is silent, use −14 LUFS.
 
-This costs a stream copy on Remotion exports with an edited voice. Old
-exports retain their audio path, loudness pass and cache inputs.
+Muting turns off ducking in both mixes. This keeps the bed near its
+previous unducked level instead of raising it to speech loudness.
+The TikTok file makes its own comparison without music. Remotion copies
+the video stream and uses the same audio pass as the burn compositor.

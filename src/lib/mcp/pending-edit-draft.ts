@@ -39,7 +39,7 @@ import { isActiveStylePackId, stylePack } from "@/lib/style-pack-catalog";
 import { titleForPreview, titleOfPair, type OpeningScene } from "@/lib/title-placement";
 import { normalizeLogoOverlayConfig, type LogoOverlayConfig } from "@/lib/logo-overlay";
 import { backgroundMusicVoiceFile } from "@/lib/background-music.server";
-import { isVoiceVolume, normalizeBackgroundMusicEdit, type BackgroundMusicEdit } from "@/lib/background-music";
+import { baseVoiceVolume, isVoiceVolume, normalizeBackgroundMusicEdit, type BackgroundMusicEdit } from "@/lib/background-music";
 import { MAX_EDITOR_PROJECT_DRAFT_BYTES, MAX_EDITOR_PROJECT_DRAFT_REVISION } from "@/lib/editor-projects";
 import {
   isBrollFit,
@@ -1154,7 +1154,8 @@ export function toBurnConfig(draft: PendingEditDraft, base: Pick<PendingEditBase
   const baseAlreadyHasAudibleSfx =
     baseConfigSfx === "subtle"
     && base.preview.avatarMode !== "direct"
-    && !draft.backgroundMusic && draft.voiceVolume === undefined;
+    && !draft.backgroundMusic && (draft.voiceVolume === undefined || draft.voiceVolume === baseVoiceVolume(base.preview.config)
+      || !backgroundMusicVoiceFile(base.preview));
   const effectiveSfx = requestedSfx === "subtle" && !baseAlreadyHasAudibleSfx ? "subtle" : "none";
   const rawBgVideos = Array.isArray((base.preview.config as { bgVideos?: unknown } | undefined)?.bgVideos)
     ? ((base.preview.config as { bgVideos: Array<{ start?: number; brollEnabled?: boolean; src?: string }> }).bgVideos)
