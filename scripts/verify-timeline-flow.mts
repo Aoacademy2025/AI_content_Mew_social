@@ -639,6 +639,8 @@ check("The design's own presses: list, clip and timeline say the same, each comm
     await now.type("input.te-nm", "แมวตื่นสาย");
     await page.keyboard.press("Enter");
     await saved(page);
+    // "Saved" can still be the answer to the save before this one: the name itself is waited for.
+    for (let tries = 0; tries < 50 && (await clip.row()).title !== "แมวตื่นสาย"; tries += 1) await new Promise((next) => setTimeout(next, 100));
     assert.equal((await clip.row()).title, "แมวตื่นสาย");
     await now.seek(6_500);
     for (const [width, height] of [[1440, 900], [1280, 720], [1180, 820], [1024, 768], [768, 1024], [390, 844], [360, 640]] as const) {
