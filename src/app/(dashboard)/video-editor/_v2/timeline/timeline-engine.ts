@@ -470,6 +470,8 @@ export function createTimelineEngine(first: DetailedClipSession) {
       // As the film has it already: nothing waits.
       if (edit.fit === effectiveBrollFit(film?.fit)) delete edit.fit;
       if (edit.transition === (isBrollTransition(film?.transition) ? film.transition : "default")) delete edit.transition;
+      // A picture in a place that is shown anyway switches nothing on.
+      if (bringsPicture(next) && next.enabled && waits?.enabled === undefined && editor.isBrollWindowEnabled(index)) delete edit.enabled;
       return { index, edit: Object.keys(edit).length ? edit : null };
     });
     return editor.replaceWindowEdits(edits);

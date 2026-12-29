@@ -43,6 +43,7 @@ import { useClipSession } from "./src/app/(dashboard)/video-editor/_v2/use-clip-
 import { usePostPhaseEditor } from "./src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor";
 import { AvatarAdjustOverlay } from "./src/app/(dashboard)/video-editor/_v2/AvatarAdjustOverlay";
 import { BrollWindowInspector } from "./src/app/(dashboard)/video-editor/_v2/BrollWindowInspector";
+import { SaveProjectLookPrompt } from "./src/app/(dashboard)/video-editor/_v2/SaveProjectLookPrompt";
 import { ClipGate } from "./src/components/clip/clip-gate";
 
 // The long waits of a page (asking how far a job is, saving once more) are eight times shorter here. Not how long one tab
@@ -98,13 +99,15 @@ const ClipPage = ({ projectId }) => {
 };
 
 /** The old editor as a person gets it who comes from a clip page and has no new one ("detail=1" of page.tsx), without its
- *  panels but for the two that ask the server themselves: the pictures of a window, and the place of the presenter. */
+ *  panels but for those that ask the server themselves: the pictures of a window, the place of the presenter, the brand. */
 const OldFilm = ({ given, job, clipJob, saving }) => {
   const editor = usePostPhaseEditor(job, "", { ...given, onExportJob: clipJob.submitExport, onAdoptJob: clipJob.adoptJob, onNewProject() {}, surface: "desktop", brollEditAvailable: true });
   window.old = { editor, saving, project: given };
   const { preview } = editor;
   return <>
-    <video ref={editor.videoRef} src={editor.previewVideoUrl || undefined} muted playsInline preload="auto" />
+    <video ref={editor.videoRef} src={editor.previewVideoUrl || undefined} muted playsInline preload="auto"
+      onTimeUpdate={(event) => editor.setTimeMs(event.currentTarget.currentTime * 1000)} onPlay={() => editor.setPlaying(true)} onPause={() => editor.setPlaying(false)} />
+    <SaveProjectLookPrompt projectId={given.projectId} videoJobId={job.jobId} brandLibraryAllowed={given.brandLibraryAllowed} />
     <div data-old-pictures><BrollWindowInspector ed={editor} videoJobId={job.jobId} fullBrollEditEnabled sceneRerollEnabled /></div>
     {editor.adjustingAvatar && <div style={{ position: "relative", width: 270, height: 480 }}><AvatarAdjustOverlay
       avatarId={preview.avatarModel} avatarMode={preview.avatarMode} introSecs={preview.avatarIntroSecs ?? 5} tailSecs={preview.avatarTailSecs ?? 5}
@@ -123,12 +126,13 @@ const OldEditor = () => {
 const onLeave = (leaving) => { window.left.push(leaving); };
 const View = () => {
   const projectId = useSearchParams().get("projectId");
-  if (usePathname() === "/clip-page") return <ClipPage key={projectId} projectId={projectId} />;
-  if (usePathname() === "/old-editor") return <OldEditor key={projectId} />;
+  const path = usePathname();
+  if (path === "/clip-page") return <ClipPage key={projectId} projectId={projectId} />;
+  if (path === "/old-editor") return <OldEditor key={projectId} />;
   // A clip's own page, as a person sees it.
-  const [, own, edit] = /^\/clip\/(?!sample-clip$)([^/]+)(\/edit)?$/.exec(usePathname()) ?? [];
+  const [, own, edit] = /^\/clip\/(?!sample-clip$)([^/]+)(\/edit)?$/.exec(path) ?? [];
   if (own) return <ClipGate key={edit} projectId={own} page={edit ? "edit" : "finished"} />;
-  if (usePathname() !== "/video-editor" || !projectId || projectId === "sample-clip") return <main data-clip-page="away">another page</main>;
+  if (path !== "/video-editor" || !projectId || projectId === "sample-clip") return <main data-clip-page="away">another page</main>;
   return <div data-clip-page="detailed" className="flex min-h-0 flex-1 flex-col"><Toaster /><TimelineEditorPage key={projectId} projectId={projectId} onLeave={onLeave} /></div>;
 };`;
 const stubs = {

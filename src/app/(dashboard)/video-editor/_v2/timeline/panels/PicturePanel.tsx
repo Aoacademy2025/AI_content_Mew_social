@@ -12,12 +12,13 @@ import { pictureFileError, useBrollWindowTools, type SearchCandidate } from "../
 import { TeIcon } from "../icons";
 import { MoreSettings } from "../MoreSettings";
 import { pointsAt, press, type PanelProps, type PictureInClip, type PictureTool, type TimelineCommand } from "../types";
-import { MotionScenes } from "./MotionScenes";
+import { MotionScenes, sceneChange } from "./MotionScenes";
 import { Level, Toggle } from "./ToolControls";
 import "./tools.css";
 
 type Chosen = NonNullable<PictureTool["chosen"]>;
 type Slot = Chosen["window"];
+type Change = Parameters<PictureTool["change"]>[0][number];
 type Generation = Parameters<ReturnType<typeof useBrollWindowTools>["fetch"]>[1];
 const seconds = (slot: Slot) => (slot.endMs - slot.startMs) / 1000;
 const trialUsed = "ใช้สิทธิ์ทดลอง Hero AI Image ครบ 8 ภาพแล้ว อัปเกรดเพื่อสร้างต่อหรือเปลี่ยนไปใช้ Stock ฟรี";
@@ -127,21 +128,29 @@ function sourceEdit({ src, picture, clipDuration, keyword }: PictureInClip, targ
   };
 }
 
+/** What a place shows, as a change of another place. A scene is drawn by code: it goes with its words. Null: only for that place. */
+function carried(picture: PictureTool, from: Slot, to: Slot): Change | null {
+  const motionTemplate = picture.motion.sceneOf(from.index);
+  if (motionTemplate) return sceneChange(to.index, motionTemplate);
+  const file = picture.reuse.list.find((one) => one.src === from.picture?.src);
+  return file ? { windowIndex: to.index, change: sourceEdit(file, to) } : null;
+}
+
 function Several({ model, chosen, change }: PanelProps & { chosen: Chosen; change: PictureTool["change"] }) {
   const { picture, say } = model;
-  const { windows, reuse } = picture;
-  const here = reuse.list.find((one) => one.inUse);
+  const { windows } = picture;
+  const here = chosen.window;
   const [places, setPlaces] = useState<number[]>([]);
   const other = windows.filter((one) => one.index !== chosen.window.index && places.includes(one.index));
   if (windows.length < 2) return null;
-  const swap = other.length === 1 ? reuse.list.find((one) => one.src === other[0].picture?.src) : null;
-  const why = !here ? "ภาพนี้ยังใช้ซ้ำไม่ได้" : !other.length ? "เลือกภาพปลายทางก่อน" : null;
+  const swap = other.length === 1 ? carried(picture, other[0], here) : null;
+  const why = !carried(picture, here, here) ? "ภาพนี้ยังใช้ซ้ำไม่ได้" : !other.length ? "เลือกภาพปลายทางก่อน" : null;
   function apply(exchange: boolean) {
-    if (!here || why) return say(why ?? "ภาพนี้ยังใช้ซ้ำไม่ได้");
-    const changes = other.map((slot) => ({ windowIndex: slot.index, change: sourceEdit(here, slot) }));
+    if (why) return say(why);
+    const changes = other.flatMap((slot) => carried(picture, here, slot) ?? []);
     if (exchange) {
       if (!swap) return say("เลือกภาพที่ใช้ซ้ำได้หนึ่งภาพ");
-      changes.push({ windowIndex: chosen.window.index, change: sourceEdit(swap, chosen.window) });
+      changes.push(swap);
     }
     if (change(changes)) setPlaces([]);
   }

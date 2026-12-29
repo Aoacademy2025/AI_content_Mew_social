@@ -333,7 +333,7 @@ function kept() {
 }
 
 /** Read all the time, so nobody wants to know. */
-const QUIET = /^(transport\.clock|words\.loanwordSpans|picture\.motion\.wordsOf|presenter\.given)/;
+const QUIET = /^(transport\.clock|words\.loanwordSpans|picture\.motion\.(wordsOf|sceneOf)|presenter\.given)/;
 
 export type LiveTimeline = {
   now: () => { model: TimelineEditorModel; session: ClipSession };
@@ -1035,6 +1035,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
         ai: rights.aiPicture, aiReason: rights.aiPicture ? null : "คลิปนี้สร้างภาพด้วย AI ไม่ได้", setAiLeft: nothing,
         motion: {
           now: pictureAt < 0 ? null : clip.windows[pictureAt].edit?.motionTemplate ?? null,
+          sceneOf: (index) => clip.windows.find((item) => item.index === index)?.edit?.motionTemplate ?? null,
           wordsOf: (index) => {
             const window = clip.windows.find((item) => item.index === index);
             return window ? clip.captions.filter((item) => item.startMs < window.endMs && item.endMs > window.startMs).map((item) => item.text).join(" ") : "";

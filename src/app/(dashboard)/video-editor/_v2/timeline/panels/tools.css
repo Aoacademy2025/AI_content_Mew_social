@@ -142,7 +142,7 @@
 .te-pick-song { flex: 1; padding-left: 8px; }
 .te-pick-song b { padding-top: 4px; margin-bottom: 4px; width: 34%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; white-space: normal; overflow-wrap: anywhere; overflow: hidden; }
 .te-rhythm { flex: 1; min-width: 0; height: 26px; fill: #938570; }
-.te-pick-song span { width: max(15%, 55px); color: var(--te-quiet); }
+.te-pick-song span { width: max(15%, 66px); color: var(--te-quiet); }
 .te-song[data-current] .te-rhythm { fill: var(--pk-ink); }
 .te-song:has(+ [data-current]) { border-bottom-color: transparent; }
 .te-song :focus-visible { outline-offset: -3px; }

@@ -419,7 +419,7 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
   async function serveMedia(page: Page) {
     const wire = await page.createCDPSession();
     wire.on("Fetch.requestPaused", ({ requestId, request }) => {
-      const url = request.url.replace(/\/api\/user\/brand-assets\/[^/]+\/image.*/, "/logo.png").replace(/\/api\/(stocks|renders|music)\//, "/$1/");
+      const url = request.method !== "GET" ? request.url : request.url.replace(/\/api\/user\/brand-assets\/[^/]+\/image.*/, "/logo.png").replace(/\/api\/(stocks|renders|music)\//, "/$1/");
       void wire.send("Fetch.continueRequest", { requestId, url }).catch(() => { /* the page has gone on */ });
     });
     await wire.send("Fetch.enable", { patterns: ["*/api/stocks/*", "*/api/renders/*", "*/api/music/*", "*/api/user/brand-assets/*/image*"].map((urlPattern) => ({ urlPattern })) });

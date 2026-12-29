@@ -667,6 +667,8 @@ export type PictureTool = {
   motion: {
     /** The scene of the chosen picture, the waiting one first. Null: it is none. */
     now: MotionTemplateConfig | null;
+    /** The same of any picture, for two that change places. */
+    sceneOf: (windowIndex: number) => MotionTemplateConfig | null;
     /** What is said while a picture is on screen: the words of a new scene. */
     wordsOf: (windowIndex: number) => string;
     /** Colours and letters a new scene takes from this clip. */
