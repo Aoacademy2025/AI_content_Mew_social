@@ -612,8 +612,9 @@ export function usePostPhaseEditor(
   restorableSubtitleDraftRef.current = restorableSubtitleDraft;
   /** The copies the detailed editor may touch. The other pages have their one ordinary copy. */
   const [copies] = useState(() => browserCopies(safeSubtitleDraftStorage));
-  /** Another tab changed what the banner offers, just as the person answered. */
-  const [offerChanged, setOfferChanged] = useState(false);
+  /** Another tab changed what the banner offers. "again": and the person had answered the old question. */
+  const [offerChanged, setOfferChanged] = useState<"changed" | "again" | null>(null);
+  const offerChangedRef = useRef(offerChanged);
   /** On every page but the detailed editor: what waits in this browser for that one (`isForDetailedEditor`). */
   const [detailedCopy, setDetailedCopy] = useState<StoredSubtitleDraft | null>(null);
   /** The order that was let go here while its pictures found no other place yet (`letOrderGo`). */
@@ -1057,38 +1058,45 @@ export function usePostPhaseEditor(
       return;
     }
     const kept = !copy || copies.keep(scope, copy);
-    if (!copy) copies.clear(scope);
+    if (!copy) copies.clear();
     if (kept && !copies.holdsMore(scope)) clearLeftOrder();
     askAgain();
   }
 
   /** The copies this page may clear. What waits for the detailed editor is cleared there, or by "throw it away". */
   function clearCopies(scope: SubtitleDraftScope) {
-    if (clip?.detailed) copies.clear(scope);
+    if (clip?.detailed) copies.clear();
     else clearSubtitleDraft(safeSubtitleDraftStorage(), scope);
   }
 
-  function offer(copy: StoredSubtitleDraft | null) {
+  function offer(copy: StoredSubtitleDraft | null, changed: typeof offerChanged = null) {
     restorableSubtitleDraftRef.current = copy;
     setRestorableSubtitleDraft(copy);
-    setOfferChanged(false);
+    offerChangedRef.current = changed;
+    setOfferChanged(changed);
   }
 
   /** The detailed editor: the banner asks about the oldest copy that says anything new, beside the server and `shown`. */
   function askAgain(shown: SubtitleDraftState = currentSubtitleStateRef.current) {
     const waiting = copies.waiting(copyScope());
+    const says = waiting.filter((copy) => isWorthOffering(copy, subtitleBaselineRef.current, shown));
     const asked = restorableSubtitleDraftRef.current;
-    if (asked && waiting.some((copy) => sameCopy(copy, asked))) return;
-    const next = waiting.find((copy) => isWorthOffering(copy, subtitleBaselineRef.current, shown)) ?? null;
-    if (next !== asked) offer(next);
+    const isAsked = (copy: StoredSubtitleDraft) => sameCopy(copy, asked);
+    if (says.some(isAsked) || (!asked && !says.length)) return;
+    offer(says[0] ?? null, asked && !waiting.some(isAsked) ? "changed" : null);
   }
 
-  /** Whether the banner still asks about what is there now. Else nothing may be done with the answer: another tab has dealt
-   *  with that copy, or has changed it, and then the person is asked anew. */
+  /** The server has these: nobody needs to be asked about them. */
+  function releaseSavedCopies() {
+    for (const one of copies.waiting(copyScope())) if (!isWorthOffering(one, subtitleBaselineRef.current)) copies.answer(copyScope(), one);
+  }
+
+  /** Whether the answer is one to what is there now. Else nothing may be done with it: another tab has dealt with that copy,
+   *  or has changed it, and then the person is asked anew. The first press after a change may still mean the old question. */
   function takesAnswer(asked: StoredSubtitleDraft): boolean {
-    if (!clip?.detailed || copies.answer(copyScope(), asked)) return true;
+    if (!clip?.detailed || (offerChangedRef.current !== "changed" && copies.answer(copyScope(), asked))) return true;
     askAgain();
-    setOfferChanged(restorableSubtitleDraftRef.current !== null);
+    offer(restorableSubtitleDraftRef.current, "again");
     return false;
   }
 
@@ -1099,7 +1107,10 @@ export function usePostPhaseEditor(
     copies.carry({ accountId, projectId }, from, to);
     activeDraftJobIdRef.current = to;
     const copy = browserCopy();
-    if (from && from !== to && (!copy || copies.keep(copyScope(), copy))) copies.clear(copyScope(from));
+    if (from && from !== to) {
+      if (copy) copies.keep(copyScope(), copy);
+      else copies.clear();
+    }
     askAgain();
   }
 
@@ -1324,6 +1335,7 @@ export function usePostPhaseEditor(
         subtitleBaselineRef.current = saved;
         hasUnsavedSubtitleEditsRef.current = hasUnsavedSubtitleChanges(currentSubtitleStateRef.current, saved);
         setSubtitleBaseline(saved);
+        if (clip?.detailed) releaseSavedCopies();
       },
       onConflict: (error) => {
         if (!mountedRef.current) return false;
@@ -1599,8 +1611,10 @@ export function usePostPhaseEditor(
     ? hasUnsavedSubtitleEdits || (!savesTransition && brollTransitionDraft !== (pendingDraft?.brollTransition ?? null))
     : hasUnsavedChanges;
   useEffect(() => {
-    if (!leavingLosesChanges) return;
+    if (!leavingLosesChanges && !clip?.detailed) return;
     const warnAboutUnsavedChanges = (event: BeforeUnloadEvent) => {
+      // Something the person is still asked about may be held by this page only.
+      if (!leavingLosesChanges && !copies.holdsMore(copyScope())) return;
       flushSubtitleDraftNow();
       event.preventDefault();
       event.returnValue = "";
@@ -1609,12 +1623,12 @@ export function usePostPhaseEditor(
       flushSubtitleDraftNow();
     };
     window.addEventListener("beforeunload", warnAboutUnsavedChanges);
-    window.addEventListener("pagehide", persistOnPageHide);
+    if (leavingLosesChanges) window.addEventListener("pagehide", persistOnPageHide);
     return () => {
       window.removeEventListener("beforeunload", warnAboutUnsavedChanges);
       window.removeEventListener("pagehide", persistOnPageHide);
     };
-  }, [leavingLosesChanges]);
+  }, [leavingLosesChanges, clip?.detailed]);
 
   function commitWindowEdits(next: Map<number, WindowEdit>) {
     if (pendingApplyRef.current) return;
@@ -2868,8 +2882,7 @@ export function usePostPhaseEditor(
     if (clip?.detailed) {
       const gaveWay = lost ? withLost(ownCopy, lost) : ownCopy;
       if (gaveWay && isNews(gaveWay)) offerCopy(gaveWay);
-      // The server has these: nothing is left to restore.
-      for (const one of copies.waiting(scope)) if (!isWorthOffering(one, subtitleBaselineRef.current)) copies.answer(scope, one);
+      releaseSavedCopies();
       writeBrowserCopy(scope);
       return;
     }
@@ -3039,10 +3052,9 @@ export function usePostPhaseEditor(
     if (kept && pendingApplyRef.current) return false;
     if (!takesAnswer(draft)) return false;
     const { pictures = NO_PICTURES, ...wordsHere } = currentSubtitleStateRef.current;
-    if (clip?.detailed) {
-      // The next question, unless this answer says the same.
-      askAgain({ ...(draft.onlyPictures ? wordsHere : draft), pictures: kept ? applyPicturesPatch(withTools(pictures), kept) : pictures });
-    } else offer(null);
+    offer(null);
+    // The next question, unless this answer says the same.
+    if (clip?.detailed) askAgain({ ...(draft.onlyPictures ? wordsHere : draft), pictures: kept ? applyPicturesPatch(withTools(pictures), kept) : pictures });
     if (kept) putPicturesBack(kept);
     if (!draft.onlyPictures) {
       const nextCaptions = cloneCaptions(draft.captions);
@@ -3073,8 +3085,8 @@ export function usePostPhaseEditor(
     dismissedRestorableDraftRef.current = true;
     if (pendingBanner !== null) {
       // What stands here and is not saved yet is kept again, and the next question asked.
+      offer(null);
       if (clip?.detailed) writeBrowserCopy(copyScope());
-      else offer(null);
       if (!hasUnsavedSubtitleEditsRef.current) {
         hasEditedSubtitlesInSessionRef.current = false;
         // The same version may still be waiting to be saved from before this editor opened.

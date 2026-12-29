@@ -938,6 +938,119 @@ check("both tabs have changes that no server has: each keeps its own beside the 
   await close();
 });
 
+/** The storage event of another tab has been looked at. */
+const hasLooked = (page: Page) => page.evaluate(() => new Promise((done) => setTimeout(done, 2_500)));
+for (const [name, from, does, more, holds] of [
+  ["a way from picture to picture", "detailed", cut, async () => {}, '"cut"'],
+  ["the same with a picture beside it", "detailed", cut, async (page: Page, clip: StudioClip) => { await stock(page, clip, 1); }, '"cut"'],
+  ["words of the clip page", "clip-page", (page: Page) => typeOnClipPage(page, "พิมพ์ในหน้าคลิป"), async () => {}, "พิมพ์ในหน้าคลิป"],
+] as const) {
+  check(`F: this tab does what a closed one could not save, and takes it back. What the other one left is still there: ${name}`, async () => {
+    const clip = await studio.clip(CLIP);
+    const { a, b, saves, closes, close } = await twoTabs(clip, [from, "detailed"]);
+    const same = (page: Page) => (from === "detailed" ? cut(page) : act(page, (model, text) => model.words.setText(0, text), holds));
+    await does(a);
+    await closes(a, holds);
+    await same(b);
+    await more(b, clip);
+    await hasLooked(b);
+    assert.equal(await b.evaluate(() => window.clip.restore), null, "it says no more than the screen");
+    for (let steps = name.includes("beside") ? 2 : 1; steps > 0; steps -= 1) await undo(b);
+    await offered(b);
+    await isKept(b, holds);
+    assert.deepEqual([(await onScreen(b)).ends, (await copyIn(b, "detailed"))?.unsavedPictures?.windows.length ?? 0], ["dissolve", 0]);
+    await b.reload();
+    await ready(b);
+    await offered(b);
+    assert.equal(await clip.draft(), null, "no server has it");
+    // Done once more by hand and saved, there is nothing left to ask.
+    await same(b);
+    await nothingOffered(b);
+    saves(true);
+    await saved(b);
+    await isGone(b);
+    const { brollTransition, captions } = (await clip.draft())!;
+    assert.equal(from === "detailed" ? brollTransition : captions[0]!.text, from === "detailed" ? "cut" : holds);
+    await close();
+  });
+}
+
+check("G: what is offered changes while it is on screen: the banner says so, and the first press after that throws nothing away", async () => {
+  const clip = await studio.clip(CLIP);
+  const { a, b, closes, close } = await twoTabs(clip);
+  await cut(a);
+  await isKept(a, '"cut"');
+  await b.reload();
+  await ready(b);
+  await offered(b);
+  assert.equal(await offerSays(b), "มีการแก้ค้างไว้ในเครื่องนี้");
+  const src = await stock(a, clip, 1);
+  await closes(a, src);
+  // Nobody has pressed anything: the page has heard of it by itself.
+  await until(b, () => window.clip.editor.restorableSubtitleDraft?.unsavedPictures?.windows.length === 1);
+  assert.equal(await offerSays(b), "การแก้ที่ค้างไว้เพิ่งเปลี่ยนจากอีกหน้าหนึ่ง");
+  await answers(b, "ไม่ใช้");
+  assert.deepEqual([(await copyIn(b, "detailed"))?.unsavedPictures?.windows.length, await offerSays(b)], [1, "การแก้ที่ค้างไว้เพิ่งเปลี่ยนจากอีกหน้าหนึ่ง เลือกอีกครั้ง"]);
+  await answers(b, "ไม่ใช้");
+  await nothingOffered(b);
+  await longerThanAWord(b);
+  await isGone(b);
+  await b.reload();
+  await ready(b);
+  assert.deepEqual([await b.evaluate(() => window.clip.restore), (await onScreen(b)).ends], [null, "dissolve"]);
+  await close();
+});
+
+for (const [name, from, does, holds] of [
+  ["a change of the detailed editor is found again after a reload", "detailed", cut, '"cut"'],
+  ["words of the clip page are held by this page, and leaving is asked about", "clip-page", (page: Page) => typeOnClipPage(page, "พิมพ์ในหน้าคลิป"), "พิมพ์ในหน้าคลิป"],
+] as const) {
+  check(`H: the clip gets a new video while the browser takes no more copies: ${name}`, async () => {
+    const clip = await studio.clip(CLIP);
+    const { a, b, saves, closes, close } = await twoTabs(clip, [from, "detailed"]);
+    await does(a);
+    await closes(a, holds);
+    await b.reload();
+    await ready(b);
+    await offered(b);
+    saves(true);
+    const src = await stock(b, clip, 1);
+    await ownIsSaved(b);
+    // Reading and removing go on as always.
+    const before = await b.evaluate(() => {
+      const { setItem } = Storage.prototype;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith("editor-v2-subtitle-draft:")) throw new DOMException("Quota exceeded", "QuotaExceededError");
+        setItem.call(this, key, value);
+      };
+      return window.clip.baseJobId;
+    });
+    await press(b);
+    await file(b);
+    assert.notEqual(await b.evaluate(() => window.clip.baseJobId), before);
+    assert.equal((await clip.windowsInClip())[1]!.src, src);
+    await isKept(b, holds);
+    await offered(b);
+    if (from === "detailed") {
+      await b.reload();
+      await ready(b);
+      await offered(b);
+    } else {
+      assert.equal(await b.evaluate(() => dispatchEvent(new Event("beforeunload", { cancelable: true }))), false, "leaving loses it, so it is asked");
+    }
+    await answers(b, "กู้คืน");
+    await saved(b);
+    const { brollTransition, captions } = (await clip.draft())!;
+    assert.equal(from === "detailed" ? brollTransition : captions[0]!.text, from === "detailed" ? "cut" : holds);
+    await isGone(b);
+    assert.equal(await b.evaluate(() => dispatchEvent(new Event("beforeunload", { cancelable: true }))), true);
+    await b.reload();
+    await ready(b);
+    assert.equal(await b.evaluate(() => window.clip.restore), null);
+    await close();
+  });
+}
+
 /** Not one more letter fits into this browser. */
 const fill = (page: Page) => page.evaluate(() => {
   let text = "";
@@ -959,7 +1072,8 @@ async function cutOffOrder(clip: StudioClip, how: "press" | "refused" | "failed"
   let key = "";
   const jobId = "job-that-failed";
   const opened = await unsavedInDetail(clip, async (at) => { src = await stock(at, clip, 1); await cut(at); }, ({ method, path, body }) => {
-    if (hangs && method === "PUT" && path.endsWith("/subtitle-draft")) return "never";
+    // Its order still goes out while the page closes: here it does not arrive.
+    if (hangs && (path === "/api/videos/jobs" || (method === "PUT" && path.endsWith("/subtitle-draft")))) return "never";
     if (path === `/api/videos/jobs/${jobId}`) {
       return cutOff ? "never" : { status: 200, body: { id: jobId, projectId: clip.id, idempotencyKey: key, status: "failed", errorMessage: "render failed" } };
     }

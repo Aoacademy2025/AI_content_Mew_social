@@ -433,6 +433,20 @@ function olderSubtitleDraftKeys(storage: StorageLike, preserveKeys: ReadonlySet<
   }
 }
 
+/** Where something for the detailed editor was left with another video of this clip: there was no room to move it along. */
+export function olderDetailedPlaces(storage: StorageLike | null, scope: SubtitleDraftScope): SubtitleDraftScope[] {
+  const here = subtitleDraftKey({ ...scope, detailed: true });
+  const start = here && subtitleDraftKey({ ...scope, jobId: "-", detailed: false })!.slice(0, -1);
+  if (!start) return [];
+  try {
+    return Array.from({ length: storage?.length ?? 0 }, (_, at) => storage?.key?.(at) ?? "")
+      .filter((key) => key.startsWith(start) && key.endsWith(DETAILED) && key !== here)
+      .map((key) => ({ ...scope, jobId: decodeURIComponent(key.slice(start.length, -DETAILED.length)), detailed: true }));
+  } catch {
+    return [];
+  }
+}
+
 /** What the copy holds decides its place, not `scope.detailed`. `evict: false`: without room it is not written, and nothing
  *  else is thrown away for it. */
 export function writeSubtitleDraft(

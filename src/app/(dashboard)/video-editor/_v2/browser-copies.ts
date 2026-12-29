@@ -7,7 +7,8 @@
  */
 import { joinPatches, samePatch } from "./pending-edit-view";
 import {
-  clearSubtitleDraft, isForDetailedEditor, joinSubtitleDrafts, readSubtitleDraft, subtitleDraftEquals, subtitleDraftKey, writeSubtitleDraft,
+  clearSubtitleDraft, isForDetailedEditor, joinSubtitleDrafts, olderDetailedPlaces, readSubtitleDraft, subtitleDraftEquals, subtitleDraftKey,
+  writeSubtitleDraft,
   type StorageLike, type StoredSubtitleDraft, type SubtitleDraftOwner, type SubtitleDraftScope, type SubtitleDraftState, type UnsavedPictures,
 } from "./subtitle-draft-storage";
 
@@ -40,13 +41,14 @@ export function addCopy(
   storage: StorageLike | null, scope: SubtitleDraftScope, copy: Copy, now = Date.now(), waits = readSubtitleDraft(storage, placeOf(scope, copy)),
 ): boolean {
   const both = waits ? joined(waits, copy) : copy;
-  return both !== null && writeSubtitleDraft(storage, scope, both, now, { evict: false });
+  return both !== null && writeSubtitleDraft(storage, scope, both, now, { evict: false })
+    && readSubtitleDraft(storage, placeOf(scope, copy))?.savedAt === now;
 }
 
 export function browserCopies(storage: () => StorageLike | null) {
-  /** By key: the content this page is answerable for. `waits`: the part of it that somebody else wrote and nobody has
-   *  answered for yet. */
-  const mine = new Map<string, { content: string; waits: StoredSubtitleDraft | null }>();
+  /** By key: the content this page is answerable for. `waits`: the part of it that somebody else wrote, also where this
+   *  page says the same, until the person has answered for it or the server has it. */
+  const mine = new Map<string, { place: SubtitleDraftScope; content: string; waits: StoredSubtitleDraft | null }>();
   /** What has to be asked about as well, and found no place in the storage. */
   let loose: { scope: SubtitleDraftScope; copy: StoredSubtitleDraft }[] = [];
 
@@ -65,40 +67,48 @@ export function browserCopies(storage: () => StorageLike | null) {
     const { key, waits } = look(place);
     if (!addCopy(storage(), scope, copy, Date.now(), waits)) return false;
     const { there } = look(place);
-    if (there) mine.set(key, { content: contentOf(there), waits: waits && joined(waits, copy) !== copy ? waits : null });
+    if (there) mine.set(key, { place, content: contentOf(there), waits });
     return true;
   }
-  /** This page's part of what is there is on the server, kept in the other place, or thrown away. */
-  function letGo(place: SubtitleDraftScope) {
-    const { key, own, waits } = look(place);
-    if (own && (waits ? writeSubtitleDraft(storage(), place, waits, waits.savedAt, { evict: false }) : clearSubtitleDraft(storage(), place))) mine.delete(key);
+  /** This page's part of what is there is on the server, kept in `but`, or thrown away. */
+  function letGo(but?: string | null) {
+    for (const [key, { place }] of mine) {
+      const { own, waits } = look(place);
+      if (key !== but && own
+        && (waits ? writeSubtitleDraft(storage(), place, waits, waits.savedAt, { evict: false }) : clearSubtitleDraft(storage(), place))) mine.delete(key);
+    }
+  }
+  /** Puts a copy where whoever looks is asked about it. */
+  function give(scope: SubtitleDraftScope, copy: StoredSubtitleDraft): boolean {
+    const { key, waits } = look(placeOf(scope, copy));
+    const kept = addCopy(storage(), scope, copy, copy.savedAt, waits);
+    if (kept) mine.delete(key);
+    return kept;
   }
 
   const copies = {
     /** What the person has to be asked about, the oldest first: so of two answers the later work wins. */
     waiting: (scope: SubtitleDraftScope): StoredSubtitleDraft[] => [
-      ...bothPlaces(scope).map((place) => look(place).waits), ...looseOf(scope).map(({ copy }) => copy),
+      ...[...bothPlaces(scope), ...olderDetailedPlaces(storage(), scope)].map((place) => look(place).waits), ...looseOf(scope).map(({ copy }) => copy),
     ].filter((copy) => copy !== null).sort((left, right) => left.savedAt - right.savedAt),
 
     /** This page's own unsaved work. False: not all of it is kept. */
     keep(scope: SubtitleDraftScope, copy: Copy): boolean {
-      const { detailed } = placeOf(scope, copy);
+      const place = placeOf(scope, copy);
       if (put(scope, copy)) {
-        letGo({ ...scope, detailed: !detailed });
+        letGo(subtitleDraftKey(place));
         return true;
       }
       // The words are never given up for the pictures.
       const { unsavedPictures: _pictures, onlyPictures, ...words } = copy;
-      if (detailed && !onlyPictures) put(scope, words);
+      if (place.detailed && !onlyPictures) put(scope, words);
       return false;
     },
 
     /** Work of this page that had to give way: the person is asked about it. False: only this page holds it. */
     leave(scope: SubtitleDraftScope, copy: StoredSubtitleDraft): boolean {
-      const { key, waits } = look(placeOf(scope, copy));
-      const kept = addCopy(storage(), scope, copy, copy.savedAt, waits);
-      if (kept) mine.delete(key);
-      else loose.push({ scope, copy });
+      const kept = give(scope, copy);
+      if (!kept) loose.push({ scope, copy });
       return kept;
     },
     /** Something of this clip is held by this page only. */
@@ -107,28 +117,32 @@ export function browserCopies(storage: () => StorageLike | null) {
     /** The person has answered about `asked`, so it is this page's now. False: that does not wait any more. */
     answer(scope: SubtitleDraftScope, asked: StoredSubtitleDraft): boolean {
       const held = looseOf(scope).find(({ copy }) => sameCopy(copy, asked));
-      if (held) {
-        loose = loose.filter((one) => one !== held);
-        return true;
+      loose = loose.filter((one) => one !== held);
+      let found = held !== undefined;
+      // It may have been left with the video it was made for.
+      for (const jobId of [scope.jobId, asked.jobId]) {
+        const place = placeOf({ ...scope, jobId }, asked);
+        const { key, there, waits } = look(place);
+        if (!there || !sameCopy(waits, asked)) continue;
+        mine.set(key, { place, content: contentOf(there), waits: null });
+        found = true;
       }
-      const { key, there, waits } = look(placeOf(scope, asked));
-      if (!there || !sameCopy(waits, asked)) return false;
-      mine.set(key, { content: contentOf(there), waits: null });
-      return true;
+      return found;
     },
 
     /** All of this page's work is on the server, or was thrown away. */
-    clear: (scope: SubtitleDraftScope) => bothPlaces(scope).forEach(letGo),
+    clear: () => letGo(),
 
-    /** The clip has a new video: what waits is asked about there. This page's own work is kept there from what is on screen. */
+    /** The clip has a new video: what waits is asked about there. This page's own work is kept there from what is on screen.
+     *  Nothing is removed here: that waits for `keep` or `clear`, and what could not be moved stays where it is. */
     carry(owner: SubtitleDraftOwner, from: string | null | undefined, to: string) {
       if (!from || from === to) return;
       for (const place of bothPlaces({ ...owner, jobId: from })) {
-        const { there, waits } = look(place);
+        const { key, there, waits } = look(place);
         if (!there || !waits) continue;
-        // There may be room for one of them only.
-        clearSubtitleDraft(storage(), place);
-        if (!copies.leave({ ...owner, jobId: to }, waits)) writeSubtitleDraft(storage(), place, there, there.savedAt, { evict: false });
+        if (give({ ...owner, jobId: to }, waits)) mine.set(key, { place, content: contentOf(there), waits: null });
+        // Nobody looks for ordinary copies of an older video: this page holds it, and says so when it is left.
+        else if (!place.detailed) loose.push({ scope: { ...owner, jobId: to }, copy: waits });
       }
     },
 
