@@ -885,8 +885,10 @@ export function createTimelineEngine(first: DetailedClipSession) {
 
     closePresenter: () => set({ presenterTool: null }),
     presenterPlaced: (videoUrl: string, kept: boolean) => {
-      session.editor.setBaseUrl(videoUrl);
-      set({ presenterTool: null, unplaced: !kept });
+      // Placement replaces the job's film. ClipWork cannot restore an earlier base.
+      session.change((editor) => editor.setBaseUrl(videoUrl));
+      history.clear();
+      set({ presenterTool: null, unplaced: !kept, keptAgain: [] });
       const video = film();
       if (video) { video.load(); clock.seek(0); }
       if (kept) say("ย้ายพิธีกรแล้ว");

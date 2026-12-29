@@ -35,7 +35,7 @@ const View = ({ props }) => {
   </div>;
 };`,
 });
-const { studio, harness, check, until, visit, act, saved, choose, undo, redo, texts, addressOf } = await openTimelineStudio({ charges: true });
+const { studio, harness, check, until, visit, act, saved, choose, command, undo, redo, texts, addressOf } = await openTimelineStudio({ charges: true });
 const MUSIC = { ...CLIP, config: { bgmFile: "/music/calm.mp3", bgmVolume: 0.3 } };
 const AUTO = { ...CLIP, draft: { autoExportAfterPreview: true } };
 const file = ".te-file";
@@ -164,6 +164,53 @@ for (const size of TIMELINE_SIZES) check(`export layout and keyboard at ${size[0
     await page.waitForSelector('[data-notice-id="pictures-later"]');
     await charged(clip);
   }
+  await close();
+});
+
+for (const size of [[1280, 720], [390, 844]] as const) check(`presenter placement retires the last file at ${size[0]}`, async () => {
+  const clip = await studio.clip({ ...CLIP, preview: {
+    avatarModel: "presenter-1", avatarMode: "bookend", avatarVideoUrl: "/create/tips/small.mp4",
+    compositeBaseUrl: "/create/doodle/small.mp4", avatarIntroSecs: 5, avatarTailSecs: 0,
+  } });
+  const { page, close } = await screen(clip, size, false, async request => {
+    const reply = await clip.answer(request);
+    if (request.path === "/api/heygen/composite" && reply) {
+      // Like the real composite route, mark its new URL as paid by the original render.
+      const { videoUrl } = reply.body as { videoUrl: string };
+      await studio.prisma.chargedClip.create({ data: { userId: clip.userId, outputUrl: videoUrl } });
+    }
+    return reply;
+  });
+  await act(page, m => m.words.setText(1, "ฝากไว้"));
+  await saved(page);
+  await open(page);
+  await page.click(main);
+  await step(page, "ready");
+  assert.match(await words(page), /ดาวน์โหลดอีกครั้ง/);
+  await page.keyboard.press("Escape");
+  await choose(page, "presenter", 0);
+  await command(page, "presenter-place");
+  await page.focus("[data-te-presenter-tool] input[type=range]");
+  await page.keyboard.press("ArrowRight");
+  await page.focus("[data-te-presenter-tool] button:last-child:not([title])");
+  await page.keyboard.press("Enter");
+  await until(page, () => !window.model.presenter?.open);
+  await open(page);
+  assert.doesNotMatch(await words(page), /ดาวน์โหลดอีกครั้ง|ตั้งเวลาโพสต์/);
+  assert.equal(await act(page, m => m.exporting.state.step), "ask");
+  assert.deepEqual(await act(page, m => [m.history.undo.available, m.history.redo.available]), [false, false]);
+  await page.click(main);
+  await step(page, "ready");
+  const files = await downloads(page);
+  assert.equal(files.length, 2);
+  assert.notEqual(files[0][0], files[1][0]);
+  assert.equal((await clip.jobs("export")).length, 2);
+  await page.keyboard.press("Escape");
+  await act(page, m => m.words.setText(1, "หลังย้าย"));
+  await undo(page);
+  assert.equal((await texts(page))[1], "ฝากไว้");
+  assert.equal(await act(page, m => m.history.undo.available), false);
+  await charged(clip);
   await close();
 });
 
