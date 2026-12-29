@@ -72,7 +72,7 @@ export function StagedBrollPreview({
   const { draw, layers, fade } = stagedFrameAt(plan, ms, playing);
   if (!draw && !layers.length) return null;
   return (
-    <div className={FILLS} style={{ background: draw ? plan.background : undefined }}>
+    <div className={`${FILLS} has-[[data-awaiting-frame]]:opacity-0`} style={{ background: draw ? plan.background : undefined }}>
       {layers.map(layer => (
         <Picture key={layer.key} layer={layer} playing={playing && !layer.warm} fps={plan.fps} config={config}
           card={layer.shot && matched?.plan === plan ? matched.cards.get(layer.shot.startFrame) : undefined} />
@@ -102,19 +102,37 @@ function Picture({ layer, playing, fps, config, card }: {
 
   const contain = shot?.fit === "contain";
   const held = !!shot?.clock;
+  // Keep the film under the entire dissolve until both decoders can paint the requested frame.
   useLayoutEffect(() => {
     const element = video.current;
+    const still = image.current;
+    if (still) {
+      const ready = () => still.toggleAttribute("data-awaiting-frame", !layer.warm && !still.naturalWidth);
+      ready();
+      still.addEventListener("load", ready);
+      return () => still.removeEventListener("load", ready);
+    }
     if (!element) return;
+    const pending = () => element.toggleAttribute("data-awaiting-frame", !layer.warm);
     const sync = () => {
+      if (!element.readyState || element.error) return pending();
       const time = element.duration > 0 ? offsetSec % element.duration : offsetSec;
       if (Math.abs(element.currentTime - time) > (playing && !held ? .1 : .4 / fps)) element.currentTime = time;
       if (!playing || held) element.pause();
       else if (element.paused) void element.play().catch(() => {});
+      if (element.seeking || element.readyState < 2) pending();
+      else element.removeAttribute("data-awaiting-frame");
     };
-    if (element.readyState) sync();
-    else element.addEventListener("loadedmetadata", sync);
-    return () => element.removeEventListener("loadedmetadata", sync);
-  }, [fps, held, offsetSec, playing]);
+    sync();
+    const waiting = ["seeking", "waiting", "emptied", "error"];
+    const ready = ["loadedmetadata", "loadeddata", "seeked", "canplay"];
+    for (const name of waiting) element.addEventListener(name, pending);
+    for (const name of ready) element.addEventListener(name, sync);
+    return () => {
+      for (const name of waiting) element.removeEventListener(name, pending);
+      for (const name of ready) element.removeEventListener(name, sync);
+    };
+  }, [fps, held, offsetSec, playing, layer.warm, src]);
 
   // The blurred bands reuse the foreground decoder, at the compositor’s 54 × 96 resolution.
   const paintBands = () => {

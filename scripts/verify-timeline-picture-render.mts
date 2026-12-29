@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import sharp from "sharp";
+import type { HTTPRequest } from "puppeteer";
 import { coverProbedBrollTimeline } from "../src/lib/broll-coverage";
 import { mergeWindowEdits, type WindowEdit } from "../src/lib/broll-rerender";
 import { buildCutawayCompositeFilter } from "../src/lib/cutaway-composite";
@@ -78,7 +79,7 @@ async function render(name: string, windows: BrollVideo[], transition: "cut" | "
 
 harness.check("Edited windows, edges, playback offsets and seams match FFmpeg", async () => {
   await render("base", base, "cut");
-  const { page, change, close } = await harness.open("ready", { size: [360, 640] });
+  const { page, change, close } = await harness.open("ready", { size: [360, 640], netErrors: true });
   const errors: string[] = [];
   const look = async () => sharp(await page.screenshot({ clip: { x: 0, y: 0, width, height } })).removeAlpha().raw().toBuffer();
   const differs = (preview: Buffer, file: Buffer) => {
@@ -122,6 +123,57 @@ harness.check("Edited windows, edges, playback offsets and seams match FFmpeg", 
     }
   }
   try {
+    // Hold requests before the first frame. A bad response must leave the same film on screen.
+    const show = (src: string, frame = 10) => change({ props: { config, edits: [{ index: 0, src }], transition: "cut", frame } });
+    const original = async (frame: number) => {
+      await change({ props: { config, edits: [], transition: "cut", frame } });
+      await page.waitForFunction(() => {
+        const video = document.querySelector<HTMLVideoElement>("#screen > video")!;
+        return video.readyState >= 2 && !video.seeking;
+      });
+      return look();
+    };
+    const later = await original(45);
+    const film = await original(10);
+    const covered: string[] = [];
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    await page.setRequestInterception(true);
+    const intercept = async (request: HTTPRequest) => {
+      if (request.url().includes("slow.mp4")) await hold;
+      if (request.url().includes("never.mp4")) return;
+      await request.continue(request.url().includes("slow.mp4") ? { url: request.url().replace("slow.mp4", "wide.mp4") } : {});
+    };
+    page.on("request", intercept);
+    for (const name of ["missing", "never", "slow"]) {
+      await show("/renders/" + name + ".mp4");
+      if (name === "missing") await page.waitForFunction(() => !!document.querySelector<HTMLVideoElement>("[data-staged-broll-preview]")?.error);
+      if (differs(await look(), film).mean >= 2) covered.push(name);
+    }
+    release();
+    const waitForPicture = () => page.waitForFunction(() => {
+      const video = document.querySelector<HTMLVideoElement>("[data-staged-broll-preview]")!;
+      return video.readyState >= 2 && !video.seeking && video.checkVisibility({ opacityProperty: true });
+    });
+    await waitForPicture();
+    const marker = (pixels: Buffer) => pixels[(450 * width + 180) * 3];
+    assert.ok(marker(await look()) > 100, "the red picture comes in");
+    await page.$eval("[data-staged-broll-preview]", video => {
+      Object.defineProperty(video, "readyState", { configurable: true, value: 1 });
+      video.dispatchEvent(new Event("waiting"));
+    });
+    await show("/renders/slow.mp4", 45);
+    if (differs(await look(), later).mean >= 2) covered.push("stalled seek");
+    await page.$eval("[data-staged-broll-preview]", video => {
+      Reflect.deleteProperty(video, "readyState");
+      video.dispatchEvent(new Event("canplay"));
+    });
+    await waitForPicture();
+    assert.ok(marker(await look()) < 30, "the second frame has its black marker");
+    assert.deepEqual(covered, [], "the film must stay visible until the new frame is ready");
+    page.off("request", intercept);
+    await page.setRequestInterception(false);
+
     await compare("fit-off-move-split", [
       { index: 0, src: wide, clipDuration: 8, fit: "cover" }, { index: 1, fit: "contain" }, { index: 2, enabled: false },
       { index: 3, end: 8.5 }, { index: 4, start: 8.5 }, { index: 6, splitFrom: 5, start: 11, src: wide, clipDuration: 8 },
