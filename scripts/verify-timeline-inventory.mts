@@ -1150,8 +1150,8 @@ row("Logo: its place could not be saved, and is once more", {
     await now.find("ลองอีกครั้ง");
     await until(now.page, () => window.clip.project.saveStatus === "error");
     unsavable.delete(now.clip.id);
-    const panel = await now.page.$$(".te-logo button");
-    for (const button of panel) if (await button.evaluate((one) => one.innerText.trim() === "ลองอีกครั้ง")) { await button.click(); break; }
+    // Found and pressed in one step: a save that goes through by itself meanwhile takes the button away.
+    await now.page.$$eval(".te-logo button", (all) => (all as HTMLElement[]).find((one) => one.innerText.trim() === "ลองอีกครั้ง")?.click());
   },
 });
 
