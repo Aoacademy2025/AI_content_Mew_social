@@ -825,7 +825,15 @@ for (const size of sizes) {
     await shoot(page, "making");
     await slow.finish(page, { body: { ...ai, imageJobId: "first", src: "/create/news/small.mp4" } });
     assert.equal(await page.$(".te-making"), null);
-    await press(page, byText(examples[0]));
+    // Where there is room the examples stay below the ordered pictures. Elsewhere the next words are typed.
+    const stay = await page.evaluate(() => !!document.querySelector(".te-examples")?.checkVisibility());
+    assert.equal(stay, size[1] >= 800 && size[0] >= 1024);
+    if (stay) await press(page, byText(examples[0]));
+    else {
+      const field = await page.$(label("เล่าภาพที่อยากได้"));
+      await field!.click({ count: 3 });
+      await field!.type(examples[0]!);
+    }
     await press(page, byText("สร้าง 7 เครดิต"));
     await press(page, byText("สร้างเลย"));
     assert.equal((await page.$$(".te-orders button")).length, 2);

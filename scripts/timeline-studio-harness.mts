@@ -21,7 +21,7 @@ declare global {
     model: TimelineEditorModel;
     clip: DetailedClipSession;
     /** The old editor at `/old-editor`: what its panels press. */
-    old: { editor: PostPhaseEditor; saving: string };
+    old: { editor: PostPhaseEditor; saving: string; project: Record<string, unknown> };
     /** Every model the page has drawn, and where it went. */
     models: Set<TimelineEditorModel>;
     gone: string[];
@@ -41,6 +41,8 @@ import { PARTS, TimelineEditorPage } from "./src/app/(dashboard)/video-editor/_v
 import { ClipStage } from "./src/app/(dashboard)/video-editor/_v2/timeline/ClipStage";
 import { useClipSession } from "./src/app/(dashboard)/video-editor/_v2/use-clip-session";
 import { usePostPhaseEditor } from "./src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor";
+import { AvatarAdjustOverlay } from "./src/app/(dashboard)/video-editor/_v2/AvatarAdjustOverlay";
+import { BrollWindowInspector } from "./src/app/(dashboard)/video-editor/_v2/BrollWindowInspector";
 import { ClipGate } from "./src/components/clip/clip-gate";
 
 // The long waits of a page (asking how far a job is, saving once more) are eight times shorter here. Not how long one tab
@@ -84,7 +86,7 @@ const seen = (Part) => (given) => {
 };
 if (WHOLE) Object.assign(PARTS, { TopBar: seen(real.TopBar), ClipStage: seen(real.ClipStage), Notices: seen(real.Notices), PhoneEditor: seen(real.PhoneEditor) });
 else {
-  for (const name of Object.keys(PARTS)) if (name !== "panels") PARTS[name] = Nothing;
+  for (const name of Object.keys(PARTS)) if (!["panels", "ExportBox"].includes(name)) PARTS[name] = Nothing;
   for (const tab of Object.keys(PARTS.panels)) PARTS.panels[tab] = Nothing;
   Object.assign(PARTS, { TopBar: Probe, ClipStage: Stage, Notices: ({ model }) => { window.model = model; return <i data-notices={model.conflict ? "conflict" : ""} />; } });
 }
@@ -95,11 +97,22 @@ const ClipPage = ({ projectId }) => {
   return <div data-clip-page="clip"><Film session={session} /></div>;
 };
 
-/** The old editor as a person gets it who comes from a clip page and has no new one ("detail=1" of page.tsx), without its panels. */
+/** The old editor as a person gets it who comes from a clip page and has no new one ("detail=1" of page.tsx), without its
+ *  panels but for the two that ask the server themselves: the pictures of a window, and the place of the presenter. */
 const OldFilm = ({ given, job, clipJob, saving }) => {
   const editor = usePostPhaseEditor(job, "", { ...given, onExportJob: clipJob.submitExport, onAdoptJob: clipJob.adoptJob, onNewProject() {}, surface: "desktop", brollEditAvailable: true });
-  window.old = { editor, saving };
-  return <video ref={editor.videoRef} src={editor.previewVideoUrl || undefined} muted playsInline preload="auto" />;
+  window.old = { editor, saving, project: given };
+  const { preview } = editor;
+  return <>
+    <video ref={editor.videoRef} src={editor.previewVideoUrl || undefined} muted playsInline preload="auto" />
+    <div data-old-pictures><BrollWindowInspector ed={editor} videoJobId={job.jobId} fullBrollEditEnabled sceneRerollEnabled /></div>
+    {editor.adjustingAvatar && <div style={{ position: "relative", width: 270, height: 480 }}><AvatarAdjustOverlay
+      avatarId={preview.avatarModel} avatarMode={preview.avatarMode} introSecs={preview.avatarIntroSecs ?? 5} tailSecs={preview.avatarTailSecs ?? 5}
+      avatarVideoUrl={preview.avatarVideoUrl} tailAvatarUrl={preview.tailAvatarUrl ?? null} bgVideoUrl={editor.compositeBaseUrl}
+      logoOverlay={editor.logoOverlay} logoAsset={editor.logo.asset} logoVisible={editor.layerVisibility.logo} jobId={job.jobId}
+      onClose={() => editor.setAdjustingAvatar(false)}
+      onDone={(url) => { editor.setBaseUrl(url); editor.setAdjustingAvatar(false); }} /></div>}
+  </>;
 };
 const OldEditor = () => {
   const { clipJob, draft, postPhaseProjectProps } = useClipSession({ savePictures: true });
