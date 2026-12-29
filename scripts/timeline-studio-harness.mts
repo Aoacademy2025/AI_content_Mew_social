@@ -41,10 +41,11 @@ import { useClipSession } from "./src/app/(dashboard)/video-editor/_v2/use-clip-
 import { usePostPhaseEditor } from "./src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor";
 import { ClipGate } from "./src/components/clip/clip-gate";
 
-// The long waits of a page (asking how far a job is, saving once more) are eight times shorter here.
+// The long waits of a page (asking how far a job is, saving once more) are eight times shorter here. Not how long one tab
+// gives another to save (COPY_SETTLES_MS): the save itself is no faster.
 for (const name of ["setTimeout", "setInterval"]) {
   const real = window[name].bind(window);
-  window[name] = (run, ms, ...given) => real(run, ms >= 2000 && ms <= 30000 ? ms / 8 : ms, ...given);
+  window[name] = (run, ms, ...given) => real(run, ms >= 2000 && ms <= 30000 && ms !== 2500 ? ms / 8 : ms, ...given);
 }
 window.models = new Set();
 window.gone = [];
@@ -133,7 +134,7 @@ export async function openTimelineStudio(options: { charges?: boolean } = {}) {
     });
     await land(page);
   };
-  async function visit(clip: StudioClip, { answer, open = true, film, ...options }: { answer?: Answerer; netErrors?: boolean; open?: boolean; film?: "desktop" | "phone" } = {}): Promise<Visit> {
+  async function visit(clip: StudioClip, { answer, open = true, film, ...options }: { answer?: Answerer; netErrors?: boolean; open?: boolean; film?: "desktop" | "phone"; beside?: Page } = {}): Promise<Visit> {
     const opened = await harness.open("ready", { answer: answer ?? clip.answer, size: [1440, 900], ...options });
     const { page } = opened;
     await studio.serveMedia(page);

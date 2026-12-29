@@ -49,6 +49,8 @@ async function twoWindows(options: { netErrors?: boolean } = { netErrors: true }
   await headline(mine.page, "ของหน้าต่างนี้");
   await act(mine.page, ({ music }) => music.set({ track: "/music/calm.mp3" }));
   await until(mine.page, () => window.model.conflict !== null);
+  // The question is about the project. Words that are not saved by then would be asked about as well.
+  while ((await clip.draft())?.captions[0]!.text !== "แมวของฉัน") await new Promise((done) => setTimeout(done, 50));
   return { clip, mine, other, theirs };
 }
 const parts = (page: Page) => act(page, (model) => ({
@@ -661,6 +663,7 @@ check("the hour is full and only the way from picture to picture was changed: sa
   });
   await press(page);
   await step(page, "pictures-later");
+  await until(page, () => (window as unknown as { boxes: string[] }).boxes.at(-1) === "pictures-later");
   assert.deepEqual(await page.evaluate(() => (window as unknown as { boxes: string[] }).boxes), ["ask", "pictures", "pictures-later"], "it says all along what it does");
   await act(page, ({ exporting: box }) => box.close());
   assert.deepEqual([await noticeIds(page), (await clip.draft())!.brollTransition, (await clip.jobs("create")).length, clip.burns().length], [["pictures-later"], "cut", 1, 0]);

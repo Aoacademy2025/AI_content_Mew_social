@@ -737,6 +737,461 @@ check("whoever never used the detailed editor: a picture the clip page could not
   await close();
 });
 
+// ── Tabs beside each other, and a browser without room: a copy belongs to whoever wrote it ─
+
+/** What stands under this page's own name in the browser, or null. */
+const copyIn = (page: Page, place: "detailed" | "ordinary") => page.evaluate((wanted) => {
+  const key = Object.keys(localStorage).find((name) => name.startsWith("editor-v2-subtitle-draft:") && name.endsWith(":detailed") === (wanted === "detailed"));
+  return key ? JSON.parse(localStorage.getItem(key)!) as { captions: { text: string }[]; unsavedPictures?: { windows: unknown[]; transition?: string } } : null;
+}, place);
+const isKept = (page: Page, words: string) => until(page, (wanted) => Object.entries(localStorage).some(([key, value]) => key.startsWith("editor-v2-subtitle-draft:") && value.includes(wanted)), words);
+const isGone = (page: Page) => until(page, () => !Object.keys(localStorage).some((key) => key.startsWith("editor-v2-subtitle-draft:")));
+/** The button of the offer, pressed once: also when it stands there no longer rightly. */
+const answers = async (page: Page, button: "กู้คืน" | "ไม่ใช้") => {
+  await page.evaluate((wanted) => window.model.notices.find(({ id }) => id === "newer-subtitles")!.buttons.find(({ name }) => name === wanted)!.run(), button);
+  await land(page);
+};
+const offerSays = (page: Page) => page.evaluate(() => window.model.notices.find(({ id }) => id === "newer-subtitles")?.words ?? null);
+/** While something is offered the page goes on saying that not everything is saved: this is about what stands on it. */
+const ownIsSaved = (page: Page) => until(page, () => !window.clip.editor.hasUnsavedSubtitleEdits);
+const nothingOffered = (page: Page) => until(page, () => window.clip.restore === null);
+const longerThanAWord = (page: Page) => page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
+/** What the detailed editor shows of the clip, and what the server has of it. */
+const onScreen = (page: Page) => act(page, ({ picture, words }) => ({
+  ends: picture.transitionDefault.value, src: picture.windows[1]!.picture?.src ?? null, text: words.captions[0]!.text,
+}));
+
+/** Two tabs of one browser, opened before anything was changed. Saves fail until `saves(true)`. */
+async function twoTabs(clip: StudioClip, pages: ["detailed" | "clip-page", "detailed"] = ["detailed", "detailed"]) {
+  let lost = true;
+  const answer: Answerer = (request) => (lost && request.method === "PUT" && request.path.endsWith("/subtitle-draft")
+    ? { status: 500, body: { error: "save_failed" } } : clip.answer(request));
+  const yes = (page: Page) => page.on("dialog", (dialog) => void dialog.accept().catch(() => {}));
+  const first = pages[0] === "detailed" ? await visit(clip, { netErrors: true, answer }) : await visit(clip, { open: false, netErrors: true, answer });
+  if (pages[0] !== "detailed") {
+    await first.page.evaluate((to) => window.__go(to), as(clip, "clip-page"));
+    await ready(first.page);
+  }
+  const second = await visit(clip, { netErrors: true, beside: first.page });
+  yes(first.page);
+  yes(second.page);
+  /** A closed tab, once what it did stands in the browser. */
+  const closes = async (page: Page, words?: string) => {
+    if (words) await isKept(page, words);
+    await page.goto(new URL("/nowhere", page.url()).href);
+  };
+  return { a: first.page, b: second.page, requests: first.requests, saves: (does: boolean) => { lost = !does; }, closes, close: async () => { await second.close(); await first.close(); } };
+}
+
+for (const [name, does] of [
+  ["a file is made", async (page: Page) => { await press(page); await file(page); }],
+  ["words are saved", async (page: Page) => { await act(page, (model) => model.words.setText(0, "แก้ในแท็บนี้")); await ownIsSaved(page); }],
+] as const) {
+  check(`C: a second tab that never saw what the first could not save: ${name} there, and the first one's change is still offered`, async () => {
+    const clip = await studio.clip(CLIP);
+    const { a, b, saves, closes, close } = await twoTabs(clip);
+    await cut(a);
+    await closes(a, '"cut"');
+    saves(true);
+    await does(b);
+    assert.equal((await copyIn(b, "detailed"))?.unsavedPictures?.transition, "cut", "it is no part of that file or save");
+    // This tab learns of it, and the person need not load it anew.
+    await offered(b);
+    await b.reload();
+    await ready(b);
+    await offered(b);
+    assert.equal((await onScreen(b)).ends, "dissolve", "nothing comes back by itself");
+    await answers(b, "กู้คืน");
+    await saved(b);
+    assert.equal((await clip.draft())!.brollTransition, "cut");
+    if (name === "words are saved") assert.equal((await clip.draft())!.captions[0]!.text, "แก้ในแท็บนี้");
+    await isGone(b);
+    await b.reload();
+    await ready(b);
+    assert.equal(await b.evaluate(() => window.clip.restore), null, "it is said once");
+    await close();
+  });
+}
+
+check("C: words of the clip page that no server has, and then another change in a detailed tab that was open before: both are kept, and both come back", async () => {
+  const clip = await studio.clip(CLIP);
+  const { a, b, saves, closes, close } = await twoTabs(clip, ["clip-page", "detailed"]);
+  await typeOnClipPage(a, "พิมพ์ในหน้าคลิป");
+  await closes(a, "พิมพ์ในหน้าคลิป");
+  await cut(b);
+  await isKept(b, '"cut"');
+  assert.deepEqual([await kept(b), (await copyIn(b, "ordinary"))?.captions[0]!.text], [["detailed", "ordinary"], "พิมพ์ในหน้าคลิป"]);
+  await b.reload();
+  await ready(b);
+  saves(true);
+  // The older one is asked about first.
+  await offered(b);
+  assert.equal(await offerSays(b), "มีซับที่แก้ค้างไว้ในเครื่องนี้");
+  await answers(b, "กู้คืน");
+  await offered(b);
+  assert.equal(await offerSays(b), "มีการแก้ค้างไว้ในเครื่องนี้");
+  await answers(b, "กู้คืน");
+  await saved(b);
+  const { brollTransition, captions } = (await clip.draft())!;
+  assert.deepEqual([brollTransition, captions[0]!.text], ["cut", "พิมพ์ในหน้าคลิป"]);
+  await isGone(b);
+  await b.reload();
+  await ready(b);
+  assert.equal(await b.evaluate(() => window.clip.restore), null);
+  await close();
+});
+
+for (const button of ["ไม่ใช้", "กู้คืน"] as const) {
+  check(`D: the copy that is offered has changed in another tab since: "${button}" does nothing to it, the newer one is offered, and the person answers again`, async () => {
+    const clip = await studio.clip(CLIP);
+    const { a, b, saves, closes, close } = await twoTabs(clip);
+    await cut(a);
+    await isKept(a, '"cut"');
+    await b.reload();
+    await ready(b);
+    await offered(b);
+    const src = await stock(a, clip, 1);
+    await isKept(a, src);
+    // At this very moment the other tab knows nothing of it yet.
+    await b.evaluate((wanted) => window.model.notices.find(({ id }) => id === "newer-subtitles")!.buttons.find(({ name }) => name === wanted)!.run(), button);
+    await land(b);
+    assert.deepEqual([(await copyIn(b, "detailed"))?.unsavedPictures?.windows.length, await offerSays(b)], [1, "การแก้ที่ค้างไว้เพิ่งเปลี่ยนจากอีกหน้าหนึ่ง เลือกอีกครั้ง"]);
+    assert.equal((await onScreen(b)).ends, "dissolve", "nothing of it was brought back");
+    await closes(a);
+    saves(true);
+    await answers(b, button);
+    await nothingOffered(b);
+    if (button === "กู้คืน") {
+      await saved(b);
+      const { brollTransition, windowEdits } = (await clip.draft())!;
+      assert.deepEqual([brollTransition, windowEdits[0]!.src], ["cut", src]);
+    } else await longerThanAWord(b);
+    await isGone(b);
+    await b.reload();
+    await ready(b);
+    assert.deepEqual([await b.evaluate(() => window.clip.restore), (await onScreen(b)).ends], [null, button === "กู้คืน" ? "cut" : "dissolve"]);
+    await close();
+  });
+}
+
+check("D: two tabs offer the same copy. Thrown away in one, the other one brings nothing back, and its offer goes away", async () => {
+  const clip = await studio.clip(CLIP);
+  const { a, b, saves, close } = await twoTabs(clip);
+  await cut(a);
+  await isKept(a, '"cut"');
+  for (const page of [a, b]) {
+    await page.reload();
+    await ready(page);
+    await offered(page);
+  }
+  saves(true);
+  await answers(a, "ไม่ใช้");
+  await answers(b, "กู้คืน");
+  assert.deepEqual([await b.evaluate(() => window.clip.restore), (await onScreen(b)).ends], [null, "dissolve"]);
+  await longerThanAWord(b);
+  assert.deepEqual([(await clip.draft())?.brollTransition, await kept(b)], [undefined, []]);
+  await close();
+});
+
+check("an open tab learns by itself that a copy has come, has changed and is gone, but hears nothing of what another tab is just saving", async () => {
+  const clip = await studio.clip(CLIP);
+  const { a, b, saves, close } = await twoTabs(clip);
+  await cut(a);
+  await until(b, () => window.clip.restore !== null && !window.clip.editor.restorableSubtitleDraft!.unsavedPictures!.windows.length);
+  await stock(a, clip, 1);
+  await until(b, () => window.clip.editor.restorableSubtitleDraft?.unsavedPictures?.windows.length === 1);
+  saves(true);
+  await saved(a);
+  await nothingOffered(b);
+  await b.evaluate(() => {
+    window.left.length = 0;
+    window.setInterval(() => { if (window.clip.restore) window.left.push(true); }, 20);
+  });
+  await act(a, (model) => model.words.setText(0, "บันทึกได้"));
+  await saved(a);
+  await longerThanAWord(b);
+  assert.deepEqual(await b.evaluate(() => window.left), []);
+  await close();
+});
+
+check("both tabs have changes that no server has: each keeps its own beside the other's, and neither hides anything", async () => {
+  const clip = await studio.clip(CLIP);
+  const { a, b, saves, closes, close } = await twoTabs(clip);
+  await cut(a);
+  await isKept(a, '"cut"');
+  const src = await stock(b, clip, 1);
+  await isKept(b, src);
+  const both = (await copyIn(b, "detailed"))!.unsavedPictures!;
+  assert.deepEqual([both.transition, both.windows.length], ["cut", 1]);
+  // Saved in one of them, the other one's still waits.
+  await closes(a, '"cut"');
+  saves(true);
+  await ownIsSaved(b);
+  await until(b, () => window.clip.restore !== null);
+  const left = (await copyIn(b, "detailed"))!.unsavedPictures!;
+  assert.deepEqual([left.transition, left.windows.length], ["cut", 0]);
+  await answers(b, "กู้คืน");
+  await saved(b);
+  const { brollTransition, windowEdits } = (await clip.draft())!;
+  assert.deepEqual([brollTransition, windowEdits[0]!.src], ["cut", src]);
+  await isGone(b);
+  await close();
+});
+
+/** The storage event of another tab has been looked at. */
+const hasLooked = (page: Page) => page.evaluate(() => new Promise((done) => setTimeout(done, 2_500)));
+for (const [name, from, does, more, holds] of [
+  ["a way from picture to picture", "detailed", cut, async () => {}, '"cut"'],
+  ["the same with a picture beside it", "detailed", cut, async (page: Page, clip: StudioClip) => { await stock(page, clip, 1); }, '"cut"'],
+  ["words of the clip page", "clip-page", (page: Page) => typeOnClipPage(page, "พิมพ์ในหน้าคลิป"), async () => {}, "พิมพ์ในหน้าคลิป"],
+] as const) {
+  check(`F: this tab does what a closed one could not save, and takes it back. What the other one left is still there: ${name}`, async () => {
+    const clip = await studio.clip(CLIP);
+    const { a, b, saves, closes, close } = await twoTabs(clip, [from, "detailed"]);
+    const same = (page: Page) => (from === "detailed" ? cut(page) : act(page, (model, text) => model.words.setText(0, text), holds));
+    await does(a);
+    await closes(a, holds);
+    await same(b);
+    await more(b, clip);
+    await hasLooked(b);
+    assert.equal(await b.evaluate(() => window.clip.restore), null, "it says no more than the screen");
+    for (let steps = name.includes("beside") ? 2 : 1; steps > 0; steps -= 1) await undo(b);
+    await offered(b);
+    await isKept(b, holds);
+    assert.deepEqual([(await onScreen(b)).ends, (await copyIn(b, "detailed"))?.unsavedPictures?.windows.length ?? 0], ["dissolve", 0]);
+    await b.reload();
+    await ready(b);
+    await offered(b);
+    assert.equal(await clip.draft(), null, "no server has it");
+    // Done once more by hand and saved, there is nothing left to ask.
+    await same(b);
+    await nothingOffered(b);
+    saves(true);
+    await saved(b);
+    await isGone(b);
+    const { brollTransition, captions } = (await clip.draft())!;
+    assert.equal(from === "detailed" ? brollTransition : captions[0]!.text, from === "detailed" ? "cut" : holds);
+    await close();
+  });
+}
+
+check("G: what is offered changes while it is on screen: the banner says so, and the first press after that throws nothing away", async () => {
+  const clip = await studio.clip(CLIP);
+  const { a, b, closes, close } = await twoTabs(clip);
+  await cut(a);
+  await isKept(a, '"cut"');
+  await b.reload();
+  await ready(b);
+  await offered(b);
+  assert.equal(await offerSays(b), "มีการแก้ค้างไว้ในเครื่องนี้");
+  const src = await stock(a, clip, 1);
+  await closes(a, src);
+  // Nobody has pressed anything: the page has heard of it by itself.
+  await until(b, () => window.clip.editor.restorableSubtitleDraft?.unsavedPictures?.windows.length === 1);
+  assert.equal(await offerSays(b), "การแก้ที่ค้างไว้เพิ่งเปลี่ยนจากอีกหน้าหนึ่ง");
+  await answers(b, "ไม่ใช้");
+  assert.deepEqual([(await copyIn(b, "detailed"))?.unsavedPictures?.windows.length, await offerSays(b)], [1, "การแก้ที่ค้างไว้เพิ่งเปลี่ยนจากอีกหน้าหนึ่ง เลือกอีกครั้ง"]);
+  await answers(b, "ไม่ใช้");
+  await nothingOffered(b);
+  await longerThanAWord(b);
+  await isGone(b);
+  await b.reload();
+  await ready(b);
+  assert.deepEqual([await b.evaluate(() => window.clip.restore), (await onScreen(b)).ends], [null, "dissolve"]);
+  await close();
+});
+
+for (const [name, from, does, holds] of [
+  ["a change of the detailed editor is found again after a reload", "detailed", cut, '"cut"'],
+  ["words of the clip page are held by this page, and leaving is asked about", "clip-page", (page: Page) => typeOnClipPage(page, "พิมพ์ในหน้าคลิป"), "พิมพ์ในหน้าคลิป"],
+] as const) {
+  check(`H: the clip gets a new video while the browser takes no more copies: ${name}`, async () => {
+    const clip = await studio.clip(CLIP);
+    const { a, b, saves, closes, close } = await twoTabs(clip, [from, "detailed"]);
+    await does(a);
+    await closes(a, holds);
+    await b.reload();
+    await ready(b);
+    await offered(b);
+    saves(true);
+    const src = await stock(b, clip, 1);
+    await ownIsSaved(b);
+    // Reading and removing go on as always.
+    const before = await b.evaluate(() => {
+      const { setItem } = Storage.prototype;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith("editor-v2-subtitle-draft:")) throw new DOMException("Quota exceeded", "QuotaExceededError");
+        setItem.call(this, key, value);
+      };
+      return window.clip.baseJobId;
+    });
+    await press(b);
+    await file(b);
+    assert.notEqual(await b.evaluate(() => window.clip.baseJobId), before);
+    assert.equal((await clip.windowsInClip())[1]!.src, src);
+    await isKept(b, holds);
+    await offered(b);
+    if (from === "detailed") {
+      await b.reload();
+      await ready(b);
+      await offered(b);
+    } else {
+      assert.equal(await b.evaluate(() => dispatchEvent(new Event("beforeunload", { cancelable: true }))), false, "leaving loses it, so it is asked");
+    }
+    await answers(b, "กู้คืน");
+    await saved(b);
+    const { brollTransition, captions } = (await clip.draft())!;
+    assert.equal(from === "detailed" ? brollTransition : captions[0]!.text, from === "detailed" ? "cut" : holds);
+    await isGone(b);
+    assert.equal(await b.evaluate(() => dispatchEvent(new Event("beforeunload", { cancelable: true }))), true);
+    await b.reload();
+    await ready(b);
+    assert.equal(await b.evaluate(() => window.clip.restore), null);
+    await close();
+  });
+}
+
+/** Not one more letter fits into this browser. */
+const fill = (page: Page) => page.evaluate(() => {
+  let text = "";
+  for (let more = 2 ** 23; more >= 1; more = Math.floor(more / 2)) {
+    try { localStorage.setItem("full", text + "x".repeat(more)); text += "x".repeat(more); } catch { /* less */ }
+  }
+  try { localStorage.setItem("full", `${text}x`); return false; } catch { return true; }
+});
+const journal = (page: Page) => page.evaluate(() => {
+  const [, value] = Object.entries(localStorage).find(([key]) => key.startsWith("editor-v2-broll-apply:")) ?? [];
+  return value ? JSON.parse(value) as { jobId: string | null; expectedPendingRevision: unknown; brollTransition?: string; draftEdits: unknown[] } : null;
+});
+
+/** An order of the detailed editor that was cut off with nothing saved: the journal is all there is of it. */
+async function cutOffOrder(clip: StudioClip, how: "press" | "refused" | "failed") {
+  let src = "";
+  let hangs = false;
+  let cutOff = how !== "press";
+  let key = "";
+  const jobId = "job-that-failed";
+  const opened = await unsavedInDetail(clip, async (at) => { src = await stock(at, clip, 1); await cut(at); }, ({ method, path, body }) => {
+    // Its order still goes out while the page closes: here it does not arrive.
+    if (hangs && (path === "/api/videos/jobs" || (method === "PUT" && path.endsWith("/subtitle-draft")))) return "never";
+    if (path === `/api/videos/jobs/${jobId}`) {
+      return cutOff ? "never" : { status: 200, body: { id: jobId, projectId: clip.id, idempotencyKey: key, status: "failed", errorMessage: "render failed" } };
+    }
+    if (!cutOff || method !== "POST" || path !== "/api/videos/jobs") return undefined;
+    key = (body as { idempotencyKey: string }).idempotencyKey;
+    return how === "refused" ? "cut" : { status: 202, body: { jobId, projectId: clip.id, idempotencyKey: key } };
+  });
+  const { page, go } = opened;
+  hangs = how === "press";
+  await press(page);
+  await until(page, (wanted) => Object.entries(localStorage).some(([name, value]) => name.startsWith("editor-v2-broll-apply:")
+    && (wanted === "press" ? value.includes('"unsent"') : wanted === "refused" ? !value.includes('"unsent"') : value.includes("job-that-failed"))), how);
+  const then = await page.evaluate(() => Object.entries(localStorage).filter(([key]) => !key.startsWith("editor-v2-subtitle-draft:")));
+  await go("/nowhere");
+  await page.evaluate((all) => { localStorage.clear(); for (const [key, value] of all) localStorage.setItem(key, value); }, then);
+  hangs = false;
+  cutOff = false;
+  opened.saves(true);
+  return { ...opened, src };
+}
+const WAITING = "มีการแก้จากหน้าปรับแบบละเอียดที่ยังไม่ได้บันทึก";
+
+for (const how of ["press", "refused", "failed"] as const) {
+  check(`E: the browser is full, and an order of the detailed editor ${{ press: "never went out", refused: "is refused", failed: "comes to nothing" }[how]}: it stays, the clip page says so and works as ever, and with room again it all comes back`, async () => {
+    const clip = await studio.clip(CLIP);
+    fullHour(clip);
+    const { page, requests, go, onClipPage, detail, close, src } = await cutOffOrder(clip, how);
+    assert.equal(await fill(page), true, "there is no room");
+    const asked = requests.length;
+    await onClipPage();
+    await until(page, () => !window.clip.puttingPicturesIn && window.clip.detailedEdits !== null);
+    const { jobId, brollTransition, draftEdits } = (await journal(page))!;
+    assert.deepEqual([jobId, brollTransition, draftEdits.length, await kept(page)], [null, "cut", 1, []]);
+    // Ordinary work goes on, and nothing of the order goes with it.
+    await typeOnClipPage(page, "พิมพ์ในหน้าคลิป");
+    await until(page, () => window.clip.save === "saved" && window.clip.captions[0]!.text === "พิมพ์ในหน้าคลิป");
+    assert.equal((await askForFile(page)).ok, true);
+    await file(page);
+    assert.ok(orders(requests.slice(asked)).filter(({ mode }) => mode === "broll-rerender").every(({ mustBeFree }) => mustBeFree === true));
+    assert.deepEqual([(await clip.draft())?.windowEdits.length ?? 0, await spent(clip)], [0, { ...NOTHING, fileJobs: 1, files: 1 }]);
+    // The clip has another video by now, and there is still no room.
+    await go(`/clip/${clip.id}`);
+    await until(page, (words) => document.body.innerText.replace(/\s+/g, "").includes(words), WAITING);
+    assert.ok(await journal(page));
+    // Room again: it is tried once more, and has its place.
+    await page.evaluate(() => localStorage.removeItem("full"));
+    await onClipPage();
+    await until(page, () => window.clip.detailedEdits !== null);
+    assert.deepEqual([await journal(page), await kept(page)], [null, ["detailed"]]);
+    await detail();
+    await offered(page);
+    await answers(page, "กู้คืน");
+    await saved(page);
+    const draft = (await clip.draft())!;
+    assert.deepEqual([draft.windowEdits[0]!.src, draft.brollTransition, draft.captions[0]!.text, Boolean(draft.freeOnly)], [src, "cut", "พิมพ์ในหน้าคลิป", true]);
+    await isGone(page);
+    await close();
+  });
+}
+
+for (const how of ["press", "refused"] as const) {
+  check(`E: the same in the old editor, ${how === "press" ? "before the order went out" : "with the refusal"}: it stays, nothing of it becomes that page's own, and with room again it is kept`, async () => {
+    const clip = await studio.clip(CLIP);
+    fullHour(clip);
+    const { page, go, detail, close, src } = await cutOffOrder(clip, how);
+    await fill(page);
+    const old = async () => {
+      await go(as(clip, "old-editor"));
+      await until(page, () => window.old?.editor.videoRef.current != null && !window.old.editor.applyingWindows && window.old.editor.detailedEdits !== null);
+    };
+    await old();
+    assert.deepEqual([(await journal(page))?.draftEdits.length, await kept(page), await page.evaluate(() => window.old.editor.pendingBrollEditCount)], [1, [], 0]);
+    await page.evaluate(() => localStorage.removeItem("full"));
+    await old();
+    assert.deepEqual([await journal(page), await kept(page)], [null, ["detailed"]]);
+    await detail();
+    await offered(page);
+    await answers(page, "กู้คืน");
+    await saved(page);
+    assert.deepEqual([(await clip.draft())!.windowEdits[0]!.src, await spent(clip)], [src, NOTHING]);
+    await close();
+  });
+}
+
+check("E: the same in the detailed editor itself: without room the order stays until the server has its pictures", async () => {
+  const clip = await studio.clip(CLIP);
+  fullHour(clip);
+  const { page, detail, saves, close, src } = await cutOffOrder(clip, "press");
+  saves(false);
+  await fill(page);
+  await detail();
+  await until(page, () => window.clip.windows.some(({ edit }) => edit !== null) && !window.clip.puttingPicturesIn);
+  assert.ok(await journal(page));
+  assert.equal((await onScreen(page)).src, src);
+  saves(true);
+  await until(page, () => window.model.save.state === "saved");
+  const { windowEdits, brollTransition } = (await clip.draft())!;
+  assert.deepEqual([windowEdits[0]!.src, brollTransition], [src, "cut"]);
+  await until(page, () => !Object.keys(localStorage).some((key) => key.startsWith("editor-v2-broll-apply:")));
+  assert.deepEqual(await kept(page), []);
+  await close();
+});
+
+check("E: thrown away on the clip page while there is no room for it, it is gone, and nobody asks again", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, go, detail, close } = await cutOffOrder(clip, "press");
+  await fill(page);
+  await go(`/clip/${clip.id}`);
+  await reads(page, WAITING);
+  await pressed(page, "ทิ้ง");
+  await until(page, (words) => !document.body.innerText.replace(/\s+/g, "").includes(words), WAITING);
+  assert.deepEqual([await journal(page), await kept(page)], [null, []]);
+  await page.evaluate(() => localStorage.removeItem("full"));
+  await detail();
+  assert.deepEqual([await page.evaluate(() => window.clip.restore), (await onScreen(page)).ends, await clip.draft()], [null, "dissolve", null]);
+  await close();
+});
+
 // ── The file is made of what the person sees ───────────────────────────────
 
 const ASKED = { step: "ask", note: "คลิปนี้ถูกแก้จากที่อื่น ดูแล้วกดอีกครั้ง" };
