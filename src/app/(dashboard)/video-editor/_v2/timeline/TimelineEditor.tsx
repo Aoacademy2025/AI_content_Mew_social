@@ -193,7 +193,8 @@ function Computer({ model, session, parts }: TimelineEditorProps) {
   const sizes: Record<string, string> = {};
   // One side was dragged: the other one has the rest, and gives way down to its least. The clip never does.
   const theRest = ({ min, max }: typeof list) => `minmax(${min}px, ${max}px)`;
-  if (list.px !== null || panel.px !== null) {
+  const resized = (wide && list.px !== null) || panel.px !== null;
+  if (resized) {
     sizes["--te-list"] = list.px === null ? theRest(list) : `${list.px}px`;
     sizes["--te-side"] = panel.px === null ? theRest(panel) : `${panel.px}px`;
   }
@@ -201,7 +202,9 @@ function Computer({ model, session, parts }: TimelineEditorProps) {
   return (
     <div ref={grid} className="te-grid" data-wide={wide || undefined} style={sizes as CSSProperties}>
       {top}
-      <section className="te-clip" aria-label="คลิป"><ClipStage model={model} session={session} phone={false} /></section>
+      <section className="te-clip" aria-label="คลิป" style={resized ? { minWidth: CLIP_PX.width } : undefined}>
+        <ClipStage model={model} session={session} phone={false} />
+      </section>
       {rest}
     </div>
   );
