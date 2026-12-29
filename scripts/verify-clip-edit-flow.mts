@@ -816,6 +816,26 @@ async function theNewLook(page: Page) {
   await page.waitForSelector("[data-editor-timeline]", { timeout });
 }
 
+async function postPhase(page: Page, clip: StudioClip) {
+  await page.evaluate(() => { window.__editor = undefined!; });
+  await goTo(page, `/video-editor?projectId=${clip.id}&detail=1`);
+  await page.waitForSelector("[data-editor-timeline]", { timeout });
+  await until(page, () => !!window.__editor?.videoRef.current?.readyState);
+}
+
+check("Late headline starts and seeks at its own time on the present timeline", async () => {
+  const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: true, headline: "แมว", durationMs: 3000, startMs: 6000, timeChosen: true } } });
+  const { page, close } = await visit(clip);
+  try {
+    await postPhase(page, clip);
+    const title = '[data-editor-timeline] [title^="พาดหัว "]';
+    const mask = '[title="ช่วงนี้ซับถูกซ่อนใต้พาดหัว"]';
+    for (const part of [title, mask]) assert.equal(await page.$eval(part, node => (node as HTMLElement).style.left), "348px");
+    await page.click(title);
+    assert.equal(await page.evaluate(() => window.__editor.timeMs), 6000);
+  } finally { await close(); }
+});
+
 check("the detailed editor and back: a picture that is changed there is here, and one from here is there", async () => {
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip);
