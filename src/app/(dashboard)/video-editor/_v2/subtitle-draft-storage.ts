@@ -433,22 +433,18 @@ function olderSubtitleDraftKeys(storage: StorageLike, preserveKeys: ReadonlySet<
   }
 }
 
-/** What the copy holds decides its place, not `scope.detailed`. `alone`: whatever is in the other place is in it too, or
- *  was answered for, so that goes. */
+/** What the copy holds decides its place, not `scope.detailed`. `evict: false`: without room it is not written, and nothing
+ *  else is thrown away for it. */
 export function writeSubtitleDraft(
   storage: StorageLike | null,
   scope: SubtitleDraftScope,
   state: Omit<SubtitleDraftState, "pictures"> & UnsavedPictures,
   now = Date.now(),
-  options?: { preserveKeys?: readonly string[]; alone?: boolean },
+  options?: { preserveKeys?: readonly string[]; evict?: boolean },
 ): boolean {
   const detailed = isForDetailedEditor(state);
   const key = subtitleDraftKey({ ...scope, detailed });
   if (!storage || !key || typeof scope.jobId !== "string") return false;
-  const written = () => {
-    if (options?.alone) clearSubtitleDraft(storage, { ...scope, detailed: !detailed });
-    return true;
-  };
   const normalizedJobId = scope.jobId.trim();
   const payload = parseStoredSubtitleDraft(
     {
@@ -470,14 +466,15 @@ export function writeSubtitleDraft(
   const serialized = JSON.stringify(payload);
   if (utf8ByteLength(serialized) > SUBTITLE_DRAFT_MAX_BYTES) {
     // Without its pictures it would be an ordinary copy, and might take the place of another one.
-    if (!state.unsavedPictures || (detailed && !options?.alone)) return false;
+    if (!state.unsavedPictures || detailed) return false;
     // The words are never given up for the pictures.
     return writeSubtitleDraft(storage, scope, { ...state, unsavedPictures: undefined, onlyPictures: undefined }, now, options);
   }
   try {
     storage.setItem(key, serialized);
-    return written();
+    return true;
   } catch {
+    if (options?.evict === false) return false;
     // Best-effort quota recovery: evict corrupt/oldest subtitle drafts one by one (never touch
     // unrelated app keys, what waits for the detailed editor, or explicitly preserved keys such
     // as a re-key source) until the write fits. SecurityError / disabled storage returns false without throwing.
@@ -487,7 +484,7 @@ export function writeSubtitleDraft(
       try {
         storage.removeItem(oldKey);
         storage.setItem(key, serialized);
-        return written();
+        return true;
       } catch {
         // Keep evicting older subtitle drafts until space frees up or candidates run out.
       }
