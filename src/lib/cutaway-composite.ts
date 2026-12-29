@@ -68,7 +68,7 @@ export type CutawayCompositeOptions = {
 const PRESENTER_COVER_SCALE =
   "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1";
 
-function applyDissolveLeadIn(
+export function applyDissolveLeadIn(
   ranges: readonly CutawayPersonRange[],
   leadInSec: number | undefined,
 ): CutawayPersonRange[] {
