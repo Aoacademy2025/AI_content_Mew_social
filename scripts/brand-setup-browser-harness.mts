@@ -28,7 +28,7 @@ const bundled = await build({
         ? `import React from 'react'; export default function Link(props){return <a {...props}/>}`
         : args.path === "next/navigation"
           ? `export function useRouter(){return {push:(url)=>window.location.assign(url)}}`
-          : `export async function fetchMe(){const p=new URLSearchParams(window.location.search).get('plan')||'PRO';return {id:'fixture-user',plan:p,effectivePlan:p,heroScriptAllowed:p!=='FREE'}}` }));
+          : `export async function fetchMe(){const p=new URLSearchParams(window.location.search).get('plan')||'PRO';return {id:'fixture-user',plan:p,effectivePlan:p,heroScriptAllowed:p!=='FREE'}} export { fetchMe as askMe };` }));
   } }],
 });
 const js = bundled.outputFiles[0].text;

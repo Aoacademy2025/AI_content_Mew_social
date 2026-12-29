@@ -55,10 +55,11 @@ import { SaveProjectLookPrompt } from "./src/app/(dashboard)/video-editor/_v2/Sa
 import { ClipGate } from "./src/components/clip/clip-gate";
 
 // The long waits of a page (asking how far a job is, saving once more) are eight times shorter here. Not how long one tab
-// gives another to save (COPY_SETTLES_MS): the save itself is no faster.
+// gives another to save (COPY_SETTLES_MS), or the opening preview's 12 s
+// watchdog. A save and three seconds of actual video still take real time.
 for (const name of ["setTimeout", "setInterval"]) {
   const real = window[name].bind(window);
-  window[name] = (run, ms, ...given) => real(run, ms >= 2000 && ms <= 30000 && ms !== 2500 ? ms / 8 : ms, ...given);
+  window[name] = (run, ms, ...given) => real(run, ms >= 2000 && ms <= 30000 && ms !== 2500 && ms !== 12000 ? ms / 8 : ms, ...given);
 }
 window.models = new Set();
 window.gone = [];
