@@ -32,12 +32,15 @@ export const LINES = ["แมวขี้เกียจ นอนทั้ง�
 export const CLIP: StudioClipOptions = { lines: LINES, durationMs: 18_000 };
 
 const view = String.raw`
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Toaster } from "sonner";
 import { usePathname, useSearchParams } from "next/navigation";
 import { PARTS, TimelineEditorPage } from "./src/app/(dashboard)/video-editor/_v2/timeline/TimelineEditorPage";
+import { ClipStage } from "./src/app/(dashboard)/video-editor/_v2/timeline/ClipStage";
+import { PhoneClipPreview } from "./src/app/(dashboard)/video-editor/_v2/timeline/phone/PhoneClipPreview";
 import { useClipSession } from "./src/app/(dashboard)/video-editor/_v2/use-clip-session";
 import { usePostPhaseEditor } from "./src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor";
+import { ClipGate } from "./src/components/clip/clip-gate";
 
 // The long waits of a page (asking how far a job is, saving once more) are eight times shorter here.
 for (const name of ["setTimeout", "setInterval"]) {
@@ -60,7 +63,14 @@ const Film = ({ session }) => {
     onPlay={() => player.setPlaying(true)} onPause={() => player.setPlaying(false)} onEnded={() => player.setPlaying(false)}
     onSeeking={(event) => window.jumps.push(event.currentTarget.currentTime)} onError={player.onVideoError} />;
 };
-Object.assign(PARTS, { TopBar: Probe, ClipStage: Film, Notices: ({ model }) => { window.model = model; return <i data-notices={model.conflict ? "conflict" : ""} />; } });
+/** "film=desktop" and "film=phone" in the address: the film as the page has it there, not the plain one. */
+const FILMS = { desktop: ClipStage, phone: PhoneClipPreview };
+const Stage = (given) => {
+  const [Real] = useState(() => FILMS[new URLSearchParams(location.search).get("film")]);
+  window.clip = given.session;
+  return Real ? <div style={{ width: 270, height: 480 }}><Real {...given} /></div> : <Film session={given.session} />;
+};
+Object.assign(PARTS, { TopBar: Probe, ClipStage: Stage, Notices: ({ model }) => { window.model = model; return <i data-notices={model.conflict ? "conflict" : ""} />; } });
 
 /** The session as the clip pages open it. */
 const ClipPage = ({ projectId }) => {
@@ -85,6 +95,8 @@ const View = () => {
   const projectId = useSearchParams().get("projectId");
   if (usePathname() === "/clip-page") return <ClipPage key={projectId} projectId={projectId} />;
   if (usePathname() === "/old-editor") return <OldEditor key={projectId} />;
+  // A clip's own page, as a person sees it.
+  if (usePathname().startsWith("/clip/")) return <ClipGate projectId={usePathname().slice(6)} page="finished" />;
   if (usePathname() !== "/video-editor" || !projectId || projectId === "sample-clip") return <main data-clip-page="away">another page</main>;
   return <div data-clip-page="detailed" className="flex min-h-0 flex-1 flex-col"><Toaster /><TimelineEditorPage key={projectId} projectId={projectId} onLeave={onLeave} /></div>;
 };`;
@@ -119,11 +131,11 @@ export async function openTimelineStudio(options: { charges?: boolean } = {}) {
     });
     await land(page);
   };
-  async function visit(clip: StudioClip, { answer, open = true, ...options }: { answer?: Answerer; netErrors?: boolean; open?: boolean } = {}): Promise<Visit> {
+  async function visit(clip: StudioClip, { answer, open = true, film, ...options }: { answer?: Answerer; netErrors?: boolean; open?: boolean; film?: "desktop" | "phone" } = {}): Promise<Visit> {
     const opened = await harness.open("ready", { answer: answer ?? clip.answer, size: [1440, 900], ...options });
     const { page } = opened;
     await studio.serveMedia(page);
-    await page.evaluate((to) => window.__go(to), addressOf(clip));
+    await page.evaluate((to) => window.__go(to), `${addressOf(clip)}${film ? `&film=${film}` : ""}`);
     if (open) await ready(page);
     const again = async () => {
       let asked = false;

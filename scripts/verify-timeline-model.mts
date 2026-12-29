@@ -746,4 +746,90 @@ check("the first three seconds: played from the start, then back where the perso
   await close();
 });
 
+// ── What is heard ──────────────────────────────────────────────────────────
+
+/** Gives the voice and the song something to play, and writes down every time the film's own sound is let out. */
+const listenIn = (page: Page) => page.evaluate(() => {
+  const RATE = 8_000;
+  const wav = new Uint8Array(44 + RATE * 20).fill(128);
+  const head = new DataView(wav.buffer);
+  const word = (at: number, text: string) => [...text].forEach((letter, place) => { wav[at + place] = letter.charCodeAt(0); });
+  word(0, "RIFF"); head.setUint32(4, wav.length - 8, true); word(8, "WAVEfmt "); head.setUint32(16, 16, true);
+  head.setUint16(20, 1, true); head.setUint16(22, 1, true); head.setUint32(24, RATE, true); head.setUint32(28, RATE, true);
+  head.setUint16(32, 1, true); head.setUint16(34, 8, true); word(36, "data"); head.setUint32(40, wav.length - 44, true);
+  const quiet = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+  const film = window.clip.player.videoRef.current!;
+  const sounds: HTMLAudioElement[] = [];
+  const letOut: string[] = [];
+  const muted = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "muted")!;
+  Object.defineProperty(film, "muted", {
+    get: () => muted.get!.call(film), set: (to: boolean) => { if (!to && film.muted) letOut.push(`at ${film.currentTime}`); muted.set!.call(film, to); },
+  });
+  const Real = window.Audio;
+  window.Audio = function Sound() {
+    const sound = new Real();
+    Object.defineProperty(sound, "src", { set: () => sound.setAttribute("src", quiet) });
+    sounds.push(sound);
+    return sound;
+  } as unknown as typeof Audio;
+  Object.assign(window, { heard: { film, sounds, letOut } });
+});
+type Heard = { heard: { film: HTMLVideoElement; sounds: HTMLAudioElement[]; letOut: string[] } };
+for (const film of ["desktop", "phone"] as const) {
+  check(`mute and loudness on the ${film}: of the film, of voice and song beside it, and of the film again when the voice fails`, async () => {
+    const clip = await studio.clip({ ...CLIP, config: { bgmFile: "/music/calm.mp3", bgmVolume: .3 } });
+    const { page, close } = await visit(clip, { answer: withSongs(clip), film });
+    await listenIn(page);
+    const now = () => page.evaluate(() => {
+      const { film, sounds: [voice] } = (window as unknown as Heard).heard;
+      const { muted, volume } = window.model.transport;
+      return { shown: [muted, volume], film: [film.muted, film.volume], voice: voice ? [voice.muted, voice.volume] : null };
+    });
+    const loudness = (to: number) => act(page, ({ transport }, volume) => transport.setVolume(volume), to);
+    const mute = (to: boolean) => act(page, ({ transport }, muted) => transport.setMuted(muted), to);
+    const isHeard = (sound: "film" | "voice", want: [boolean, number]) => page.waitForFunction((which, muted, volume) => {
+      const { film, sounds } = (window as unknown as Heard).heard;
+      const [one, other] = which === "film" ? [film, sounds[0]] : [sounds[0]!, film];
+      return !one.paused && one.muted === muted && one.volume === volume && (!other || other.paused || other.muted);
+    }, { timeout: 8_000 }, sound, ...want).catch(async () => { throw new Error(`wanted ${sound} ${want.join(" ")}, not ${JSON.stringify(await now())}`); });
+
+    // The film itself.
+    await act(page, ({ transport }) => transport.toggle());
+    await isHeard("film", [false, 1]);
+    await loudness(.61);
+    await isHeard("film", [false, .61]);
+    await mute(true);
+    await isHeard("film", [true, .61]);
+    assert.deepEqual((await now()).shown, [true, .61]);
+    await mute(false);
+    await isHeard("film", [false, .61]);
+
+    // Another song: the voice and the song play beside the film, which stays quiet all the time.
+    await act(page, ({ music }) => music.set({ track: "/music/drums.mp3" }));
+    await isHeard("voice", [false, .61]);
+    await page.evaluate(() => { (window as unknown as Heard).heard.letOut.length = 0; });
+    await loudness(.45);
+    await isHeard("voice", [false, .45]);
+    await mute(true);
+    await page.waitForFunction(() => (window as unknown as Heard).heard.sounds[0]!.muted, { timeout: 8_000 });
+    await mute(false);
+    await isHeard("voice", [false, .45]);
+    assert.deepEqual((await now()).shown, [false, .45]);
+    assert.deepEqual(await page.evaluate(() => (window as unknown as Heard).heard.letOut), [], "the voice was heard twice");
+
+    // The voice cannot be played: the film is heard again, as loud as it was asked for.
+    await page.evaluate(() => { (window as unknown as Heard).heard.sounds[0]!.dispatchEvent(new Event("error")); });
+    await isHeard("film", [false, .45]);
+    await mute(true);
+    await isHeard("film", [true, .45]);
+    await mute(false);
+    await loudness(.7);
+    await isHeard("film", [false, .7]);
+    await act(page, ({ music }) => music.backToFirst!.run());
+    await isHeard("film", [false, .7]);
+    assert.deepEqual((await now()).shown, [false, .7]);
+    await close();
+  });
+}
+
 await harness.finish();

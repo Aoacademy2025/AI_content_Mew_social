@@ -1100,7 +1100,8 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
   };
   const select = (selection: TimelineSelection | null) => {
     const card: (ClipSpan & { id: string }) | undefined = selection ? cardsOf(selection.row).find(({ id }) => id === selection.id) : undefined;
-    set({ selection: card ? selection : null, ...(card && TAB_OF[selection!.row] ? { tab: TAB_OF[selection!.row] } : {}) });
+    if (selection && !card) return;
+    set({ selection, ...(card && TAB_OF[selection!.row] ? { tab: TAB_OF[selection!.row] } : {}) });
     if (card && (timeMs < card.startMs || timeMs >= card.endMs)) goTo(card.startMs ? card.startMs + 20 : 0);
   };
 
