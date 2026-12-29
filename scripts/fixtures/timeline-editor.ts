@@ -386,11 +386,23 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
   const clock = { now: () => timeMs, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; } };
   /** The model is another one only when the red line changed what can be pressed. */
   let pressed = "";
+  let seekingFilm = false;
   /** One jump at a time: Chrome never arrives when a film is sent somewhere else and back while it is still on its way. */
   const windFilm = () => {
     const film = videoRef.current;
-    if (film?.seeking) film.addEventListener("seeked", windFilm, { once: true });
-    else if (film && film.currentTime !== timeMs / 1_000) film.currentTime = timeMs / 1_000;
+    if (!film) return;
+    if (film.seeking) {
+      seekingFilm = true;
+      film.addEventListener("seeked", windFilm, { once: true });
+      return;
+    }
+    if (Math.abs(film.currentTime - timeMs / 1_000) > 0.01) {
+      seekingFilm = true;
+      film.addEventListener("seeked", () => { seekingFilm = false; windFilm(); }, { once: true });
+      film.currentTime = timeMs / 1_000;
+    } else {
+      seekingFilm = false;
+    }
   };
   const stand = (ms: number, wind: boolean) => {
     timeMs = Math.round(Math.max(0, Math.min(endMs(), ms)));
@@ -1106,7 +1118,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
       agentChanges: facts.agent ? { windows: [clip.windows[1].index], text: [clip.captions[4]], other: ["headline"] } : null,
       player: {
         ...base.player, timeMs, playing: desk.playing, previewMuted: desk.muted, brollTransitionDefault: clip.transitionDefault,
-        setTimeMs: (next) => goTo(typeof next === "function" ? next(timeMs) : next, false), setPlaying: (next) => set({ playing: typeof next === "function" ? next(desk.playing) : next }),
+        setTimeMs: (next) => { if (!seekingFilm) goTo(typeof next === "function" ? next(timeMs) : next, false); }, setPlaying: (next) => set({ playing: typeof next === "function" ? next(desk.playing) : next }),
         togglePreviewMute: () => set({ muted: !desk.muted }),
         ...shownBy(clip),
       },

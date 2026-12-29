@@ -8,7 +8,7 @@
  * Implements `ClipStageProps` so `PhoneEditor` can receive either this component (task 8a) or the
  * shared `ClipStage` (task 8b) through `parts.ClipStage`.
  */
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SubtitleFonts } from "@/components/subtitle-fonts";
 import { AvatarAdjustOverlay } from "../../AvatarAdjustOverlay";
 import { HeadlineHookPreview } from "../../HeadlineHookPreview";
@@ -22,6 +22,7 @@ import type { ClipStageProps } from "../types";
 const NO_CAPTIONS: V2Caption[] = [];
 /** Minimum virtual width for subtitle rendering so 1080px typography scales smoothly into small phone frames. */
 const SUBS_SCALE_BASE_PX = 340;
+const SEEK_TOLERANCE_MS = 100;
 const noop = () => {};
 
 export function PhoneClipPreview({ model, session }: ClipStageProps) {
@@ -35,6 +36,19 @@ export function PhoneClipPreview({ model, session }: ClipStageProps) {
 
   const stageRef = useRef<HTMLDivElement>(null);
   const [subScale, setSubScale] = useState(1);
+
+  // Track the latest clock target so a stale `timeupdate` from an older seek cannot overwrite a newer jump.
+  const pendingSeekMsRef = useRef<number | null>(null);
+  useEffect(() => {
+    const syncClock = () => {
+      const targetMs = model.transport.clock.now();
+      const video = videoRef.current;
+      if (video && Math.abs(video.currentTime * 1_000 - targetMs) > SEEK_TOLERANCE_MS) {
+        pendingSeekMsRef.current = targetMs;
+      }
+    };
+    return model.transport.clock.subscribe(syncClock);
+  }, [model.transport.clock, videoRef]);
 
   useLayoutEffect(() => {
     const node = stageRef.current;
@@ -65,7 +79,24 @@ export function PhoneClipPreview({ model, session }: ClipStageProps) {
         aria-label={model.name || "วิดีโอตัวอย่าง"}
         playsInline
         muted={model.transport.muted}
-        onTimeUpdate={(event) => player.setTimeMs(event.currentTarget.currentTime * 1_000)}
+        onTimeUpdate={(event) => {
+          const video = event.currentTarget;
+          if (video.seeking) return;
+          const videoMs = video.currentTime * 1_000;
+          const desiredMs = model.transport.clock.now();
+          const pendingMs = pendingSeekMsRef.current;
+          // Ignore a lagged timeupdate from an older jump while a newer seek is still pending.
+          if (pendingMs !== null && Math.abs(videoMs - pendingMs) > SEEK_TOLERANCE_MS) return;
+          if (video.paused && Math.abs(videoMs - desiredMs) > SEEK_TOLERANCE_MS) return;
+          pendingSeekMsRef.current = null;
+          player.setTimeMs(videoMs);
+        }}
+        onSeeked={(event) => {
+          const videoMs = event.currentTarget.currentTime * 1_000;
+          if (pendingSeekMsRef.current !== null && Math.abs(videoMs - pendingSeekMsRef.current) <= SEEK_TOLERANCE_MS) {
+            pendingSeekMsRef.current = null;
+          }
+        }}
         onPlay={() => player.setPlaying(true)}
         onPause={() => player.setPlaying(false)}
         onVolumeChange={(event) => player.onPreviewVideoVolumeChange(event.currentTarget)}
