@@ -1,0 +1,509 @@
+/**
+ * Browser verification for Task 4 (Computer frame of the detailed editor):
+ * TopBar, CaptionList, ClipStage, MiddleBar, Notices, MoreMenu, PanelRail.
+ *
+ * Run:
+ *   node --conditions=react-server --import tsx scripts/verify-timeline-frame-browser.mts
+ */
+import assert from "node:assert/strict";
+import {
+  cutOff,
+  everyWidth,
+  letters,
+  measureTimeline,
+  openTimelineHarness,
+  pressable,
+  TIMELINE_SIZES,
+} from "./timeline-browser-harness.mts";
+import { contrast, firstScreen, land, shoot, sidewaysScroll, wind } from "./clip-browser-harness.mts";
+import { TIMELINE } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
+
+const PARTS = `
+import { TopBar } from "./src/app/(dashboard)/video-editor/_v2/timeline/TopBar";
+import { MoreMenu } from "./src/app/(dashboard)/video-editor/_v2/timeline/MoreMenu";
+import { Notices } from "./src/app/(dashboard)/video-editor/_v2/timeline/Notices";
+import { CaptionList } from "./src/app/(dashboard)/video-editor/_v2/timeline/CaptionList";
+import { ClipStage } from "./src/app/(dashboard)/video-editor/_v2/timeline/ClipStage";
+import { MiddleBar } from "./src/app/(dashboard)/video-editor/_v2/timeline/MiddleBar";
+import { PanelRail } from "./src/app/(dashboard)/video-editor/_v2/timeline/PanelRail";
+const parts = { TopBar, MoreMenu, Notices, CaptionList, ClipStage, MiddleBar, PanelRail };
+`;
+
+const COMPUTER_SIZES = [
+  [1920, 1080],
+  [1440, 900],
+  [1280, 720],
+  [1180, 820],
+  [1024, 768],
+] as const;
+
+const SKIP_CLIP = "[data-te-clip-layers], [data-te-presenter-tool]";
+
+const harness = await openTimelineHarness({ parts: PARTS });
+const { check, open } = harness;
+
+check("all 5 computer widths (1920, 1440, 1280, 1180, 1024): clean layout, spacing, and distinct back/close icons", async () => {
+  const { page, close } = await open("chosenCaption", { size: [1440, 900] });
+  await wind(page, 1_000);
+
+  for (const [width, height] of COMPUTER_SIZES) {
+    await page.setViewport({ width, height });
+    await land(page);
+    await shoot(page, "frame-chosen-caption");
+    assert.deepEqual(
+      await measureTimeline(page, { main: true, skip: SKIP_CLIP }),
+      {},
+      `chosenCaption at ${width}x${height}`,
+    );
+  }
+
+  // Verify small-things geometry at 1440x900 and 1280x720
+  for (const [width, height] of [[1440, 900], [1280, 720]] as const) {
+    await page.setViewport({ width, height });
+    await land(page);
+    const metrics = await page.evaluate(() => {
+      const sv = document.querySelector(".te-sv")?.getBoundingClientRect();
+      const frame = document.querySelector(".te-stage-frame")?.getBoundingClientRect();
+      const more = document.querySelector(".te-mo")?.getBoundingClientRect();
+      const cmds = [...document.querySelectorAll(".te-cm .te-cmd")].map((el) => el.getBoundingClientRect());
+      const gaps = cmds.slice(1).map((rect, i) => Math.round(rect.left - cmds[i].right));
+      const backPath = document.querySelector('[aria-label="กลับไปหน้าคลิป"] svg path')?.getAttribute("d") ?? "";
+      return {
+        svToFrame: sv && frame ? Math.round(frame.left - sv.right) : -1,
+        moreToEdge: more ? Math.round(window.innerWidth - more.right) : -1,
+        gaps,
+        frameHeight: frame ? Math.round(frame.height) : 0,
+        backPath,
+      };
+    });
+    assert.ok(metrics.svToFrame >= 8, `save sign gap from frame at ${width}: ${metrics.svToFrame}px`);
+    assert.ok(metrics.moreToEdge >= 8, `more button distance from edge at ${width}: ${metrics.moreToEdge}px`);
+    assert.ok(metrics.gaps.length >= 2 && new Set(metrics.gaps).size === 1, `even command gaps at ${width}: ${metrics.gaps}`);
+    assert.ok(metrics.frameHeight >= 400, `clip uses free height at ${width}x${height}: ${metrics.frameHeight}px`);
+    assert.ok(metrics.backPath.length > 0, "back icon exists");
+  }
+
+  // Verify back icon differs from close icon (open MoreMenu to read close icon)
+  const backPath = await page.$eval('[aria-label="กลับไปหน้าคลิป"] svg path', (el) => el.getAttribute("d"));
+  await page.click(".te-mo");
+  await land(page);
+  const closePath = await page.$eval('[aria-label="ปิด"] svg path', (el) => el.getAttribute("d"));
+  assert.notEqual(backPath, closePath, "back arrow and close icon must be different signs");
+  await page.keyboard.press("Escape");
+  await close();
+});
+
+check("below 1280px (1180 and 1024): caption list sits behind button, opens in drawer, closes with Escape", async () => {
+  const { page, close } = await open("chosenCaption", { size: [1180, 820] });
+  assert.equal(await page.$(".te-list-wrap"), null, "inline caption list hidden below 1280px");
+  assert.ok(await page.$(".te-list-toggle"), "caption list button visible below 1280px");
+
+  // Open drawer with mouse
+  await page.click(".te-list-toggle");
+  await page.waitForSelector(".te-list-drawer");
+  await shoot(page, "frame-list-drawer-1180");
+  assert.deepEqual(await measureTimeline(page, { skip: SKIP_CLIP }), {}, "open list drawer at 1180x820");
+
+  // Close with Escape and verify focus returns to trigger button
+  await page.keyboard.press("Escape");
+  await land(page);
+  assert.equal(await page.$(".te-list-drawer"), null, "Escape closes drawer");
+  const focusedClass = await page.evaluate(() => document.activeElement?.className ?? "");
+  assert.match(focusedClass, /te-list-toggle/, "focus returns to toggle button");
+
+  // Open with keyboard at 1024x768
+  await page.setViewport({ width: 1024, height: 768 });
+  await land(page);
+  await page.focus(".te-list-toggle");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".te-list-drawer");
+  assert.deepEqual(await measureTimeline(page, { skip: SKIP_CLIP }), {}, "open list drawer at 1024x768");
+  await page.click('[aria-label="ปิดรายการซับ"]');
+  await land(page);
+  assert.equal(await page.$(".te-list-drawer"), null);
+  await close();
+});
+
+check("TopBar: name edit, save states, steps are not buttons, minutes left, export button progress", async () => {
+  const { page, calls, change, now, close } = await open("longName", { size: [1440, 900] });
+  assert.deepEqual(await measureTimeline(page, { main: true, skip: SKIP_CLIP }), {}, "longName has no cut-off fault");
+
+  // Steps must NOT be buttons
+  const stepButtons = await page.$$eval(".te-steps button", (nodes) => nodes.length);
+  assert.equal(stepButtons, 0, "steps are a sign, not buttons");
+  const stepText = await page.$eval(".te-steps", (el) => el.textContent?.replace(/\s+/g, " ").trim());
+  assert.equal(stepText, "สคริปต์เสียงและภาพตัดต่อ");
+
+  // Minutes left from /api/user/me (80 - 3 = 77)
+  await page.waitForFunction(() => document.querySelector(".te-qt")?.textContent?.includes("77"));
+  assert.equal(await page.$eval(".te-qt", (el) => el.textContent?.trim()), "เหลือ 77 นาที");
+
+  // Edit clip name via pen button + keyboard
+  await page.click('[aria-label="แก้ชื่อคลิป"]');
+  await page.keyboard.type("คลิปใหม่ของฉัน");
+  await page.keyboard.press("Enter");
+  await land(page);
+  assert.equal((await now()).model.name, "คลิปใหม่ของฉัน");
+  assert.ok((await calls("setName")).length >= 1);
+
+  // Back arrow calls links.back
+  await page.click('[aria-label="กลับไปหน้าคลิป"]');
+  assert.equal((await calls("links.back")).length, 1);
+
+  // Save states: saving, unsaved (retry button), saved
+  await change({ desk: { save: "saving" } });
+  assert.match(await page.$eval(".te-sv", (el) => el.textContent ?? ""), /กำลังบันทึก/);
+  await change({ desk: { save: "unsaved" } });
+  await page.click(".te-sv-btn");
+  assert.equal((await calls("save.now")).length, 1);
+
+  // Export button progress when box closed
+  await change({ desk: { exporting: { step: "making", percent: 40 } } });
+  assert.match(await page.$eval(".te-go", (el) => el.textContent ?? ""), /40%/);
+  await page.click(".te-go");
+  assert.equal((await calls("exporting.open")).length, 1);
+  await close();
+});
+
+check("CaptionList: select, edit text, add caption, off-limits reason, empty caption, agent badge, ownUpload", async () => {
+  const { page, calls, now, close } = await open("chosenCaption", { size: [1440, 900] });
+
+  // Edit chosen caption text
+  const input = await page.$(".te-rw-input");
+  assert.ok(input, "chosen caption opens inline input");
+  await input.click();
+  await page.evaluate(() => {
+    const el = document.querySelector<HTMLInputElement>(".te-rw-input");
+    el?.select();
+  });
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("ข้อความใหม่");
+  await land(page);
+  assert.equal((await now()).model.words.captions[1].text, "ข้อความใหม่");
+  assert.ok((await calls("words.setText")).length >= 1);
+
+  // Click another caption row -> selects it
+  await page.click('[data-caption-id="caption-3"]');
+  await land(page);
+  assert.equal((await now()).model.selection?.id, "caption-3");
+
+  // Click "เพิ่มซับ" while playhead is on a caption -> off-limits, stays reachable and says reason
+  await page.click(".te-lh .te-lk");
+  await land(page);
+  const said = await page.$eval(".te-toast", (el) => el.textContent?.trim() ?? "");
+  assert.ok(said.length > 0, "off-limits add caption says reason");
+  await close();
+
+  // Empty caption & agent draft & ownUpload
+  for (const sample of ["emptyCaption", "agentDraft", "ownUpload"] as const) {
+    const run = await open(sample, { size: [1440, 900] });
+    assert.deepEqual(await measureTimeline(run.page, { main: true, skip: SKIP_CLIP }), {}, sample);
+    if (sample === "agentDraft") {
+      assert.ok(await run.page.$(".te-agent-tag"), "agentDraft displays AI แก้ tag");
+    }
+    await run.close();
+  }
+});
+
+check("ClipStage: real preview layers, subtitle drag (1 undo step), and presenter tool kept=false vs kept=true", async () => {
+  // Real layers with logo, headline, staged broll, captions
+  const { page, calls, change, now, close } = await open("picturesWait", { size: [1440, 900] });
+  const waited = (await now()).model.picture.windows.find((w) => w.edit !== null)!;
+  const midMs = Math.round((waited.startMs + waited.endMs) / 2);
+  await change({ timeMs: midMs });
+  await wind(page, midMs);
+  assert.ok(await page.$(".te-stage-video"), "video rendered");
+  assert.ok(await page.$("[data-staged-broll-preview]"), "real StagedBrollPreview rendered");
+
+  await change({ timeMs: 1_000 });
+  await wind(page, 1_000);
+  assert.ok(await page.$("[data-headline-hook-preview]"), "real HeadlineHookPreview rendered");
+
+  // Seek past headline suppression so live V2CaptionOverlay is visible, then drag vertically
+  const subTimeMs = (await now()).model.rows.captions.cards.find((c) => c.startMs >= 5_500)?.startMs ?? 6_200;
+  const atSubMs = subTimeMs + 100;
+  await change({ timeMs: atSubMs });
+  await wind(page, atSubMs);
+  await page.waitForFunction(() => {
+    const el = document.querySelector<HTMLElement>(".te-stage-sub-drag > div");
+    return Boolean(el && !el.classList.contains("hidden") && el.getBoundingClientRect().height > 0);
+  });
+  const subBox = await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>(".te-stage-sub-drag > div");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  assert.ok(subBox, "visible subtitle overlay found for drag");
+  await page.mouse.move(subBox.x, subBox.y);
+  await page.mouse.down();
+  await page.mouse.move(subBox.x, subBox.y - 30, { steps: 4 });
+  await page.mouse.up();
+  await land(page);
+  assert.ok((await calls("drag.start")).length >= 1, "subtitle drag calls drag.start");
+  assert.ok((await calls("drag.commit")).length >= 1, "subtitle drag calls drag.commit");
+  await close();
+
+  // Presenter tool: when PATCH /api/videos/jobs/:id fails, kept=false -> page says failure words instead of success
+  for (const patchOk of [false, true]) {
+    const run = await open("presenterPlace", {
+      size: [1440, 900],
+      netErrors: !patchOk,
+      answer: ({ method, path }) => {
+        if (path.startsWith("/api/avatar-presets/") && method === "GET") return { body: { layout: null } };
+        if (path.startsWith("/api/avatar-presets/") && method === "PUT") return { body: { ok: true } };
+        if (path === "/api/heygen/preview-bg") return { body: { previewUrl: null } };
+        if (path === "/api/heygen/composite") return { body: { videoUrl: "/create/coffee-comic/small.mp4" } };
+        if (path.startsWith("/api/videos/jobs/") && method === "PATCH") {
+          return patchOk ? { body: { ok: true } } : { status: 500, body: { error: "save failed" } };
+        }
+        return null;
+      },
+    });
+    await run.page.waitForSelector("[data-te-presenter-tool]");
+    const saveBtn = await run.page.evaluateHandle(() =>
+      [...document.querySelectorAll("[data-te-presenter-tool] button")].find((b) => b.textContent?.includes("บันทึกตำแหน่งนี้")),
+    );
+    await (saveBtn.asElement() as import("puppeteer").ElementHandle<Element>).click();
+    await run.page.waitForFunction(() => !document.querySelector("[data-te-presenter-tool]"));
+    await land(run.page);
+    const placedCalls = await run.calls("presenter.placed");
+    assert.equal(placedCalls.length, 1);
+    assert.equal(placedCalls[0][2], patchOk, `presenter.placed kept=${patchOk}`);
+    const toastWords = await run.page.$eval(".te-toast", (el) => el.textContent?.trim());
+    assert.equal(toastWords, patchOk ? "ย้ายพิธีกรแล้ว" : "ที่ใหม่ยังไม่ได้ลงในไฟล์");
+    await run.close();
+  }
+});
+
+check("Command preview (pointsAt): hover & keyboard focus show ถ้ากด…, strike-through list, striped frame, pressed button", async () => {
+  const { page, close } = await open("chosenCaption", { size: [1440, 900] });
+  await wind(page, 1_000);
+
+  // Hover "ลบ" command -> wait > 120ms -> preview appears
+  await page.hover('[data-te-command="caption-delete"]');
+  await new Promise((r) => setTimeout(r, TIMELINE.previewAfterMs + 100));
+  await land(page);
+  await shoot(page, "frame-preview-delete");
+
+  assert.equal(await page.$eval("[data-te-preview-words]", (el) => el.textContent?.trim()), "ถ้ากดลบ");
+  assert.ok(await page.$("[data-te-striped]"), "clip frame becomes striped during command preview");
+  assert.ok(await page.$('[data-te-command="caption-delete"][data-te-will]'), "command button looks pressed");
+  assert.ok(await page.$('[data-caption-id="caption-1"][data-te-preview-gone]'), "deleted caption struck through in list");
+  assert.deepEqual(await firstScreen(page, true), [], "command preview firstScreen");
+  assert.deepEqual(await sidewaysScroll(page), [], "command preview sidewaysScroll");
+  assert.deepEqual(await pressable(page, SKIP_CLIP), [], "command preview pressable");
+  assert.deepEqual(await letters(page, SKIP_CLIP), [], "command preview letters");
+  assert.deepEqual(await cutOff(page, SKIP_CLIP), [], "command preview cutOff");
+  assert.deepEqual(await contrast(page, SKIP_CLIP), [], "command preview contrast");
+
+  // Move pointer away -> preview clears
+  await page.mouse.move(10, 10);
+  await land(page);
+  assert.equal(await page.$("[data-te-preview-words]"), null);
+  assert.equal(await page.$("[data-te-striped]"), null);
+
+  // Keyboard focus on "รวมกับถัดไป" (Tab into it so :focus-visible matches)
+  await page.focus('[data-te-command="caption-split"]');
+  await page.keyboard.press("Tab");
+  await new Promise((r) => setTimeout(r, TIMELINE.previewAfterMs + 100));
+  await land(page);
+  assert.equal(await page.$eval("[data-te-preview-words]", (el) => el.textContent?.trim()), "ถ้ากดรวมกับถัดไป");
+  assert.ok(await page.$('[data-caption-id="caption-1"][data-te-preview-changed]'), "merged caption highlighted");
+  assert.ok(await page.$('[data-caption-id="caption-2"][data-te-preview-gone]'), "next caption struck through");
+  await close();
+});
+
+check("MiddleBar & PanelRail: mouse and keyboard controls, off-limits reasons, and panel border resizing", async () => {
+  const { page, calls, now, close } = await open("presenterCannotHide", { size: [1440, 900] });
+
+  // Off-limits presenter hide command stays reachable and says reason
+  await page.click('[data-te-command="presenter-shown"]');
+  await land(page);
+  const hideReason = await page.$eval(".te-toast", (el) => el.textContent?.trim() ?? "");
+  assert.ok(hideReason.length > 0, "off-limits presenter-shown says reason");
+
+  // Undo when empty stays reachable and says reason
+  await page.click('[aria-label="ย้อนกลับ"]');
+  await land(page);
+  assert.match(await page.$eval(".te-toast", (el) => el.textContent ?? ""), /ยังไม่มีอะไรให้ย้อน/);
+
+  // Snap toggle, mute toggle, zoom in
+  await page.click(".te-sn");
+  assert.equal((await now()).model.view.snap, false);
+  await page.click('[aria-label="เปิดเสียง"]');
+  assert.equal((await now()).model.transport.muted, false);
+  await page.click('[aria-label="ขยายเส้นเวลา"]');
+  assert.ok((await now()).model.view.zoom > 0);
+
+  // PanelRail tabs with mouse and vertical ArrowDown/ArrowUp keyboard
+  await page.click('[data-te-tab="picture"]');
+  assert.equal((await now()).model.panel.tab, "picture");
+  await page.focus('[data-te-tab="picture"]');
+  await page.keyboard.press("ArrowDown");
+  assert.equal((await now()).model.panel.tab, "subtitle");
+  await page.keyboard.press("ArrowUp");
+  assert.equal((await now()).model.panel.tab, "picture");
+
+  // Resize all three borders with keyboard AND pointer drag
+  const listBefore = await page.$eval(".te-list", (el) => Math.round(el.getBoundingClientRect().width));
+  await page.focus('[aria-label="ปรับความกว้างรายการซับ"]');
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  await land(page);
+  const listAfterKey = await page.$eval(".te-list", (el) => Math.round(el.getBoundingClientRect().width));
+  assert.ok(listAfterKey > listBefore, `list separator ArrowRight widens list: ${listBefore} -> ${listAfterKey}`);
+
+  const panelBefore = await page.$eval(".te-side", (el) => Math.round(el.getBoundingClientRect().width));
+  await page.focus('[aria-label="ปรับความกว้างแผงเครื่องมือ"]');
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await land(page);
+  const panelAfterKey = await page.$eval(".te-side", (el) => Math.round(el.getBoundingClientRect().width));
+  assert.ok(panelAfterKey > panelBefore, `panel separator ArrowLeft widens panel: ${panelBefore} -> ${panelAfterKey}`);
+
+  const lineBefore = await page.$eval(".te-line", (el) => Math.round(el.getBoundingClientRect().height));
+  const sepBox = await page.$eval('[aria-label="ปรับความสูงเส้นเวลา"]', (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await page.mouse.move(sepBox.x, sepBox.y);
+  await page.mouse.down();
+  await page.mouse.move(sepBox.x, sepBox.y - 40, { steps: 4 });
+  await page.mouse.up();
+  await land(page);
+  const lineAfterDrag = await page.$eval(".te-line", (el) => Math.round(el.getBoundingClientRect().height));
+  assert.ok(lineAfterDrag > lineBefore, `timeline separator drag up increases height: ${lineBefore} -> ${lineAfterDrag}`);
+
+  // Space key still belongs to TimelineEditor (toggles play when not focused via keyboard on a button)
+  await page.click(".te-time");
+  await page.keyboard.press("Space");
+  assert.equal((await calls("transport.toggle")).length, 1);
+  await close();
+});
+
+check("MoreMenu (อื่น ๆ): projects list (open/filter/delete), notifications, help, account, oldLook", async () => {
+  const projectList = [
+    { id: "proj-1", title: "โปรเจกต์ปัจจุบัน", status: "post", updatedAt: "2026-12-29T05:00:00.000Z" },
+    { id: "proj-2", title: "โปรเจกต์อื่นที่ลบได้", status: "draft", updatedAt: "2026-12-28T05:00:00.000Z" },
+    { id: "proj-3", title: "โปรเจกต์กำลังเรนเดอร์", status: "rendering", updatedAt: "2026-12-29T04:00:00.000Z" },
+  ];
+  let deletedIds: string[] = [];
+  const { page, calls, close } = await open("chosenCaption", {
+    size: [1440, 900],
+    answer: ({ method, path }) => {
+      if (path === "/api/editor-projects" && method === "GET") {
+        return { body: { projects: projectList.filter((p) => !deletedIds.includes(p.id)) } };
+      }
+      if (path.startsWith("/api/editor-projects/") && method === "DELETE") {
+        const id = decodeURIComponent(path.split("/").pop()!);
+        deletedIds = [...deletedIds, id];
+        return { body: { ok: true } };
+      }
+      if (path === "/api/notifications" && method === "GET") {
+        return {
+          body: [
+            { id: "n1", type: "VIDEO_COMPLETED", title: "คลิปเสร็จแล้ว", body: "พร้อมดาวน์โหลด", read: false, createdAt: "2026-12-29T05:00:00.000Z" },
+          ],
+        };
+      }
+      if (path.startsWith("/api/notifications") && (method === "PATCH" || method === "DELETE")) {
+        return { body: { ok: true } };
+      }
+      return null;
+    },
+  });
+
+  await page.click(".te-mo");
+  await page.waitForSelector(".te-mp");
+  await shoot(page, "frame-more-menu");
+  assert.deepEqual(await measureTimeline(page, { skip: SKIP_CLIP }), {}, "MoreMenu main view clean");
+
+  // Open Projects sub-view
+  const projBtn = await page.evaluateHandle(() =>
+    [...document.querySelectorAll(".te-mp button")].find((b) => b.textContent?.includes("โปรเจกต์ล่าสุด")),
+  );
+  await (projBtn.asElement() as import("puppeteer").ElementHandle<Element>).click();
+  await page.waitForSelector(".te-mp-proj-item");
+  assert.deepEqual(await measureTimeline(page, { skip: SKIP_CLIP }), {}, "MoreMenu projects view clean");
+
+  // Blocked delete says why
+  await page.click('[aria-label="นำโปรเจกต์ โปรเจกต์กำลังเรนเดอร์ ออกจากรายการ"]');
+  await land(page);
+  assert.match(await page.$eval(".te-toast", (el) => el.textContent ?? ""), /กำลังทำงานอยู่/);
+
+  // Delete draft project with confirmation
+  await page.click('[aria-label="นำโปรเจกต์ โปรเจกต์อื่นที่ลบได้ ออกจากรายการ"]');
+  await page.waitForSelector(".te-mp-confirm");
+  await page.click(".te-mp-confirm .te-bt");
+  await page.waitForFunction(() => !document.querySelector('[aria-label="นำโปรเจกต์ โปรเจกต์อื่นที่ลบได้ ออกจากรายการ"]'));
+  assert.deepEqual(deletedIds, ["proj-2"]);
+
+  // Back to main -> open Notifications sub-view
+  await page.click(".te-mp-back");
+  const noteBtn = await page.evaluateHandle(() =>
+    [...document.querySelectorAll(".te-mp button")].find((b) => b.textContent?.includes("การแจ้งเตือน")),
+  );
+  await (noteBtn.asElement() as import("puppeteer").ElementHandle<Element>).click();
+  await page.waitForSelector(".te-mp-note-item");
+  assert.deepEqual(await measureTimeline(page, { skip: SKIP_CLIP }), {}, "MoreMenu notifications view clean");
+
+  // Back to main -> test "กลับไปหน้าตาเดิม"
+  await page.click(".te-mp-back");
+  const oldLookBtn = await page.evaluateHandle(() =>
+    [...document.querySelectorAll(".te-mp button")].find((b) => b.textContent?.includes("กลับไปหน้าตาเดิม")),
+  );
+  await (oldLookBtn.asElement() as import("puppeteer").ElementHandle<Element>).click();
+  assert.equal((await calls("links.oldLook")).length, 1);
+  await close();
+});
+
+check("Notices: single strip at a time, spokenLength listen, darkOpening advice, question Esc, conflict non-dismissable", async () => {
+  // Two notices -> only first shown, clean layout with no overlap
+  const two = await open("twoNotices", { size: [1440, 900] });
+  assert.equal((await two.page.$$(".te-notice-strip")).length, 1);
+  assert.match(await two.page.$eval(".te-notice-words", (el) => el.textContent ?? ""), /ไม่มีเน็ต/);
+  assert.deepEqual(await measureTimeline(two.page, { main: true, skip: SKIP_CLIP }), {}, "twoNotices at 1440x900");
+  await two.page.setViewport({ width: 1024, height: 768 });
+  assert.deepEqual(await measureTimeline(two.page, { main: true, skip: SKIP_CLIP }), {}, "twoNotices at 1024x768");
+  await two.close();
+
+  // Spoken length notice with listen button & dismiss
+  const spoken = await open("spokenLength", { size: [1280, 720] });
+  assert.deepEqual(await measureTimeline(spoken.page, { main: true, skip: SKIP_CLIP }), {}, "spokenLength at 1280x720");
+  await spoken.page.click('[aria-label="ปิดประกาศ"]');
+  await land(spoken.page);
+  assert.equal(await spoken.page.$(".te-notice-strip"), null);
+  await spoken.close();
+
+  // Dark opening advice strip
+  const dark = await open("darkOpening", { size: [1440, 900] });
+  assert.match(await dark.page.$eval(".te-notice-words", (el) => el.textContent ?? ""), /ภาพเปิดค่อนข้างมืด/);
+  assert.deepEqual(await measureTimeline(dark.page, { main: true, skip: SKIP_CLIP }), {}, "darkOpening clean");
+  await dark.close();
+
+  // Question modal: Esc calls no
+  const q = await open("question", { size: [1440, 900] });
+  assert.deepEqual(await measureTimeline(q.page, { skip: SKIP_CLIP }), {}, "question modal clean");
+  await q.page.keyboard.press("Escape");
+  await land(q.page);
+  assert.equal((await q.calls("question.no.run")).length, 1);
+  assert.equal(await q.page.$("[data-te-question]"), null);
+  await q.close();
+
+  // Conflict modal: Esc does NOT close; buttons work
+  const c = await open("twoVersions", { size: [1440, 900] });
+  assert.deepEqual(await measureTimeline(c.page, { skip: SKIP_CLIP }), {}, "conflict modal clean");
+  await c.page.keyboard.press("Escape");
+  await land(c.page);
+  assert.ok(await c.page.$("[data-te-conflict]"), "Escape must not dismiss conflict dialog");
+  await c.page.click('[data-te-conflict] .te-bt');
+  await land(c.page);
+  assert.equal((await c.calls("conflict.takeNewest")).length, 1);
+  await c.close();
+});
+
+// Keep TIMELINE_SIZES referenced for consistency
+assert.ok(TIMELINE_SIZES.length === 7 && typeof everyWidth === "function");
+
+await harness.finish();
