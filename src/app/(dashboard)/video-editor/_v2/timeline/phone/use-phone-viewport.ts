@@ -3,9 +3,10 @@
 /**
  * Viewport, virtual keyboard (`visualViewport`), safe-area and layout geometry for the phone editor.
  *
- * Computes the exact 9:16 clip frame height and row tracks for every mode (`home`, `rows`, `tool`,
- * `list`, `export`, `write`, `full`) across phone and tablet widths (360x640, 390x664, 390x844, 768x1024)
- * and keeps both the clip and the open input field visible when the on-screen keyboard shrinks `visualViewport`.
+ * Computes the 9:16 clip frame height and row tracks across portrait phone/tablet sizes
+ * (360x640, 390x664, 390x844, 768x1024) and landscape phones (844x390, 667x375), keeps both the
+ * clip and the open input field visible without overlap when `visualViewport` shrinks (ignoring
+ * browser pinch-zoom via `visualViewport.scale`), and blocks accidental page zoom.
  */
 import { useEffect, useMemo, useState, type CSSProperties, type RefObject } from "react";
 
@@ -17,6 +18,7 @@ export type PhoneViewportState = {
   height: number;
   keyboardOpen: boolean;
   viewportTop: number;
+  landscape: boolean;
   compact: boolean;
   low: boolean;
   narrow: boolean;
@@ -33,7 +35,8 @@ function readVisualViewport(): { height: number; offsetTop: number; keyboardOpen
   }
   const vv = window.visualViewport;
   const fullHeight = window.innerHeight || 844;
-  if (!vv) {
+  // Pinched larger by hand: scale > 1.01 is browser zoom, not a virtual keyboard.
+  if (!vv || vv.scale > 1.01) {
     return { height: fullHeight, offsetTop: 0, keyboardOpen: false };
   }
   const shrunk = fullHeight - vv.height > 90;
@@ -101,14 +104,16 @@ export function usePhoneViewport({
 
   return useMemo(() => {
     const width = Math.max(320, box.width);
-    const outerHeight = vvState.keyboardOpen ? vvState.height : box.height;
-    const innerHeight = Math.max(240, outerHeight - box.safeTop - box.safeBottom);
+    const baseHeight = box.height || (typeof window === "undefined" ? 844 : window.innerHeight);
+    const outerHeight = vvState.keyboardOpen ? vvState.height : baseHeight;
+    const innerHeight = Math.max(120, outerHeight - box.safeTop - box.safeBottom);
 
-    const compact = (mode === "home" || mode === "export") && innerHeight < 815;
+    const landscape = width > baseHeight && baseHeight <= 500;
+    const compact = (mode === "home" || mode === "export") && (innerHeight < 815 || landscape);
     const low = innerHeight < 760 || compact;
     const narrow = width < 375;
 
-    const topH = mode === "write" && (low || vvState.keyboardOpen) ? 0 : low ? 48 : 52;
+    const topH = mode === "write" && (low || vvState.keyboardOpen || landscape) ? 0 : low ? 48 : 52;
     const playH = 56;
     const cmdH = 48;
     const goH = 58;
@@ -136,13 +141,16 @@ export function usePhoneViewport({
     if (mode === "full") {
       fh = Math.min(innerHeight - 122, (width - 34) / 0.5625 + 14);
     } else if (mode === "write") {
-      fh = innerHeight - topH - writeBarH - (low ? 14 : 18);
+      // Never let the clip frame intrude into the writing bar, even on tight landscape keyboards.
+      fh = innerHeight - topH - writeBarH - (low || landscape ? 14 : 18);
     } else if (mode === "export") {
-      fh = innerHeight - topH - (low ? 312 : 330);
+      fh = landscape ? Math.min(220, innerHeight * 0.5) : innerHeight - topH - (low ? 312 : 330);
     } else if (mode === "rows") {
-      fh = innerHeight - topH - pg - hdH - tlRows;
+      fh = landscape ? Math.min(230, innerHeight * 0.55) : innerHeight - topH - pg - hdH - tlRows;
     } else if (mode === "home") {
-      if (compact) {
+      if (landscape) {
+        fh = clamp(innerHeight - topH - 24, 210, 260);
+      } else if (compact) {
         const room = innerHeight - topH - pg - cmdH - tabsH - r0 - laneH - 12;
         let u = clamp((room - Math.ceil(innerHeight * 0.4) - 14) / 3, 28, 45);
         if (room - 3 * u > maxClipByWidth) {
@@ -159,29 +167,40 @@ export function usePhoneViewport({
         fh = innerHeight - topH - pg - playH - cmdH - tlHome - tabsH - goH;
       }
     } else if (mode === "tool" && vvState.keyboardOpen) {
-      // Tool open while real virtual keyboard is up: shrink clip so the open field & clip both remain visible.
-      fh = clamp(innerHeight * 0.34, 110, Math.max(110, innerHeight - topH - tabsH - 130));
+      // Tool open while real virtual keyboard is up: shrink clip so open field & clip stay visible.
+      const room = Math.max(48, innerHeight - topH - tabsH - 130);
+      fh = clamp(innerHeight * 0.34, Math.min(110, room), room);
     } else {
-      fh = innerHeight * 0.31 + 15;
+      fh = landscape ? clamp(innerHeight * 0.42, 120, 210) : innerHeight * 0.31 + 15;
     }
 
-    if (mode === "rows" && fh > maxClipByWidth) {
+    if (mode === "rows" && !landscape && fh > maxClipByWidth) {
       const give = Math.min(54, fh - maxClipByWidth);
       rp += give;
       fh -= give;
     }
-    const veryLow = mode === "rows" && fh < 232;
-    if (mode === "rows" && fh < 190) {
+    const veryLow = mode === "rows" && !landscape && fh < 232;
+    if (mode === "rows" && !landscape && fh < 190) {
       const take = Math.min(26, 190 - fh);
       rp = Math.max(48, rp - take);
       fh += take;
     }
 
-    // Never collapse the clip below a clear visible minimum even on a small visualViewport.
-    const minFh = mode === "write" || vvState.keyboardOpen ? 104 : 140;
-    const boundedFh = mode === "full"
-      ? Math.max(160, Math.floor(fh))
-      : Math.floor(clamp(fh, minFh, Math.max(minFh, maxClipByWidth)));
+    let boundedFh: number;
+    if (mode === "full") {
+      boundedFh = Math.max(120, Math.floor(fh));
+    } else if (mode === "write") {
+      const maxForWrite = Math.max(48, innerHeight - topH - writeBarH - 14);
+      const minForWrite = Math.min(104, maxForWrite);
+      boundedFh = Math.floor(clamp(fh, minForWrite, Math.max(minForWrite, Math.min(maxClipByWidth, maxForWrite))));
+    } else if (vvState.keyboardOpen) {
+      const maxForKbd = Math.max(48, innerHeight - topH - 120);
+      const minForKbd = Math.min(104, maxForKbd);
+      boundedFh = Math.floor(clamp(fh, minForKbd, Math.max(minForKbd, Math.min(maxClipByWidth, maxForKbd))));
+    } else {
+      const minFh = landscape ? 120 : 140;
+      boundedFh = Math.floor(clamp(fh, minFh, Math.max(minFh, maxClipByWidth)));
+    }
 
     const stepQ = Math.min(58, Math.max(44, (boundedFh - (mode === "home" ? 46 : 0)) / 4));
 
@@ -212,6 +231,7 @@ export function usePhoneViewport({
       height: innerHeight,
       keyboardOpen: vvState.keyboardOpen,
       viewportTop: vvState.offsetTop,
+      landscape,
       compact,
       low,
       narrow,
@@ -223,79 +243,36 @@ export function usePhoneViewport({
 }
 
 /**
- * Prevents accidental page zoom (two-finger pinch or Safari gesture events) outside the timeline,
- * and translates two-finger pinch inside the timeline slot into `model.view.setZoom`.
+ * Prevents accidental browser pinch-zoom (two-finger touch, Safari gesture events, ctrl+wheel)
+ * without owning timeline zoom itself — task 2's `Timeline` owns timeline pinch zoom.
  */
-export function usePhoneTouchGuard({
-  rootRef,
-  timelineSlotRef,
-  zoom,
-  onZoom,
-}: {
-  rootRef: RefObject<HTMLDivElement | null>;
-  timelineSlotRef: RefObject<HTMLDivElement | null>;
-  zoom: number;
-  onZoom: (next: number) => void;
-}) {
+export function usePhoneTouchGuard(rootRef: RefObject<HTMLDivElement | null>) {
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
 
-    let pinchStartDist = 0;
-    let pinchStartZoom = 0;
-
-    const distance = (touches: TouchList) =>
-      Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
-
-    const onTouchStart = (event: TouchEvent) => {
-      if (event.touches.length < 2) return;
-      const slot = timelineSlotRef.current;
-      const target = event.target instanceof Node ? event.target : null;
-      if (slot && target && slot.contains(target)) {
-        pinchStartDist = distance(event.touches);
-        pinchStartZoom = zoom;
-      }
-      event.preventDefault();
+    const blockMultiTouch = (event: TouchEvent) => {
+      if (event.touches.length >= 2) event.preventDefault();
     };
-
-    const onTouchMove = (event: TouchEvent) => {
-      if (event.touches.length < 2) return;
-      event.preventDefault();
-      if (pinchStartDist > 0) {
-        const ratio = distance(event.touches) / pinchStartDist;
-        const next = clamp(pinchStartZoom + (ratio - 1) * 0.55, 0, 1);
-        onZoom(next);
-      }
-    };
-
-    const onTouchEnd = (event: TouchEvent) => {
-      if (event.touches.length < 2) pinchStartDist = 0;
-    };
-
     const onGesture = (event: Event) => {
       event.preventDefault();
     };
-
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey) event.preventDefault();
     };
 
-    root.addEventListener("touchstart", onTouchStart, { passive: false });
-    root.addEventListener("touchmove", onTouchMove, { passive: false });
-    root.addEventListener("touchend", onTouchEnd);
-    root.addEventListener("touchcancel", onTouchEnd);
+    root.addEventListener("touchstart", blockMultiTouch, { passive: false });
+    root.addEventListener("touchmove", blockMultiTouch, { passive: false });
     root.addEventListener("gesturestart", onGesture);
     root.addEventListener("gesturechange", onGesture);
     root.addEventListener("wheel", onWheel, { passive: false });
 
     return () => {
-      root.removeEventListener("touchstart", onTouchStart);
-      root.removeEventListener("touchmove", onTouchMove);
-      root.removeEventListener("touchend", onTouchEnd);
-      root.removeEventListener("touchcancel", onTouchEnd);
+      root.removeEventListener("touchstart", blockMultiTouch);
+      root.removeEventListener("touchmove", blockMultiTouch);
       root.removeEventListener("gesturestart", onGesture);
       root.removeEventListener("gesturechange", onGesture);
       root.removeEventListener("wheel", onWheel);
     };
-  }, [rootRef, timelineSlotRef, zoom, onZoom]);
+  }, [rootRef]);
 }
