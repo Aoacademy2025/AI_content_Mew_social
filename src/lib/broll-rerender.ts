@@ -21,6 +21,8 @@ import {
 } from "./broll-timeline-boundary";
 import {
   isBrollFit,
+  isBrollMovement,
+  type BrollMovement,
   isBrollTransition,
   isBrollTransitionEdit,
   type BrollFit,
@@ -70,6 +72,7 @@ export type WindowEdit = {
   transition?: BrollTransitionEdit;
   /** U3: "cover" (crop to fill) or "contain" (letterbox over a blurred copy). */
   fit?: BrollFit;
+  movement?: BrollMovement;
   /** Procedural Canvas / HyperFrames Motion B-Roll scene configuration. */
   motionTemplate?: MotionTemplateConfig;
 };
@@ -104,12 +107,13 @@ const SRC_RE = /^\/api\/(renders|stocks)\/[\w.-]+\.mp4$/;
 const IMAGE_JOB_ID_RE = /^[a-z0-9_-]{8,120}$/iu;
 const KEYWORD_MAX = 200;
 const MAX_CLIP_DURATION_SECONDS = 24 * 60 * 60;
+export const MOVEMENT_UNAVAILABLE = "ช่วงนี้ใช้การขยับภาพไม่ได้";
 const TRANSITION_ERROR = "รูปแบบการเปลี่ยนฉาก b-roll ไม่ถูกต้อง";
 
 /**
  * Validate + normalize the client-sent window edits. Returns the deduped edit list (last-wins
  * per index) or `{ error }` with a Thai message. Every item must change `src`, `enabled`, `start`,
- * `end`, `transition`, or `fit`. Rejects: non-array, 0 or more than MAX_BROLL_WINDOW_EDITS edits, non-integer/negative index, a supplied `src`
+ * `end`, `transition`, `movement` or `fit`. Rejects: non-array, 0 or more than MAX_BROLL_WINDOW_EDITS edits, non-integer/negative index, a supplied `src`
  * that isn't a single flat `.mp4` under /api/renders or /api/stocks (or a validated `motion://` URI), non-boolean `enabled`, and
  * a keyword without a replacement source.
  */
@@ -123,13 +127,13 @@ export function validateWindowEdits(edits: unknown): WindowEdit[] | { error: str
   for (const raw of edits) {
     if (typeof raw !== "object" || raw === null) return { error: "รายการแก้ b-roll ไม่ถูกต้อง" };
     const {
-      index, src, keyword, clipDuration, enabled, start, end, replacementKind, imageJobId, stillImage, transition, fit, motionTemplate, splitFrom, removed,
+      index, src, keyword, clipDuration, enabled, start, end, replacementKind, imageJobId, stillImage, transition, fit, movement, motionTemplate, splitFrom, removed,
     } = raw as Record<string, unknown>;
     if (typeof index !== "number" || !Number.isSafeInteger(index) || index < 0) {
       return { error: "ตำแหน่งช่วง b-roll ไม่ถูกต้อง" };
     }
     if ((splitFrom !== undefined && (typeof splitFrom !== "number" || !Number.isSafeInteger(splitFrom) || splitFrom < 0 || start === undefined))
-      || (removed !== undefined && (removed !== true || splitFrom !== undefined || src !== undefined || enabled !== undefined || fit !== undefined || transition !== undefined))
+      || (removed !== undefined && (removed !== true || splitFrom !== undefined || src !== undefined || enabled !== undefined || fit !== undefined || movement !== undefined || transition !== undefined))
       || (byIndex.has(index) && (hasStructure(byIndex.get(index)!) || splitFrom !== undefined || removed !== undefined))) {
       return { error: "รายการแยกหรือลบภาพไม่ถูกต้อง" };
     }
@@ -139,11 +143,14 @@ export function validateWindowEdits(edits: unknown): WindowEdit[] | { error: str
     const hasEnd = end !== undefined;
     const hasTransition = transition !== undefined;
     const hasFit = fit !== undefined;
-    if (!removed && !hasSrc && !hasEnabled && !hasStart && !hasEnd && !hasTransition && !hasFit) {
+    if (!removed && !hasSrc && !hasEnabled && !hasStart && !hasEnd && !hasTransition && !hasFit && movement === undefined) {
       return { error: "รายการแก้ b-roll ไม่มีการเปลี่ยนแปลง" };
     }
     if (hasTransition && !isBrollTransitionEdit(transition)) {
       return { error: TRANSITION_ERROR };
+    }
+    if (movement !== undefined && (!isBrollMovement(movement) || fit === "contain" || isMotionBrollUri(src))) {
+      return { error: MOVEMENT_UNAVAILABLE };
     }
     if (hasFit && !isBrollFit(fit)) {
       return { error: "รูปแบบการจัดภาพ b-roll ไม่ถูกต้อง" };
@@ -235,6 +242,7 @@ export function validateWindowEdits(edits: unknown): WindowEdit[] | { error: str
       ...(typeof imageJobId === "string" ? { imageJobId } : {}),
       ...(isBrollTransitionEdit(transition) ? { transition } : {}),
       ...(isBrollFit(fit) ? { fit } : {}),
+      ...(isBrollMovement(movement) ? { movement } : {}),
       ...(normalizedMotionTemplate ? { motionTemplate: normalizedMotionTemplate } : {}),
     };
     byIndex.set(index, edit); // last-wins
@@ -323,7 +331,7 @@ export function mergeWindowEdits(
   if (layout && "error" in layout) return layout;
   for (const e of edits) {
     if (!Number.isSafeInteger(e.index) || e.index < 0 || (!layout && e.index >= bgVideos.length)
-      || (e.removed && (e.src !== undefined || e.enabled !== undefined || e.fit !== undefined || e.transition !== undefined))) {
+      || (e.removed && (e.src !== undefined || e.enabled !== undefined || e.fit !== undefined || e.movement !== undefined || e.transition !== undefined))) {
       return { error: "ตำแหน่งช่วง b-roll ไม่ถูกต้อง" };
     }
   }
@@ -377,10 +385,17 @@ export function mergeWindowEdits(
         base.clipOffset = base.timelineAligned ? row.start : Number(base.clipOffset ?? 0) + playedSeconds(from, row.start);
       }
     }
+    if (row && base.movement) {
+      base.movementStart ??= (v as Record<string, unknown>).start;
+      base.movementEnd ??= (v as Record<string, unknown>).end;
+    }
     if (!e) { merged.push(base); continue; }
     if (!row && typeof e.start === "number") base.start = e.start;
     if (!row && typeof e.end === "number") base.end = e.end;
-    if (e.src) {
+    // Restoring a moving original can name the very same file. Keep its
+    // provider, duration and playback offset so omission restores legacy playback.
+    const sameMovingPicture = e.src === base.src && base.movement && !e.movement;
+    if (e.src && !sameMovingPicture) {
       // HERO-44: a window the customer was left to fill is hidden only because it had
       // nothing to show. Filling it makes it visible; a hidden window that already had
       // footage keeps its state, and an explicit `enabled` below still wins either way.
@@ -459,10 +474,33 @@ export function mergeWindowEdits(
     if (e.transition === "default") delete base.transition;
     else if (e.transition) base.transition = e.transition;
     if (e.fit) base.fit = e.fit;
+    if (e.src || base.fit === "contain" || (e.movement && e.movement !== base.movement)) {
+      delete base.movement;
+      delete base.movementStart;
+      delete base.movementEnd;
+    }
+    if (e.movement !== undefined) {
+      if (!isBrollMovement(e.movement) || base.fit === "contain" || base.timelineAligned || base.motionTemplate
+        || isMotionBrollUri(base.src) || (base.stillShotCount ?? 1) !== 1) return { error: MOVEMENT_UNAVAILABLE };
+      base.movement = e.movement;
+    }
     merged.push(base);
   }
 
-  if (layout) return { bgVideos: merged, layout };
+  if (layout) {
+    for (let i = 1; i < layout.length; i++) {
+      const row = layout[i];
+      if (row.index === row.baseIndex) continue;
+      const left = merged[i - 1];
+      const right = merged[i];
+      // A waiting choice copied by changePictureStructure has no clock yet.
+      if (left.movement && left.movement === right.movement && left.src === right.src) {
+        left.movementStart = right.movementStart = left.movementStart ?? right.movementStart ?? left.start;
+        left.movementEnd = right.movementEnd = left.movementEnd ?? right.movementEnd ?? right.end;
+      }
+    }
+    return { bgVideos: merged, layout };
+  }
   const timingEdits = edits.filter((edit) => edit.start !== undefined || edit.end !== undefined);
   if (timingEdits.length > 0) {
     const sourceFirst = bgVideos[0] as Record<string, unknown> | null;

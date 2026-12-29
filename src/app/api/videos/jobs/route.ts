@@ -374,7 +374,7 @@ export async function POST(req: Request) {
     if (body.mode === "broll-rerender") {
       // Window numbers belong to a specific draft. Never clamp a malformed revision
       // to one that happens to match when applying a split or removal.
-      if (Array.isArray(body.windowEdits) && body.windowEdits.some(edit => edit?.splitFrom !== undefined || edit?.removed)
+      if (Array.isArray(body.windowEdits) && body.windowEdits.some(edit => edit?.splitFrom !== undefined || edit?.removed || edit?.movement !== undefined)
         && body.expectedPendingRevision !== undefined
         && (!Number.isSafeInteger(body.expectedPendingRevision) || Number(body.expectedPendingRevision) < 0
           || Number(body.expectedPendingRevision) > MAX_PENDING_EDIT_REVISION)) {
@@ -1133,6 +1133,9 @@ export async function POST(req: Request) {
       const candidateSegs = body.storyBgVideos.slice(0, 48).filter(
         (v): v is Record<string, unknown> => Boolean(v && typeof v === "object" && typeof (v as { src?: unknown }).src === "string"),
       );
+      if (candidateSegs.some(v => v.movement !== undefined || v.movementStart !== undefined || v.movementEnd !== undefined)) {
+        return NextResponse.json({ error: "invalid_edits" }, { status: 400 });
+      }
       const uniqueSrcs = [...new Set(candidateSegs.map((v) => String(v.src).trim()).filter(Boolean))];
       if (uniqueSrcs.length > 0) {
         const owned = await prisma.mediaImport.findMany({

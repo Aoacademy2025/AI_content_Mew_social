@@ -23,7 +23,7 @@ import { isCurrentLook, type Look } from "../lib/look";
 import { renderSubtitle } from "./renderSubtitle";
 import { BROLL_SEQUENCE_GUARD_FRAMES } from "../lib/broll-coverage";
 import { isStillBroll, resolveBrollPlaybackPlan } from "../lib/broll-playback";
-import { effectiveBrollFit, type BrollFit } from "../lib/broll-window-style";
+import { effectiveBrollFit, movementAtFrame, movementClock, type MovementClock, type BrollFit } from "../lib/broll-window-style";
 import { bgmEnvelopeGainAt, speechSegments } from "../lib/background-music";
 import { headlineHookEndFrame } from "../lib/headline-hook";
 import { planStatCardsForCaptions, type StatCardItem } from "../lib/stat-cards";
@@ -256,6 +256,7 @@ function VideoClipPass({
 }
 
 type VideoClipProps = {
+  clock?: MovementClock;
   src: string;
   startFrom: number;
   segDurFrames: number;
@@ -301,6 +302,21 @@ function VideoClip(props: VideoClipProps) {
     ? interpolate(frame, [segDurFrames, segDurFrames + tailFrames], [1, 0], { easing: ease, extrapolateLeft: "clamp", extrapolateRight: "clamp" })
     : 1;
   const opacity = Math.min(fadeIn, fadeOut);
+
+  if (props.clock) {
+    const { scale, x, y } = movementAtFrame(props.clock, frame);
+    const style = { width, height, objectFit: "cover" as const, ...(!skipGrade ? { filter: GRADE_FILTER } : {}) };
+    return (
+      <AbsoluteFill style={{ opacity, overflow: "hidden" }}>
+        <AbsoluteFill style={{ transform: `scale(${scale})`, transformOrigin: `${100 * x}% ${100 * y}%` }}>
+          {/\.(png|jpe?g|webp)(?:[?#]|$)/i.test(src)
+            ? <Img src={src} style={style} />
+            : <Freeze frame={0}><OffthreadVideo src={src} startFrom={0} endAt={2} muted style={style} /></Freeze>}
+        </AbsoluteFill>
+        <CinematicOverlay />
+      </AbsoluteFill>
+    );
+  }
 
   if (stillImage && !timelineAligned) {
     const kbProgress = activeKb ? interpolate(frame, [0, totalFrames], [0, 1], { easing: Easing.linear, extrapolateLeft: "clamp", extrapolateRight: "clamp" }) : 0;
@@ -957,6 +973,7 @@ export function ShortVideoComposition({
           transition?: unknown;
           fit: BrollFit;
           timelineAligned: boolean;
+          clock?: MovementClock;
           alreadyAnimatedStill: boolean;
           isUploadedMovingVideo: boolean;
           motionTemplate: MotionTemplateConfig | null;
@@ -992,6 +1009,7 @@ export function ShortVideoComposition({
             transition: v.transition,
             fit: effectiveBrollFit(v.fit),
             timelineAligned: v.timelineAligned === true,
+            clock: movementClock(v, fps),
             alreadyAnimatedStill,
             // Uploaded real moving clips already carry natural handheld/subject motion;
             // adding artificial Ken Burns drift fights camera pans and hurts crispness.
@@ -1092,6 +1110,7 @@ export function ShortVideoComposition({
                 clipDurFrames={clipDurFrames}
                 clipIndex={i}
                 kenBurns={kenBurns && !v.alreadyAnimatedStill && !v.isUploadedMovingVideo}
+                clock={v.clock}
                 stillImage={v.alreadyAnimatedStill}
                 keepClipAudio={v.keepClipAudio}
                 clipAudioVolume={v.clipAudioVolume}

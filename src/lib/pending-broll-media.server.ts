@@ -1,3 +1,4 @@
+import { movementsAllowed, pictureMovementStates } from "./broll-movement.server";
 import { MAX_BROLL_WINDOW_EDITS, mergeWindowEdits, validateWindowEdits, type WindowEdit } from "@/lib/broll-rerender";
 import { hasStructure, originalWindowIndex, pictureLayout } from "./broll-window-structure";
 import { parseVideoJobOutput } from "./mcp/video-job";
@@ -35,7 +36,7 @@ import { sceneRerollSources } from "@/lib/scene-reroll-source";
 /** `edit: null` = back to the picture the clip has now. `original` = back to its first picture. */
 export type SentWindow = { index: number; edit: WindowEdit | null; original?: true };
 
-const BESIDE_FIELDS = ["removed", "splitFrom", "start", "end", "transition", "fit"] as const;
+const BESIDE_FIELDS = ["removed", "splitFrom", "start", "end", "transition", "fit", "movement"] as const;
 type Beside = Pick<WindowEdit, (typeof BESIDE_FIELDS)[number]>;
 
 function beside(edit: Partial<Beside>): Beside {
@@ -73,6 +74,7 @@ export function parseSentWindows(value: unknown): SentWindow[] | null {
       : { ...raw, index }]);
     if ("error" in checked) return null;
     const own = checked[0]!;
+    if (original && raw.movement !== undefined) return null;
     if (original && raw.enabled === undefined) delete own.enabled;
     sent.set(index, { index, edit: own, ...(original ? { original: true as const } : {}) });
   }
@@ -151,7 +153,7 @@ export async function mergeSentWindows(input: {
     const same = shows
       ? baseShows(index) && base?.src === first.src && (!first.motionTemplate || sameJson(base?.motionTemplate, first.motionTemplate))
       : !baseShows(index);
-    if (same) return styled(index, beside(edit));
+    if (same && !base?.movement) return styled(index, beside(edit));
     return {
       index, src: first.src, replacementKind: "original", ...beside(edit),
       ...(edit.enabled !== undefined && edit.enabled !== first.shown ? { enabled: edit.enabled } : {}),
@@ -166,9 +168,10 @@ export async function mergeSentWindows(input: {
     // An agent's import has no file to send back while it runs: an edit without one never removes it,
     // and leaves its transition and fit unless it names them.
     if (stored?.importId && (!src || (src === shownNow.get(index)?.src && (kind ?? "upload") === "upload"))) {
-      const { transition, fit } = stored;
+      const { transition, fit, movement } = stored;
       return {
         ...pictureOnly(stored),
+        ...(!src && movement && edit.fit !== "contain" ? { movement } : {}),
         ...(!src && transition ? { transition } : {}), ...(!src && fit ? { fit } : {}),
         ...beside(edit), ...(edit.enabled === false ? { enabled: false } : {}),
       };
@@ -250,6 +253,7 @@ export async function mergeSentWindows(input: {
     const picture = { ...left };
     delete picture.start;
     delete picture.end;
+    if (edit.fit === "contain") delete picture.movement;
     entries.set(index, { ...picture, index, ...beside(edit), ...(edit.enabled === undefined ? {} : { enabled: edit.enabled }) });
   }
   const windowEdits = [...entries.values()].sort((left, right) => left.index - right.index);
@@ -265,10 +269,12 @@ export async function mergeSentWindows(input: {
   if (resolved.some((media) => media.status === "failed" && sentIndices.has(media.index) && !entries.get(media.index)?.importId)) {
     return { ok: false, error: "invalid_window_media" };
   }
+  if (resolved.some(media => media.status !== "ready" && entries.get(media.index)?.movement)) return { ok: false, error: "invalid_windows" };
   const edits = resolved.flatMap((media) => (media.edit ? [media.edit] : []));
   if (edits.length > 0) {
     const checked = validateWindowEdits(edits);
     if ("error" in checked || "error" in mergeWindowEdits(baseWindows, checked)) return { ok: false, error: "invalid_windows" };
+    if (!await movementsAllowed(userId, basePreview, firstPreview, checked)) return { ok: false, error: "invalid_windows" };
     const sentEdits = checked.filter((edit) => sentIndices.has(edit.index));
     if (sentEdits.length > 0 && !(await externalMediaAllows(userId, baseJobId, sentEdits))) {
       return { ok: false, error: "invalid_window_media" };
@@ -305,12 +311,13 @@ const FILE_CHECKS_AT_ONCE = 8;
 
 export type FirstPicturesForWeb = {
   revision: number;
+  windows?: Awaited<ReturnType<typeof pictureMovementStates>>;
   /** `src: null` = the file is gone. Windows whose first render showed no picture are left out. */
   firstPictures: { index: number; src: string | null; stillImage: boolean }[];
 };
 
 /** The clip's first pictures, from the same record `replacementKind: "original"` uses. */
-export async function firstPicturesForWeb(userId: string, projectId: string): Promise<FirstPicturesForWeb | null> {
+export async function firstPicturesForWeb(userId: string, projectId: string, includeMovement = false): Promise<FirstPicturesForWeb | null> {
   const project = await prisma.editorProject.findFirst({
     where: { id: projectId, userId, status: { not: "archived" } },
     select: { activeJobId: true, pendingEditRevision: true, pendingEditJson: true },
@@ -319,7 +326,8 @@ export async function firstPicturesForWeb(userId: string, projectId: string): Pr
   const first = project.activeJobId ? await firstCreateJob(userId, projectId, project.activeJobId) : null;
   const active = project.activeJobId && project.activeJobId !== first?.id
     ? await prisma.videoJob.findFirst({ where: { id: project.activeJobId, userId, projectId }, select: { outputJson: true } }) : null;
-  const base = mediaWindows(active ? parseVideoJobOutput(active.outputJson)?.preview?.config : first?.preview?.config);
+  const preview = active ? parseVideoJobOutput(active.outputJson)?.preview : first?.preview;
+  const base = mediaWindows(preview?.config);
   const draft = parsePendingEditDraft(project.pendingEditJson);
   const layout = draft && draft.baseJobId === project.activeJobId && draft.windowEdits.some(hasStructure)
     ? pictureLayout(base, draft.windowEdits) : null;
@@ -333,7 +341,13 @@ export async function firstPicturesForWeb(userId: string, projectId: string): Pr
   await Promise.all(Array.from({ length: FILE_CHECKS_AT_ONCE }, async () => {
     for (let src = waiting.pop(); src !== undefined; src = waiting.pop()) there.set(src, await fileIsThere(src));
   }));
+  // Opt in so older clip pages do no new media probes.
+  const media = includeMovement && draft && draft.baseJobId === project.activeJobId
+    ? resolvePendingWindowMedia(first?.preview ?? null, draft.windowEdits, await ownedDraftImports(userId, draft), preview?.config) : [];
+  const windows = includeMovement && preview ? await pictureMovementStates(userId, preview, first?.preview ?? null,
+    media.flatMap(row => row.edit ? [row.edit] : []), new Set(media.filter(row => row.status !== "ready").map(row => row.index))) : undefined;
   return {
+    ...(windows ? { windows } : {}),
     revision: project.pendingEditRevision,
     firstPictures: pictures.map((picture) => ({ ...picture, src: there.get(picture.src) ? picture.src : null })),
   };

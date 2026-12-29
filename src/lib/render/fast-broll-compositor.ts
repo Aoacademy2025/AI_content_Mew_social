@@ -7,7 +7,7 @@ import type { CancelSignal } from "@remotion/renderer";
 import sharp from "sharp";
 import { bgmEnvelopeGainAt, speechSegments } from "@/lib/background-music";
 import { isStillBroll, resolveBrollPlaybackPlan } from "@/lib/broll-playback";
-import { brollCutAfter, effectiveBrollFit, type BrollFit } from "@/lib/broll-window-style";
+import { brollCutAfter, effectiveBrollFit, movementClock, movementPose, type MovementClock, type BrollFit } from "@/lib/broll-window-style";
 import { resolveContainedFile, resolveLocalMediaFile } from "@/lib/contained-path";
 import { getFfmpegPath } from "@/lib/ffmpeg-path";
 import {
@@ -824,7 +824,7 @@ function isImageDemuxer(demuxer: SafeInputDemuxer): boolean {
   );
 }
 
-function computeSegmentCacheKey(params: {
+export function computeSegmentCacheKey(params: {
   realpath: string;
   size: number;
   mtimeMs: number;
@@ -837,6 +837,7 @@ function computeSegmentCacheKey(params: {
   fit: BrollFit;
   activeKb: boolean;
   kbDir: number;
+  clock?: MovementClock;
   timelineAligned: boolean;
 }): string {
   const payload = JSON.stringify({
@@ -855,6 +856,7 @@ function computeSegmentCacheKey(params: {
     activeKb: params.activeKb,
     kbDir: params.kbDir,
     timelineAligned: params.timelineAligned,
+    ...(params.clock ? { movement: params.clock } : {}),
   });
   return createHash("sha256").update(payload).digest("hex");
 }
@@ -1148,6 +1150,7 @@ async function encodeWindowSegmentToCache(opts: {
   fit: BrollFit;
   activeKb: boolean;
   kbDir: number;
+  clock?: MovementClock;
   timelineAligned: boolean;
   ffmpegThreads?: number | null;
   signal: AbortSignal;
@@ -1189,11 +1192,25 @@ async function encodeWindowSegmentToCache(opts: {
   try {
     let ffArgs: string[];
 
-    if (isImage) {
+    if (isImage || opts.clock) {
       const inputArgs = [...safeInputArgs(media.demuxer), "-i", media.realpath];
       let filterComplex: string;
 
-      if (fit === "contain") {
+      if (opts.clock) {
+        // applyKenBurns is a monotonic push. Never seek to the split offset or
+        // pan over a moving film. Interpolate the same two poses as Remotion.
+        const { movement, offset, frames } = opts.clock;
+        const a = movementPose(movement, 0);
+        const b = movementPose(movement, 1);
+        const u = `clip((on+(${offset}))/${Math.max(1, frames - 1)},0,1)`;
+        const lerp = (from: number, to: number) => from === to ? String(from) : `${from}+(${to - from})*${u}`;
+        const ow = width * 2;
+        const oh = height * 2;
+        filterComplex =
+          `[0:v:0]trim=end_frame=1,scale=${ow}:${oh}:force_original_aspect_ratio=increase:flags=lanczos:out_range=tv,crop=${ow}:${oh},format=yuv444p,` +
+          `zoompan=z='${lerp(a.scale, b.scale)}':x='(iw-iw/zoom)*(${lerp(a.x, b.x)})':y='(ih-ih/zoom)*(${lerp(a.y, b.y)})':d=${N}:s=${width}x${height}:fps=${fps},setsar=1,` +
+          `format=yuv420p${gradeSuffix},trim=end_frame=${N},setpts=PTS-STARTPTS,scale=out_range=tv,format=yuv420p[vout]`;
+      } else if (fit === "contain") {
         filterComplex =
           `[0:v:0]loop=loop=${Math.max(0, N - 1)}:size=1:start=0,fps=${fps},trim=end_frame=${N},setpts=PTS-STARTPTS,split=2[bg0][fg0];` +
           `[bg0]scale=54:96:force_original_aspect_ratio=increase:flags=bilinear,crop=54:96,format=rgb24,colorchannelmixer=rr=0.5:gg=0.5:bb=0.5,format=yuv420p,boxblur=2:1,scale=${width}:${height}:flags=bilinear,setsar=1[bg];` +
@@ -1631,6 +1648,7 @@ export async function renderFastBrollComposition(opts: {
     transition?: unknown;
     fit: BrollFit;
     timelineAligned: boolean;
+    clock?: MovementClock;
     alreadyAnimatedStill: boolean;
     isUploadedMovingVideo: boolean;
     keepClipAudio: boolean;
@@ -1667,6 +1685,7 @@ export async function renderFastBrollComposition(opts: {
         transition: v.transition,
         fit: effectiveBrollFit(v.fit),
         timelineAligned: v.timelineAligned === true,
+        clock: movementClock(v, fps),
         alreadyAnimatedStill,
         isUploadedMovingVideo: v.provider === "upload" && !alreadyAnimatedStill,
         keepClipAudio: v.keepClipAudio === true,
@@ -1854,6 +1873,7 @@ export async function renderFastBrollComposition(opts: {
           fit: v.fit,
           activeKb,
           kbDir,
+          clock: v.clock,
           timelineAligned: v.timelineAligned,
         });
         const cachedSegPath = path.join(cacheDir, `seg-${hash}.mp4`);
@@ -1966,6 +1986,7 @@ export async function renderFastBrollComposition(opts: {
             fit: task.v.fit,
             activeKb: task.activeKb,
             kbDir: task.kbDir,
+            clock: task.v.clock,
             timelineAligned: task.v.timelineAligned,
             ffmpegThreads: encodeConfig.threads,
             signal: abortController.signal,

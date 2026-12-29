@@ -498,8 +498,19 @@ export async function enqueueBrollRerender(input: {
   if (importRefusal) return { ok: false, status: 409, ...importRefusal };
   const unknownFile = await windowWithUnknownFile(user.id, sourceJobId, requestRes.windowEdits);
   if (unknownFile !== null) return { ...refuse(400, "invalid_window_media", UNKNOWN_WINDOW_FILE_MESSAGE), windowIndices: [unknownFile] };
+  const movement = requestRes.windowEdits.some(e => e.movement);
+  if (movement) {
+    const { movementsAllowed } = await import("./broll-movement.server");
+    const { firstCreateJob } = await import("./mcp/pending-edit-draft");
+    const source = await prisma.videoJob.findFirst({ where: { id: sourceJobId, userId: user.id }, select: { outputJson: true } });
+    const preview = parseVideoJobOutput(source?.outputJson ?? null)?.preview;
+    const first = srcJob.projectId ? await firstCreateJob(user.id, srcJob.projectId, sourceJobId) : null;
+    if (!preview || !await movementsAllowed(user.id, preview, first?.preview ?? null, requestRes.windowEdits)) {
+      return refuse(400, "invalid_edits", "ช่วงนี้ใช้การขยับภาพไม่ได้");
+    }
+  }
   let webPendingEditRevision: number | undefined;
-  let mustBeFree = input.mustBeFree === true || (structural && !input.rootJobId);
+  let mustBeFree = input.mustBeFree === true || ((structural || movement) && !input.rootJobId);
   if (structural && !srcJob.projectId && process.env.EDITOR_WINDOW_STRUCTURE === "0") return refuse(400, "invalid_edits");
   if ((!input.rootJobId || structural) && srcJob.projectId) {
     await assertCurrentEditorExportSource(user.id, srcJob.projectId, sourceJobId);

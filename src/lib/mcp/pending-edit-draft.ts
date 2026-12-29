@@ -42,6 +42,8 @@ import { normalizeBackgroundMusicEdit, type BackgroundMusicEdit } from "@/lib/ba
 import { MAX_EDITOR_PROJECT_DRAFT_BYTES, MAX_EDITOR_PROJECT_DRAFT_REVISION } from "@/lib/editor-projects";
 import {
   isBrollFit,
+  isBrollMovement,
+  type BrollMovement,
   isBrollTransition,
   isBrollTransitionEdit,
   type BrollFit,
@@ -85,6 +87,7 @@ export type PendingEditWindowEdit = {
   transition?: BrollTransitionEdit;
   /** U3: "cover" (fill, crop) or "contain" (whole picture over a blurred, darkened copy). */
   fit?: BrollFit;
+  movement?: BrollMovement;
   /** Procedural Canvas / HyperFrames Motion B-Roll scene configuration. */
   motionTemplate?: MotionTemplateConfig;
   /** Only a pending whole-style pass owns this card. Manual picks omit this marker. */
@@ -259,6 +262,7 @@ function parseWindowEdits(value: unknown): PendingEditWindowEdit[] | null {
       || (item.clipDuration !== undefined && (typeof item.clipDuration !== "number" || !Number.isFinite(item.clipDuration) || item.clipDuration <= 0))
       || typeof item.replacementKind !== "string"
       || (item.transition !== undefined && !isBrollTransitionEdit(item.transition))
+      || (item.movement !== undefined && (!isBrollMovement(item.movement) || item.removed || item.fit === "contain" || item.replacementKind === "motion"))
       || (item.fit !== undefined && !isBrollFit(item.fit))
       || (item.start !== undefined && !isSeconds(item.start))
       || (item.end !== undefined && !isSeconds(item.end))
@@ -280,6 +284,7 @@ function parseWindowEdits(value: unknown): PendingEditWindowEdit[] | null {
         : {}),
       replacementKind: item.replacementKind,
       ...(isBrollTransitionEdit(item.transition) ? { transition: item.transition } : {}),
+      ...(isBrollMovement(item.movement) ? { movement: item.movement } : {}),
       ...(isBrollFit(item.fit) ? { fit: item.fit } : {}),
       ...(motionTemplate ? { motionTemplate } : {}),
       ...(motionTemplate && item.replacementKind === "motion" && item.appliedMotionStyle === true
@@ -297,7 +302,7 @@ function parseWindowEdits(value: unknown): PendingEditWindowEdit[] | null {
   return edits;
 }
 
-const BESIDE_THE_PICTURE = ["removed", "splitFrom", "start", "end", "transition", "fit"] as const;
+const BESIDE_THE_PICTURE = ["removed", "splitFrom", "start", "end", "transition", "fit", "movement"] as const;
 /** What a re-render is asked for has no `null` and no kind it does not need; the draft has both. */
 type ChangedWindow = Partial<Omit<PendingEditWindowEdit, "src">> & { index: number; src?: string | null };
 
@@ -520,7 +525,7 @@ export function nextAgentChanges(
   for (const index of new Set([...was.keys(), ...is.keys()])) {
     const edit = is.get(index);
     if (sameJson(was.get(index), edit)) continue;
-    const something = edit && (edit.replacementKind !== STYLE_ONLY_REPLACEMENT_KIND || edit.transition || edit.fit || hasStructure(edit));
+    const something = edit && (edit.replacementKind !== STYLE_ONLY_REPLACEMENT_KIND || edit.transition || edit.fit || edit.movement || hasStructure(edit));
     // An agent that takes a change back: its own is no longer there, a person's was changed.
     if (agent && (something || !windows.has(index))) windows.add(index);
     else windows.delete(index);
@@ -899,6 +904,17 @@ export async function updatePendingEditDraft(
       if (process.env.EDITOR_WINDOW_STRUCTURE === "0" && addsStructure(before.windowEdits, edits)) return { ok: false, code: "invalid_input" };
       const layout = pictureLayout(mediaWindows(state.base.preview.config), edits);
       if ("error" in layout) return { ok: false, code: "invalid_input", message: layout.error };
+    }
+    // A caption edit must not probe every file in a picture draft.
+    if (edits.some(e => e.movement) && !sameJson(before.windowEdits, edits)) {
+      const first = await firstCreateJob(userId, state.projectId, state.base.id);
+      const resolved = resolvePendingWindowMedia(first?.preview ?? null, edits, await ownedDraftImports(userId, mutation.draft), state.base.preview.config);
+      const ready = resolved.flatMap(row => row.status === "ready" && row.edit ? [row.edit] : []);
+      const { movementsAllowed } = await import("../broll-movement.server");
+      if (ready.filter(e => e.movement).length !== edits.filter(e => e.movement).length
+        || !await movementsAllowed(userId, state.base.preview, first?.preview ?? null, ready)) {
+        return { ok: false, code: "invalid_input", message: "ช่วงนี้ใช้การขยับภาพไม่ได้" };
+      }
     }
     const current = state.stored && !webOnly
       ? await agentChangesOf(userId, state.projectId, before, state.base)
@@ -1333,7 +1349,7 @@ export async function rebaseWebPendingMedia(tx: Prisma.TransactionClient, input:
     if (!waitingFile || !edit || edit.src !== undefined) return [];
     const rest = { ...e };
     if (input.layout) delete rest.splitFrom;
-    for (const field of ["start", "end", "transition", "fit"] as const) if (edit[field] !== undefined) delete rest[field];
+    for (const field of ["start", "end", "transition", "fit", "movement"] as const) if (edit[field] !== undefined) delete rest[field];
     // The switch as it was applied, so the file does not come up by itself when it is there.
     if (edit.enabled === false) rest.enabled = false;
     else if (edit.enabled === true) delete rest.enabled;

@@ -188,7 +188,7 @@ export function isProtectedBrollSegment(asset: BrollCoverageAsset | undefined): 
   if (!asset) return false;
   if (asset.timelineAligned === true) return true;
   if (asset.brollEnabled === false) return true;
-  if (asset.stillImage === true) return true;
+  if (asset.stillImage === true || asset.movement) return true;
   if (
     asset.provider === "motion"
     || (typeof asset.src === "string" && isMotionBrollUri(asset.src))
@@ -582,6 +582,7 @@ function makeTargets(
         && previous.preferred.sourceIndex === span.sourceIndex
         && previous.preferred.brollEnabled === span.brollEnabled
         && previous.preferred.transition === span.transition
+        && !previous.preferred.movement && !span.movement
         && previous.preferred.fit === span.fit
         && Math.abs(previous.end - start) <= toleranceSec
         && Math.abs(
@@ -591,7 +592,7 @@ function makeTargets(
         previous.end = span.end;
       } else {
         const resume = Math.ceil(finiteOr(span.resumeAt, 0) / toleranceSec - EPSILON_SEC) * toleranceSec;
-        if (resume > start + EPSILON_SEC && resume < span.end - EPSILON_SEC && !span.timelineAligned) {
+        if (!span.movement && resume > start + EPSILON_SEC && resume < span.end - EPSILON_SEC && !span.timelineAligned) {
           targets.push({ start, end: resume, preferred: span }, { start: resume, end: span.end, preferred: span });
         } else {
           targets.push({ start, end: span.end, preferred: span });
@@ -715,6 +716,7 @@ function compactContinuousPlayback(
       && sameSourceIndex
       && previous.brollEnabled === segment.brollEnabled
       && previous.transition === segment.transition
+      && !previous.movement && !segment.movement
       && previous.fit === segment.fit
       && Math.abs(previous.end - segment.start) <= toleranceSec
       && Math.abs(expectedOffset - Math.max(0, finiteOr(segment.clipOffset, 0))) <= toleranceSec
@@ -887,6 +889,13 @@ export function coverBrollTimeline(
 
   targetLoop: for (let targetIdx = 0; targetIdx < targets.length; targetIdx += 1) {
     const target = targets[targetIdx]!;
+    // Explicit movements consume only frame zero. Keep a single continuous path
+    // even past a decoder guard, resumeAt or loopWindowEnd.
+    if (target.preferred?.movement && target.preferred.src) {
+      if (segments.length >= maxSegmentCount) { segmentLimitExceeded = true; break; }
+      segments.push({ ...target.preferred, start: target.start, end: target.end, clipOffset: 0 });
+      continue;
+    }
     if (pacing && target.preferred?.src && !isProtectedBrollSegment(target.preferred)) {
       const remaining = (reservedPreferredSrcCount.get(target.preferred.src) ?? 1) - 1;
       if (remaining <= 0) reservedPreferredSrcCount.delete(target.preferred.src);
@@ -986,7 +995,7 @@ export function coverBrollTimeline(
 
       const previousSegment = segments[segments.length - 1];
       const continuesPreviousSource = !localPlayback && isPreferredAttempt
-        && previousSegment?.loopWindowEnd === undefined
+        && !previousSegment?.movement && previousSegment?.loopWindowEnd === undefined
         && offset <= toleranceSec
         && previousSegment?.src === asset?.src
         && Math.abs(previousSegment.end - cursor) <= toleranceSec;
@@ -1039,6 +1048,12 @@ export function coverBrollTimeline(
         stillShotCount: rawStillShotCount,
         ...assetFields
       } = asset;
+      // A fallback may borrow footage, never the source window's movement.
+      if (assetFields.movement) {
+        delete assetFields.movement;
+        delete assetFields.movementStart;
+        delete assetFields.movementEnd;
+      }
       void _borrowedTransition;
       void _borrowedFit;
       // HERO-210: `stillShotCount` describes how many Ken Burns framings were baked into the
@@ -1513,6 +1528,7 @@ export function renderedWindowSpansMs(
       end,
       sourceIndex: index,
       ...(typeof v.loopWindowEnd === "number" ? { loopWindowEnd: v.loopWindowEnd } : {}),
+      ...(v.movement ? { movement: v.movement as BrollVideo["movement"] } : {}),
       ...(typeof v.resumeAt === "number" ? { resumeAt: v.resumeAt } : {}),
       clipOffset: typeof v.clipOffset === "number" ? v.clipOffset : 0,
       ...(typeof v.stillImage === "boolean" ? { stillImage: v.stillImage } : {}),
