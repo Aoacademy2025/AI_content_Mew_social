@@ -1,23 +1,17 @@
 /**
  * Run with node --conditions=react-server --import tsx scripts/verify-timeline-export.mts
  * The real editor session, job routes and worker on a disposable studio. Only the browser handoff is intercepted.
- * A movement needs ffprobe beside ffmpeg (see verify-timeline-round2-session.mts).
  * CLIP_SHOTS selects the folder for pictures, CLIP_ONLY selects checks by name.
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { cpSync } from "node:fs";
 import type { Page } from "puppeteer";
 import { PICTURES_LATER } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
 import { RERENDER_SKIP_RATE_PER_HOUR, tryConsumeRerenderRate } from "../src/lib/rerender-skip-budget";
-import { getFfmpegPath } from "../src/lib/ffmpeg-path";
 import { land, openHarness, shoot, type Answerer, type Request } from "./clip-browser-harness.mts";
 import type { StudioClip } from "./clip-studio-server.ts";
 import { NO_FONTS, TIMELINE_SIZES } from "./timeline-browser-harness.mts";
 import { CLIP, openTimelineStudio } from "./timeline-studio-harness.mts";
 
-// Found from here: the studio works in a folder of its own.
-const ffmpeg = getFfmpegPath();
 // The plain body below has no phone slot or legacy shell. Give both their real parts on a second surface.
 const screens = await openHarness({
   frame: true, stubs: NO_FONTS,
@@ -377,23 +371,15 @@ for (const from of ["handed", "asked", "asked unchanged"]) check("clip page with
   await close();
 });
 
-/** The changes of round 2, each as one press. The clip has still pictures: only those can move. */
-const ROUND_2 = ["voice", "headline time", "whole clip", "movement", "split", "joint", "delete"] as const;
-const STILL = "stocks/broll-ai-still.mp4";
-execFileSync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1080x1920:r=5:d=1", "-pix_fmt", "yuv420p", "-preset", "ultrafast", STILL]);
-cpSync(STILL, `public/${STILL}`);
-const stillPictures = { ...CLIP, windows: CLIP.lines.map(() => ({ src: `/api/${STILL}`, stillImage: true })) };
+/** The changes of round 2, each as one press. Movement needs ffprobe: verify-timeline-round2-session.mts has it. */
+const ROUND_2 = ["voice", "headline time", "whole clip", "split", "joint", "delete"] as const;
 async function round2(page: Page, what: string) {
   if (what === "voice") await act(page, (m) => m.music.voiceVolume!.set(1.5));
   if (what === "headline time") await act(page, (m) => m.headline.set({ startMs: 5_000 }));
   if (what === "whole clip") await act(page, (m) => m.headline.wholeClip!.set(true));
   if (what === "joint") await act(page, ({ drag }) => { drag.start(); drag.change({ row: "pictures", leftIndex: 1, timeMs: 5_500 }); drag.commit(); });
-  if (what === "movement" || what === "split") await choose(page, "pictures", 1);
-  if (what === "movement") {
-    await until(page, () => window.model.picture.movement !== null);
-    await act(page, (m) => m.picture.movement!.set("in"));
-  }
   if (what === "split") {
+    await choose(page, "pictures", 1);
     await act(page, (m) => m.transport.seek(4_500));
     assert.equal(await command(page, "picture-split"), null);
   }
@@ -404,7 +390,7 @@ async function round2(page: Page, what: string) {
 }
 
 for (const edit of [...ROUND_2, "nothing"]) check("receipt of round 2: " + edit, async () => {
-  const clip = await studio.clip(stillPictures);
+  const clip = await studio.clip(CLIP);
   const { page, again, close } = await visit(clip);
   await observe(page);
   await act(page, (m) => m.headline.set({ enabled: true, headline: "แมวครองโลก", durationMs: 4_000, timeChosen: true }));

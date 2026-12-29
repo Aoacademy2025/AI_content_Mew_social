@@ -140,6 +140,33 @@ check("the old editor opens it, shows its pictures, and does not lose it when it
   await opened.close();
 });
 
+check("the receipt of a file sees a movement, also after a reload", async () => {
+  const clip = await studio.clip(STILLS);
+  const { page, again, close } = await visit(clip);
+  const step = (name: string) => until(page, (wanted) => window.model.exporting.state.step === wanted, name);
+  const move = async (to: "in" | "up") => {
+    await choose(page, "pictures", 1);
+    await until(page, () => window.model.picture.movement !== null);
+    await act(page, ({ picture }, way) => picture.movement!.set(way), to);
+  };
+  await move("in");
+  await saved(page);
+  await act(page, (model) => model.exporting.start.run());
+  await step("ready");
+  await saved(page);
+  await again();
+  await step("ready");
+  await move("up");
+  await step("ask");
+  await saved(page);
+  await again();
+  await until(page, () => window.clip.latestFile?.state === "ready");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(await act(page, (model) => model.exporting.state.step), "ask");
+  assert.equal((await clip.jobs("export")).length, 1);
+  await close();
+});
+
 check("a card drawn over the clip goes with its picture while the picture still waits", async () => {
   const card = { src: "motion://bento.feature-matrix", motionTemplate: { templateId: "bento.feature-matrix", themeId: "bento-grid-tech", props: { copySource: "script", items: ["ซื้อ 2 แถม 1"] } } };
   const clip = await studio.clip({ ...CLIP, windows: CLIP.lines.map((_, at) => (at === 3 ? card : {})) });
