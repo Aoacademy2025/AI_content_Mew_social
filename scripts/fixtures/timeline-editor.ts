@@ -23,6 +23,7 @@ import type { HeadlineEditorStylePreset, LogoEditorStylePreset, SubtitleEditorSt
 import {
   mergeCaptionWithNext, splitCaption, type V2Caption, type V2CardLen, type V2CardOverrides, type V2SubConfig,
 } from "../../src/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { aiPicturePlaced } from "../../src/lib/ai-picture-orders";
 import { backgroundMusicTrackFilename, speechSegments, type BackgroundMusicEdit } from "../../src/lib/background-music";
 import { moveBrollBoundary } from "../../src/lib/broll-timeline-boundary";
 import { avatarLayerUnavailableReason } from "../../src/lib/editor-layer-visibility";
@@ -994,7 +995,10 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
           },
         },
         request: { accountId: base.accountId, projectId: base.projectId, videoJobId: base.baseJobId!, ...base.pictureSearch },
-        choose: (index, choice) => {
+        // Here every picture keeps its number.
+        placeAt: (index) => memo(`place ${index}`, [], () => ({ id: index, index })),
+        choose: (at, choice) => {
+          const index = typeof at === "number" ? at : at.index!;
           if (facts.picturesOff) { say(facts.picturesOff); return false; }
           const made = madeWithAt.get(index)!;
           if (choice.kind === "original") {
@@ -1005,6 +1009,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
           const still = choice.kind === "ai" || (choice.kind === "upload" && choice.stillImage);
           const file = { picture: { src: choice.src, still }, keyword: choice.kind === "stock" ? choice.keyword : null, clipDuration: still ? undefined : choice.clipDuration };
           if (choice.kind !== "ai") chosenFiles.add(choice.src);
+          else if (choice.imageJobId) aiPicturePlaced(choice.imageJobId);
           meet(file);
           putAt(index, { ...file, edit: { ...choice, stillImage: still } });
           return true;

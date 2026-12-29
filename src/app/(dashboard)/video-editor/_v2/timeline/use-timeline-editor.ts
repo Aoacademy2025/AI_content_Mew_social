@@ -169,6 +169,8 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
   session: DetailedClipSession;
 } {
   const [engine] = useState(() => createTimelineEngine(given));
+  // Before the desk is read: what was chosen for a picture is drawn at its place under the number it has now.
+  engine.follow(given);
   const desk = useSyncExternalStore(engine.subscribe, engine.desk, engine.desk);
   const { clock } = engine;
   const windows = useMemo(() => withKept(given.windows, desk.kept), [given.windows, desk.kept]);
@@ -324,7 +326,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
       chosen: window && setting && shorter && longer
         ? { window, number: place + 1, settings: { ...setting, enabled: window.enabled }, shorter, longer } : null,
       request: { accountId: session.accountId, projectId: session.projectId, videoJobId: session.baseJobId ?? "", ...session.pictureSearch },
-      choose: engine.choose, reuse: { list: reuse, use: engine.reuse }, change: engine.changePictures, setTransition: engine.setTransition,
+      placeAt: engine.placeAt, choose: engine.choose, reuse: { list: reuse, use: engine.reuse }, change: engine.changePictures, setTransition: engine.setTransition,
       transitionDefault: { value: ed.brollTransitionDefault, set: engine.setTransitionDefault },
       ownFile: able(rights.ownFile ? null : "แพ็กเกจนี้ใช้ไฟล์ของตัวเองไม่ได้"),
       ai: rights.aiPicture, aiReason: rights.aiPicture ? null : session.aiPictureReason ?? "คลิปนี้สร้างภาพด้วย AI ไม่ได้", setAiLeft: session.setAiPictureLeft,

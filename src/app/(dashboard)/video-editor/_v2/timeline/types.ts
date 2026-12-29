@@ -596,6 +596,11 @@ export const PICTURES_LATER = "ใส่ภาพใหม่ครบ 10 คร
  *   are what they were, and the draft still has its pictures. An hour later the same pictures go in. The same eleventh
  *   job without the field is charged as today.
  */
+/**
+ * One place of the clip, whatever number it has by now: halves get other numbers when one of them goes and when the
+ * pictures are put in. `index` is its number at this moment, null while it is not there. `id` never changes.
+ */
+export type PicturePlace = { readonly id: number; readonly index: number | null };
 export type PictureTool = {
   /** May pictures of this clip be changed? With the words of the plan when not. */
   right: Able;
@@ -618,8 +623,12 @@ export type PictureTool = {
    * the length of the film as the search or the upload gave it, for a still that of its place. A choice that the clip cannot take
    * now is kept and given again by the model. False: this picture cannot be used at all, and the reason was said. That
    * pictures are being put in is no such reason.
+   *
+   * What comes later than the press is given to the place it was asked for (`placeAt`), not to a number. When that is
+   * gone the answer is false, no other place gets the picture, and the person is told where it is kept.
    */
-  choose: (windowIndex: number, choice: PictureChoice) => boolean;
+  choose: (at: number | PicturePlace, choice: PictureChoice) => boolean;
+  placeAt: (windowIndex: number) => PicturePlace;
   /** "ใช้ซ้ำจากคลิปนี้": a picture that is in this clip already, at the chosen place too. */
   reuse: {
     /**

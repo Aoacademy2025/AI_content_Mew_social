@@ -159,10 +159,6 @@ const pictureOf = <T extends WaitingTimes>(edit: T | undefined): T => {
   return picture;
 };
 
-/** The number each window has once these changes are in: the server counts them anew in the order they play. */
-export const numbersAfter = (base: readonly unknown[], edits: ReadonlyMap<number, WaitingTimes>): Map<number, number> =>
-  new Map((hasNewStructure(edits) ? placesNow(base, edits) ?? [] : []).map(({ index }, at) => [index, at]));
-
 /** Nothing waits for this window any more, as far as the others allow it: where it is goes back only if all still fit. */
 export function withoutEdit<T extends WaitingTimes>(base: readonly unknown[], edits: Edits<T>, index: number): Map<number, T> {
   const own = edits.get(index);

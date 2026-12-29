@@ -1,17 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { KitIcon } from "@/components/create/kit";
+import { changeAiOrder, clipOf, endAiOrder, openAiOrder, putAiOrder, requestOf, type AiPictureOrder } from "@/lib/ai-picture-orders";
 import { TREATMENT_PRESETS, type TreatmentPresetId } from "@/lib/brand-treatment-catalog";
 import { MAX_HERO_BROLL_CUSTOM_PROMPT_LENGTH } from "@/lib/brand-visual-system";
 import { brollWindowSearchErrorNeedsApiKeys } from "@/lib/broll-window-search";
 import { seedSearchKeyword } from "@/lib/broll-window-ux";
 import { customerApiErrorMessage } from "@/lib/customer-api-error";
 import { MANAGED_STOCK_BROLL_HINT_HREF } from "@/lib/managed-stock";
+import { homeOf } from "@/lib/picture-home";
 import { pictureFileError, useBrollWindowTools, type SearchCandidate } from "../../use-broll-window-tools";
 import { TeIcon } from "../icons";
 import { MoreSettings } from "../MoreSettings";
-import { pointsAt, press, type PanelProps, type PictureInClip, type PictureTool, type TimelineCommand } from "../types";
+import { pointsAt, press, type PanelProps, type PictureInClip, type PicturePlace, type PictureTool, type TimelineCommand } from "../types";
 import { MotionScenes, sceneChange } from "./MotionScenes";
 import { Level, Toggle } from "./ToolControls";
 import "./tools.css";
@@ -19,63 +21,28 @@ import "./tools.css";
 type Chosen = NonNullable<PictureTool["chosen"]>;
 type Slot = Chosen["window"];
 type Change = Parameters<PictureTool["change"]>[0][number];
-type Generation = Parameters<ReturnType<typeof useBrollWindowTools>["fetch"]>[1];
 const seconds = (slot: Slot) => (slot.endMs - slot.startMs) / 1000;
 const trialUsed = "ใช้สิทธิ์ทดลอง Hero AI Image ครบ 8 ภาพแล้ว อัปเกรดเพื่อสร้างต่อหรือเปลี่ยนไปใช้ Stock ฟรี";
 const noResults = "ไม่เจอภาพที่ตรง ลองคำอื่น";
 const noAnswer = "เชื่อมต่อไม่สำเร็จ";
 const ownPlan = "ใช้ไฟล์ของตัวเองได้ในแผน Pro";
 
-// An uncertain answer must never mint another charge, including after a tab
-// change or a reload. A pending order belongs to this account, project and slot.
-const memory = new Map<string, string>();
-const stores = [
-  () => window.localStorage,
-  () => window.sessionStorage,
-  () => ({
-    getItem: (key: string) => memory.get(key),
-    setItem: (key: string, value: string) => memory.set(key, value),
-    removeItem: (key: string) => memory.delete(key),
-  }),
-];
-
-function readOrder(key: string): Generation | null {
-  for (const store of stores) {
-    try {
-      const order = JSON.parse(store().getItem(key) ?? "null");
-      if (order?.request?.requestId && Date.now() - order.at < 86_400_000) return order.request;
-    } catch { /* Storage blocked or unreadable. */ }
-  }
-  return null;
-}
-
-function keepOrder(key: string, request: Generation | null) {
-  for (const store of stores) {
-    try {
-      if (!request) store().removeItem(key);
-      else {
-        store().setItem(key, JSON.stringify({ request, at: Date.now() }));
-        if (store().getItem(key)) break;
-      }
-    } catch { /* Try session storage, then memory. */ }
-  }
-}
-
-// A panel is replaced on every switch. The editor owns each window's work,
-// so a new editor never inherits a lock or a late reply from the old one.
+// A panel is replaced on every switch. The work belongs to the place it was asked for (`PicturePlace`): it goes along when
+// the pictures get other numbers, and a new editor has other places, so it never inherits a lock or a late reply. The order
+// of an AI picture is written down for all pages (`ai-picture-orders.ts`): an uncertain answer never makes another charge.
 type AiChoice = Extract<Parameters<PictureTool["choose"]>[1], { kind: "ai" }>;
 type Work = {
+  /** Made since the page was opened. */
   orders: { choice: AiChoice; words: string }[];
   busy: string;
   notice: string;
-  pending: Generation | null;
   /** The person's own words and way of telling: they wait here while another tool is open. */
   prompt: string;
   style: TreatmentPresetId | "";
   picked?: { src: string; id: string };
 };
-function windowWork(root: Element | null, key: string) {
-  let state: Work = { orders: [], busy: "", notice: "", pending: root && readOrder(key), prompt: "", style: "" };
+function placeWork() {
+  let state: Work = { orders: [], busy: "", notice: "", prompt: "", style: "" };
   const listeners = new Set<() => void>();
   return {
     get: () => state,
@@ -87,31 +54,19 @@ function windowWork(root: Element | null, key: string) {
       state = { ...state, ...change };
       listeners.forEach((tell) => tell());
     },
-    busyAt(other: string): string | undefined {
-      return root ? editors.get(root)?.get(other)?.get().busy : undefined;
-    },
-    start(busy: string) {
+    start(busy: string, panel: Element | null) {
       const pathname = window.location.pathname;
+      const root = panel?.closest("[data-timeline-editor]");
       this.update({ busy, notice: "" });
       return () => root?.isConnected && window.location.pathname === pathname;
     },
   };
 }
-const editors = new WeakMap<Element, Map<string, ReturnType<typeof windowWork>>>();
-
-function useWindowWork(key: string) {
-  const [work, setWork] = useState(() => windowWork(null, key));
-  const attach = useCallback((panel: HTMLElement | null) => {
-    const root = panel?.closest("[data-timeline-editor]");
-    if (!root) return;
-    const windows = editors.get(root) ?? new Map<string, ReturnType<typeof windowWork>>();
-    editors.set(root, windows);
-    const current = windows.get(key) ?? windowWork(root, key);
-    windows.set(key, current);
-    setWork(current);
-  }, [key]);
-  const state = useSyncExternalStore(work.subscribe, work.get, work.get);
-  return { work, attach, state };
+const works = new WeakMap<PicturePlace, ReturnType<typeof placeWork>>();
+function workOf(place: PicturePlace) {
+  const work = works.get(place) ?? placeWork();
+  works.set(place, work);
+  return work;
 }
 
 function Thumb({ picture }: { picture: Slot["picture"] }) {
@@ -222,8 +177,10 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
   const { videoJobId, projectId, accountId, brollRegionPreference, stockMood } = request;
   const slot = chosen.window;
   const { index, first } = slot;
-  const keyFor = (place: number) => "timeline-picture:" + JSON.stringify([accountId, projectId, place]);
-  const key = keyFor(index);
+  const place = picture.placeAt(index);
+  const clip = clipOf(accountId, projectId);
+  const layout = { jobId: videoJobId, windows: picture.windows };
+  const openOrder = () => openAiOrder(clip, layout, index);
   const tools = useBrollWindowTools({ brollRegionPreference, stockMood: stockMood ?? undefined });
   const input = useRef<HTMLInputElement>(null);
   const description = useRef<HTMLInputElement>(null);
@@ -238,7 +195,11 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
   const [searching, setSearching] = useState(!!seed);
   const [problem, setProblem] = useState("");
   const [keys, setKeys] = useState(false);
-  const { attach, work, state: { busy, notice, pending, picked, orders, prompt, style } } = useWindowWork(key);
+  const panelNode = useRef<HTMLElement>(null);
+  const work = workOf(place);
+  const { busy, notice, picked, orders, prompt, style } = useSyncExternalStore(work.subscribe, work.get, work.get);
+  // Asked for, and neither shown here nor refused: a press brings it and is not paid again.
+  const pending = openOrder();
   const setNotice = (notice: string) => work.update({ notice });
   const setPrompt = (prompt: string) => work.update({ prompt });
   const [asking, setAsking] = useState(false);
@@ -299,7 +260,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
       const error = pictureFileError(source, true);
       if (error) return setNotice(error);
     }
-    const isThere = work.start(upload ? "กำลังอัปโหลด" : "กำลังเปลี่ยนภาพ");
+    const isThere = work.start(upload ? "กำลังอัปโหลด" : "กำลังเปลี่ยนภาพ", panelNode.current);
     try {
       const { data, ok, status } = await (upload ? tools.upload(source) : tools.select(source, results.words));
       if (!isThere()) return;
@@ -312,8 +273,8 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
       const src = data.src;
       const stillImage = data.stillImage === true;
       const clipDuration = stillImage || !(data.clipDuration > 0) ? seconds(slot) : data.clipDuration;
-      if (upload) picture.choose(index, { kind: "upload", src, clipDuration, stillImage });
-      else if (picture.choose(index, { kind: "stock", src, clipDuration, keyword: results.words })) work.update({ picked: { src, id: source.id } });
+      if (upload) picture.choose(place, { kind: "upload", src, clipDuration, stillImage });
+      else if (picture.choose(place, { kind: "stock", src, clipDuration, keyword: results.words })) work.update({ picked: { src, id: source.id } });
     } catch { if (isThere()) setNotice(noAnswer); }
     finally { work.update({ busy: "" }); }
   }
@@ -321,31 +282,35 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
   async function generate() {
     setAsking(false);
     if (work.get().busy) return say(work.get().busy);
-    const before = readOrder(key);
+    const before = openOrder();
     if (!before && (aiBlock || stop)) return setNotice(aiBlock || stop || "");
-    if (!before && pending) return work.update({ pending: null });
-    const order = before ?? {
+    // It ended meanwhile: nothing new is ordered without a question.
+    if (!before && pending) return work.update({});
+    const home = homeOf(videoJobId, slot);
+    const order: AiPictureOrder = before ? { ...before, home, aside: false } : {
       requestId: crypto.randomUUID(), videoJobId, sceneIndex: slot.baseIndex ?? index, durationSec: seconds(slot),
-      prompt, treatment: style || undefined,
+      prompt, treatment: style || undefined, at: Date.now(), home, origin: slot.originalIndex ?? index,
     };
-    const finish = () => { keepOrder(key, null); work.update({ pending: null }); };
-    const isThere = work.start("กำลังสร้างภาพ");
+    // Before the request goes out.
+    putAiOrder(clip, order);
+    const isThere = work.start("กำลังสร้างภาพ", panelNode.current);
     try {
-      if (!before) keepOrder(key, order);
-      work.update({ pending: order });
-      const { data, ok, status } = await tools.fetch("/api/videos/broll-window/generate", order);
-      if (!isThere()) return;
+      const { data, ok, status } = await tools.fetch("/api/videos/broll-window/generate", requestOf(order));
       if (ok && data?.src && data.imageJobId) {
+        const made = { src: data.src, imageJobId: data.imageJobId, clipDuration: data.clipDuration || order.durationSec };
+        changeAiOrder(clip, order.requestId, { made });
+        if (!isThere()) return;
         picture.setAiLeft({ balance: data.balanceAfter ?? null, allowanceLeft: data.allowanceRemaining ?? null });
-        const choice: AiChoice = { kind: "ai", src: data.src, imageJobId: data.imageJobId, clipDuration: data.clipDuration || seconds(slot) };
-        if (picture.choose(index, choice)) {
-          work.update({ orders: [{ choice, words: order.prompt ?? "" }, ...orders.filter((item) => item.choice.imageJobId !== choice.imageJobId)] });
-          finish();
+        const choice: AiChoice = { kind: "ai", ...made };
+        // The order ends when the server has the picture in the clip (`use-clip-session.ts`).
+        if (picture.choose(place, choice)) {
+          work.update({ orders: [{ choice, words: order.prompt ?? "" }, ...work.get().orders.filter((item) => item.choice.imageJobId !== choice.imageJobId)] });
           say("ใส่ภาพ AI แล้ว");
         }
         return;
       }
-      if (typeof data?.error === "string" && !data.retrySameRequest && status !== 401 && (status < 500 || status === 503)) finish();
+      if (typeof data?.error === "string" && !data.retrySameRequest && status !== 401 && (status < 500 || status === 503)) endAiOrder(clip, order.requestId);
+      if (!isThere()) return;
       if (data?.error === "insufficient_credits") return setNotice(`เครดิตไม่พอ ต้องใช้ ${data.need} เหลือ ${data.balance}`);
       setNotice(customerApiErrorMessage(data, data?.error === "allowance_exhausted" ? trialUsed : noAnswer));
     } catch { if (isThere()) setNotice(noAnswer); }
@@ -356,7 +321,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
   // picker is closed. Keep the edit atomic while its earlier choice arrives.
   const changeSources: PictureTool["change"] = (changes) => {
     for (const { windowIndex } of changes) {
-      const waiting = work.busyAt(keyFor(windowIndex));
+      const waiting = workOf(picture.placeAt(windowIndex)).get().busy;
       if (waiting) {
         say(waiting);
         return false;
@@ -388,7 +353,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
   const back = <button className="te-action" type="button" aria-label="กลับไปคลังภาพ"
     onClick={() => { setMode("library"); setNotice(""); }}><KitIcon name="back" />{phone ? "คลังภาพ" : "กลับ"}</button>;
   const original = first.state === "there" ? first.picture : slot.picture;
-  return <section ref={attach} className="te-tools te-picture" data-phone={phone || undefined} aria-label="ภาพ">
+  return <section ref={panelNode} className="te-tools te-picture" data-phone={phone || undefined} aria-label="ภาพ">
     <div className="te-tools-head">
       {phone ? shown === "ai" ? <div className="te-tools-row">{back}<h2>ภาพ AI</h2></div> : tabs : <>
         <h2>ภาพที่ {chosen.number}</h2>
@@ -571,7 +536,7 @@ export function PicturePanel(props: PanelProps) {
     panel.done();
   }, [panel, picture]);
   if (picture.chosen && picture.right.available) {
-    return <Choices key={model.projectId + ":" + picture.chosen.window.index} {...props} chosen={picture.chosen} />;
+    return <Choices key={picture.placeAt(picture.chosen.window.index).id} {...props} chosen={picture.chosen} />;
   }
   return <section className="te-tools" data-phone={props.phone || undefined} aria-label="ภาพ">
     <div className="te-tools-head"><h2>ภาพ</h2></div>
