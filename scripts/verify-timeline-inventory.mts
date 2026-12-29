@@ -218,6 +218,18 @@ async function writeCaption(now: Hands, number: number, words: string) {
   }
   await now.keys(null, "Enter");
 }
+/**
+ * Waits until the server has a change. A line that changes something and takes it back needs this on every side: the save
+ * comes a second after the last press, so a quick hand sends nothing of what was between, and a slow computer does.
+ */
+async function onServer({ clip }: { clip: StudioClip }, words: RegExp) {
+  for (const stop = Date.now() + 15_000; ;) {
+    const { draftJson, pendingEditJson } = await clip.row();
+    if (words.test(draftJson + "\n" + pendingEditJson)) return;
+    if (Date.now() > stop) throw new Error("never on the server: " + words + "\n" + pendingEditJson);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
 const LOGO_FILE = join(process.cwd(), "public/logo.png");
 async function addLogo(now: Hands) {
   await now.tool("logo");
@@ -355,11 +367,13 @@ row("Motion B-Roll quick themes", {
   },
 });
 
+const NEWS = /"preset":"news"/;
 row("Saved looks of the account (subtitles, logo): save, use, delete", {
   old: async (old) => {
     await old.do((editor) => editor.stylePresets.save("subtitle", "ชุดแมว"));
     await old.do((editor) => editor.chooseSubtitles({ preset: "news" }));
     await old.do((editor) => editor.stylePresets.save("subtitle", "ชุดข่าว"));
+    await onServer(old, NEWS);
     await old.do((editor) => editor.stylePresets.apply(editor.stylePresets.subtitle.find(({ name }) => name === "ชุดแมว")!));
     await old.do((editor) => editor.stylePresets.remove(editor.stylePresets.subtitle.find(({ name }) => name === "ชุดข่าว")!));
     await addOldLogo(old);
@@ -377,6 +391,7 @@ row("Saved looks of the account (subtitles, logo): save, use, delete", {
     await keep("ชุดแมว");
     await now.control("sub-preset-news");
     await keep("ชุดข่าว");
+    await onServer(now, NEWS);
     await now.tap("ชุดแมว");
     const id = await now.page.evaluate(() => window.model.subtitle.saved.list.find(({ name }) => name === "ชุดข่าว")!.id);
     await now.control("saved-delete-" + id);
@@ -1154,10 +1169,12 @@ const projectsOf = async (clip: StudioClip) => (await studio.prisma.editorProjec
 const nowAt = (page: Page) => page.evaluate(() => { const at = new URL(location.href); return at.pathname + (at.searchParams.get("projectId") ? " " + at.searchParams.get("projectId") : ""); });
 const idOf = async (clip: StudioClip, title: string) => (await studio.prisma.editorProject.findFirstOrThrow({ where: { userId: clip.userId, title } })).id;
 /** Nothing is asked of the server about a project after it was taken away. */
+const isDelete = ({ method, path }: { method: string; path: string }, id: string) => method === "DELETE" && path === "/api/editor-projects/" + id;
+/** When the page had its answer. A save that was sent while it waited for that is no save into a project that is gone. */
+const deletedAt = new Map<string, number>();
 const askedAfterDelete = (asked: Asked[], id: string) => {
-  const from = asked.findIndex(({ method, path }) => method === "DELETE" && path === "/api/editor-projects/" + id);
-  assert.ok(from >= 0, "the project was taken away");
-  return asked.slice(from + 1).filter(({ method, path }) => method !== "GET" && path.includes(id)).map(({ method, path }) => method + " " + path);
+  assert.ok(asked.some((one) => isDelete(one, id)) && deletedAt.has(id), "the project was taken away");
+  return asked.slice(deletedAt.get(id)).filter(({ method, path }) => method !== "GET" && path.includes(id)).map(({ method, path }) => method + " " + path);
 };
 
 around("New project: all is saved first, then an empty one is made and opened", {
@@ -1221,6 +1238,15 @@ around("Project menu: another project opens, and what was typed before is saved"
 });
 
 for (const last of [false, true]) around("Project menu: the OPEN project is taken away with something not saved, " + (last ? "and it was the only one" : "and the next one opens"), {
+  answer: (clip) => {
+    let asked = 0;
+    return async (request) => {
+      asked += 1;
+      const answer = await library(clip)(request);
+      if (isDelete(request, clip.id)) deletedAt.set(clip.id, asked);
+      return answer;
+    };
+  },
   first: last ? undefined : moreProjects, old: null,
   now: async (now) => {
     const { id } = now.clip;

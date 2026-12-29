@@ -9,6 +9,7 @@ import { CURRENT_LOOK, isFirstLookClip } from "@/lib/look";
 import { isInlineFixableSubtitleCode, subtitleQualityInlineCopy } from "@/lib/mcp/subtitle-quality";
 import { MOTION_URI_PREFIX, isMotionBrollUri, normalizeMotionTemplateConfig, parseMotionTemplateIdFromUri } from "@/lib/motion-broll-catalog";
 import type { PendingWindowMedia } from "@/lib/pending-broll-media";
+import { isActiveStylePackId } from "@/lib/style-pack-catalog";
 import { fetchMe } from "@/lib/use-me";
 import type {
   AiPictureRight,
@@ -418,6 +419,17 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
     return settle;
   });
 
+  /** The other version of the project. The detailed editor lets go of its own headline and song in the same step: they
+   *  stood over those of the project until the clip was read again, for good when that failed, and the next change of
+   *  the headline would have been saved over the other window's. */
+  const takeTheirProject = useCallback(() => {
+    const { p: { recovery, chooseServerProjectDraft }, editor } = latest.current;
+    if (recovery.status !== "conflict" || recovery.resolving || recovery.requiresServerRefresh) return;
+    const { templateId } = recovery.server.draft;
+    if (detailed) editor.putWork({ title: undefined, music: undefined, templateId: isActiveStylePackId(templateId) ? templateId : null });
+    chooseServerProjectDraft();
+  }, [detailed]);
+
   /** Reads project, job and draft again and shows the newest. Words that were not saved stay in this
    *  browser and are offered (`restore`). Of two versions of the project a clip page takes the newest; the detailed
    *  editor does so only when the person has said so (`asked`). */
@@ -434,10 +446,7 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
     if (editor.restorableSubtitleDraft && editor.hasUnsavedSubtitleEdits) {
       if (!asked || !twoProjects) return;
       // That is about the words, and the project was answered for: only headline, logo, music and style are taken over.
-      latest.current.p.chooseServerProjectDraft();
-      await rendered();
-      const { headlineHook, logoOverlay, backgroundMusic, templateId } = latest.current.p;
-      latest.current.editor.putWork({ title: headlineHook, logo: logoOverlay, music: backgroundMusic, templateId: templateId ?? null });
+      takeTheirProject();
       await rendered();
       return;
     }
@@ -445,7 +454,7 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
     if (twoProjects) {
       if (recovery.requiresServerRefresh) await latest.current.p.retryConflictServerRefresh();
       await rendered();
-      latest.current.p.chooseServerProjectDraft();
+      takeTheirProject();
     } else {
       await latest.current.p.flushPendingProjectDraft();
       if (detailed) {
@@ -460,7 +469,7 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
     latest.current.editor.flushSubtitleDraftNow(latest.current.p.activeJobId);
     await clipJob.reopenClip();
     await rendered();
-  }, [detailed, rendered]);
+  }, [detailed, rendered, takeTheirProject]);
 
   useEffect(() => {
     if (!endedFile) return;

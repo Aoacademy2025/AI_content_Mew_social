@@ -578,6 +578,19 @@ export function createTimelineEngine(first: DetailedClipSession) {
     set({ presenterTool: tool });
   };
 
+  /**
+   * On a computer the commands beside the clock are always for what the open tool is about: the card that is chosen
+   * already, else the one under the red line, else the first. The red line stays where it is.
+   */
+  const chosenFor = (tab: TimelineTab): TimelineSelection | null => {
+    if (desk.selection && TAB_OF[desk.selection.row] === tab) return desk.selection;
+    const row = (Object.keys(TAB_OF) as (keyof typeof TAB_OF)[]).find((one) => TAB_OF[one] === tab);
+    const cards = row && view?.rows[row]?.cards;
+    const now = clock.now();
+    const card = cards?.find(({ startMs, endMs }) => now >= startMs && now < endMs) ?? cards?.[0];
+    return row && card ? { row, id: card.id } as TimelineSelection : null;
+  };
+
   /** The first time on a computer, every time on a phone: as the old editor counts it. */
   let sawLogo = false;
   const openPanel = (tab: TimelineTab) => {
@@ -588,7 +601,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
     }
     pointer.end();
     history.rest();
-    set({ tab, toolOpen: true });
+    set({ tab, toolOpen: true, ...(at === "mobile" ? {} : { selection: chosenFor(tab) }) });
   };
   /** Of the chosen picture, else of the one on the screen, else of the first. */
   const openMotion = (themeId: MotionThemeId) => {
