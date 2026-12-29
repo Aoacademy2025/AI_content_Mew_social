@@ -3647,6 +3647,7 @@ export function usePostPhaseEditor(
       status: "started",
       properties: { surface, jobId: job.jobId },
     });
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- starting this external request is guarded once per job above
     void exportVideo();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoExportOnReady, job.jobId, baseUrl, captions.length, exp.phase, applyingWindows]);
