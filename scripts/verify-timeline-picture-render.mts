@@ -118,7 +118,24 @@ harness.check("Edited windows, edges, playback offsets and seams match FFmpeg", 
         .png().toFile(join(shots, name + "-" + frame + ".png"));
       const line = `${name} frame ${frame} mean peak channel error ${off.mean.toFixed(1)}, over 65 at ${(100 * off.missed).toFixed(2)}%`;
       console.log(line);
-      if (wrong(off)) errors.push(line);
+      if (wrong(off)) {
+        errors.push(line);
+        // Which side is wrong: what each decoder holds beside what the page and the file show at the mark that comes after 1 s.
+        const mark = (418 * width + 180) * 3;
+        const held = () => page.$$eval("#screen video[data-staged-broll-preview]", videos => videos.map(element => {
+          const video = element as HTMLVideoElement;
+          const canvas = Object.assign(document.createElement("canvas"), { width: 100, height: 100 });
+          const context = canvas.getContext("2d")!;
+          context.drawImage(video, 0, 0, 100, 100);
+          return { src: video.src.split("/").pop(), at: video.currentTime, of: video.duration, ready: video.readyState, seeking: video.seeking,
+            shown: video.checkVisibility({ opacityProperty: true }), mark: [...context.getImageData(50, 70, 1, 1).data.slice(0, 3)] };
+        }));
+        console.log("  file", [...file.subarray(mark, mark + 3)], "page", [...preview.subarray(mark, mark + 3)], "videos", JSON.stringify(await held()));
+        await page.$$eval("#screen video[data-staged-broll-preview]", videos => videos.forEach(video => { (video as HTMLVideoElement).currentTime += .002; }));
+        await new Promise(next => setTimeout(next, 500));
+        const moved = await look();
+        console.log("  after one more seek: page", [...moved.subarray(mark, mark + 3)], "videos", JSON.stringify(await held()));
+      }
     }
   }
   try {
