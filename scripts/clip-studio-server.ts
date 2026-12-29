@@ -267,7 +267,12 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
           version: 2, mode: "preview", videoUrl,
           preview: {
             captions, fullText: text, audioDurationMs: durationMs,
-            words: captions.map(({ text: word, startMs, endMs }) => ({ word, startMs, endMs })),
+            // Each word knows its place in the text: cards of another length are cut out of the text there.
+            words: captions.map(({ text: word, startMs, endMs }, at) => {
+              const startChar = captions.slice(0, at).reduce((from, before) => text.indexOf(before.text, from) + before.text.length, 0);
+              const from = text.indexOf(word, startChar);
+              return { word, startMs, endMs, startChar: from, endChar: from + word.length };
+            }),
             ...(uploaded ? { avatarMode: "direct", avatarVideoUrl: videoUrl } : { voiceUrl: voice }),
             config: { durationInFrames: Math.round(durationMs * 0.03), ...(uploaded ? {} : { voiceFile: voice }), bgVideos: windows, ...config },
             ...preview,
