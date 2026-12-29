@@ -299,7 +299,7 @@ async function late(kind: LateKind, { edit, answer: other, netErrors }: { edit?:
   const answers = other?.(clip) ?? clip.answer;
   const opened = await visit(clip, { netErrors, answer: async (request) => {
     const answer = await answers(request);
-    if (!/broll-window\/(select|upload|generate)$/.test(request.path)) return answer;
+    if (request.method !== "POST" || !/broll-window\/(select|upload|generate)$/.test(request.path)) return answer;
     if (request.path.endsWith("/generate")) orders.push(request.body as Record<string, unknown>);
     if (got.src) return answer;
     got.src = (answer as { body: { src: string } }).body.src;
@@ -435,6 +435,81 @@ for (const kind of ["stock", "ai"] as const) for (const side of [0, 1]) {
     await close();
   });
 }
+
+const NO_PLACE = "ภาพ AI ที่สั่งไว้ไม่มีช่วงให้วางแล้ว";
+check("Paid AI without a row: dismiss, undo and use the same order", async () => {
+  const { clip, page, now, ask, arrive, made, pictures, orders, openOrders, close } = await late("ai");
+  await all.choose(page, "pictures", 1);
+  await ask();
+  assert.equal(await all.command(page, "picture-delete"), null);
+  await saved(page);
+  await arrive();
+  await until(page, (words) => document.querySelector(".te-notice-words")?.textContent === words, NO_PLACE);
+  await now.tap("ไม่ใช้");
+  assert.equal(await openOrders(), 1);
+  await all.undo(page);
+  await now.card("picture-1");
+  await now.tool("picture");
+  await now.tap("ภาพที่สั่งไว้รออยู่");
+  await now.tap("ใส่ภาพนี้");
+  await until(page, (src) => window.model.picture.windows[1]?.picture?.src === src, made());
+  await saved(page);
+  assert.equal((await pictures())[3000], made());
+  assert.equal(await openOrders(), 0);
+  assert.ok(orders.every((order) => order.requestId === orders[0].requestId));
+  assert.equal(clip.paid.length, 1);
+  await close();
+});
+
+check("Paid AI without a row: another scene at identical times, export, reload and download the original", async () => {
+  const { clip, page, now, ask, arrive, file, again, pictures, orders, close } = await late("ai");
+  await all.choose(page, "pictures", 1);
+  await ask();
+  assert.equal(await all.command(page, "picture-delete"), null);
+  await all.choose(page, "pictures", 0);
+  await act(page, (m) => m.transport.seek(3_000));
+  assert.equal(await all.command(page, "picture-split"), null);
+  await act(page, (m, src) => m.picture.choose(6, { kind: "stock", src, keyword: "news", clipDuration: 7 }), clip.stock("compare"));
+  await saved(page);
+  await file();
+  const before = await pictures();
+  assert.ok(before[3000]);
+  await arrive();
+  await until(page, (words) => document.querySelector(".te-notice-words")?.textContent === words, NO_PLACE);
+  assert.deepEqual(await pictures(), before);
+  // An older browser record identifies the home by time alone across jobs.
+  const id = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((key) => key.startsWith("clip-ai-picture:"))!;
+    const order = JSON.parse(localStorage.getItem(key)!);
+    delete order.home.origin;
+    localStorage.setItem(key, JSON.stringify(order));
+    return order.made.imageJobId;
+  });
+  await again();
+  await until(page, (words) => document.querySelector(".te-notice-words")?.textContent === words, NO_PLACE);
+  await all.choose(page, "pictures", 1);
+  await now.tool("picture");
+  assert.ok(!await page.evaluate(() => document.querySelector(".te-picture")?.textContent?.includes("ภาพที่สั่งไว้รออยู่")));
+  const { existsSync, mkdtempSync, readFileSync } = await import("node:fs");
+  const downloadPath = mkdtempSync(join(process.cwd(), "download-"));
+  const client = await page.createCDPSession();
+  await client.send("Browser.setDownloadBehavior", { behavior: "allow", browserContextId: page.browserContext().id, downloadPath });
+  await now.tap("บันทึกภาพลงเครื่อง");
+  const downloaded = join(downloadPath, "ai-image.png");
+  for (const end = Date.now() + 6_000; !existsSync(downloaded);) {
+    assert.ok(Date.now() < end, "the browser saved the image");
+    await land(page);
+  }
+  assert.deepEqual(readFileSync(downloaded), readFileSync(LOGO_FILE));
+  const other = await studio.clip(CLIP);
+  const denied = await other.answer({ method: "GET", path: "/api/videos/broll-window/generate", query: "?imageJobId=" + id, body: null });
+  assert.equal(denied?.status, 404);
+  await now.tap("ไม่ใช้");
+  await again();
+  assert.ok(!await page.evaluate((words) => document.body.textContent?.includes(words), NO_PLACE));
+  assert.deepEqual([orders.length, clip.paid.length], [1, 1]);
+  await close();
+});
 
 check("The server refuses an AI picture: its order stays, also after a reload, and brings the same picture without another payment", async () => {
   let refuse = true;
