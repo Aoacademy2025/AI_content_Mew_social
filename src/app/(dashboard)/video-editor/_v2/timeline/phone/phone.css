@@ -654,6 +654,19 @@
   max-width: 100%;
 }
 
+.te-ph.is-low .te-ph-cmd.is-stacked {
+  gap: 4px;
+}
+
+.te-ph.is-low .te-ph-cmd.is-stacked .te-ph-cmd-list {
+  gap: 4px;
+}
+
+.te-ph.is-low .te-ph-cmd.is-stacked .te-ph-cmd-btn {
+  padding: 0 6px;
+  gap: 3px;
+}
+
 .te-ph-cmd-head {
   display: flex;
   align-items: center;

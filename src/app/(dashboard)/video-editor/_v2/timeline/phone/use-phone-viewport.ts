@@ -130,7 +130,7 @@ export function usePhoneViewport({
 
     // Compare layout viewport dimensions (innerWidth vs innerHeight), never the keyboard-reduced height.
     const landscape = box.winWidth > box.winHeight && box.winHeight <= 500;
-    const compact = (mode === "home" || mode === "export") && (innerHeight < 815 || landscape);
+    const compact = (mode === "home" || mode === "export") && (rawInnerHeight < 815 || landscape);
     const low = innerHeight < 760 || compact;
     const narrow = width < 375;
 
