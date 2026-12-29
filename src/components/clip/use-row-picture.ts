@@ -14,7 +14,7 @@
  */
 import { useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  adoptOldAiOrders, aiPictureFits, aiPicturePlaced, aiOrders, changeAiOrder, clipOf, endAiOrder, followAiOrders, forgetPlaced, openAiOrder, putAiOrder, requestOf,
+  adoptOldAiOrders, aiOrderTarget, aiPictureFits, aiPicturePlaced, aiOrders, changeAiOrder, clipOf, endAiOrder, followAiOrders, forgetPlaced, openAiOrder, putAiOrder, requestOf,
   type AiPictureOrder,
 } from "@/lib/ai-picture-orders";
 import { createHomeKeeper, findHome, homeOf, type PictureHome, type PictureLayout } from "@/lib/picture-home";
@@ -151,13 +151,18 @@ function isIn(page: Page, index: number, made: PictureChoice) {
   if (made.kind === "ai") return aiPicturePlaced(made.imageJobId);
   for (const { requestId, home, aside } of aiOrders(clip)) if (!aside && findHome(page.layout, home) === index) changeAiOrder(clip, requestId, { aside: true });
 }
+function fitsRow(page: Page, made: PictureChoice, index: number) {
+  if (made.kind !== "ai") return windowAt(page, index) !== undefined;
+  const order = aiOrders(clipOfPage(page)).find((one) => one.made?.imageJobId === made.imageJobId);
+  return !!order && aiPictureFits(order, page.layout, index);
+}
 /** Gives the picture that `work` brought to the page. What is under way after that. */
 function hand(id: number, work: Work, made: PictureChoice): Partial<Under> {
   const index = whereIs(id);
   // The page is gone: an order stays open, and brings the same picture when somebody comes back for it.
   if (index === undefined) return NOTHING;
-  if (index === null) return { made, lost: true };
   const { page } = under.find((one) => one.id === id)!;
+  if (index === null || !fitsRow(page, made, index)) return { made, lost: true };
   if (!page.take(index, made)) return { work, made };
   isIn(page, index, made);
   return NOTHING;
@@ -208,10 +213,12 @@ const newOrder = ({ layout }: Page, window: ClipWindow | PictureLayout["windows"
   at: Date.now(), home: homeOf(layout.jobId, window), origin: window.originalIndex ?? window.index,
 });
 /** Only after "สร้างเลย". An order that has no answer yet goes out again as it was, whatever has changed since. */
-const makePicture = (page: Page, index: number) => begin(page, index, { kind: "ai" }, async (id) => {
+const makePicture = (page: Page, index: number, retry?: string) => begin(page, index, { kind: "ai" }, async (id) => {
   const clip = clipOfPage(page);
   const window = windowAt(page, index)!;
   const open = openAiOrder(clip, page.layout, index);
+  // An offer or retry can outlive the row. Never turn it into a new order.
+  if (retry && open?.requestId !== retry) return NOTHING;
   const order: AiPictureOrder = open ? { ...open, home: homeOf(page.layout.jobId, window), aside: false } : newOrder(page, window);
   putAiOrder(clip, order);
   const { requestId, durationSec } = order;
@@ -226,7 +233,7 @@ const makePicture = (page: Page, index: number) => begin(page, index, { kind: "a
   // Only a plain no of the studio ends an order. Signed out it does not look at the order at all, and an accident on its
   // side (it says no itself only with 503) may have come after the picture was paid for.
   if (typeof body?.error !== "string" || body.retrySameRequest === true || status === 401 || (status >= 500 && status !== 503)) {
-    return { trouble: { words: customerApiErrorMessage(body, NO_ANSWER), again: once(id, (at) => makePicture(page, at)) } };
+    return { trouble: { words: customerApiErrorMessage(body, NO_ANSWER), again: once(id, (at) => makePicture(page, at, requestId)) } };
   }
   endAiOrder(clip, requestId);
   const words = customerApiErrorMessage(body, NO_ANSWER);
@@ -322,16 +329,17 @@ export function useOrderedPictures(accountId: string | null, projectId: string, 
 /** Pictures that came when their window was gone. */
 export function useLostPictures(projectId: string) {
   const all = useUnder();
-  return all.filter(({ page, lost, made }) => lost && made && page === pages.get(projectId)).map(({ id, page, made }) => ({
+  return all.filter(({ page, lost, made }) => {
+    if (!lost || !made || page !== pages.get(projectId)) return false;
+    if (made.kind !== "ai") return true;
+    const order = aiOrders(clipOfPage(page)).find((one) => one.made?.imageJobId === made.imageJobId);
+    return order && aiOrderTarget(order, page.layout) !== null;
+  }).map(({ id, page, made }) => ({
     id,
     /** The picture may go into this window: an AI picture only into the one it was made for. */
-    fits: (index: number) => {
-      if (made!.kind !== "ai") return windowAt(page, index) !== undefined;
-      const order = aiOrders(clipOfPage(page)).find((one) => one.made?.imageJobId === made!.imageJobId);
-      return !!order && aiPictureFits(order, page.layout, index);
-    },
+    fits: (index: number) => fitsRow(page, made!, index),
     putInto: (index: number) => {
-      if (!isThere(page) || !page.take(index, made!)) return;
+      if (!isThere(page) || !fitsRow(page, made!, index) || !page.take(index, made!)) return;
       isIn(page, index, made!);
       put(id, NOTHING);
     },
@@ -364,9 +372,10 @@ export function useRowPicture(props: PicturePickerProps) {
     const here = pages.get(projectId);
     if (!here) return;
     // An order without an answer: the page was loaded again, or left, before it came.
-    if (accountId && !goingAt(here, index) && openAiOrder(clipOf(accountId, projectId), here.layout, index)) {
+    const order = accountId && !goingAt(here, index) && openAiOrder(clipOf(accountId, projectId), here.layout, index);
+    if (order) {
       const id = putAt(here, index, { trouble: ORDERED });
-      if (id !== null) put(id, { trouble: { ...ORDERED, again: once(id, (at) => makePicture(here, at)) } });
+      if (id !== null) put(id, { trouble: { ...ORDERED, again: once(id, (at) => makePicture(here, at, order.requestId)) } });
     }
     return () => {
       const last = goingAt(here, index);

@@ -25,6 +25,7 @@
 import {
   useSyncExternalStore, type ComponentProps, type ComponentType, type FocusEvent, type PointerEvent, type ReactNode,
 } from "react";
+import type { AiPictureOrder } from "@/lib/ai-picture-orders";
 import type { BackgroundMusicEdit, SpeechSegment } from "@/lib/background-music";
 import type { BrollFit, BrollTransition, BrollTransitionEdit } from "@/lib/broll-window-style";
 import type { HeadlineHookConfig, HeadlineHookSuggestion } from "@/lib/headline-hook";
@@ -627,7 +628,7 @@ export type PictureTool = {
    * What comes later than the press is given to the place it was asked for (`placeAt`), not to a number. When that is
    * gone the answer is false, no other place gets the picture, and the person is told where it is kept.
    */
-  choose: (at: number | PicturePlace, choice: PictureChoice) => boolean;
+  choose: (at: number | PicturePlace, choice: PictureChoice, order?: AiPictureOrder) => boolean;
   placeAt: (windowIndex: number) => PicturePlace;
   /** "ใช้ซ้ำจากคลิปนี้": a picture that is in this clip already, at the chosen place too. */
   reuse: {
@@ -734,7 +735,7 @@ export type PresenterTool = {
  */
 export type TimelineNotice = {
   /** "pictures-later": the export box was closed on that state. Its words are `PICTURES_LATER`. */
-  id: "save-failed" | "offline" | "newer-subtitles" | "agent" | "subtitle-note" | "spoken-length" | "presenter-place" | "pictures-failed" | "pictures-later" | "export";
+  id: "save-failed" | "offline" | "unplaced-ai" | "newer-subtitles" | "agent" | "subtitle-note" | "spoken-length" | "presenter-place" | "pictures-failed" | "pictures-later" | "export";
   tone: "trouble" | "news";
   words: string;
   /** At most two. */

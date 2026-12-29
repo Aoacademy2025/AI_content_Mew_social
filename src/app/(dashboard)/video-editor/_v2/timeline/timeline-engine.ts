@@ -8,7 +8,7 @@
  */
 import { flushSync } from "react-dom";
 import { backgroundMusicTrackPath, type BackgroundMusicEdit } from "@/lib/background-music";
-import { adoptOldAiOrders, aiPicturePlaced, clipOf, followAiOrders, forgetPlaced } from "@/lib/ai-picture-orders";
+import { adoptOldAiOrders, aiOrderTarget, aiPictureFits, aiPicturePlaced, type AiPictureOrder, clipOf, followAiOrders, forgetPlaced } from "@/lib/ai-picture-orders";
 import { splitWindow, deleteWindow } from "@/lib/broll-windows-now";
 import { effectiveBrollFit, isBrollTransition, type BrollMovement, type BrollTransition, type BrollTransitionEdit } from "@/lib/broll-window-style";
 import type { EditorStylePreset } from "@/lib/editor-style-preset-contract";
@@ -44,7 +44,7 @@ import { changedParts, createTimelineHistory, isPicturePart, movesPlaces, partsO
 
 /** A picture that was chosen while the clip could not take it. It is shown, and given again (`giveKept`). */
 export type KeptPictures = {
-  places: { at: PicturePlace; picture: ClipPicture | null; keyword: string | null; edit: WindowEdit }[];
+  places: { at: PicturePlace; picture: ClipPicture | null; keyword: string | null; edit: WindowEdit; order?: AiPictureOrder }[];
   /** Only while every place is there. It reads their numbers of that moment. */
   give: () => unknown;
   /** How many steps there were when it was chosen: undo takes it away before those. */
@@ -467,8 +467,10 @@ export function createTimelineEngine(first: DetailedClipSession) {
   };
   /** Its place is not there any more, and nobody else's is touched. A file is among those of the clip already
    *  (`remember`), an AI picture stays ordered (`ai-picture-orders.ts`). */
-  const keepForLater = (imageJobIds: string[]) => {
+  const layoutNow = () => ({ jobId: session.baseJobId ?? "", windows: session.windows });
+  const keepForLater = (imageJobIds: string[], order?: AiPictureOrder) => {
     for (const id of imageJobIds) aiPicturePlaced(id, false);
+    if (order && aiOrderTarget(order, layoutNow()) === null) return;
     say(imageJobIds.length ? "ช่องเดิมไม่อยู่แล้ว เก็บภาพ AI ไว้ให้แล้ว" : "ช่องเดิมไม่อยู่แล้ว ภาพอยู่ในใช้ซ้ำจากคลิปนี้");
   };
   let giving = false;
@@ -479,11 +481,11 @@ export function createTimelineEngine(first: DetailedClipSession) {
       for (const one of desk.kept) {
         if (!canTake()) return;
         const { keptAgain } = desk;
-        const isGone = one.places.some(({ at }) => at.index === null);
+        const isGone = one.places.some(({ at, order }) => at.index === null || (order && !aiPictureFits(order, layoutNow(), at.index)));
         if (!isGone && !act(one.give)) return;
         // What was undone meanwhile can still be done again: this is no new change of the person.
         set({ kept: desk.kept.filter((other) => other !== one), keptAgain });
-        if (isGone) keepForLater(one.places.flatMap(({ edit }) => (edit.kind === "ai" && edit.imageJobId ? [edit.imageJobId] : [])));
+        if (isGone) keepForLater(one.places.flatMap(({ edit }) => (edit.kind === "ai" && edit.imageJobId ? [edit.imageJobId] : [])), one.places[0].order);
       }
     } finally {
       giving = false;
@@ -515,12 +517,16 @@ export function createTimelineEngine(first: DetailedClipSession) {
       ...(chosenPlace ? { selection: next ? { row: "pictures", id: pictureId(next) } : null } : {}),
     };
   };
-  const choose = (at: number | PicturePlace, choice: PictureChoice): boolean => {
+  const choose = (at: number | PicturePlace, choice: PictureChoice, order?: AiPictureOrder): boolean => {
     const place = typeof at === "number" ? placeAt(at) : at;
     const still = choice.kind === "ai" || (choice.kind === "upload" && choice.stillImage);
     const file = choice.kind === "original" || !choice.src ? null : {
       src: choice.src, picture: { src: choice.src, still }, keyword: choice.kind === "stock" ? choice.keyword : null,
     };
+    if (order && choice.kind === "ai" && (place.index === null || !aiPictureFits(order, layoutNow(), place.index))) {
+      keepForLater([choice.imageJobId], order);
+      return false;
+    }
     if (typeof at !== "number" && place.index === null && file) {
       if (choice.kind !== "ai" && choice.kind !== "original") remember({ ...file, ...(still ? {} : { clipDuration: choice.clipDuration }) });
       keepForLater(choice.kind === "ai" ? [choice.imageJobId] : []);
@@ -540,7 +546,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
     }
     if (!file) { say(CANNOT_USE); return false; }
     if (choice.kind !== "ai") remember({ ...file, ...(still ? {} : { clipDuration: choice.clipDuration }) });
-    giveOrKeep([{ at: place, picture: file.picture, keyword: file.keyword, edit: choice }], () => session.setPicture(place.index!, choice));
+    giveOrKeep([{ at: place, picture: file.picture, keyword: file.keyword, edit: choice, order }], () => session.setPicture(place.index!, choice));
     return true;
   };
   type Change = { windowIndex: number; change: WindowEdit };

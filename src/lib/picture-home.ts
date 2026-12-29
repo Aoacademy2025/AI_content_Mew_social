@@ -10,7 +10,7 @@ export type PictureLayout = { jobId: string; windows: readonly HomeWindow[] };
 export type PictureHome = {
   jobId: string;
   /** The window of the job it is made of. `half`: the second half of it, which is not in that job yet. */
-  parent: number; half: boolean;
+  parent: number; half: boolean; origin?: number;
   startMs: number; endMs: number;
 };
 
@@ -23,12 +23,13 @@ export const sameSpan = (one: { startMs: number; endMs: number }, two: { startMs
   near(one.startMs, two.startMs) && near(one.endMs, two.endMs);
 
 export const homeOf = (jobId: string, window: HomeWindow): PictureHome =>
-  ({ jobId, parent: parentOf(window), half: isHalf(window), startMs: window.startMs, endMs: window.endMs });
+  ({ jobId, origin: window.originalIndex ?? window.index, parent: parentOf(window), half: isHalf(window), startMs: window.startMs, endMs: window.endMs });
 
-/** The number of the window that is certainly this one, or null. In another job only the stretch of the clip can say it. */
+/** The number of the window that is certainly this one, or null. Across jobs the same times can belong to a different scene. */
 export function findHome({ jobId, windows }: PictureLayout, home: PictureHome): number | null {
   const found = windows.find((window) => sameSpan(window, home)
-    && (jobId !== home.jobId || (parentOf(window) === home.parent && isHalf(window) === home.half)));
+    && (jobId === home.jobId ? parentOf(window) === home.parent && isHalf(window) === home.half
+      : home.origin === undefined || home.origin === (window.originalIndex ?? window.index)));
   return found?.index ?? null;
 }
 
@@ -57,7 +58,7 @@ export function createHomeKeeper() {
         if (at === null) return home;
         const window = was.windows.find(({ index }) => index === at)!;
         if (was.jobId !== now.jobId) {
-          const next = now.windows.find((one) => sameSpan(one, window));
+          const next = now.windows.find((one) => sameSpan(one, window) && (one.originalIndex ?? one.index) === (window.originalIndex ?? window.index));
           return next ? homeOf(now.jobId, next) : home;
         }
         const parent = parentOf(window);
