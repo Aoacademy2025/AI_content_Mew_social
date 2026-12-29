@@ -1,0 +1,68 @@
+/* The frame of the detailed editor: places and sizes only. Each part has a style file of its own.
+   Colours and letters come from `.pk`; `.te` adds the few that only this page has. */
+
+/* Light: the site is dark, and the browser would draw fields and scroll bars dark on this paper */
+.te {
+  --te-quiet: #6b645a; /* quiet words on paper */
+  --te-red-words: #ad2d16; /* red words on paper: the brand red is too light for letters */
+  --te-rule: #d8ccb8; /* thin lines between lines of a list */
+  container: te / size; color-scheme: light; position: relative; flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden auto;
+  background: var(--pk-paper); color: var(--pk-ink); font-size: 16px; font-weight: 500; line-height: 1.45;
+}
+.te, .te * { scrollbar-color: var(--pk-ink) transparent; }
+.te :where(p, h1, h2, h3, ul, ol) { margin: 0; padding: 0; }
+.te :where(ul, ol) { list-style: none; }
+
+/* ── Computer ── */
+.te-grid {
+  --te-top-h: 58px; --te-bar-h: 60px; --te-line-h: 280px;
+  /* the clip in its red frame may be as high as this: it reaches up into the row of the top bar */
+  --te-clip-h: calc(max(100cqh, 560px) - var(--te-line-h) - var(--te-bar-h) - 16px);
+  position: relative; box-sizing: border-box; height: max(100cqh, 560px); display: grid; overflow: clip;
+  grid-template-columns: auto auto minmax(0, var(--te-side, 1fr));
+  grid-template-rows: var(--te-top-h) minmax(0, 1fr) var(--te-bar-h) minmax(0, var(--te-line-h));
+  grid-template-areas: "top top top" "list clip side" "bar bar bar" "line line line";
+}
+.te-grid[data-wide] { grid-template-columns: var(--te-list, minmax(min(404px, 30cqw), .66fr)) auto var(--te-side, minmax(min(590px, 46cqw), 1fr)); }
+.te-grid > * { min-width: 0; min-height: 0; }
+.te-top { grid-area: top; z-index: 6; }
+/* above the clip: below 1280 px its list opens over it */
+.te-list { grid-area: list; position: relative; z-index: 5; }
+.te-clip { grid-area: clip; position: relative; z-index: 3; }
+.te-side { grid-area: side; position: relative; z-index: 2; }
+.te-bar { grid-area: bar; position: relative; z-index: 4; }
+.te-line { grid-area: line; position: relative; z-index: 4; background: var(--pk-ink); color: var(--pk-paper); }
+.te-line :focus-visible { outline-color: var(--pk-paper); box-shadow: none; }
+@container te (max-height: 800px) { .te-grid { --te-bar-h: 56px; --te-line-h: 218px; } }
+@container te (min-height: 1000px) { .te-grid { --te-line-h: 344px; } }
+
+/* ── Phone and tablet ── */
+.te-phone { height: 100cqh; max-width: 700px; margin-inline: auto; }
+
+/* ── While the clip opens ── */
+.te-opening > i { display: block; background: var(--pk-paper-shade); animation: te-breathe 1.6s ease-in-out infinite; }
+.te-opening > .te-top { width: min(420px, 60cqw); margin: 14px 24px; }
+.te-opening > .te-list { margin: 8px 24px 16px; }
+.te-opening > .te-clip { height: 100%; aspect-ratio: 9 / 16; }
+.te-opening > .te-side { margin: 8px 24px 16px; }
+.te-opening > .te-bar { margin: 10px 24px; }
+.te-opening > .te-line { background: var(--pk-ink); animation: none; }
+.te-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@keyframes te-breathe { 50% { opacity: .5; } }
+@container te (max-width: 1023px) {
+  .te-opening.te-grid { grid-template: "top" 58px "clip" minmax(0, 1fr) "bar" 56px "line" 30cqh / minmax(0, 1fr); }
+  .te-opening > .te-clip { justify-self: center; max-width: calc(100cqw - 48px); }
+  .te-opening > :is(.te-list, .te-side) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .te-opening > i { animation: none; } }
+
+/* ── Nothing to edit ── */
+.te-none { min-height: 100cqh; display: grid; place-content: center; justify-items: center; gap: 28px; padding: 24px; text-align: center; }
+.te-none h1 { font-family: var(--font-pk-title), sans-serif; font-weight: 700; font-size: clamp(30px, 5cqw, 44px); line-height: 1.4; }
+
+/* ── ปรับเพิ่ม ── */
+.te-more-by { display: inline-flex; align-items: center; gap: .5em; min-height: 40px; padding: 0 4px; font-size: 16px; font-weight: 600; cursor: pointer; }
+.te-more-by:hover { background: var(--pk-paper-shade); }
+.te-more-by .pk-ic { width: 1em; height: 1em; }
+.te-more-by[aria-expanded="true"] .pk-ic { rotate: 180deg; }
+[data-timeline-editor="phone"] .te-more-by { min-height: 44px; }

@@ -111,7 +111,20 @@ function markNewLook(root: HTMLDivElement | null) {
   };
 }
 
-export function EditorV2Shell({ savePictures, newLook = !!savePictures }: { savePictures?: boolean; newLook?: boolean } = {}) {
+/** What `timeline/EditorEntry` adds for who has the new detailed editor. Without it this shell is the whole editor. */
+type EntryProps = {
+  /** A clip that can be edited is not opened here: its project is written and the clip is handed over. */
+  onClipReady?: (projectId: string, jobId: string) => void;
+  /** That editor gave the shell back for this job, so it is shown here and not handed over again. */
+  givenBackJobId?: string | null;
+  /** To make the clip again: at its script, or at the price. The finished clip is not opened. */
+  startAt?: "script" | "receipt";
+};
+
+/** A project that cannot be written (no answer) does not hold the clip back longer than this. */
+const HANDOVER_WAIT_MS = 8_000;
+
+export function EditorV2Shell({ savePictures, newLook = !!savePictures, onClipReady, givenBackJobId, startAt }: { savePictures?: boolean; newLook?: boolean } & EntryProps = {}) {
   // Hydrate DB-backed dynamic Thai loanwords & approved compounds so V2 subtitle
   // preview + manual split match the MCP worker and Remotion burn-in.
   useDynamicThaiLoanwords();
@@ -394,6 +407,40 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures }: { save
     setDeleteProject(null);
     setReceiptOpen(false);
   }, [editorBlocked]);
+
+  // Made again: the finished clip is put away as `onEdit` below does, also when the project opens it once more.
+  const [makingAgain, setMakingAgain] = useState(!!startAt);
+  const madeAgainRef = useRef(false);
+  if (makingAgain && job.phase === "submitting") setMakingAgain(false);
+  useEffect(() => {
+    if (!makingAgain || editorBlocked || !p.projectReady) return;
+    if (!madeAgainRef.current) {
+      madeAgainRef.current = true;
+      setRegenerationProjectId(p.projectId);
+      reset();
+      setStep(startAt === "receipt" ? 1 : 0);
+      setReceiptOpen(startAt === "receipt");
+    } else if (job.phase === "done") {
+      reset();
+    }
+  }, [makingAgain, editorBlocked, p.projectReady, p.projectId, job.phase, reset, startAt]);
+
+  // The new detailed editor: from the moment the clip is done nothing of the old one is mounted for it.
+  const handsOver = !!onClipReady && job.phase === "done" && !!job.output?.preview && !!job.jobId && job.jobId !== givenBackJobId
+    && !shouldShowUnavailablePreview(job.phase, job.mediaState);
+  const handedOverRef = useRef<string | null>(null);
+  const { projectId, flushPendingProjectDraft } = p;
+  const { jobId } = job;
+  useEffect(() => {
+    if (!handsOver || makingAgain || editorBlocked || !onClipReady) return;
+    if (!projectId || !jobId || handedOverRef.current === jobId) return;
+    handedOverRef.current = jobId;
+    const written = flushPendingProjectDraft().catch(() => false);
+    void Promise.race([written, new Promise((resolve) => { setTimeout(resolve, HANDOVER_WAIT_MS); })]).then(() => {
+      if (mountedRef.current && activeProjectIdRef.current === projectId) onClipReady(projectId, jobId);
+    });
+  }, [handsOver, makingAgain, editorBlocked, onClipReady, projectId, flushPendingProjectDraft, jobId]);
+  const holdsClipBack = handsOver || (makingAgain && job.phase === "done");
 
   function handleSubmitResult(result: SubmitResult, retry: RetryAction) {
     if (result.ok) {
@@ -1018,7 +1065,7 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures }: { save
       ) : null}
 
       {job.phase === "done" && job.output?.preview && p.mode === "script" &&
-        Boolean(job.output.preview.voiceUrl) &&
+        Boolean(job.output.preview.voiceUrl) && !holdsClipBack &&
         !shouldShowUnavailablePreview(job.phase, job.mediaState) ? (
         <NarrationDurationReview
           targetSec={p.scriptTargetDurationSec}
@@ -1052,6 +1099,8 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures }: { save
           visualMode={p.brollSource === "kie-image" ? "ai-image" : p.brollSource === "automix" ? "automix" : "stock"}
           onCancel={handleCancel}
         />
+      ) : holdsClipBack ? (
+        <main className="min-h-0 flex-1" aria-busy="true" />
       ) : shouldShowUnavailablePreview(job.phase, job.mediaState) ? (
         <ExpiredPreviewView
           state={job.mediaState}

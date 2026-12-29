@@ -1,0 +1,211 @@
+"use client";
+
+/**
+ * The frame of the detailed editor: widths, places, sizes the person can drag, and the keys of the page. It knows
+ * nothing about the clip and imports no part: they come as `parts`.
+ *
+ * Computer (from 1024 px): top bar; caption list, clip, panel; middle bar; time line. Below 1280 px the caption list
+ * stands behind its button. Below 1024 px `PhoneEditor` is the whole page.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createFonts } from "@/components/create/create-font";
+import { useMedia } from "@/components/create/use-calm";
+import { anuphan } from "@/components/layout/poster/poster-font";
+import { cn } from "@/lib/utils";
+import { press, TIMELINE, type TimelineEditorModel, type TimelineEditorProps, type TimelineLayout, type TimelineRowId } from "./types";
+import "./timeline.css";
+
+/** From top to bottom, as in `TimelineRowId`. */
+const ALL_ROWS: readonly TimelineRowId[] = ["pictures", "captions", "headline", "presenter", "voice", "music"];
+
+/** The root of the page in every state: colours, letters and the place it fills. */
+export function TimelineFrame({ state, children }: { state: string; children: ReactNode }) {
+  return (
+    <div className={cn("ve-no-padding pk te", anuphan.variable, createFonts)} data-timeline-editor={state}>
+      {children}
+    </div>
+  );
+}
+
+// ── Sizes the person can drag ──────────────────────────────────────────────
+
+type Sized = keyof TimelineLayout["sizes"];
+type Sizes = Record<Sized, number | null>;
+
+const SIZES_KEY = "studio-editor-sizes-v1";
+const AS_DESIGNED: Sizes = { list: null, panel: null, timeline: null };
+/** The most is less where the window has no room for it. */
+const LIMITS: Record<Sized, { min: number; max: number }> = {
+  list: { min: 320, max: 640 },
+  panel: { min: 460, max: 900 },
+  timeline: { min: 180, max: 460 },
+};
+/** What the clip keeps, with its frame. */
+const CLIP_PX = { width: 250, height: 240 };
+/** Top bar and middle bar. */
+const BARS_PX = 118;
+
+/** What the window has room for. A side that was not dragged counts with the least it needs. */
+export function sizesThatFit(wished: Sizes, room: { width: number; height: number }, hasList: boolean): TimelineLayout["sizes"] {
+  const fit = (which: Sized, free: number) => {
+    const { min } = LIMITS[which];
+    const max = Math.max(min, Math.min(LIMITS[which].max, Math.floor(free)));
+    const px = wished[which];
+    return { px: px === null ? null : Math.max(min, Math.min(max, px)), min, max, set: () => {} };
+  };
+  const across = room.width - CLIP_PX.width;
+  // The panel comes first: of the two it holds what is worked with. It leaves the list its least.
+  const panel = fit("panel", across - (hasList ? LIMITS.list.min : 0));
+  const list = fit("list", across - (panel.px ?? LIMITS.panel.min));
+  return { list, panel, timeline: fit("timeline", room.height - BARS_PX - CLIP_PX.height) };
+}
+
+function rememberedSizes(): Sizes {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SIZES_KEY) ?? "null") as Partial<Record<Sized, unknown>> | null;
+    const one = (which: Sized) => typeof saved?.[which] === "number" && Number.isFinite(saved[which]) ? saved[which] : null;
+    return { list: one("list"), panel: one("panel"), timeline: one("timeline") };
+  } catch {
+    return AS_DESIGNED;
+  }
+}
+
+function useLayout(wide: boolean) {
+  const grid = useRef<HTMLDivElement>(null);
+  const [wished, setWished] = useState(rememberedSizes);
+  const [room, setRoom] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  const [listOpen, setListOpen] = useState(false);
+  useEffect(() => {
+    const node = grid.current;
+    if (!node) return;
+    const observer = new ResizeObserver(() => setRoom({ width: node.clientWidth, height: node.clientHeight }));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const set = useCallback((which: Sized, px: number | null) => setWished((before) => {
+    const { min, max } = LIMITS[which];
+    const next = { ...before, [which]: px === null ? null : Math.round(Math.max(min, Math.min(max, px))) };
+    try { localStorage.setItem(SIZES_KEY, JSON.stringify(next)); }
+    catch { /* Dragging works without a memory too. */ }
+    return next;
+  }), []);
+  const layout = useMemo((): TimelineLayout => {
+    const { list, panel, timeline } = sizesThatFit(wished, room, wide);
+    return {
+      sizes: {
+        list: { ...list, set: (px) => set("list", px) },
+        panel: { ...panel, set: (px) => set("panel", px) },
+        timeline: { ...timeline, set: (px) => set("timeline", px) },
+      },
+      list: wide ? null : { isOpen: listOpen, setOpen: setListOpen },
+    };
+  }, [wished, room, wide, listOpen, set]);
+  return { grid, layout };
+}
+
+// ── Keys ───────────────────────────────────────────────────────────────────
+
+const FIELDS = "textarea, input, select, [contenteditable='true']";
+/** A box over the page has its own keys. */
+const BOXES = "dialog, [role='dialog'], [role='alertdialog'], [role='menu']";
+/** Pressed with space, moved with arrows, when somebody came to them with the keyboard. */
+const PRESSED = "button, a[href], summary, [role='button'], [role='tab'], [role='switch'], [role='option']";
+
+/**
+ * The keys of today's editor: space, left and right arrow for 1 s, undo and redo. A part that uses a key itself (a card,
+ * a border) calls `preventDefault`. One thing is better than there: space on a button that has the focus of the keyboard
+ * presses the button. After a press with the mouse, space plays.
+ */
+function usePageKeys(model: TimelineEditorModel) {
+  const now = useRef(model);
+  useEffect(() => { now.current = model; }, [model]);
+  useEffect(() => {
+    /** What the keyboard brought the focus to. Asked when it comes: with the first key any focus looks like that. */
+    let reached: EventTarget | null = null;
+    const onFocus = ({ target }: FocusEvent) => { reached = target instanceof Element && target.matches(":focus-visible") ? target : null; };
+    const onKey = (event: KeyboardEvent) => {
+      const { target } = event;
+      const at = target instanceof Element ? target : null;
+      if (event.defaultPrevented || at?.closest(`audio, video, ${BOXES}`)) return;
+      // The undo of a field stays the field's own.
+      if (at?.closest(FIELDS)) return;
+      const { history, say, transport } = now.current;
+      const key = event.key.toLowerCase();
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && (key === "z" || key === "y")) {
+        event.preventDefault();
+        press(key === "y" || event.shiftKey ? history.redo : history.undo, say);
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === " ") {
+        if (at && at === reached && at.closest(PRESSED)) return;
+        event.preventDefault();
+        transport.toggle();
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        const step = event.key === "ArrowLeft" ? -TIMELINE.keyLongStepMs : TIMELINE.keyLongStepMs;
+        transport.seek(Math.max(0, Math.min(transport.durationMs, transport.clock.now() + step)));
+      }
+    };
+    window.addEventListener("focusin", onFocus);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("focusin", onFocus);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+}
+
+// ── The page ───────────────────────────────────────────────────────────────
+
+function Computer({ model, session, parts }: TimelineEditorProps) {
+  const wide = useMedia(`(min-width: ${TIMELINE.wideFromPx}px)`);
+  const { grid, layout } = useLayout(wide);
+  const { list, panel, timeline } = layout.sizes;
+  const { TopBar, MoreMenu, Notices, CaptionList, ClipStage, MiddleBar, PanelRail, Timeline, ExportBox } = parts;
+  const Panel = parts.panels[model.panel.tab];
+  // `session` is another one with every tick of the time and only the clip needs it. The rest is not gone through again.
+  const top = useMemo(() => (
+    <>
+      <header className="te-top"><TopBar model={model} menu={<MoreMenu model={model} phone={false} />} /></header>
+      <Notices model={model} phone={false} />
+      <section className="te-list" aria-label="ซับทั้งหมด"><CaptionList model={model} layout={layout} /></section>
+    </>
+  ), [TopBar, MoreMenu, Notices, CaptionList, model, layout]);
+  const rest = useMemo(() => (
+    <>
+      <section className="te-side" aria-label="ปรับแต่ง">
+        <PanelRail model={model} layout={layout}><Panel key={model.panel.tab} model={model} phone={false} /></PanelRail>
+      </section>
+      <div className="te-bar"><MiddleBar model={model} layout={layout} /></div>
+      <section className="te-line" aria-label="เส้นเวลา"><Timeline model={model} phone={false} rows={ALL_ROWS} /></section>
+      <ExportBox model={model} phone={false} />
+    </>
+  ), [PanelRail, Panel, MiddleBar, Timeline, ExportBox, model, layout]);
+  const sizes: Record<string, string> = {};
+  if (list.px !== null) sizes["--te-list"] = `${list.px}px`;
+  // Without the panel's share the list would leave a third of the free width empty.
+  else if (panel.px !== null) sizes["--te-list"] = "minmax(min(404px, 30cqw), 1fr)";
+  if (panel.px !== null) sizes["--te-side"] = `${panel.px}px`;
+  if (timeline.px !== null) sizes["--te-line-h"] = `${timeline.px}px`;
+  return (
+    <div ref={grid} className="te-grid" data-wide={wide || undefined} style={sizes as CSSProperties}>
+      {top}
+      <section className="te-clip" aria-label="คลิป"><ClipStage model={model} session={session} phone={false} /></section>
+      {rest}
+    </div>
+  );
+}
+
+export function TimelineEditor(props: TimelineEditorProps) {
+  const computer = useMedia(`(min-width: ${TIMELINE.computerFromPx}px)`);
+  usePageKeys(props.model);
+  const { PhoneEditor } = props.parts;
+  return (
+    <TimelineFrame state={computer ? "computer" : "phone"}>
+      {computer
+        ? <Computer {...props} />
+        : <div className="te-phone"><PhoneEditor {...props} /></div>}
+    </TimelineFrame>
+  );
+}

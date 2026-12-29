@@ -1,0 +1,763 @@
+/**
+ * The contract of the detailed editor (`docs/plans/2026-12-29-timeline-editor.md`): what the page knows about a clip and
+ * may do with it (`TimelineEditorModel`), and the props of every part. Each part is built and looked at alone on the
+ * sample models of `scripts/fixtures/timeline-editor.ts`; `TimelineEditor` is handed the parts and puts them together.
+ *
+ * The rules all parts keep:
+ * - A part imports no part of another task and calls no hook of the old editor. Shared are this file, `MoreSettings`,
+ *   the pure files in `src/lib`, the kit (`src/components/create/kit.tsx`) and the preview layers of the clip pages.
+ * - What belongs to the CLIP is in the model. What belongs to the account or to a library is asked by the part itself,
+ *   as on the clip edit page: the song list, a picture search, the project list, minutes and credits.
+ * - Whatever can be off is `Able`. It is drawn off limits and says its `reason` when pressed (`press`). Never nothing.
+ *   Something that does not exist for this clip at all is null: then it is not drawn.
+ * - A setter shows its change at once and returns nothing, unless it says so. The page saves by itself (`save`), and
+ *   every change is one step of `history`. Changes of one hand movement (a slider, a card, the subtitles on the clip)
+ *   stand between `drag.start()` and `drag.commit()` and are one step together.
+ * - Times are whole milliseconds of the clip unless a name says seconds.
+ * - The model keeps its identity while only the time runs, and `rows`, `words.captions` and `picture.windows` theirs
+ *   until something in them changes, so parts and rows can be memoised. Whoever shows the time reads `clock` (`useTime`).
+ * - Fields marked "Round 2" are missing until the server can do it. Missing means: not drawn.
+ */
+import { useSyncExternalStore, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import type { BackgroundMusicEdit, SpeechSegment } from "@/lib/background-music";
+import type { BrollFit, BrollTransition, BrollTransitionEdit } from "@/lib/broll-window-style";
+import type { HeadlineHookConfig, HeadlineHookSuggestion } from "@/lib/headline-hook";
+import type { LogoEntitlementState } from "@/lib/logo-entitlement";
+import type { LogoOverlayConfig } from "@/lib/logo-overlay";
+import type { MotionBrandCi, MotionTemplateConfig, MotionThemeId } from "@/lib/motion-broll-catalog";
+import type { HeroSocialHandoffInput } from "@/lib/social-post-handoff";
+import type { ActiveStylePackId } from "@/lib/style-pack-catalog";
+import type { LoanwordSpan } from "@/lib/thai-loanwords";
+import type { HeadlineEditorStylePreset, LogoEditorStylePreset, SubtitleEditorStylePreset } from "@/lib/editor-style-preset-contract";
+import type { AvatarAdjustOverlay } from "../AvatarAdjustOverlay";
+import type {
+  AiPictureRight,
+  ClipPicture,
+  ClipSaveState,
+  ClipSession,
+  ClipSpan,
+  ClipWindow,
+  PictureChoice,
+} from "../clip-session-types";
+import type { V2Caption, V2CardLen, V2CardOverrides, V2SubConfig } from "../subtitle-style";
+import type { LogoOverlayEditor } from "../useLogoOverlayEditor";
+import type { WindowEdit } from "../usePostPhaseEditor";
+
+// ── Small shared things ────────────────────────────────────────────────────
+
+/** Can it be used now? If not, `reason` is the Thai sentence that is said when it is pressed. */
+export type Able = { available: true; reason: null } | { available: false; reason: string };
+
+/** Something to press. `run` does nothing while it is off limits. */
+export type Command<Given extends unknown[] = []> = Able & { run: (...given: Given) => void };
+
+/** Something that is on or off. */
+export type Switch = Able & { on: boolean; set: (on: boolean) => void };
+
+/** Presses it, or says why it cannot be pressed (`TimelineEditorModel.say`). For every button of the page. */
+export function press<Given extends unknown[]>(command: Command<Given>, say: (words: string) => void, ...given: Given) {
+  if (command.available) command.run(...given);
+  else say(command.reason);
+}
+
+/** Numbers that more than one part goes by. Limits of a tool are in its own file in `src/lib`. */
+export const TIMELINE = {
+  /** The shortest a caption may become, by its own edge, by its neighbour's or by a split. */
+  captionMinMs: 300,
+  /** A caption can be split from here on: two halves of the shortest. */
+  captionSplitMinMs: 600,
+  /** A caption's edge moves in these steps. */
+  captionStepMs: 10,
+  /** "สั้นลง" and "ยาวขึ้น" of a picture. */
+  pictureStepMs: 500,
+  /** Left and right arrow on a chosen card or edge, and with Shift. */
+  keyStepMs: 100,
+  keyLongStepMs: 1_000,
+  /** "ช่วยวางชิด" pulls from this near. */
+  snapPx: 8,
+  /** From this width on the page has all columns; below it the caption list stands behind a button. */
+  wideFromPx: 1_280,
+  /** Below this width it is the phone layout. */
+  computerFromPx: 1_024,
+} as const;
+
+// ── Time ───────────────────────────────────────────────────────────────────
+
+/**
+ * Where the red line is. Apart from the model, because it changes with every frame while the clip plays. While it
+ * plays, listeners are called once per frame. For a component: `useTime(clock)`; for a line that only moves: `subscribe`.
+ */
+export type TimelineClock = { now: () => number; subscribe: (listener: () => void) => () => void };
+
+export const useTime = (clock: TimelineClock) => useSyncExternalStore(clock.subscribe, clock.now, clock.now);
+
+export type TimelineTransport = {
+  clock: TimelineClock;
+  playing: boolean;
+  /** What the clip lasts with `picture.tailHold`. This is the end of the ruler. */
+  durationMs: number;
+  /** Keys: space. */
+  toggle: () => void;
+  pause: () => void;
+  /** Stays inside the clip. A movement of the red line calls it for every step. Keys: arrows, 1 s, while no card has the focus. */
+  seek: (ms: number) => void;
+  /** Sound while watching. Not in the file. */
+  muted: boolean;
+  setMuted: (muted: boolean) => void;
+  /** 0 to 1 */
+  volume: number;
+  setVolume: (volume: number) => void;
+  /** "ดู 3 วิแรก": plays the opening and goes back to where it was. A second press stops it. */
+  opening: Command & {
+    playing: boolean;
+    /** After it: the opening looks dark. `keep`: "คงไว้"; `fix`: "แก้ช็อตแรก", chooses the first picture. Null: nothing to say. */
+    advice: { words: string; keep: () => void; fix: () => void } | null;
+  };
+};
+
+// ── Rows and cards of the time line ────────────────────────────────────────
+
+/** From top to bottom. Their names on the page: ภาพ, ซับ, พาดหัว, พิธีกร, เสียงพูด, เพลง. */
+export type TimelineRowId = "pictures" | "captions" | "headline" | "presenter" | "voice" | "music";
+
+export type TimelineCard = ClipSpan & {
+  /** Stays the same while it is the same card, also when cards before it come and go. For keys, focus and selection. */
+  id: string;
+  /**
+   * What of it can be taken by the hand. Null: nothing to take there, no grip is drawn. `end` of a picture is the joint
+   * with the next one, `start` the joint with the one before.
+   */
+  moves: { start: Able | null; end: Able | null; whole: Able | null };
+  /** An AI agent changed it and the person has not since: the small sign "AI แก้". */
+  byAgent: boolean;
+};
+
+/** A film or image and the second of it that stands at the start of the card. */
+export type FilmStrip = { src: string; still: boolean; startSec: number };
+
+export type PictureCard = TimelineCard & {
+  /** `ClipWindow.index`: the number the functions of `picture` want. */
+  windowIndex: number;
+  /** The "4" of "ภาพ 4". */
+  number: number;
+  /** Where its small frames come from. A waiting picture has its own file. Null: plain colour. */
+  strip: FilmStrip | null;
+  /** Chosen or moved, and not in the clip yet. */
+  waits: boolean;
+  /** Switched off: presenter or ground shows. */
+  enabled: boolean;
+};
+
+export type CaptionCard = TimelineCard & {
+  /** Its place in `words.captions`, from 0: the number the functions of `words` want. */
+  index: number;
+  /** The "1" of "ซับ 1". */
+  number: number;
+  text: string;
+  /** Without letters. It is marked, and no file can be made with it. */
+  empty: boolean;
+  /** For the list: the picture that is on screen at its start. */
+  picture: ClipPicture | null;
+};
+
+export type HeadlineCard = TimelineCard & { text: string };
+/** One stretch with the presenter: the whole clip, or its beginning and end. */
+export type PresenterCard = TimelineCard;
+/** One, as long as the voice. */
+export type VoiceCard = TimelineCard & {
+  /** Where somebody speaks. The row is drawn from it when `src` cannot be read. */
+  spoken: SpeechSegment[];
+  /** The file, for its wave. Null: it is only inside the film. */
+  src: string | null;
+};
+/** One, over the whole clip: the song begins again when it is shorter. */
+export type MusicCard = TimelineCard & { title: string; src: string | null };
+
+export type TimelineRow<Card extends TimelineCard = TimelineCard> = {
+  cards: Card[];
+  /**
+   * The eye or speaker beside its name. Null: this row has none. Off, the row stays with its cards drawn quietly, and
+   * on again brings everything back (the song with its loudness, the headline with its words).
+   */
+  shown: Switch | null;
+};
+
+export type TimelineRows = {
+  /** One after the other without a gap, or with one where the presenter fills the screen. [] for a clip without. */
+  pictures: TimelineRow<PictureCard>;
+  captions: TimelineRow<CaptionCard>;
+  /** No card: there is no headline. */
+  headline: TimelineRow<HeadlineCard>;
+  /** Null: the clip has no presenter, the row is not drawn. */
+  presenter: TimelineRow<PresenterCard> | null;
+  voice: TimelineRow<VoiceCard>;
+  /** No card: no music. */
+  music: TimelineRow<MusicCard>;
+};
+
+export type TimelineSelection = { row: TimelineRowId; id: string };
+
+// ── Moving things ──────────────────────────────────────────────────────────
+
+/** Where something was moved to. The time line has already kept the limits and "ช่วยวางชิด"; the model checks them again. */
+export type TimelineMove =
+  /** The card and, when it took time from it, its neighbour. By `CaptionCard.index`. */
+  | { row: "captions"; cards: ({ index: number } & ClipSpan)[] }
+  /** The joint after this window, both pictures move. */
+  | { row: "pictures"; leftIndex: number; timeMs: number }
+  /** Its end. Round 2: also its start, and both. */
+  | { row: "headline"; endMs: number; startMs?: number };
+
+/**
+ * One movement of the hand is one step of undo, whatever it changes. `start`, any number of `change` or of other setters
+ * of the model, then `commit` or `cancel`. A key press is a movement of its own. Only one runs at a time: a second
+ * `start` ends the first with `commit`.
+ */
+export type TimelineDrag = {
+  start: () => void;
+  /** Shows it at once. Gives the time the moved edge (or the start of the whole card) landed on; null: it did not move. */
+  change: (move: TimelineMove) => number | null;
+  commit: () => void;
+  /** Everything is as it was at `start`. Esc, a lost pointer, a second finger. */
+  cancel: () => void;
+};
+
+// ── Commands and history ───────────────────────────────────────────────────
+
+/** Names are the full ones of the plan, "แยกตรงเส้นแดง". The part gives each its sign. */
+export type TimelineCommandId =
+  | "caption-split" | "caption-merge" | "caption-delete"
+  | "picture-change" | "picture-shorter" | "picture-longer"
+  | "headline-write" | "headline-remove"
+  | "presenter-corner" | "presenter-place" | "presenter-shown"
+  | "music-change" | "music-remove"
+  /** Round 2 */
+  | "picture-split" | "picture-delete" | "headline-here" | "voice-muted";
+
+export type TimelineCommand = Command & { id: TimelineCommandId; name: string };
+
+export type TimelineHistory = {
+  /** "ย้อนกลับ": Ctrl/Cmd+Z */
+  undo: Command;
+  /** "ทำซ้ำ": Ctrl/Cmd+Shift+Z, Ctrl+Y */
+  redo: Command;
+};
+
+// ── The six tools ──────────────────────────────────────────────────────────
+
+/** สไตล์, ภาพ, ซับ, พาดหัว, โลโก้, เพลง */
+export type TimelineTab = "style" | "picture" | "subtitle" | "headline" | "logo" | "music";
+
+/**
+ * What a command or another tab wants of a panel. The panel goes there, puts the focus into it and calls `panel.done()`.
+ * `turn` is another number each time, so the same wish works twice.
+ */
+export type PanelWish = { turn: number } & (
+  /** "เปลี่ยนภาพ": the choices of the chosen picture. */
+  | { tab: "picture"; part: "choices" }
+  /** From สไตล์: the motion scenes, with this theme open. */
+  | { tab: "picture"; part: "motion"; themeId: MotionThemeId }
+  /** "แก้คำ" */
+  | { tab: "headline"; part: "words" }
+  /** "เปลี่ยนเพลง" */
+  | { tab: "music"; part: "songs" }
+);
+
+export type PanelState = {
+  tab: TimelineTab;
+  /** Phone: false while no tool is slid in. A computer always shows one and ignores it. */
+  isOpen: boolean;
+  open: (tab: TimelineTab) => void;
+  /** Phone: "เสร็จ". */
+  close: () => void;
+  wish: PanelWish | null;
+  done: () => void;
+};
+
+/** Looks the account has saved of one kind ("ชุดที่บันทึกไว้"). */
+export type SavedLooks<Look> = {
+  loading: boolean;
+  /** One is being saved or deleted. */
+  busy: boolean;
+  list: readonly Look[];
+  /** Puts it on the clip, one step. */
+  use: (look: Look) => void;
+  /** Saves what the clip has now. Off limits when there are 20. False: it did not work, the reason was said. Names have 1 to 40 letters. */
+  save: Able & { run: (name: string) => Promise<boolean> };
+  /** The part asks first. */
+  remove: (look: Look) => Promise<void>;
+};
+
+/** สไตล์. The packs themselves: `activeStylePacks()`. */
+export type StyleTool = {
+  /** The one the clip has now. Null: none, or changed since. */
+  activeId: ActiveStylePackId | null;
+  /** Subtitles, headline, end of pictures and sound of scenes in one step; with `music` also the pack's song. */
+  use: Command<[pack: ActiveStylePackId, options: { music: boolean }]>;
+  /** "เปลี่ยนเพลงด้วย" is not offered when the clip cannot change its music. */
+  music: Able;
+  /** Motion B-Roll quick themes (`featuredMotionThemes()`): opens ภาพ at its motion part with this theme. */
+  openMotion: Command<[theme: MotionThemeId]>;
+};
+
+/** ซับ. Looks, fonts, colours, effects and card lengths to choose from: `_v2/subtitle-style.ts`. */
+export type SubtitleTool = {
+  look: V2SubConfig;
+  /** "แบบของคลิปนี้": what the clip was made with. */
+  madeLook: V2SubConfig;
+  /**
+   * Whatever of `V2SubConfig` is not a colour of one card: preset, effect, font, weight, size 30 to 160, outline with
+   * thickness 1 to 8, shadow, height 10 to 95, `highlightKeywords`, `numberPoints`, `statCards`.
+   */
+  set: (patch: Partial<V2SubConfig>) => void;
+  /** "ใช้กับ": all cards, or only the chosen one. `one` is off limits while no caption is chosen. */
+  scope: { value: "all" | "one"; set: (value: "all" | "one") => void; one: Able };
+  /** The colours the scope has now. */
+  colors: { textColor: string; accentColor: string };
+  /** Text or accent colour, `#rrggbb`, for the scope. */
+  setColor: (which: "textColor" | "accentColor", color: string) => void;
+  /** "จังหวะคำ": cuts all cards anew, one step. */
+  cardLen: V2CardLen;
+  setCardLen: (cardLen: V2CardLen) => void;
+  /** What the two switches would find in this clip: said beside them. */
+  found: { pointNumbers: boolean; statCards: { count: number; words: string | null } };
+  saved: SavedLooks<SubtitleEditorStylePreset>;
+};
+
+/** พาดหัว. Looks, fonts and limits: `src/lib/headline-hook.ts`. */
+export type HeadlineTool = {
+  /** `enabled: false` is no headline; its words stay for when it comes back. */
+  value: HeadlineHookConfig;
+  /** Words, second line, on and off, look, font, weight, both sizes, place (`anchor`, `offsetPercent`), time (`durationMs`). */
+  set: (patch: Partial<HeadlineHookConfig>) => void;
+  /** How far from the top its middle really stands, in %, after it made room for subtitles and edges. Null: no headline. */
+  shownAtPercent: number | null;
+  /** "Auto": as long as its words need. */
+  automaticTime: { on: boolean; use: () => void };
+  /** AI suggestions from the script of the clip. */
+  ideas: {
+    state: "idle" | "loading" | "success" | "error";
+    /** With `error`: why. */
+    words: string | null;
+    list: readonly HeadlineHookSuggestion[];
+    ask: Command;
+    use: (idea: HeadlineHookSuggestion) => void;
+  };
+  saved: SavedLooks<HeadlineEditorStylePreset>;
+  /** Round 2. "ทั้งคลิป" for a clip of any length. */
+  wholeClip?: Switch;
+};
+
+/** โลโก้. Positions and limits: `src/lib/logo-overlay.ts`. */
+export type LogoTool = {
+  /** May this account put a logo on a clip? `locked`: the plan has none ("ดูแพ็กเกจ"). `resolving`: not known yet. */
+  right: { state: LogoEntitlementState; /** It takes long: "ลองอีกครั้ง". Null: nothing to press. */ retry: (() => void) | null };
+  /** Null: no logo on this clip. */
+  value: LogoOverlayConfig | null;
+  /** Corner and other positions, size 8 to 35 %, opacity 0.2 to 1, on and off. Null: takes it from the clip. */
+  set: (patch: Partial<LogoOverlayConfig> | null) => void;
+  /** "แสดงโลโก้": the layer that has no row in the time line. Off, everything about the logo stays as it is. */
+  shown: Switch;
+  /** The file behind it. `error` is Thai. `upload` puts it on the clip by itself; false: it did not work. */
+  file: Pick<LogoOverlayEditor, "asset" | "loading" | "saving" | "unsaved" | "error" | "upload">;
+  /** After a new file: only for this clip, or for all new ones ("ตั้งเป็นโลโก้หลัก"). False: it did not work. */
+  saveAsDefault: () => Promise<boolean>;
+  /** The clip shows it and the project has not kept it: once more. Null: nothing to do. */
+  retrySave: (() => void) | null;
+  saved: SavedLooks<LogoEditorStylePreset>;
+};
+
+/** เพลง. The part asks `/api/music` for the songs, stops them when `transport.playing` begins and pauses the clip before it plays one. */
+export type MusicTool = {
+  /** Can the music of this clip be changed at all? */
+  right: Able;
+  /** Own files. Off limits with the words about the plan. */
+  ownFile: Able;
+  /** `track: null` is no music. */
+  value: BackgroundMusicEdit;
+  /** The clip was made with a song and nothing was changed: `value.track` may be null although it plays. */
+  isFirst: boolean;
+  /** Song, loudness, lower under speech (`ducking`). */
+  set: (patch: Partial<BackgroundMusicEdit>) => void;
+  /** Back to the music the clip was made with. Null: it had none. */
+  backToFirst: Command | null;
+  /** ปรับเพิ่ม: a soft sound when the scene changes (`sfxMode`). */
+  sceneSound: Switch;
+  /** Round 2. Loudness of the voice, 0 to 2. */
+  voiceVolume?: Able & { value: number; set: (value: number) => void };
+};
+
+/** What of one picture can be set beside the picture itself. */
+export type PictureSettings = {
+  fit: BrollFit;
+  /** How it ends, by itself or by the default of the project. */
+  transition: BrollTransition;
+  followsDefault: boolean;
+  enabled: boolean;
+};
+
+/** ภาพ. Its requests (search, upload, AI) are the part's own. */
+export type PictureTool = {
+  /** May pictures of this clip be changed? With the words of the plan when not. */
+  right: Able;
+  windows: ClipWindow[];
+  /** The chosen one. Null: none is chosen, and the panel says so. */
+  chosen: { window: ClipWindow; number: number; settings: PictureSettings } | null;
+  /**
+   * Edges and settings, off limits while pictures are being put into the clip ("กำลังใส่ภาพใหม่ รอสักครู่"). A picture
+   * can be chosen meanwhile: it waits.
+   */
+  settings: Able;
+  /** For the requests of the part. An attempt to make an AI picture is kept per account, project and window. */
+  request: Pick<ClipSession, "accountId" | "projectId"> & { videoJobId: string } & ClipSession["pictureSearch"];
+  /**
+   * Shows the picture in clip and time line at once. A choice that the clip cannot take now is kept and given again by
+   * the model. False: this picture cannot be used at all, and the reason was said.
+   */
+  choose: (windowIndex: number, choice: PictureChoice) => boolean;
+  /**
+   * Changes of one or more pictures as one step: a motion scene, `fit`, on and off, one source for many, two that change
+   * places. What a change does not name stays as it is. False: not now, the reason was said.
+   */
+  change: (changes: { windowIndex: number; change: WindowEdit }[]) => boolean;
+  /** `default`: ends as the project says again. */
+  setTransition: (windowIndex: number, transition: BrollTransitionEdit) => void;
+  /** How every picture ends that has no end of its own. */
+  transitionDefault: { value: BrollTransition; set: (value: BrollTransition) => void };
+  /** "ใช้ไฟล์ของฉัน". Off limits with the words about the plan. */
+  ownFile: Able;
+  /** Null: an AI picture cannot be made for this clip, and `aiReason` says why. */
+  ai: AiPictureRight | null;
+  aiReason: string | null;
+  /** What the answer that made one says is left. */
+  setAiLeft: (left: Pick<AiPictureRight, "balance" | "allowanceLeft">) => void;
+  motion: {
+    /** The scene of the chosen picture, the waiting one first. Null: it is none. */
+    now: MotionTemplateConfig | null;
+    /** What is said while a picture is on screen: the words of a new scene. */
+    wordsOf: (windowIndex: number) => string;
+    /** Colours and letters a new scene takes from this clip. */
+    brandCi: Partial<MotionBrandCi>;
+    /** The rules the clip is drawn by, for `withLookText` and the small pictures of the scenes. */
+    look: unknown;
+  };
+  /** "ค้างภาพท้ายคลิป", 0 to 3_000 ms. */
+  tailHoldMs: number;
+  setTailHoldMs: (ms: number) => void;
+  /** Round 2. "การขยับ" of the chosen picture. Null: not for this one. */
+  movement?: { value: PictureMovement | null; set: (value: PictureMovement) => void } | null;
+};
+
+/** Round 2: นิ่ง, เข้าใกล้, ถอยออก, ไปซ้าย, ไปขวา, ขึ้นบน. */
+export type PictureMovement = "still" | "in" | "out" | "left" | "right" | "up";
+
+// ── Words ──────────────────────────────────────────────────────────────────
+
+export type TimelineWords = {
+  /** The cards as they are changed and saved. `rows.captions` has their ids. */
+  captions: V2Caption[];
+  overrides: V2CardOverrides;
+  /** Typing in one card is one step until another card or tool is touched. */
+  setText: (index: number, text: string) => void;
+  /** "เพิ่มซับ", at the red line. The new card is chosen and open. */
+  add: Command;
+  /** Never cut inside one of these: borrowed words and names. */
+  loanwordSpans: (text: string) => LoanwordSpan[];
+  /** When each word is said. Null: the clip does not know it. */
+  spoken: { word: string; startMs: number; endMs: number }[] | null;
+};
+
+// ── Presenter ──────────────────────────────────────────────────────────────
+
+export type PresenterTool = {
+  /** The tool that lies over the clip: "ย้ายมุม" or "ปรับตำแหน่ง". Null: closed. The commands open it. */
+  open: "corner" | "place" | null;
+  close: () => void;
+  /** What the tool works on. Null: this clip's presenter cannot be moved, and the commands say why. */
+  given: Omit<ComponentProps<typeof AvatarAdjustOverlay>, "onDone" | "onClose"> | null;
+  /** The clip with the presenter at the new place. `kept: false`: the job could not keep the place, and the page says so. */
+  placed: (videoUrl: string, kept: boolean) => void;
+};
+
+// ── What is said over the page ─────────────────────────────────────────────
+
+/**
+ * One strip under the top bar. Most urgent first, and only the first is shown:
+ * the save failed, no net, newer subtitles on this device, changes of an AI agent, a note about the subtitles, spoken length.
+ */
+export type TimelineNotice = {
+  id: "save-failed" | "offline" | "newer-subtitles" | "agent" | "subtitle-note" | "spoken-length" | "presenter-place" | "pictures-failed";
+  tone: "trouble" | "news";
+  words: string;
+  /** At most two. */
+  buttons: ({ name: string } & Command)[];
+  /** The close sign. Null: it stays until it is over. */
+  dismiss: (() => void) | null;
+  /** The voice of the clip, to be heard ("spoken-length"). */
+  listen?: string;
+};
+
+/** A question that must be answered before anything goes on. Esc is `no`. */
+export type TimelineQuestion = {
+  words: string;
+  /** A second, quieter line. */
+  more: string | null;
+  yes: { name: string; run: () => void };
+  no: { name: string; run: () => void };
+  /** The answer is on its way. */
+  busy: boolean;
+};
+
+/** Two versions of the project: this browser's and a newer one of the server. Nothing is chosen for the person. */
+export type TimelineConflict = {
+  /** "ฉบับในเครื่อง" and the one of the server, with when each was changed (ISO) when that is known. */
+  mine: { name: string; changedAt: string | null };
+  newest: { name: string; changedAt: string | null };
+  keepMine: () => void;
+  takeNewest: () => void;
+  /** Which answer is under way. `refresh`: the newest is read again first. */
+  busy: "mine" | "newest" | "refresh" | null;
+  /** The newest must be read again before one can be chosen: `refresh`. */
+  refresh: (() => void) | null;
+  error: string | null;
+};
+
+// ── Making the file ────────────────────────────────────────────────────────
+
+/** The states of the plan's "Export box", 1 to 6. */
+export type TimelineExportState =
+  /** 1. `note`: why it is back here, for example that a change stopped it. */
+  | { step: "ask"; note: string | null }
+  /** 2. "กำลังใส่ภาพใหม่ก่อน ใช้เวลาไม่กี่นาที", then the file by itself. */
+  | { step: "pictures" }
+  /** 3. Null: the job has not said a number yet. */
+  | { step: "making"; percent: number | null }
+  /** 4. */
+  | {
+      step: "ready";
+      /** "ดาวน์โหลดอีกครั้ง" */
+      again: () => void;
+      /** "ไฟล์สำหรับใส่เสียงใน TikTok". Null: there is none. */
+      tiktokSound: (() => void) | null;
+      /** "ตั้งเวลาโพสต์" */
+      schedulePost: (() => void) | null;
+      /** "ทำตอนต่อไป" */
+      followUp: Command;
+      /** ISO. How long the file is kept. Null: not known. */
+      keptUntil: string | null;
+    }
+  /** 6. `words`: the server's own Thai sentence, else "ทำไฟล์ไม่ได้ ลองอีกครั้งนะ". `plans`: a link to the prices helps. */
+  | { step: "failed"; words: string; plans: boolean }
+  /** 6. "มีซับที่ยังว่างอยู่". The page has gone to the card already. */
+  | { step: "empty-caption"; cardId: string };
+
+export type TimelineExport = {
+  isOpen: boolean;
+  open: () => void;
+  /** The work goes on, and "ส่งออกคลิป" shows its progress. */
+  close: () => void;
+  state: TimelineExportState;
+  /** "ไฟล์ปกติ มีเพลง" or "ไฟล์ปกติ ไม่มีเพลง" */
+  hasMusic: boolean;
+  /** "คลิปแถมไม่มีเพลง สำหรับ TikTok". Null: the clip has no music, so there is nothing to leave out. */
+  withoutMusicToo: Switch | null;
+  /** "เริ่มส่งออก" and "ลองอีกครั้ง". While a file is made a second press starts nothing. */
+  start: Command;
+  /** A file was handed over since the page was opened: from now on the offer for a first clip may be asked for. */
+  handedOver: boolean;
+  /** Today's notice about an allowance that runs out. */
+  expiringGrant: ClipSession["expiringGrant"];
+};
+
+/** What `use-timeline-export.ts` (task 7) works with. */
+export type TimelineExportInput = {
+  session: Pick<
+    ClipSession,
+    | "projectId" | "accountId" | "name" | "baseJobId" | "latestFile" | "changes" | "exportNow" | "thenMakeFile"
+    | "setThenMakeFile" | "afterPicturesAreIn" | "puttingPicturesIn" | "windows" | "agentChanges" | "captions" | "expiringGrant"
+    | "offline" | "saveNow"
+  >;
+  model: Omit<TimelineEditorModel, "exporting">;
+  withoutMusicToo: Switch | null;
+  /** "ทำไฟล์ให้เลย" was chosen when the clip was ordered. `done` puts the wish away: it counts once. */
+  byItself: { wanted: boolean; done: () => void };
+  /** The words for "ตั้งเวลาโพสต์". */
+  socialPost: Omit<HeroSocialHandoffInput, "videoUrl"> | null;
+};
+export type UseTimelineExport = (input: TimelineExportInput) => TimelineExport;
+
+// ── Leaving the page ───────────────────────────────────────────────────────
+
+/** Every way out saves first. When saving fails the person is asked (`question`). */
+export type TimelineLinks = {
+  /** The clip's own page: the back arrow and "ดูคลิปนี้". */
+  back: () => void;
+  /** Any other address of the studio: prices, help, "ดูในคลิปของฉัน", the account. */
+  go: (href: string) => void;
+  openProject: (projectId: string) => void;
+  /** "เริ่มโปรเจกต์ใหม่", "ทำคลิปใหม่" */
+  newProject: Command;
+  /** "กลับไปหน้าตาเดิม" */
+  oldLook: () => void;
+  /** "บันทึกเป็นแบรนด์ของฉัน". Null: this clip has no look that could become one. */
+  saveAsBrand: Command | null;
+};
+
+// ── The model ──────────────────────────────────────────────────────────────
+
+export type TimelineEditorModel = {
+  projectId: string;
+  name: string;
+  /** Trimmed, 1 to 80 letters. An empty one is not taken and the old one stays. */
+  setName: (name: string) => void;
+  /** The clip was made from a film the person uploaded: the voice is their own, and there may be no script. */
+  uploaded: boolean;
+
+  save: {
+    /** "saved" only when the server has everything. กำลังบันทึก / บันทึกแล้ว / ยังไม่ได้บันทึก */
+    state: ClipSaveState;
+    /** Saves now. True: the server has everything. */
+    now: () => Promise<boolean>;
+  };
+  history: TimelineHistory;
+
+  transport: TimelineTransport;
+  rows: TimelineRows;
+  /** Null: nothing is chosen. A card that goes away leaves its neighbour chosen, or nothing. */
+  selection: TimelineSelection | null;
+  /** Also opens the tab of the thing on a computer, and jumps to it when the red line stands elsewhere. */
+  select: (selection: TimelineSelection | null) => void;
+  /** What stands in the middle bar for the chosen thing, in its order. `name`: "ซับ 1". Null: nothing is chosen. */
+  chosen: { name: string; commands: TimelineCommand[] } | null;
+  drag: TimelineDrag;
+  view: {
+    /** 0: the whole clip is in sight; 1: as near as it goes. The red line stays where it is on the screen. */
+    zoom: number;
+    setZoom: (zoom: number) => void;
+    /** "ช่วยวางชิด" */
+    snap: boolean;
+    setSnap: (snap: boolean) => void;
+  };
+
+  words: TimelineWords;
+  panel: PanelState;
+  style: StyleTool;
+  picture: PictureTool;
+  subtitle: SubtitleTool;
+  headline: HeadlineTool;
+  logo: LogoTool;
+  music: MusicTool;
+  /** Null: the clip has none. */
+  presenter: PresenterTool | null;
+
+  /** One sentence for a moment at a fixed place, read out too: why something is off limits, or what just happened. */
+  say: (words: string) => void;
+  said: { turn: number; words: string } | null;
+  notices: TimelineNotice[];
+  question: TimelineQuestion | null;
+  conflict: TimelineConflict | null;
+
+  exporting: TimelineExport;
+  links: TimelineLinks;
+};
+
+/** What task 3 makes of a session. The page adds `exporting` (task 7). */
+export type TimelineEditorModelWithoutExport = Omit<TimelineEditorModel, "exporting">;
+
+// ── The parts ──────────────────────────────────────────────────────────────
+
+/** What every part gets. */
+export type PartProps = { model: TimelineEditorModel };
+
+/** Sizes the person can drag. Each border is drawn by the part it belongs to, as a `separator` with arrow keys. */
+export type TimelineLayout = {
+  /**
+   * `list`: right border of the caption list; `panel`: left border of the panel; `timeline`: height, upper border of the
+   * middle bar. Null: as designed. `set` keeps the limits and remembers it in this browser; null puts it back.
+   */
+  sizes: Record<"list" | "panel" | "timeline", { px: number | null; min: number; max: number; set: (px: number | null) => void }>;
+  /** Below 1280 px: the list is behind a button that the list part itself draws. Null: it always stands there. */
+  list: { isOpen: boolean; setOpen: (open: boolean) => void } | null;
+};
+
+/** Task 4. */
+export type TopBarProps = PartProps & {
+  /** `MoreMenu`, at the place of "อื่น ๆ". */
+  menu: ReactNode;
+};
+/** Task 4. "อื่น ๆ": the button and what it opens. The project list, help, notifications and the account are its own. */
+export type MoreMenuProps = PartProps & { phone: boolean };
+/** Task 4. The strip, what is said for a moment, the question and the two versions. */
+export type NoticesProps = PartProps & { phone: boolean };
+/** Task 4. */
+export type CaptionListProps = PartProps & { layout: TimelineLayout };
+/** Task 4. The clip in its red frame. */
+export type ClipStageProps = PartProps & {
+  /**
+   * For the layers of the clip and `<video>`, as `ClipPlayer` takes it. It is another object with every tick of the time.
+   * Only to look at: whatever the person changes goes through `model`, or undo does not know it.
+   */
+  session: ClipSession;
+  /** Without frame, bar and tools: small beside the list, or over the whole screen. */
+  phone: boolean;
+};
+/** Task 4. Commands of the chosen thing, playing, undo, sound, "ช่วยวางชิด", zoom. */
+export type MiddleBarProps = PartProps & { layout: TimelineLayout };
+/** Task 4. The six tabs and the place of the panel. */
+export type PanelRailProps = PartProps & {
+  layout: TimelineLayout;
+  /** The panel of `model.panel.tab`. */
+  children: ReactNode;
+};
+/** Task 2. Black, with ruler, rows, red line and small map. */
+export type TimelineProps = PartProps & {
+  /** The red line stands still in the middle, the rows move under it, targets are 44 px. */
+  phone: boolean;
+  /** Which rows are drawn. A phone begins with pictures and captions and shows the rest with "ทุกแถว". */
+  rows: readonly TimelineRowId[];
+};
+/** Tasks 5 and 6. What stands under a tab, its `MoreSettings` included. */
+export type PanelProps = PartProps & { phone: boolean };
+/** Task 7. A box over the page while `model.exporting.isOpen`. */
+export type ExportBoxProps = PartProps & { phone: boolean };
+/** Task 8. The whole page below 1024 px. */
+export type PhoneEditorProps = PartProps & {
+  session: ClipSession;
+  parts: Omit<TimelineParts, "TopBar" | "CaptionList" | "MiddleBar" | "PanelRail" | "PhoneEditor">;
+};
+
+/**
+ * What `TimelineEditor` is made of. A later task writes its own file with a component of the type named here, and it is
+ * put into this record in one place (`TimelineEditorPage`).
+ */
+export type TimelineParts = {
+  TopBar: ComponentType<TopBarProps>;
+  MoreMenu: ComponentType<MoreMenuProps>;
+  Notices: ComponentType<NoticesProps>;
+  CaptionList: ComponentType<CaptionListProps>;
+  ClipStage: ComponentType<ClipStageProps>;
+  MiddleBar: ComponentType<MiddleBarProps>;
+  PanelRail: ComponentType<PanelRailProps>;
+  Timeline: ComponentType<TimelineProps>;
+  panels: Record<TimelineTab, ComponentType<PanelProps>>;
+  ExportBox: ComponentType<ExportBoxProps>;
+  PhoneEditor: ComponentType<PhoneEditorProps>;
+};
+
+/** `TimelineEditor`: the frame. It knows widths and places, and nothing about the clip. */
+export type TimelineEditorProps = PartProps & { session: ClipSession; parts: TimelineParts };
+
+// ── The page and the entry ─────────────────────────────────────────────────
+
+/** Why the page gives the old editor's shell back (`EditorEntry`). `jobId`: the job the page was showing. */
+export type TimelineLeaving =
+  /** Only the last file is left, or nothing: the shell has a screen for it. */
+  | { why: "file_only" | "gone"; jobId: string | null }
+  /** Both buttons of the spoken length: change the script, or see the price and make it again. */
+  | { why: "again"; jobId: string | null; startAt: "script" | "receipt" };
+
+export type TimelineEditorPageProps = {
+  projectId: string;
+  /** The page has saved what it could. After this call it is taken away. */
+  onLeave: (leaving: TimelineLeaving) => void;
+};
