@@ -218,6 +218,18 @@ async function writeCaption(now: Hands, number: number, words: string) {
   }
   await now.keys(null, "Enter");
 }
+/**
+ * Waits until the server has a change. A line that changes something and takes it back needs this on every side: the save
+ * comes a second after the last press, so a quick hand sends nothing of what was between, and a slow computer does.
+ */
+async function onServer({ clip }: { clip: StudioClip }, words: RegExp) {
+  for (const stop = Date.now() + 15_000; ;) {
+    const { draftJson, pendingEditJson } = await clip.row();
+    if (words.test(draftJson + "\n" + pendingEditJson)) return;
+    if (Date.now() > stop) throw new Error("never on the server: " + words + "\n" + pendingEditJson);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
 const LOGO_FILE = join(process.cwd(), "public/logo.png");
 async function addLogo(now: Hands) {
   await now.tool("logo");
@@ -355,11 +367,13 @@ row("Motion B-Roll quick themes", {
   },
 });
 
+const NEWS = /"preset":"news"/;
 row("Saved looks of the account (subtitles, logo): save, use, delete", {
   old: async (old) => {
     await old.do((editor) => editor.stylePresets.save("subtitle", "ชุดแมว"));
     await old.do((editor) => editor.chooseSubtitles({ preset: "news" }));
     await old.do((editor) => editor.stylePresets.save("subtitle", "ชุดข่าว"));
+    await onServer(old, NEWS);
     await old.do((editor) => editor.stylePresets.apply(editor.stylePresets.subtitle.find(({ name }) => name === "ชุดแมว")!));
     await old.do((editor) => editor.stylePresets.remove(editor.stylePresets.subtitle.find(({ name }) => name === "ชุดข่าว")!));
     await addOldLogo(old);
@@ -377,6 +391,7 @@ row("Saved looks of the account (subtitles, logo): save, use, delete", {
     await keep("ชุดแมว");
     await now.control("sub-preset-news");
     await keep("ชุดข่าว");
+    await onServer(now, NEWS);
     await now.tap("ชุดแมว");
     const id = await now.page.evaluate(() => window.model.subtitle.saved.list.find(({ name }) => name === "ชุดข่าว")!.id);
     await now.control("saved-delete-" + id);
