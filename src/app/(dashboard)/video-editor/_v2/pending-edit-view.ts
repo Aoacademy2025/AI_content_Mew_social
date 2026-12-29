@@ -409,7 +409,10 @@ function draftWindowEdit(edit: HeldEdit): WebWindowEdit {
 export function draftAdditions(onServer: DraftPictures, now: DraftPictures): WebDraftAdditions | undefined {
   const entry = (index: number) => {
     const edit = now.windows.get(index);
-    return { index, edit: edit ? draftWindowEdit(edit) : null };
+    // The server gives a new half without a picture the one that waits at its parent. This page knows better.
+    const asShown = edit?.splitFrom !== undefined && !edit.src && !edit.original
+      && onServer.windows.get(index)?.splitFrom !== edit.splitFrom && onServer.windows.has(edit.splitFrom);
+    return { index, edit: edit ? { ...draftWindowEdit(edit), ...(asShown ? { replacementKind: "style" as const } : {}) } : null };
   };
   if (!onServer.overlays) {
     const windows = windowNumbers(onServer, now).map(entry);

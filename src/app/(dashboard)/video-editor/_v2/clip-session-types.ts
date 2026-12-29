@@ -181,8 +181,9 @@ export type AgentChanges = {
 
 /** A window's change as `PUT .../subtitle-draft` takes it: the server's own names and seconds. */
 export type WebWindowEdit = Omit<ServerWindowEdit, "index" | "replacementKind"> & {
-  /** `original`: the first picture, taken by the server from its own record. Left out when only time, `fit` … change. */
-  replacementKind?: ServerWindowEdit["replacementKind"] | "original";
+  /** `original`: the first picture, taken by the server from its own record. Left out when only time, `fit` … change.
+   *  `style`: a new half shows the picture the clip has now, not the one the draft has for its parent. */
+  replacementKind?: ServerWindowEdit["replacementKind"] | "original" | "style";
 };
 
 /** `edit: null`: back to the picture in the present base. */

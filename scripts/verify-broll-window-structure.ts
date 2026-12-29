@@ -414,7 +414,8 @@ async function server() {
     body: { videoJobId: generated.root.id, sceneIndex: 0, durationSec: 6, requestId: "split-picture" } }))!.body as { src: string; imageJobId: string };
   const picture = { index: 0, src: ai.src, imageJobId: ai.imageJobId, replacementKind: "ai" as const, clipDuration: 6, stillImage: true };
   await save(foreign, [picture], 400);
-  await save(generated, [picture, split]);
+  await save(generated, [picture]);
+  await save(generated, [split]);
   const resolved = await pending.pendingEditForWebResolved(generated.userId, await generated.row());
   assert.equal(resolved?.draft.windowEdits?.filter(e => e.src === ai.src).length, 2);
   await apply(generated, resolved!.draft.windowEdits!);
@@ -428,6 +429,52 @@ async function server() {
   assert.equal((await generated.windowsInClip())[1].clipOffset, 1.5);
   assert.equal((await generated.windowsInClip())[0].src, ai.src);
   console.log("PASS one promotion for a shared generated picture and independent restoration at the cut");
+
+  // A new half keeps what its picture had before this save, whatever the same request does with the first half.
+  const halves = async (c: StudioClip) => (await c.draft())!.windowEdits.filter(e => [0, 3].includes(e.index))
+    .sort((left, right) => left.index - right.index).map(({ index, src, enabled, transition, fit }) => ({ index, src, enabled, transition, fit }));
+  const bare = { index: 3, src: null, enabled: undefined, transition: undefined, fit: undefined };
+  for (const change of [{ src: "stock" }, { enabled: false }, { transition: "cut" as const }, { fit: "contain" as const }]) {
+    const c = await make();
+    const left = { index: 0, ...change, ...(change.src ? { src: c.stock("news"), clipDuration: 7 } : {}) };
+    await save(c, [left, split]);
+    assert.deepEqual((await halves(c))[1], bare, `${JSON.stringify(change)} of the first half alone`);
+    await apply(c, (await pending.pendingEditForWebResolved(c.userId, await c.row()))!.draft.windowEdits!);
+    const [first, second, whole] = [...(await c.windowsInClip()).slice(0, 2), initial[0]];
+    assert.deepEqual([second.brollEnabled ?? true, second.transition, second.fit], [whole.brollEnabled ?? true, whole.transition, whole.fit]);
+    assert.equal(second.src === first.src, !change.src);
+  }
+  const known = await make();
+  const [before, after] = [known.stock("news"), known.stock("coffee-comic")];
+  await save(known, [{ index: 0, src: before, clipDuration: 7, transition: "cut" }]);
+  await save(known, [{ index: 0, src: after, clipDuration: 7, enabled: false }, split]);
+  assert.deepEqual(await halves(known), [{ ...bare, index: 0, src: after, enabled: false }, { ...bare, src: before, transition: "cut" }], "the picture that waited before this save");
+  const shown = await make();
+  await save(shown, [{ index: 0, src: shown.stock("news"), clipDuration: 7 }]);
+  await save(shown, [{ index: 0, enabled: false }, { ...split, replacementKind: "style" }]);
+  assert.deepEqual((await halves(shown))[1], bare, "the page says that the half shows the picture of the clip");
+  const importing = await make();
+  const wait = await prisma.mediaImport.create({ data: { userId: importing.userId, purpose: "broll_video", source: "upload", status: "pending", deadlineAt: new Date(Date.now() + 60000) } });
+  await importing.agent(d => { d.windowEdits = [{ index: 0, src: null, importId: wait.id, replacementKind: "upload" }]; });
+  await save(importing, [{ index: 0, src: importing.stock("news"), clipDuration: 7 }, { ...split, replacementKind: "style" }]);
+  assert.deepEqual((await importing.draft())!.windowEdits.map(e => [e.index, e.importId]), [[0, undefined], [3, wait.id]], "a file still on its way is not known to the page");
+  // An agent: split, then the first half gets another picture and is changed.
+  const helped = await make();
+  const helper = await prisma.user.findUniqueOrThrow({ where: { id: helped.userId } });
+  const old = helped.stock("news");
+  await save(helped, [{ index: 0, src: old, clipDuration: 7 }]);
+  for (const step of [{ splitAtMs: 1500 }, { source: "motion-template" }]) {
+    const reply = await tools.replaceBrollWindowTool(helper, { jobId: helped.root.id, windowIndex: 0, ...step } as never);
+    assert("ok" in reply, JSON.stringify(reply));
+  }
+  assert("ok" in await tools.batchEditVideoTool(helper, { jobId: helped.root.id, brollWindowIndex: 0, brollTransition: "cut" } as never));
+  assert.match((await halves(helped))[0].src!, /^motion:/);
+  assert.deepEqual((await halves(helped))[1], { ...bare, src: old });
+  assert("status" in await tools.exportVideoTool(helper, helped.root.id));
+  await helped.goAnd(async () => {});
+  assert.deepEqual((await helped.windowsInClip()).slice(0, 2).map(w => w.src === old), [false, true]);
+  await helped.goAnd(async () => {});
+  console.log("PASS a new half keeps what it had at the split, on the web and for agents");
 
   const later = await make();
   const candidate = (await later.answer({ method: "POST", path: "/api/videos/broll-window/generate", query: "",

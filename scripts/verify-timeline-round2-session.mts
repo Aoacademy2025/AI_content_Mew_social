@@ -37,6 +37,7 @@ const clipNow = (page: Page) => page.evaluate(() => {
   }));
 }) as Promise<Seen>;
 const seek = (page: Page, ms: number) => act(page, ({ transport }, to) => transport.seek(to), ms);
+const windowOf = async (clip: StudioClip, index: number) => (await clip.draft())?.windowEdits.find((edit) => edit.index === index);
 const known = (page: Page) => until(page, () => window.model.picture.windows.every(({ canMove }) => canMove !== undefined));
 const split = async (page: Page, place: number, ms: number) => { await choose(page, "pictures", place); await seek(page, ms); assert.equal(await command(page, "picture-split"), null); };
 const remove = async (page: Page, place: number) => { await choose(page, "pictures", place); assert.equal(await command(page, "picture-delete"), null); };
@@ -243,6 +244,60 @@ check("a clip without any of it: the clip page and the old editor ask nothing ne
   await until(page, () => window.model.exporting.state.step === "ready");
   assert.doesNotMatch(JSON.stringify([await clip.windowsInClip(), clip.burns(), ...(await clip.jobs("export")).map(({ inputJson }) => inputJson)]), /splitFrom|removed|"movement|wholeClip|voiceVolume/);
   await close();
+});
+
+check("the first half is changed before the split is saved: the second keeps what it had, in one save, elsewhere and in the file", async () => {
+  const clip = await studio.clip(STILLS);
+  const [had, other] = [clip.stock("news"), clip.stock("coffee-comic")];
+  const opened = await visit(clip);
+  const { page } = opened;
+  await known(page);
+  await act(page, ({ picture }, src) => { for (const at of [5, 4]) picture.choose(at, { kind: "stock", src, keyword: "ข่าว", clipDuration: 7 }); }, had);
+  await saved(page);
+  const puts = () => opened.requests.filter(({ method, path }) => method === "PUT" && path.endsWith("/subtitle-draft"));
+  const before = puts().length;
+  // Undone, then split. The others: split, then the first half gets something else. All in one go.
+  await act(page, async (_, src) => {
+    const drawn = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20)));
+    const choose = async (index: number) => {
+      const card = window.model.rows.pictures.cards[window.model.picture.windows.findIndex((one) => one.index === index)]!;
+      window.model.select({ row: "pictures", id: card.id });
+      await drawn();
+    };
+    window.model.history.undo.run();
+    await drawn();
+    for (const index of [0, 1, 2, 3, 4, 5]) {
+      await choose(index);
+      window.model.transport.seek(index * 3_000 + 1_500);
+      await drawn();
+      window.model.chosen!.commands.find(({ id }) => id === "picture-split")!.run();
+      await drawn();
+    }
+    for (const index of [0, 5]) window.model.picture.choose(index, { kind: "stock", src, keyword: "แมว", clipDuration: 7 });
+    window.model.picture.change([{ windowIndex: 1, change: { enabled: false } }]);
+    window.model.picture.setTransition(3, "cut");
+    await choose(2);
+    window.model.picture.movement!.set("in");
+    await drawn();
+  }, other);
+  const now = await clipNow(page);
+  await saved(page);
+  assert.equal(puts().length, before + 1, "all of it went in one save");
+  const still = `/api/${STILL}`;
+  const want = [[other, null], [still, null], [still, null], [still, null], [still, "in"], [still, null], [still, null], [still, null], [still, null], [still, null], [other, null], [had, null]];
+  assert.deepEqual(now.windows.map(([, , ...what]) => what), want);
+  for (const [index, given] of [[6, {}], [7, {}], [8, {}], [9, {}], [10, {}], [11, { src: had }]] as const) {
+    const { src, enabled, movement, transition, splitFrom } = (await windowOf(clip, index))!;
+    assert.deepEqual([src, enabled, movement, transition, splitFrom], ["src" in given ? given.src : null, undefined, undefined, undefined, index - 6]);
+  }
+  assert.deepEqual((await elsewhere(clip, clipNow)).windows, now.windows);
+  await act(page, (model) => model.exporting.start.run());
+  await until(page, () => window.model.exporting.state.step === "ready");
+  const film = await clip.windowsInClip();
+  assert.deepEqual(film.map(({ src, movement }) => [src, movement ?? null]), want);
+  assert.deepEqual(film.map(({ brollEnabled }) => brollEnabled !== false), film.map((_, at) => at !== 2));
+  assert.deepEqual(film.map(({ transition }) => transition === "cut"), film.map((_, at) => at === 6));
+  await opened.close();
 });
 
 check("a wait of the server is no loss: split, reload before anything was said, and it is all there", async () => {
