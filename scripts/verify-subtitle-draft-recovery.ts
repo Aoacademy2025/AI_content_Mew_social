@@ -483,6 +483,24 @@ console.log("3c) A copy belongs to whoever wrote it: two detailed tabs and a cli
   };
 
   {
+    const { storage, a, b, at } = tabs();
+    a.keep(scope, typed("คำเดิม"));
+    const saved = at()!;
+    writeSubtitleDraft(storage, scope, saved, saved.savedAt + 1);
+    a.clear();
+    assert.equal(at()?.captions[0].text, "คำเดิม", "a fresh copy with identical words belongs to its writer");
+    b.keep(scope, only(CUT));
+    assert.deepEqual(a.waiting(scope, false).map((copy) => copy.captions[0].text), ["คำเดิม"]);
+    assert.equal(a.waiting(scope).length, 2);
+    for (let i = 0; i < 100; ++i) assert.equal(a.keep(scope, typed(String(i))), false);
+    assert.equal(storage.map.size, 2);
+    assert.equal(a.answer(scope, saved), true);
+    a.clear();
+    assert.equal(at(), null);
+    assert.ok(at(waiting));
+    pass("ordinary tabs only offer the shared copy and never replace unfamiliar words");
+  }
+  {
     const { a, b, at } = tabs();
     assert.equal(a.keep(scope, only(CUT)), true);
     assert.deepEqual(a.waiting(scope), [], "nobody is asked about their own");
@@ -850,10 +868,10 @@ console.log("6) Editor hook, desktop/mobile banner, and 'แก้ซับต�
   // 2) Debounced save, B-roll apply flush & adoptJob re-key, export clear
   assert.match(hookSource, /SUBTITLE_DRAFT_DEBOUNCE_MS/, "debounced localStorage write configured");
   assert.match(hookSource, /flushSubtitleDraftNow\(operation\.sourceJobId\)/, "flushes subtitle draft before B-roll apply");
-  assert.match(hookSource, /rekeySubtitleDraft\(/, "re-keys subtitle draft on B-roll job adoption");
+  assert.match(hookSource, /operation\.sourceJobId\]\)\) takeCopiesAlong\(from, newJobId\)/, "moves copies on B-roll job adoption");
   assert.match(
     hookSource,
-    /clearStoredSubtitleDraft\(\[exportSource\.jobId, job\.jobId, activeDraftJobIdRef\.current\]\)/,
+    /clearStoredSubtitleDraft\(\);\s+const exportedBaseline/,
     "clears stored draft upon successful export",
   );
   pass("debounced save, B-roll adoptJob re-key, and export clear are wired");

@@ -1587,6 +1587,46 @@ const CLIP_PAGE: ClipPageCheck[] = [
     },
   },
   {
+    name: "another tab leaves unsaved words before a picture save or its late answer",
+    savePictures: true,
+    seed: savingSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      const key = "editor-v2-subtitle-draft:account-1:clip:preview-1";
+      // A version-1 copy, as written by a page already open. No storage event has arrived yet.
+      const leave = (text: string) => clip.on((s, _server, [place, value]: [string, string]) => {
+        localStorage.setItem(place, JSON.stringify({
+          version: 1, jobId: s.baseJobId, savedAt: Date.now(), cfg: s.look, cardLen: s.cardLen,
+          captions: s.captions.with(0, { ...s.captions[0], text: value }), overrides: s.overrides, tailHoldMs: s.tailHoldMs,
+        }));
+      }, [key, text]);
+      const read = () => clip.page.evaluate((place) => JSON.parse(localStorage.getItem(place) ?? "null")?.captions[0].text, key);
+      await leave("ร่างแรก");
+      await clip.pick(1, "new");
+      await clip.wait(600);
+      assert.equal(await read(), "ร่างแรก", "a picture cannot replace the words");
+      await leave("ร่างถัดมา");
+      await clip.wait(3_000);
+      assert.equal(await read(), "ร่างถัดมา", "a late save cannot clear the replacement");
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.ok((await clip.sees()).offered);
+      await leave("แก้ต่อ");
+      await clip.on((s) => s.restore!.discard());
+      await clip.wait(500);
+      assert.equal(await read(), "แก้ต่อ", "discard only applies to the copy shown");
+      await clip.on((s) => s.restore!.restore());
+      await clip.wait(3_000);
+      assert.equal((await clip.stored())?.words[0], "แก้ต่อ");
+      assert.deepEqual(await clip.kept(), []);
+      await leave("แก้ต่อ");
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.equal((await clip.sees()).offered, false);
+      assert.deepEqual(await clip.kept(), [], "a saved legacy copy is retired");
+    },
+  },
+  {
     name: "a save that fails, then leave the page",
     seed: plainSeed({ failSaves: true }),
     async run(clip) {
