@@ -74,7 +74,11 @@
 .tr-card,.tr-add { display: flex; align-items: center; white-space: nowrap; overflow: clip; border-radius: 3px; }
 .tr-card { width: 100%; left: 0; background: #3a332b; text-align: left; }
 .tr-root .tr-add { padding: 0 9px; border: 1px dashed #b9ad9b; }
-.tr-text { position: relative; display: block; line-height: 1.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; }
+/* The shortest cards are 23px high. Give stacked Thai marks the extra pixel inside the card. */
+.tr-text {
+  position: relative; top: max(0px, 24px - 100%); display: block; line-height: 1.7;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px;
+}
 [data-phone] [data-track=captions] .tr-text { padding-inline: 15px; }
 [data-track=captions] .tr-card,[data-track=headline] .tr-card { background: #efe3cf; color: var(--pk-ink); }
 [data-track=voice] .tr-card { background: transparent; }

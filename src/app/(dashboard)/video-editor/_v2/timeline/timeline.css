@@ -13,6 +13,15 @@
 .te :where(p, h1, h2, h3, ul, ol) { margin: 0; padding: 0; }
 .te :where(ul, ol) { list-style: none; }
 
+/* Keep stacked Thai vowels and tone marks inside the single-line clip.
+   Borrow space above the text without moving its baseline or growing the row. */
+.te :is(.te-mp-proj-title, .te-mp-proj-meta, .te-lk-motion-name, .te-lk-saved-name,
+        .te-ph-title-text, .te-ph-cap-text, .te-ph-cmd-preview, .te-ph-meta,
+        .te-ph-word-btn span, .te-ph-list-pick span) {
+  padding-top: 4px;
+  margin-top: -4px;
+}
+
 /* ── Computer ── */
 .te-grid {
   --te-top-h: 58px; --te-bar-h: 60px; --te-line-h: 280px;
