@@ -1,0 +1,94 @@
+/* The computer box sits just below the export button. The phone supplies its own sheet row. */
+.te-file-wrap { position: absolute; inset: 0; z-index: 62; }
+.te-file-wrap[hidden], .te-file-sheet[hidden] { display: none; }
+.te-file {
+  container-type: inline-size;
+  background: var(--pk-paper);
+  color: var(--pk-ink);
+  font: inherit;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.te-file-wrap .te-file {
+  position: absolute; right: 28px; top: 70px; width: 404px;
+  border: 2px solid var(--pk-ink); border-radius: 3px;
+  box-shadow: -6px 7px 0 var(--pk-ink), 0 -2px 0 10px var(--pk-paper);
+  padding: 8px 18px 14px;
+  max-height: calc(100% - 86px); overflow: auto; overscroll-behavior: contain;
+}
+.te-file-heading, .te-file-row {
+  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px;
+  text-align: left; border-bottom: 1px solid var(--te-rule);
+}
+.te-file-heading { justify-content: space-between; min-height: 48px; }
+.te-file-heading h2 { font-size: 22px; line-height: 1.5; font-weight: 700; }
+.te-file-heading .te-ib { margin-right: -10px; }
+.te-file button { cursor: pointer; white-space: normal; }
+.te-file button[aria-disabled="true"] { cursor: default; }
+.te-file button.te-file-row:not([aria-disabled]):hover { background: var(--pk-paper-shade); }
+.te-file :focus-visible { outline: 3px solid var(--pk-ink); outline-offset: 1px; }
+.te-file .te-ic-plate { transform: translate(-3.5px, 3.5px); }
+.te-file-row .te-ic { width: 24px; height: 24px; }
+.te-file .te-file-note { padding: 12px 0; line-height: 1.5; }
+.te-file-note[role="alert"] { color: var(--te-red-words); }
+.te-file-free { min-height: 40px; }
+.te-file-free span, .te-file-repeat { margin-left: auto; color: var(--te-quiet); font-weight: 500; }
+.te-file-switch {
+  position: relative; flex: none; margin-left: auto; text-align: right;
+  min-width: 86px; padding-right: 60px; line-height: 26px; font-weight: 700;
+}
+.te-file-switch::before, .te-file-switch::after { content: ""; position: absolute; border-radius: 13px; }
+.te-file-switch::before { inset: 0 0 0 auto; width: 46px; box-shadow: inset 0 0 0 2px var(--pk-ink); }
+.te-file-switch::after { right: 25px; top: 5px; width: 16px; height: 16px; background: var(--pk-ink); }
+[aria-checked="true"] .te-file-switch::before { background: var(--pk-ink); }
+[aria-checked="true"] .te-file-switch::after { right: 5px; background: var(--pk-paper); }
+
+.te-file .te-file-main {
+  position: relative; isolation: isolate; display: block; width: calc(100% - 5px);
+  margin: 16px 0 8px 5px; min-height: 54px;
+  font: 800 24px/1.4 var(--font-pk-cut), sans-serif;
+}
+.te-file-main::before, .te-file-main::after {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  clip-path: polygon(1% 5%, 99% 0, 100% 93%, 0 100%);
+  background: var(--pk-action);
+}
+.te-file-main::before { background: var(--pk-ink); transform: translate(-5px, 6px); }
+.te-file-main span { display: flex; align-items: center; justify-content: center; gap: 9px; }
+.te-file-main .te-ic { width: 24px; height: 24px; }
+.te-file-main .te-ic-plate { display: none; }
+.te-file-main:is(:hover, :active):not([aria-disabled])::after,
+.te-file-main:is(:hover, :active):not([aria-disabled]) span { transform: translate(-3px, 4px); }
+@media (prefers-reduced-motion: no-preference) {
+  .te-file-main::after, .te-file-main span { transition: transform .12s ease-out; }
+}
+.te-file .cr-grant { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 12px; }
+.te-file .cr-grant .pk-lk { display: inline-flex; align-items: center; min-height: 44px; font-size: 16px; }
+.te-file .of-box { margin-block: 12px; }
+.te-file .of-box[data-page="edit"] .of .pk-b2 { font: 700 16px/1.4 var(--font-anuphan), sans-serif; }
+
+.te-file-sheet { flex: 1 0 auto; display: flex; flex-direction: column; }
+.te-file-sheet .te-file { flex: 1; display: flex; flex-direction: column; padding: 0 16px 16px; }
+.te-file-sheet .te-file > * { flex-shrink: 0; }
+.te-file-sheet .te-file-heading { position: sticky; top: 0; z-index: 1; background: var(--pk-paper); border: 0; }
+.te-file-sheet .te-file-heading h2 { font-size: 18px; }
+.te-file-sheet .te-ib { width: 44px; height: 44px; }
+.te-file-sheet .te-file-row { min-height: 50px; border: 0; border-top: 1px solid var(--te-rule); }
+.te-file-sheet .te-file-row .te-ic { width: 22px; height: 22px; }
+.te-file-sheet .te-file-main { width: 100%; margin: auto -2px 0 2px; min-height: 56px; font-size: 22px; }
+.te-file[data-export="ready"] .te-file-main { margin-block: 12px 18px; }
+.te-file-sheet .te-file-main::before { transform: translate(-4px, 5px); }
+.te-file-sheet .te-file-switch {
+  min-width: 66px; padding: 0 9px 0 0; line-height: 32px; font-weight: 600;
+  color: var(--te-quiet); box-shadow: inset 0 0 0 2px #8d8170; border-radius: 4px;
+}
+.te-file-sheet .te-file-switch::before { display: none; }
+.te-file-sheet .te-file-switch::after { width: 20px; height: 22px; right: 41px; background: #8d8170; border-radius: 2px; }
+.te-file-sheet [aria-checked="true"] .te-file-switch {
+  background: var(--pk-ink); color: var(--pk-paper); box-shadow: none; padding: 0 0 0 8px; text-align: left;
+}
+.te-file-sheet [aria-checked="true"] .te-file-switch::after { right: 5px; background: var(--pk-paper); }
+.te-file-sheet :is(button, a) { scroll-margin-block: 52px 12px; }
+@container (max-width: 350px) {
+  .te-file-row { gap: 8px; }
+}

@@ -12,6 +12,7 @@ import { clipRows } from "@/lib/clip-rows";
 import { useDynamicThaiLoanwords } from "@/lib/use-dynamic-thai-loanwords";
 import type { ClipSession } from "../clip-session-types";
 import { useClipSession } from "../use-clip-session";
+import { ExportBox } from "./ExportBox";
 import { CAN } from "./timeline-commands";
 import { TimelineEditor, TimelineFrame } from "./TimelineEditor";
 import { hasMusic, type TimelineEditorModel, type TimelineEditorPageProps, type TimelineParts } from "./types";
@@ -32,7 +33,7 @@ export const PARTS: TimelineParts = {
   PanelRail: Empty,
   Timeline: Empty,
   panels: { style: Empty, picture: Empty, subtitle: Empty, headline: Empty, logo: Empty, music: Empty },
-  ExportBox: Empty,
+  ExportBox,
   PhoneEditor: Empty,
 };
 

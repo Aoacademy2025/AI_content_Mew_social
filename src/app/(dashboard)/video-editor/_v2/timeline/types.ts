@@ -814,8 +814,12 @@ export type TimelineExportInput = {
     | "setThenMakeFile" | "afterPicturesAreIn" | "puttingPicturesIn" | "windows" | "agentChanges" | "captions" | "expiringGrant"
     | "offline" | "saveNow"
   > & {
-    /** Pictures the clip has not taken, and another way from picture to picture: they go in before the file. */
-    editor?: Pick<PostPhaseEditor, "pendingBrollEditCount">;
+    status?: ClipSession["status"];
+    project?: { canRunProjectOperation: () => boolean; activeExportJobId: string | null };
+    /** Picture count includes changes to transitions. The banner also covers edits without individual marks. */
+    editor?: Pick<PostPhaseEditor, "pendingBrollEditCount"> & Partial<Pick<PostPhaseEditor,
+      "firstEmptyCaption" | "pendingEditBanner" | "dualTikTokExport" | "setDualTikTokExport"
+    >>;
   };
   model: Omit<TimelineEditorModel, "exporting">;
   withoutMusicToo: Switch | null;
