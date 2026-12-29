@@ -229,7 +229,11 @@ export async function enqueueEditorExport(input: {
       const project = await prisma.editorProject.findFirst({
         where: { id: sourceProjectId, userId: user.id }, select: { draftJson: true },
       });
-      if (JSON.parse(project?.draftJson ?? "null")?.voiceVolume === voice) voice = undefined;
+      try {
+        if (JSON.parse(project?.draftJson ?? "null")?.voiceVolume === voice) voice = undefined;
+      } catch {
+        // Without a readable autosave, validate the requested gain as usual.
+      }
     } else if (voice === baseVoiceVolume(parsed.preview.config)) {
       voice = undefined;
     }

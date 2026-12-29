@@ -138,10 +138,16 @@ async function server() {
     body: { ...fields, baseJobId: uploaded.root.id, expectedRevision: 0, overlays: { voiceVolume: 2 } } });
   assert.equal(webRefusal?.status, 400);
   assert.match(JSON.stringify(webRefusal?.body), /voice_unavailable/);
-  const stale = await uploaded.answer({ method: "POST", path: "/api/videos/jobs", query: "",
-    body: { mode: "export", sourceJobId: uploaded.root.id, idempotencyKey: "stale-voice-export",
+  await studio.prisma.editorProject.update({ where: { id: uploaded.id }, data: { draftJson: "{" } });
+  const requestExport = (idempotencyKey: string) => uploaded.answer({ method: "POST", path: "/api/videos/jobs", query: "",
+    body: { mode: "export", sourceJobId: uploaded.root.id, idempotencyKey,
       subtitleOverlayConfig: { videoUrl: JSON.parse(uploaded.root.outputJson!).videoUrl, keywordPopups: [], durationInFrames: 150 },
       voiceVolume: 0.4 } });
+  const broken = await requestExport("broken-voice-export");
+  assert.equal(broken?.status, 400, JSON.stringify(broken));
+  assert.match(JSON.stringify(broken?.body), /voice_unavailable/);
+  await studio.prisma.editorProject.update({ where: { id: uploaded.id }, data: { draftJson: '{"voiceVolume":0.4}' } });
+  const stale = await requestExport("stale-voice-export");
   assert(stale && stale.status < 300, JSON.stringify(stale));
   assert.equal(JSON.parse((await uploaded.jobs("export"))[0]!.inputJson).subtitleOverlayConfig.audioMix, undefined);
   console.log("PASS project saves during replacement, null reset, source gain reuse and obsolete project gain");
