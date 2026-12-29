@@ -327,7 +327,15 @@ function ToolSideContext({
   if (tab === "headline") {
     const h = model.headline.value;
     if (!h.enabled) {
-      return <span className="te-ph-chip is-ink">ไม่มีพาดหัว</span>;
+      return (
+        <div className="te-ph-tool-ctx">
+          <span className="te-ph-chip is-ink">ไม่มีพาดหัว</span>
+          <button type="button" className="te-ph-cmd-btn" data-phone-opener="write-headline-1" onClick={() => onEditHeadline(1)}>
+            <PhoneIcon name="pen" />
+            <span>เขียนพาดหัว</span>
+          </button>
+        </div>
+      );
     }
     const endMs = Math.min(h.durationMs, model.transport.durationMs);
     return (
@@ -505,6 +513,7 @@ export function PhoneSideColumn({
         <PhoneCommandRow
           model={model}
           stacked
+          compactHead={vp.low}
           hideIcons={vp.low}
           headTrailing={mode === "rows" ? fullScreenIconBtn : undefined}
           onWriteCaption={() => {

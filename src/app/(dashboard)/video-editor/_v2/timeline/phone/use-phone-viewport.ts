@@ -283,7 +283,7 @@ export function usePhoneTouchGuard(rootRef: RefObject<HTMLDivElement | null>) {
     if (!root) return;
 
     const blockMultiTouch = (event: TouchEvent) => {
-      if (event.touches.length >= 2) event.preventDefault();
+      if (event.touches.length >= 2 && event.cancelable) event.preventDefault();
     };
     const onGesture = (event: Event) => {
       event.preventDefault();

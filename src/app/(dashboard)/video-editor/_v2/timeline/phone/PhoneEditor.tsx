@@ -11,8 +11,9 @@
  * through `parts` (per `PhoneEditorProps` in `../types.ts`) — never builds copies of them.
  * No command preview on phone. In an open tool, "ส่งออกคลิป" is hidden so "เสร็จ" is the sole primary action.
  */
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { GoButton } from "@/components/create/kit";
+import { axis, limit } from "@/lib/timeline-geometry";
 import type { PhoneEditorProps, TimelineRowId, TimelineTab } from "../types";
 import { PhoneCaptionList } from "./PhoneCaptionList";
 import { PhoneCommandRow } from "./PhoneCommandRow";
@@ -45,6 +46,15 @@ const TAB_TITLE: Record<TimelineTab, string> = {
   music: "เพลง",
 };
 
+/** Start phones zoomed to ~82 px/s (as in the approved design) so caption words are readable immediately. */
+const PHONE_START_PX_PER_MS = 0.082;
+
+function initialPhoneZoom(width: number, durationMs: number): number {
+  const a0 = axis(Math.max(320, width), Math.max(1, durationMs), 0, true);
+  if (a0.ratio <= 1 || a0.scale >= PHONE_START_PX_PER_MS) return 0;
+  return limit(Math.log(PHONE_START_PX_PER_MS / a0.scale) / Math.log(a0.ratio), 0, 1);
+}
+
 type WriteState =
   | { kind: "caption"; cardId: string }
   | { kind: "headline"; line: 1 | 2 }
@@ -58,6 +68,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
   const ActivePanel = panels[model.panel.tab];
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const didInitZoomRef = useRef(false);
   const noticesSlotRef = useRef<HTMLDivElement>(null);
   const cmdRowRef = useRef<HTMLDivElement>(null);
   const panelBodyRef = useRef<HTMLDivElement>(null);
@@ -195,6 +206,15 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
   });
 
   usePhoneTouchGuard(rootRef);
+
+  // Set readable initial zoom (~82 px/s) once on mount when zoom starts at 0; never overwrite a user-chosen zoom.
+  useLayoutEffect(() => {
+    if (didInitZoomRef.current) return;
+    didInitZoomRef.current = true;
+    if (model.view.zoom > 0.001) return;
+    const z = initialPhoneZoom(vp.width, model.transport.durationMs);
+    if (z > 0.001) model.view.setZoom(Number(z.toFixed(4)));
+  }, [model.view, model.transport.durationMs, vp.width]);
 
   // Measure the notice strip and home command row so neither can push the main export button off screen.
   useEffect(() => {
@@ -536,7 +556,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
         <div ref={cmdRowRef} className="te-ph-cmd-row">
           <PhoneCommandRow
             model={model}
-            hideIcons={vp.narrow}
+            hideIcons={false}
             onWriteCaption={() => { if (selectedCaptionId) openCaptionWrite(selectedCaptionId); }}
             onWriteHeadline={() => openHeadlineWrite(1)}
           />

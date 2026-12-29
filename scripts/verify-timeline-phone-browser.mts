@@ -18,8 +18,10 @@
  */
 import assert from "node:assert/strict";
 import type { CDPSession, Page } from "puppeteer";
+import { axis } from "../src/lib/timeline-geometry.ts";
 import { land, shoot, type Answerer } from "./clip-browser-harness.mts";
 import { measureTimeline, openTimelineHarness } from "./timeline-browser-harness.mts";
+import { CLIP, openTimelineStudio } from "./timeline-studio-harness.mts";
 
 const PHONE_SIZES = [
   [360, 640],
@@ -263,6 +265,56 @@ async function touchDrag(
   });
 }
 
+/** Dispatches a primary finger drag while a second finger lands, moves, and lifts mid-drag. */
+async function touchDragWithSecondFinger(
+  cdp: CDPSession,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  secondX: number,
+  secondY: number,
+) {
+  const midX = Math.round((x1 + x2) / 2);
+  const midY = Math.round((y1 + y2) / 2);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x: Math.round(x1), y: Math.round(y1), id: 1 }],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ x: midX, y: midY, id: 1 }],
+  });
+  // Second finger lands & moves slightly on the same drag surface, then lifts.
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [
+      { x: midX, y: midY, id: 1 },
+      { x: Math.round(secondX), y: Math.round(secondY), id: 2 },
+    ],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [
+      { x: Math.round((midX + x2) / 2), y: Math.round((midY + y2) / 2), id: 1 },
+      { x: Math.round(secondX + 4), y: Math.round(secondY + 12), id: 2 },
+    ],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [{ x: Math.round((midX + x2) / 2), y: Math.round((midY + y2) / 2), id: 1 }],
+  });
+  // Primary finger finishes drag and lifts.
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchMove",
+    touchPoints: [{ x: Math.round(x2), y: Math.round(y2), id: 1 }],
+  });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+}
+
 /** Dispatches a real two-finger CDP pinch gesture centered at (cx, cy). */
 async function touchPinch(cdp: CDPSession, cx: number, cy: number, startHalf: number, endHalf: number, steps = 6) {
   await cdp.send("Input.dispatchTouchEvent", {
@@ -367,33 +419,89 @@ async function run() {
   const harness = await openTimelineHarness({ parts: REAL_PARTS });
   const { check, open } = harness;
 
-  check("1 & 6. start screen across 360x640, 390x664, 390x844, 768x1024 with real parts & whole caption rows", async () => {
-    const { page, close } = await open("chosenCaption", { size: [390, 844], desk: { toolOpen: false }, answer: phoneAnswer });
+  check("1, 3, 5 & 6. start screen across 360x640, 390x664, 390x844, 768x1024: real parts, one-row commands, ~82 px/s zoom, whole caption rows", async () => {
+    const { page, now, close } = await open("chosenCaption", { size: [390, 844], desk: { toolOpen: false }, answer: phoneAnswer });
     for (const [width, height] of PHONE_SIZES) {
       await setPhoneViewport(page, width, height);
       if (width === 390 && height === 844) await shoot(page, "start");
       if (width === 360 && height === 640) await shoot(page, "start");
 
+      const state = await now();
       const mounted = await page.evaluate(() => {
         const frame = document.querySelector(".te-ph-frame");
         const stage = frame?.querySelector(".te-stage-screen");
         const video = stage?.querySelector("video");
         const layers = stage?.querySelector(".te-stage-layers");
         const tl = document.querySelector(".te-ph-tl-body .tr-root");
+        const tlScroll = document.querySelector<HTMLElement>(".tr-scroll");
         const more = document.querySelector(".te-ph-more-slot .te-mo");
         const fr = frame?.getBoundingClientRect();
         const sr = stage?.getBoundingClientRect();
+        const cmdBtns = Array.from(document.querySelectorAll<HTMLButtonElement>(".te-ph-cmd-row .te-ph-cmd-btn"));
+        const cmdMetrics = cmdBtns.map((btn) => {
+          const r = btn.getBoundingClientRect();
+          return {
+            cmd: btn.getAttribute("data-phone-command") ?? btn.getAttribute("data-phone-opener") ?? "",
+            text: btn.innerText.trim(),
+            ariaLabel: btn.getAttribute("aria-label"),
+            top: Math.round(r.top),
+            left: Math.round(r.left),
+            right: Math.round(r.right),
+            bottom: Math.round(r.bottom),
+          };
+        });
+        const readableTexts = Array.from(document.querySelectorAll<HTMLElement>(".tr-row[data-track='captions'] .tr-text"))
+          .map((el) => el.innerText.trim())
+          .filter(Boolean);
         return {
           ok: Boolean(stage && video && layers && tl && more && fr && sr),
           fillsFrame: Boolean(fr && sr && Math.abs(sr.width - (fr.width - 14)) <= 2 && Math.abs(sr.height - (fr.height - 14)) <= 2),
           rows: Array.from(document.querySelectorAll(".tr-row")).map((el) => el.getAttribute("data-track")),
           overflowX: document.documentElement.scrollWidth - window.innerWidth,
+          tlWidth: tlScroll?.clientWidth ?? 0,
+          cmdMetrics,
+          readableTexts,
         };
       });
       assert.equal(mounted.ok, true, `real parts mounted at ${width}x${height}`);
       assert.equal(mounted.fillsFrame, true, `ClipStage fills frame at ${width}x${height}`);
       assert.deepEqual(mounted.rows, ["pictures", "captions"], `home timeline rows at ${width}x${height}`);
       assert.equal(mounted.overflowX, 0, `no horizontal overflow at ${width}x${height}`);
+
+      // Point 3: short design names on ONE row, full names as accessible names, ลบ pushed to right end.
+      assert.deepEqual(
+        mounted.cmdMetrics.map((m) => m.text),
+        ["แก้คำ", "แยก", "รวมถัดไป", "ย้าย", "ลบ"],
+        `short command labels at ${width}x${height}`,
+      );
+      const splitBtn = mounted.cmdMetrics.find((m) => m.cmd === "caption-split")!;
+      const mergeBtn = mounted.cmdMetrics.find((m) => m.cmd === "caption-merge")!;
+      const moveBtn = mounted.cmdMetrics.find((m) => m.cmd === "card-move")!;
+      const delBtn = mounted.cmdMetrics.find((m) => m.cmd === "caption-delete")!;
+      assert.equal(splitBtn.ariaLabel, "แยกตรงเส้นแดง", "accessible name preserves long split label");
+      assert.equal(mergeBtn.ariaLabel, "รวมกับถัดไป", "accessible name preserves long merge label");
+      const tops = mounted.cmdMetrics.map((m) => m.top);
+      assert.ok(Math.max(...tops) - Math.min(...tops) <= 2, `all 5 commands on one row at ${width}x${height}: ${JSON.stringify(mounted.cmdMetrics)}`);
+      for (const m of mounted.cmdMetrics) {
+        assert.ok(m.left >= 0 && m.right <= width + 1, `command inside screen at ${width}x${height}: ${JSON.stringify(m)}`);
+      }
+      if (width >= 390) {
+        const gapBeforeMove = moveBtn.left - mergeBtn.right;
+        const gapBeforeDelete = delBtn.left - moveBtn.right;
+        assert.ok(
+          gapBeforeDelete > gapBeforeMove + 6,
+          `ลบ pushed to right end at ${width}x${height} (gapBeforeDelete=${gapBeforeDelete}, gapBeforeMove=${gapBeforeMove})`,
+        );
+      }
+
+      // Point 5: phone starts zoomed around ~82 px/s (not ~21 px/s) so caption words are readable on the timeline.
+      const pxPerSec = axis(mounted.tlWidth, state.model.transport.durationMs, state.model.view.zoom, true).scale * 1_000;
+      const maxExpectedPxPerSec = width >= 700 ? 120 : 100;
+      assert.ok(
+        pxPerSec >= 65 && pxPerSec <= maxExpectedPxPerSec,
+        `phone starts near 82 px/s at ${width}x${height} (got ${pxPerSec.toFixed(1)} px/s, zoom=${state.model.view.zoom})`,
+      );
+      assert.ok(mounted.readableTexts.length >= 1, `caption words readable in timeline at ${width}x${height}`);
 
       await assertWholeCaptionRows(page, `start ${width}x${height}`);
       assert.deepEqual(await measurePhoneClean(page, { main: true }), {}, `start measures at ${width}x${height}`);
@@ -448,6 +556,20 @@ async function run() {
         assert.equal(toolCheck.overlapDone, false, `head controls clear of เสร็จ in ${tabId} at ${width}x${height}`);
         assert.equal(toolCheck.clipVisible, true, `clip visible in ${tabId} at ${width}x${height}`);
         assert.equal(toolCheck.overflowX, 0, `no overflowX in ${tabId} at ${width}x${height}`);
+
+        // Point 4: Headline tool hides the panel's duplicate writing plate on phones; side column is the one place.
+        if (tabId === "headline") {
+          const headDup = await page.evaluate(() => {
+            const plate = document.querySelector<HTMLElement>(".te-ph-panel-body .te-lk-plate");
+            const sideBtn = document.querySelector<HTMLElement>('[data-phone-opener="write-headline-1"]');
+            return {
+              plateVisible: Boolean(plate && plate.checkVisibility({ visibilityProperty: true })),
+              sideVisible: Boolean(sideBtn && sideBtn.checkVisibility({ visibilityProperty: true })),
+            };
+          });
+          assert.equal(headDup.plateVisible, false, `headline panel plate hidden on phone at ${width}x${height}`);
+          assert.equal(headDup.sideVisible, true, `headline side column links visible at ${width}x${height}`);
+        }
 
         // Verify the panel body scrolls while the clip and head row stay visible.
         const scrollCheck = await page.evaluate(() => {
@@ -555,6 +677,7 @@ async function run() {
     // B. Real two-finger CDP pinch on timeline belongs to Timeline and changes model.view.zoom.
     // Outside timeline (on clip frame), two-finger pinch does NOT alter zoom.
     const zoom0 = (await now()).model.view.zoom;
+    assert.ok(zoom0 > 0.35, `phone starts zoomed in around 82 px/s (zoom=${zoom0})`);
     const clipBox = await page.$eval(".te-ph-frame", (el) => {
       const r = el.getBoundingClientRect();
       return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
@@ -573,11 +696,36 @@ async function run() {
     const zoomOut = (await now()).model.view.zoom;
     assert.ok(zoomOut < zoomIn - 0.05, `two-finger pinch in zooms timeline out (${zoomIn} -> ${zoomOut})`);
 
-    // C. Seek back near start so caption-0 is on screen, tap it to choose it, then touch-drag its right edge (and capture drag screenshot!).
-    const mapReset = await page.$eval(".te-ph-map", (el) => {
+    // Point 5: zooming out to whole clip (0) works via buttons, and user-chosen zoom is preserved across mode changes.
+    for (let i = 0; i < 6 && (await now()).model.view.zoom > 0; i++) {
+      await page.click('.te-ph-tl-zoom button[aria-label="ย่อเส้นเวลา"]');
+      await land(page);
+    }
+    assert.equal((await now()).model.view.zoom, 0, "can zoom all the way out to whole clip");
+    await page.click(".te-ph-rows-btn");
+    await land(page);
+    assert.equal((await now()).model.view.zoom, 0, "user zoom=0 kept when opening ทุกแถว");
+    await page.click(".te-ph-done");
+    await land(page);
+    await page.click('[data-phone-tab="style"]');
+    await land(page);
+    await page.click(".te-ph-panel-done");
+    await land(page);
+    assert.equal((await now()).model.view.zoom, 0, "user zoom=0 kept after closing tool");
+
+    // Restore readable zoom (~82 px/s) for the card drag tests below.
+    for (let i = 0; i < 3; i++) {
+      await page.click('.te-ph-tl-zoom button[aria-label="ขยายเส้นเวลา"]');
+      await land(page);
+    }
+
+    // C. Seek right near caption-0's end edge so both caption-0 and its end grip are centered on screen, then touch-drag its right edge.
+    const cap0Info = await now();
+    const cap0EndRatio = Math.max(0.02, Math.min(0.95, (cap0Info.model.rows.captions.cards[0].endMs - 300) / cap0Info.model.transport.durationMs));
+    const mapReset = await page.$eval(".te-ph-map", (el, ratio) => {
       const r = el.getBoundingClientRect();
-      return { x: r.left + 12, y: r.top + r.height / 2 };
-    });
+      return { x: r.left + r.width * ratio, y: r.top + r.height / 2 };
+    }, cap0EndRatio);
     await page.mouse.click(mapReset.x, mapReset.y);
     await land(page);
     await page.click('.tr-card[data-card-id="caption-0"]');
@@ -585,7 +733,12 @@ async function run() {
     assert.equal((await now()).model.selection?.id, "caption-0");
 
     const beforeEdge = (await now()).model.rows.captions.cards[0];
-    const edgeBox = await page.$eval('.tr-edge[data-card-id="caption-0"][data-edge="end"]', (el) => {
+    const edgeEl390 = await page.$('.tr-edge[data-card-id="caption-0"][data-edge="end"]');
+    assert.ok(
+      edgeEl390,
+      `caption-0 end edge visible at 390x844: time=${(await now()).timeMs} zoom=${(await now()).model.view.zoom} cap0=${JSON.stringify(beforeEdge)} edges=${JSON.stringify(await page.$$eval(".tr-edge", (els) => els.map((e) => [e.getAttribute("data-card-id"), e.getAttribute("data-edge")])))}`,
+    );
+    const edgeBox = await edgeEl390.evaluate((el) => {
       const r = el.getBoundingClientRect();
       return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
     });
@@ -647,9 +800,30 @@ async function run() {
 
     // Also capture a drag shot at 360x640!
     await setPhoneViewport(page, 360, 640);
-    await page.click('.tr-card[data-card-id="caption-0"]');
+    const mapReset360 = await page.$eval(".te-ph-map", (el, ratio) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width * ratio, y: r.top + r.height / 2 };
+    }, cap0EndRatio);
+    await page.mouse.click(mapReset360.x, mapReset360.y);
     await land(page);
-    const edgeBox360 = await page.$eval('.tr-edge[data-card-id="caption-0"][data-edge="end"]', (el) => {
+    const cap0Box360 = await page.$eval('.tr-card[data-card-id="caption-0"]', (el) => {
+      const r = el.getBoundingClientRect();
+      return { x: Math.max(8, Math.min(window.innerWidth - 8, (Math.max(0, r.left) + Math.min(window.innerWidth, r.right)) / 2)), y: r.top + r.height / 2 };
+    });
+    await page.mouse.click(cap0Box360.x, cap0Box360.y);
+    await land(page);
+    const diag360 = await page.evaluate(() => ({
+      edges: Array.from(document.querySelectorAll(".tr-edge")).map((e) => ({
+        id: e.getAttribute("data-card-id"),
+        edge: e.getAttribute("data-edge"),
+        left: Math.round(e.getBoundingClientRect().left),
+      })),
+      cap0: document.querySelector('.tr-card[data-card-id="caption-0"]')?.getBoundingClientRect().toJSON(),
+      scrollLeft: document.querySelector(".tr-scroll")?.scrollLeft,
+    }));
+    const edgeEl360 = await page.$('.tr-edge[data-card-id="caption-0"][data-edge="end"]');
+    assert.ok(edgeEl360, `caption-0 end edge visible at 360x640: sel=${JSON.stringify((await now()).model.selection)} time=${(await now()).timeMs} diag=${JSON.stringify(diag360)}`);
+    const edgeBox360 = await edgeEl360.evaluate((el) => {
       const r = el.getBoundingClientRect();
       return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
     });
@@ -659,7 +833,33 @@ async function run() {
     });
     await land(page);
 
-    // E. "ทุกแถว" shows all 6 rows and scrolls vertically by finger at 360x640 (and 390x844)!
+    // E. "ทุกแถว" shows all 6 rows, keeps readable scale, shows ALL 5 commands without scroll/clip, and scrolls rows by finger at 360x640!
+    const assertAllFiveRowsCommandsVisible = async (label: string) => {
+      const check = await page.evaluate(() => {
+        const col = document.querySelector<HTMLElement>(".te-ph-col.is-rows")!;
+        const colR = col.getBoundingClientRect();
+        const btns = Array.from(col.querySelectorAll<HTMLButtonElement>(".te-ph-cmd-btn"));
+        return {
+          count: btns.length,
+          labels: btns.map((b) => b.innerText.trim()),
+          bad: btns.flatMap((b) => {
+            const r = b.getBoundingClientRect();
+            const cx = r.left + r.width / 2;
+            const cy = r.top + r.height / 2;
+            const hit = document.elementFromPoint(cx, cy);
+            const issues: string[] = [];
+            if (r.top < colR.top - 1 || r.bottom > colR.bottom + 1) issues.push(`vertical(${Math.round(r.top)}..${Math.round(r.bottom)} vs col ${Math.round(colR.top)}..${Math.round(colR.bottom)})`);
+            if (r.left < colR.left - 1 || r.right > colR.right + 1) issues.push(`horizontal(${Math.round(r.left)}..${Math.round(r.right)})`);
+            if (r.bottom > window.innerHeight + 1) issues.push(`offscreen(${Math.round(r.bottom)})`);
+            if (!hit || !b.contains(hit)) issues.push(`covered-by(${hit?.className ?? "none"})`);
+            return issues.length ? [`${b.innerText.trim()}: ${issues.join(", ")}`] : [];
+          }),
+        };
+      });
+      assert.deepEqual(check.labels, ["แก้คำ", "แยก", "รวมถัดไป", "ย้าย", "ลบ"], `all 5 commands present in ทุกแถว (${label})`);
+      assert.deepEqual(check.bad, [], `all 5 commands visible without scroll or cut in ทุกแถว (${label})`);
+    };
+
     await setPhoneViewport(page, 390, 844);
     await page.click(".te-ph-rows-btn");
     await land(page);
@@ -668,10 +868,32 @@ async function run() {
       await page.$$eval(".tr-row", (els) => els.map((e) => e.getAttribute("data-track"))),
       ["pictures", "captions", "headline", "presenter", "voice", "music"],
     );
+    await assertAllFiveRowsCommandsVisible("390x844");
+    const rowsScale390 = await page.evaluate(() => document.querySelector<HTMLElement>(".tr-scroll")!.clientWidth);
+    const rowsPxPerSec = axis(rowsScale390, (await now()).model.transport.durationMs, (await now()).model.view.zoom, true).scale * 1_000;
+    assert.ok(rowsPxPerSec >= 60, `ทุกแถว opens at readable scale (got ${rowsPxPerSec.toFixed(1)} px/s)`);
     assert.deepEqual(await measurePhoneClean(page, { main: true }), {}, "rows at 390x844");
 
     await setPhoneViewport(page, 360, 640);
     await shoot(page, "rows");
+    await assertAllFiveRowsCommandsVisible("360x640");
+
+    // Small: if a narrow card shows .tr-short in ทุกแถว at 360x640, it must not cover the ruler's numbers.
+    const shortOverlap = await page.evaluate(() => {
+      const short = document.querySelector<HTMLElement>(".tr-short");
+      const major = document.querySelector<HTMLElement>(".tr-ruler span[data-major]");
+      if (!short || !major) return null;
+      const sr = short.getBoundingClientRect();
+      const mr = major.getBoundingClientRect();
+      return { shortBottom: Math.round(sr.bottom), majorTop: Math.round(mr.top) };
+    });
+    if (shortOverlap) {
+      assert.ok(
+        shortOverlap.shortBottom <= shortOverlap.majorTop + 2,
+        `narrow card label clears ruler numbers (${JSON.stringify(shortOverlap)})`,
+      );
+    }
+
     const rowsScrollInfo = await page.evaluate(() => {
       const root = document.querySelector<HTMLElement>(".tr-root")!;
       return { scrollHeight: root.scrollHeight, clientHeight: root.clientHeight, scrollTop: root.scrollTop };
@@ -698,6 +920,24 @@ async function run() {
 
     await page.click(".te-ph-done");
     await land(page);
+
+    // Small: "ย้าย" on a caption card without room (flush with neighbours) is disabled and says why.
+    await setPhoneViewport(page, 390, 844);
+    await page.click(".te-ph-all-btn");
+    await land(page);
+    await page.evaluate(() => {
+      document.querySelectorAll<HTMLButtonElement>(".te-ph-list-pick")[4]!.click();
+    });
+    await land(page);
+    await page.click(".te-ph-panel-head .te-ph-done");
+    await land(page);
+    const moveBlocked = await page.$eval('[data-phone-command="card-move"]', (el) => el.getAttribute("aria-disabled"));
+    assert.equal(moveBlocked, "true", "ย้าย is disabled when card has no gap on either side");
+    await page.click('[data-phone-command="card-move"]');
+    await land(page);
+    const blockedReason = (await now()).model.said?.words ?? "";
+    assert.ok(blockedReason.length > 0, `ย้าย on flush card explains why (got: "${blockedReason}")`);
+
     await close();
   });
 
@@ -747,6 +987,18 @@ async function run() {
     await land(page);
     assert.equal((await now()).model.subtitle.look.verticalPos, posBefore, "one undo restores subtitle verticalPos");
 
+    // 2b. Point 6: second finger landing and lifting mid-subtitle drag still leaves EXACTLY ONE undo step.
+    await touchDragWithSecondFinger(cdp, subBox.cx, subBox.cy, subBox.cx, subBox.cy - 44, subBox.cx + 14, subBox.cy + 4);
+    await land(page);
+    const posAfterTwoFinger = (await now()).model.subtitle.look.verticalPos;
+    assert.ok(posAfterTwoFinger < posBefore - 4, `two-finger subtitle drag moved verticalPos (${posBefore} -> ${posAfterTwoFinger})`);
+    assert.equal((await calls("drag.start")).length, 2, "second finger does not add extra drag.start");
+    assert.equal((await calls("drag.commit")).length, 2, "second finger does not add extra drag.commit");
+    await page.click('button[aria-label="ย้อนกลับ"]');
+    await land(page);
+    assert.equal((await now()).model.subtitle.look.verticalPos, posBefore, "single undo restores two-finger subtitle drag");
+    assert.equal((await now()).model.history.undo.available, false, "no second undo step left after two-finger subtitle drag");
+
     // 3. Headline touch drag (seek back to ~500ms where headline is visible) -> 1 undo step, updates topPercent.
     const mapStart = await page.$eval(".te-ph-map", (el) => {
       const r = el.getBoundingClientRect();
@@ -766,15 +1018,16 @@ async function run() {
       return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, h: r.height };
     });
     assert.ok(headBox.h > 4, `headline overlay visible before drag: ${JSON.stringify(headBox)}`);
-    await touchDrag(cdp, headBox.cx, headBox.cy, headBox.cx, headBox.cy + 36, 6);
+    await touchDragWithSecondFinger(cdp, headBox.cx, headBox.cy, headBox.cx, headBox.cy + 36, headBox.cx + 12, headBox.cy + 6);
     await land(page);
     const headAfter = (await now()).model.headline.value.topPercent;
-    assert.ok(headAfter > headBefore + 3, `headline touch drag moved topPercent (${headBefore} -> ${headAfter})`);
-    assert.equal((await calls("drag.start")).length, 2, "one drag.start for headline drag");
-    assert.equal((await calls("drag.commit")).length, 2, "one drag.commit for headline drag");
+    assert.ok(headAfter > headBefore + 3, `headline touch drag with second finger moved topPercent (${headBefore} -> ${headAfter})`);
+    assert.equal((await calls("drag.start")).length, 3, "one drag.start for headline drag (with second finger)");
+    assert.equal((await calls("drag.commit")).length, 3, "one drag.commit for headline drag (with second finger)");
     await page.click('button[aria-label="ย้อนกลับ"]');
     await land(page);
     assert.equal((await now()).model.headline.value.topPercent, headBefore, "one undo restores headline topPercent");
+    assert.equal((await now()).model.history.undo.available, false, "no second undo step left after two-finger headline drag");
 
     // 4. Presenter tool opens on phone via ทุกแถว -> พิธีกร -> ปรับตำแหน่ง, all buttons >= 44px, Escape closes it.
     await page.click(".te-ph-rows-btn");
@@ -1066,10 +1319,18 @@ async function run() {
       });
       assert.deepEqual(homeReach, { overflowX: 0, exportOk: true, fullOk: true, rowsOk: true, tabOk: true }, `landscape ${width}x${height}`);
 
-      // Open a tool and close it in landscape.
-      await page.click('[data-phone-tab="style"]');
+      // Open subtitle tool in landscape: ทุกแผ่น / แผ่นนี้ start in sight without scrolling!
+      await page.click('[data-phone-tab="subtitle"]');
       await land(page);
       assert.equal(await page.$eval(".te-ph", (el) => el.getAttribute("data-phone-mode")), "tool");
+      const scopeInView = await page.evaluate(() => {
+        const btns = Array.from(document.querySelectorAll<HTMLButtonElement>(".te-ph-scope .te-ph-scope-btn"));
+        return btns.map((b) => {
+          const r = b.getBoundingClientRect();
+          return { text: b.innerText.trim(), inView: r.top >= -1 && r.bottom <= window.innerHeight + 1 };
+        });
+      });
+      assert.ok(scopeInView.length >= 2 && scopeInView.every((s) => s.inView), `ทุกแผ่น / แผ่นนี้ start in sight at ${width}x${height}: ${JSON.stringify(scopeInView)}`);
       await page.click(".te-ph-panel-done");
       await land(page);
     }
@@ -1277,6 +1538,202 @@ async function run() {
     assert.ok((await calls("subtitle.setColor")).length >= 1);
     assert.equal((await now()).model.panel.isOpen, false);
     await close();
+  });
+
+  // Points 1 & 2 on the REAL session + REAL ClipStage + REAL createFilmClock (phone AND desktop).
+  check("Fix 1 & 2 (real session). ClipStage seek guard during playing (→ ← →, edge cases) & replay once from end", async () => {
+    const realStudio = await openTimelineStudio();
+    const clip = await realStudio.studio.clip(CLIP);
+    const replacementSrc = clip.stock("tips");
+
+    for (const surface of ["phone", "desktop"] as const) {
+      const visit = await realStudio.visit(clip, { film: surface });
+      const { page } = visit;
+
+      // Replace ภาพ 3 (6–9 s) with a real staged stock picture so we can verify layers follow playback.
+      await page.evaluate((src) => {
+        window.model.picture.choose(2, { kind: "stock", src, keyword: "test", clipDuration: 7 });
+      }, replacementSrc);
+      await land(page);
+
+      // A. Quick → ← → while playing from 4.3 s: player.timeMs MUST keep following video.currentTime within 400 ms!
+      await realStudio.act(page, (m) => {
+        m.transport.seek(4_300);
+        if (!m.transport.playing) m.transport.toggle();
+      });
+      await page.waitForFunction(() => {
+        const v = document.querySelector<HTMLVideoElement>(".te-stage-screen video");
+        return Boolean(v && !v.paused && v.currentTime >= 4.2);
+      });
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press("ArrowRight");
+
+      // Sample for ~1.1 s while playing through the replaced window (6–9 s).
+      const samples = await page.evaluate(async () => {
+        const v = document.querySelector<HTMLVideoElement>(".te-stage-screen video")!;
+        const out: { videoMs: number; playerMs: number; clockMs: number; paused: boolean; hasStagedOverlay: boolean }[] = [];
+        const start = performance.now();
+        while (performance.now() - start < 1_100) {
+          await new Promise((r) => setTimeout(r, 140));
+          const staged = document.querySelector<HTMLElement>(".te-stage-layers video, .te-stage-layers img");
+          out.push({
+            videoMs: Math.round(v.currentTime * 1_000),
+            playerMs: Math.round(window.clip.player.timeMs),
+            clockMs: Math.round(window.model.transport.clock.now()),
+            paused: v.paused,
+            hasStagedOverlay: Boolean(staged && staged.getBoundingClientRect().height > 10),
+          });
+        }
+        return out;
+      });
+      const firstSample = samples[0];
+      const lastSample = samples.at(-1)!;
+      assert.ok(lastSample.videoMs > firstSample.videoMs + 400, `film kept playing (${surface}): ${JSON.stringify(samples)}`);
+      assert.ok(lastSample.playerMs > firstSample.playerMs + 400, `player.timeMs advanced during play (${surface}): ${JSON.stringify(samples)}`);
+      assert.ok(
+        Math.abs(lastSample.videoMs - lastSample.playerMs) < 400,
+        `player.timeMs stays within 400ms of film after → ← → (${surface}): ${JSON.stringify(lastSample)}`,
+      );
+      // Jump into replaced window 3 (7 s) and confirm staged overlay renders.
+      await realStudio.act(page, (m) => {
+        m.transport.pause();
+        m.transport.seek(7_000);
+      });
+      await page.waitForFunction(() => Math.abs(window.clip.player.timeMs - 7_000) < 300);
+      await land(page);
+      const stagedAt7s = await page.evaluate(() => {
+        const el = document.querySelector<HTMLElement>(".te-stage-layers video, .te-stage-layers img");
+        return Boolean(el && el.getBoundingClientRect().height > 10);
+      });
+      assert.equal(stagedAt7s, true, `replaced picture renders at 7s (${surface})`);
+
+      // B. Edge case: seek to where it already is, then play -> player.timeMs advances cleanly.
+      await realStudio.act(page, (m) => {
+        m.transport.seek(m.transport.clock.now());
+        if (!m.transport.playing) m.transport.toggle();
+      });
+      const sameSpot = await page.evaluate(async () => {
+        const v = document.querySelector<HTMLVideoElement>(".te-stage-screen video")!;
+        const before = window.clip.player.timeMs;
+        await new Promise((r) => setTimeout(r, 380));
+        return { before, after: window.clip.player.timeMs, videoMs: v.currentTime * 1_000 };
+      });
+      assert.ok(sameSpot.after > sameSpot.before + 150 && Math.abs(sameSpot.videoMs - sameSpot.after) < 400, `seek-to-same-place then play (${surface}): ${JSON.stringify(sameSpot)}`);
+
+      // C. Edge case: several rapid seeks (paused) + play pressed during an in-flight seek.
+      await realStudio.act(page, (m) => { m.transport.pause(); });
+      await realStudio.act(page, (m) => {
+        m.transport.seek(2_000);
+        m.transport.seek(11_000);
+        m.transport.seek(3_500);
+        m.transport.toggle();
+      });
+      const afterPlayDuringSeek = await page.evaluate(async () => {
+        const v = document.querySelector<HTMLVideoElement>(".te-stage-screen video")!;
+        await new Promise((r) => setTimeout(r, 550));
+        return { videoMs: Math.round(v.currentTime * 1_000), playerMs: Math.round(window.clip.player.timeMs) };
+      });
+      assert.ok(
+        afterPlayDuringSeek.videoMs >= 3_600 && Math.abs(afterPlayDuringSeek.videoMs - afterPlayDuringSeek.playerMs) < 400,
+        `play during seek lands and advances (${surface}): ${JSON.stringify(afterPlayDuringSeek)}`,
+      );
+
+      // D. Edge case: film ends, then Point 2: pressing play again at end starts ONCE from 0 (not 20–100 jumps!).
+      await realStudio.act(page, (m) => { m.transport.pause(); });
+      await realStudio.act(page, (m) => {
+        m.transport.seek(m.transport.durationMs - 250);
+        m.transport.toggle();
+      });
+      await page.waitForFunction(() => !window.model.transport.playing);
+      await land(page);
+      const atEnd = await page.evaluate(() => ({
+        playing: window.model.transport.playing,
+        playerMs: Math.round(window.clip.player.timeMs),
+        dur: window.model.transport.durationMs,
+      }));
+      assert.equal(atEnd.playing, false, `film stops at end (${surface})`);
+
+      // Record every `seeking` event when pressing play at the end.
+      const replayCheck = await page.evaluate(async () => {
+        const v = document.querySelector<HTMLVideoElement>(".te-stage-screen video")!;
+        const seeksToZero: number[] = [];
+        const onSeeking = () => {
+          if (v.currentTime < 0.25) seeksToZero.push(Math.round(v.currentTime * 1_000));
+        };
+        v.addEventListener("seeking", onSeeking);
+        if (!window.model.transport.playing) window.model.transport.toggle();
+        await new Promise((r) => setTimeout(r, 700));
+        v.removeEventListener("seeking", onSeeking);
+        window.model.transport.pause();
+        return {
+          seeksToZero,
+          videoMs: Math.round(v.currentTime * 1_000),
+          playerMs: Math.round(window.clip.player.timeMs),
+        };
+      });
+      assert.ok(
+        replayCheck.seeksToZero.length <= 2,
+        `replay from end jumps to 0 once, not repeatedly (${surface}): ${JSON.stringify(replayCheck)}`,
+      );
+      assert.ok(
+        replayCheck.videoMs >= 250 && Math.abs(replayCheck.videoMs - replayCheck.playerMs) < 400,
+        `replay from end plays smoothly forward (${surface}): ${JSON.stringify(replayCheck)}`,
+      );
+
+      // E. Edge case: tail hold (last picture stays after voice; clock runs on past video duration).
+      if (surface === "phone") {
+        await realStudio.act(page, (m) => {
+          m.picture.setTailHoldMs(1_500);
+        });
+        await realStudio.act(page, (m) => {
+          m.transport.seek(m.transport.durationMs - 1_750);
+          if (!m.transport.playing) m.transport.toggle();
+        });
+        await page.waitForFunction(() => {
+          const v = document.querySelector<HTMLVideoElement>(".te-stage-screen video");
+          return Boolean(v && Number.isFinite(v.duration) && window.model.transport.clock.now() > v.duration * 1_000 + 150);
+        });
+        await realStudio.act(page, (m) => {
+          m.transport.pause();
+          m.picture.setTailHoldMs(0);
+        });
+      }
+
+      await visit.close();
+    }
+
+    // F. Edge case: film that has not loaded yet (readyState === 0) — seek before load, then serve media & play.
+    const unloaded = await realStudio.harness.open("ready", { answer: clip.answer, size: [1440, 900], netErrors: true });
+    await unloaded.page.evaluate((to) => window.__go(to), `${realStudio.addressOf(clip)}&film=phone`);
+    await realStudio.until(unloaded.page, () => window.clip?.status === "ready" && Boolean(window.clip.player.videoRef.current));
+    const beforeLoad = await unloaded.page.evaluate(() => {
+      const v = window.clip.player.videoRef.current!;
+      window.model.transport.seek(3_000);
+      return { readyState: v.readyState, clockMs: window.model.transport.clock.now() };
+    });
+    assert.equal(beforeLoad.readyState, 0, "film has not loaded yet before media route enabled");
+    assert.equal(beforeLoad.clockMs, 3_000, "seek accepted while film has not loaded");
+    await realStudio.studio.serveMedia(unloaded.page);
+    await unloaded.page.evaluate(() => {
+      window.clip.player.videoRef.current!.load();
+    });
+    await realStudio.ready(unloaded.page);
+    await realStudio.act(unloaded.page, (m) => {
+      m.transport.seek(3_000);
+      if (!m.transport.playing) m.transport.toggle();
+    });
+    const afterLoad = await unloaded.page.evaluate(async () => {
+      const v = document.querySelector<HTMLVideoElement>(".te-stage-screen video")!;
+      await new Promise((r) => setTimeout(r, 450));
+      window.model.transport.pause();
+      return { videoMs: Math.round(v.currentTime * 1_000), playerMs: Math.round(window.clip.player.timeMs) };
+    });
+    assert.ok(
+      afterLoad.videoMs >= 3_100 && Math.abs(afterLoad.videoMs - afterLoad.playerMs) < 400,
+      `unloaded film plays & syncs cleanly once loaded: ${JSON.stringify(afterLoad)}`,
+    );
+    await unloaded.close();
   });
 
   await harness.finish();

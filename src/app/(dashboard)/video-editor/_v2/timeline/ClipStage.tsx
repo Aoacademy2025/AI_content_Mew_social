@@ -56,9 +56,8 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
       const video = videoRef.current;
       if (!video) return;
       const expectedMs = clampToVideoMs(targetMs, video);
-      if (Math.abs(video.currentTime * 1_000 - expectedMs) > SEEK_TOLERANCE_MS) {
-        pendingSeekMsRef.current = targetMs;
-      }
+      pendingSeekMsRef.current =
+        Math.abs(video.currentTime * 1_000 - expectedMs) > SEEK_TOLERANCE_MS ? targetMs : null;
     };
     return model.transport.clock.subscribe(syncClock);
   }, [model.transport.clock, videoRef, clampToVideoMs]);
@@ -77,18 +76,18 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
   }, []);
 
   // Wrap subtitle & headline drags lazily in one undo step (`drag.start` on first move, `drag.commit` on release)
-  // so a plain press creates zero undo steps.
-  const subDownRef = useRef(false);
+  // so a plain press creates zero undo steps, and track the active pointerId so a second finger never splits the drag.
+  const subPointerIdRef = useRef<number | null>(null);
   const subDraggedRef = useRef(false);
-  const headDownRef = useRef(false);
+  const headPointerIdRef = useRef<number | null>(null);
   const headDraggedRef = useRef(false);
 
   useEffect(() => {
     if (!locked) return;
     if (subDraggedRef.current || headDraggedRef.current) {
-      subDownRef.current = false;
+      subPointerIdRef.current = null;
       subDraggedRef.current = false;
-      headDownRef.current = false;
+      headPointerIdRef.current = null;
       headDraggedRef.current = false;
       model.drag.cancel();
     }
@@ -97,7 +96,7 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
   const handleVerticalPos = useCallback(
     (pos: number) => {
       if (locked) return;
-      if (subDownRef.current && !subDraggedRef.current) {
+      if (subPointerIdRef.current !== null && !subDraggedRef.current) {
         subDraggedRef.current = true;
         model.drag.start();
       }
@@ -109,7 +108,7 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
   const handleHeadlineTop = useCallback(
     (topPercent: number) => {
       if (locked) return;
-      if (headDownRef.current && !headDraggedRef.current) {
+      if (headPointerIdRef.current !== null && !headDraggedRef.current) {
         headDraggedRef.current = true;
         model.drag.start();
       }
@@ -137,7 +136,10 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
           const pendingMs = pendingSeekMsRef.current;
           if (pendingMs !== null) {
             const expectedPendingMs = clampToVideoMs(pendingMs, video);
-            if (Math.abs(videoMs - expectedPendingMs) > SEEK_TOLERANCE_MS) return;
+            const arrived =
+              Math.abs(videoMs - expectedPendingMs) <= SEEK_TOLERANCE_MS ||
+              (!video.paused && videoMs > expectedPendingMs);
+            if (!arrived) return;
             pendingSeekMsRef.current = null;
           }
           if (video.paused) {
@@ -148,21 +150,43 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
         }}
         onSeeked={(event) => {
           const video = event.currentTarget;
+          const videoMs = video.currentTime * 1_000;
           const pendingMs = pendingSeekMsRef.current;
           if (pendingMs !== null) {
             const expectedPendingMs = clampToVideoMs(pendingMs, video);
-            if (Math.abs(video.currentTime * 1_000 - expectedPendingMs) <= SEEK_TOLERANCE_MS) {
+            if (
+              Math.abs(videoMs - expectedPendingMs) <= SEEK_TOLERANCE_MS ||
+              (!video.paused && videoMs > expectedPendingMs)
+            ) {
               pendingSeekMsRef.current = null;
             }
           }
+          if (pendingSeekMsRef.current === null && Number.isFinite(videoMs)) {
+            player.setTimeMs(videoMs);
+          }
         }}
-        onPlay={() => {
-          pendingSeekMsRef.current = null;
+        onPlay={(event) => {
+          if (!event.currentTarget.seeking) pendingSeekMsRef.current = null;
           player.setPlaying(true);
         }}
         onPause={() => player.setPlaying(false)}
+        onEnded={(event) => {
+          pendingSeekMsRef.current = null;
+          const videoMs = event.currentTarget.currentTime * 1_000;
+          if (Number.isFinite(videoMs)) player.setTimeMs(videoMs);
+          player.setPlaying(false);
+        }}
         onVolumeChange={(event) => player.onPreviewVideoVolumeChange(event.currentTarget)}
-        onLoadedMetadata={player.syncPreviewVideoAudio}
+        onLoadedMetadata={(event) => {
+          const video = event.currentTarget;
+          if (pendingSeekMsRef.current !== null) {
+            const expectedMs = clampToVideoMs(pendingSeekMsRef.current, video);
+            if (Math.abs(video.currentTime * 1_000 - expectedMs) <= SEEK_TOLERANCE_MS) {
+              pendingSeekMsRef.current = null;
+            }
+          }
+          player.syncPreviewVideoAudio();
+        }}
         onError={() => {
           pendingSeekMsRef.current = null;
           player.onVideoError();
@@ -187,20 +211,37 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
           <div
             className="te-stage-head-drag"
             data-locked={locked ? "true" : undefined}
-            onPointerDownCapture={() => {
+            onPointerDownCapture={(event) => {
               if (locked) return;
-              headDownRef.current = true;
+              if (headPointerIdRef.current !== null && headPointerIdRef.current !== event.pointerId) {
+                event.stopPropagation();
+                return;
+              }
+              headPointerIdRef.current = event.pointerId;
               headDraggedRef.current = false;
             }}
-            onPointerUpCapture={() => {
+            onPointerMoveCapture={(event) => {
+              if (headPointerIdRef.current !== null && headPointerIdRef.current !== event.pointerId) {
+                event.stopPropagation();
+              }
+            }}
+            onPointerUpCapture={(event) => {
+              if (headPointerIdRef.current !== event.pointerId) {
+                if (headPointerIdRef.current !== null) event.stopPropagation();
+                return;
+              }
               const committed = headDraggedRef.current;
-              headDownRef.current = false;
+              headPointerIdRef.current = null;
               headDraggedRef.current = false;
               if (committed) model.drag.commit();
             }}
-            onPointerCancelCapture={() => {
+            onPointerCancelCapture={(event) => {
+              if (headPointerIdRef.current !== event.pointerId) {
+                if (headPointerIdRef.current !== null) event.stopPropagation();
+                return;
+              }
               const cancelled = headDraggedRef.current;
-              headDownRef.current = false;
+              headPointerIdRef.current = null;
               headDraggedRef.current = false;
               if (cancelled) model.drag.cancel();
             }}
@@ -231,20 +272,37 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
                 ? { width: `${100 / small}%`, height: `${100 / small}%`, transform: `scale(${small})` }
                 : undefined
             }
-            onPointerDownCapture={() => {
+            onPointerDownCapture={(event) => {
               if (locked) return;
-              subDownRef.current = true;
+              if (subPointerIdRef.current !== null && subPointerIdRef.current !== event.pointerId) {
+                event.stopPropagation();
+                return;
+              }
+              subPointerIdRef.current = event.pointerId;
               subDraggedRef.current = false;
             }}
-            onPointerUpCapture={() => {
+            onPointerMoveCapture={(event) => {
+              if (subPointerIdRef.current !== null && subPointerIdRef.current !== event.pointerId) {
+                event.stopPropagation();
+              }
+            }}
+            onPointerUpCapture={(event) => {
+              if (subPointerIdRef.current !== event.pointerId) {
+                if (subPointerIdRef.current !== null) event.stopPropagation();
+                return;
+              }
               const committed = subDraggedRef.current;
-              subDownRef.current = false;
+              subPointerIdRef.current = null;
               subDraggedRef.current = false;
               if (committed) model.drag.commit();
             }}
-            onPointerCancelCapture={() => {
+            onPointerCancelCapture={(event) => {
+              if (subPointerIdRef.current !== event.pointerId) {
+                if (subPointerIdRef.current !== null) event.stopPropagation();
+                return;
+              }
               const cancelled = subDraggedRef.current;
-              subDownRef.current = false;
+              subPointerIdRef.current = null;
               subDraggedRef.current = false;
               if (cancelled) model.drag.cancel();
             }}
