@@ -257,6 +257,17 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
     return () => controller.abort();
   }, [query, tools]);
 
+  function searchFor(words: string) {
+    if (!words) return say("ใส่คำค้นก่อน");
+    setMode("library");
+    setNotice("");
+    setSearching(true);
+    setFound([]);
+    setProblem("");
+    setKeys(false);
+    setQuery({ words });
+  }
+
   async function replace(source: SearchCandidate | File) {
     if (work.get().busy) return say(work.get().busy);
     const upload = source instanceof File;
@@ -352,14 +363,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
     </div> : <>
       <form className="te-tools-row te-search" onSubmit={(event) => {
         event.preventDefault();
-        if (!search.trim()) return say("ใส่คำค้นก่อน");
-        setMode("library");
-        setNotice("");
-        setSearching(true);
-        setFound([]);
-        setProblem("");
-        setKeys(false);
-        setQuery({ words: search.trim() });
+        searchFor(search.trim());
       }}>
         <div className="te-find">
           <button aria-label="ค้นหา"><KitIcon name="search" /></button>
@@ -397,7 +401,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
     {shown === "library" && searching && <p role="status">กำลังค้นหา</p>}
     {shown === "library" && problem && <div className="te-tools-row" role="status">{problem}
       {keys && <button type="button" className="te-action" onClick={() => model.links.go(MANAGED_STOCK_BROLL_HINT_HREF)}>ตั้งค่าคลังภาพ</button>}
-      {problem === noAnswer && <button type="button" onClick={() => setQuery({ ...query })}>ลองอีกครั้ง</button>}
+      {problem === noAnswer && <button type="button" onClick={() => searchFor(query.words)}>ลองอีกครั้ง</button>}
     </div>}
     {shown === "library" && phone && !!found.length && <strong>พบ {found.length} ภาพ</strong>}
     <div className="te-pictures">
@@ -442,7 +446,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
         </label>
       </>}
       <Several model={model} phone={phone} chosen={chosen} />
-      <MotionScenes model={model} chosen={chosen} key={JSON.stringify(picture.motion.now)} />
+      <MotionScenes model={model} chosen={chosen} />
     </MoreSettings>
   </section>;
 }

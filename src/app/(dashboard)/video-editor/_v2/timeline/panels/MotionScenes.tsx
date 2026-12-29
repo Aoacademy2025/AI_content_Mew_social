@@ -42,6 +42,14 @@ export function MotionScenes({ model, chosen }: PartProps & { chosen: NonNullabl
   const [theme, setTheme] = useState<MotionThemeId>(wish?.themeId ?? now?.themeId ?? "doodle-explainer");
   const [mascot, setMascot] = useState(now?.mascot ?? "stickman-scarf");
   const [draft, setDraft] = useState<MotionTemplateConfig | null>(now);
+  // Follow a new scene (also undo/redo) without remounting the focused control.
+  const [previous, setPrevious] = useState(now);
+  if (previous !== now) {
+    setPrevious(now);
+    setDraft(now);
+    setMascot(now?.mascot ?? "stickman-scarf");
+    setTheme(wish?.themeId ?? now?.themeId ?? "doodle-explainer");
+  }
   const templates = motionTemplatesForTheme(theme);
   const active = draft?.themeId === theme ? draft : null;
   const template = active?.templateId ?? templates[0].id;

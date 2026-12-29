@@ -122,7 +122,7 @@
 .te-rhythm { flex: 1; min-width: 0; height: 26px; fill: #938570; }
 .te-pick-song span { width: max(15%, 55px); color: var(--te-quiet); }
 .te-song[data-current] .te-rhythm { fill: var(--pk-ink); }
-.te-song[data-current] + .te-song, .te-song:has(+ [data-current]) { border-bottom-color: transparent; }
+.te-song:has(+ [data-current]) { border-bottom-color: transparent; }
 .te-song :focus-visible { outline-offset: -3px; }
 @media (hover: hover) {
   .te-options button:hover, .te-song:not([data-current]):hover { background: var(--pk-paper-shade); }

@@ -245,8 +245,13 @@ for (const size of sizes) {
     await press(page, label("ลบ " + look.name));
     await press(page, byText("ยืนยันลบ"), true);
     await last(h, "logo.saved.remove", look);
+    const previous = (await h.now()).model.logo.value;
     await press(page, byText("ไม่ใส่"));
     await last(h, "logo.set", null);
+    await h.change({ desk: { tab: "music" } });
+    await h.change({ desk: { tab: "logo" } });
+    await press(page, byText("ไฟล์ของฉัน"), true);
+    await last(h, "logo.set", { ...previous, enabled: true });
     await h.close();
   });
 
@@ -356,6 +361,7 @@ for (const size of sizes) {
     await page.select(".te-motion select", "doodle-explainer");
     await press(page, byText("แว่นตา"));
     await press(page, ".te-scene-grid button", true);
+    assert.ok(await page.evaluate(() => document.activeElement?.matches(".te-scene-grid button")));
     const chosen = (await h.now()).model.picture.chosen!;
     assert.equal(chosen.window.edit?.kind, "motion");
     assert.equal(chosen.window.edit?.motionTemplate?.themeId, "doodle-explainer");
@@ -694,5 +700,45 @@ for (const fallback of ["session", "memory"]) {
     await h.close();
   });
 }
+
+harness.check("search retry clears the error and shows progress", async () => {
+  const slow = delayed("/search");
+  let first = true;
+  const h = await harness.open("chosenPicture", { netErrors: true, answer: (r) => {
+    if (first && r.path.endsWith("/search")) { first = false; return { status: 502, body: null }; }
+    return slow.respond(r);
+  } });
+  const { page } = h;
+  await press(page, byText("ลองอีกครั้ง"), true);
+  await text(page, "กำลังค้นหา");
+  assert.equal(await page.$(byText("ลองอีกครั้ง")), null);
+  await slow.finish(page, { body: { candidates } });
+  await text(page, "ภาพเดิม");
+  assert.ok(await page.$(label("ตัวเลือก 1")));
+  assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /ลองอีกครั้ง|เชื่อมต่อไม่สำเร็จ|กำลังค้นหา/);
+  await h.close();
+});
+
+harness.check("search replies out of order keep only the newest pictures", async () => {
+  const slow = delayed("/search");
+  const h = await harness.open("chosenPicture", { answer: (r) =>
+    (r.body as { keyword?: string })?.keyword === "เก่า" ? slow.respond(r) : answer(r) });
+  const { page } = h;
+  // Model a response already in transit when the earlier search was cancelled.
+  await page.evaluate(() => {
+    const send = window.fetch;
+    window.fetch = (input, options) => send(input, { ...options, signal: null });
+  });
+  for (const query of ["เก่า", "ใหม่"]) {
+    await replaceText(page, label("ค้นหาภาพ"), query);
+    await press(page, label("ค้นหา"));
+  }
+  assert.ok(await page.$(label("ตัวเลือก 1")));
+  await slow.finish(page, { body: { candidates: [{ ...candidates[0], title: "ผลเก่า" }] } });
+  assert.equal(await page.$(label("ผลเก่า")), null);
+  await press(page, label("ตัวเลือก 1"));
+  assert.equal((h.requests.find((r) => r.path.endsWith("/select"))?.body as { keyword: string }).keyword, "ใหม่");
+  await h.close();
+});
 
 await harness.finish();

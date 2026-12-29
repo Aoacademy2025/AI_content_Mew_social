@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { KitIcon } from "@/components/create/kit";
 import { LOGO_POSITIONS, MAX_LOGO_OPACITY, MAX_LOGO_SIZE_PCT, MIN_LOGO_OPACITY, MIN_LOGO_SIZE_PCT, type LogoPosition } from "@/lib/logo-overlay";
 import { MoreSettings } from "../MoreSettings";
@@ -51,13 +51,21 @@ function SavedLogos({ model }: PartProps) {
   );
 }
 
+type LastLogo = { config: NonNullable<PanelProps["model"]["logo"]["value"]>; image?: string };
+const lastLogos = new WeakMap<Element, LastLogo>();
+
 export function LogoPanel({ model, phone }: PanelProps) {
   const { logo, say } = model;
   const { file, value, right } = logo;
   const input = useRef<HTMLInputElement>(null);
   const [askDefault, setAskDefault] = useState(false);
   const shot = model.picture.chosen?.window.picture ?? model.picture.windows.find((w) => w.picture)?.picture;
-  const image = file.asset?.imageUrl;
+  const [last, setLast] = useState<LastLogo>();
+  const attach = useCallback((panel: HTMLElement | null) => {
+    const root = panel?.closest("[data-timeline-editor]");
+    if (root) setLast(lastLogos.get(root));
+  }, []);
+  const image = value ? file.asset?.imageUrl : last?.image;
   const busy = file.loading || file.saving;
   function mark() {
     // eslint-disable-next-line @next/next/no-img-element -- private, same-origin brand asset
@@ -68,7 +76,7 @@ export function LogoPanel({ model, phone }: PanelProps) {
     ? <img className="te-photo" alt="" src={shot.src} />
     : shot && <video className="te-photo" muted playsInline preload="metadata" src={shot.src + "#t=" + (shot.atSec ?? 0.1)} />;
   return (
-    <section className="te-tools te-logo" data-phone={phone || undefined} aria-label="โลโก้">
+    <section ref={attach} className="te-tools te-logo" data-phone={phone || undefined} aria-label="โลโก้">
       <div className="te-tools-head">
         <h2>โลโก้</h2>
         {right.state === "eligible" && value && <button type="button" className="te-action" disabled={busy}
@@ -88,10 +96,18 @@ export function LogoPanel({ model, phone }: PanelProps) {
             if (selected && await file.upload(selected)) setAskDefault(true);
           }} />
         <div className="te-logo-files">
-          <button type="button" className="te-tile" aria-pressed={!value} disabled={busy} onClick={() => logo.set(null)}>
+          <button type="button" className="te-tile" aria-pressed={!value} disabled={busy} onClick={(event) => {
+            if (!value) return;
+            const remembered = { config: value, image };
+            const root = event.currentTarget.closest("[data-timeline-editor]");
+            if (root) lastLogos.set(root, remembered);
+            setLast(remembered);
+            logo.set(null);
+          }}>
             <span className="te-art te-empty">{still}<NoneIcon /></span>ไม่ใส่
           </button>
-          {value && <button type="button" className="te-tile" aria-pressed={value.enabled} onClick={() => logo.set({ enabled: !value.enabled })}>
+          {(value || last) && <button type="button" className="te-tile" aria-pressed={!!value?.enabled} disabled={busy}
+            onClick={() => logo.set(value ? { enabled: !value.enabled } : { ...last?.config, enabled: true })}>
             <span className="te-art">{mark()}</span>ไฟล์ของฉัน
           </button>}
           <button type="button" className="te-tile" disabled={busy} onClick={() => input.current?.click()}>
