@@ -935,6 +935,24 @@ async function verifyUseV2JobAndShellRecovery(): Promise<void> {
         return { findFirstClipStarter: () => undefined, shouldApplyFirstClipStarterScript: () => false };
       }
       if (specifier === "@/lib/use-dynamic-thai-loanwords") return { useDynamicThaiLoanwords: () => 0 };
+      if (specifier === "./use-project-menu") {
+        return {
+          useProjectMenu: () => ({
+            projects: [],
+            projectTotal: 0,
+            projectsLoading: false,
+            projectsError: null,
+            reloadProjects: () => undefined,
+            projectFilter: "all",
+            setProjectFilter: () => undefined,
+            visibleProjects: [],
+            deleteProject: null,
+            setDeleteProject: () => undefined,
+            deletingProjectId: null,
+            archiveProject: async () => undefined,
+          }),
+        };
+      }
       if (specifier === "@/components/style-community/StyleCommunityDrawer") {
         return { StyleCommunityDrawer: marker("StyleCommunityDrawer") };
       }

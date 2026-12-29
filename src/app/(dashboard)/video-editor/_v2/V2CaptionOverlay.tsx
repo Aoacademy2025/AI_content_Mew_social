@@ -27,7 +27,7 @@ const toPreviewFrame = (ms: number) => Math.round((ms / 1000) * PREVIEW_FPS);
  * ลากซับขึ้น/ลงบนจอได้เหมือน v1 (pointer drag → verticalPos %)
  */
 export const V2CaptionOverlay = memo(function V2CaptionOverlay({
-  captions, overrides, cfg, videoRef, playing, onVerticalPos, suppressUntilMs = 0, statCards, headlineHook, motionCards, words, clipMs,
+  captions, overrides, cfg, videoRef, playing, onVerticalPos, suppressUntilMs = 0, statCards, headlineHook, motionCards, words, clipMs, dragScale,
 }: {
   captions: V2Caption[];
   overrides: V2CardOverrides;
@@ -45,6 +45,8 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
   words?: readonly CaptionTimedWordInput[] | null;
   /** How long the clip is, as the file gets it. */
   clipMs?: number;
+  /** Optional CSS transform scale of the parent container so vertical drag tracks pointer pixels 1:1. */
+  dragScale?: number;
 }) {
   const pointNumbers = useMemo(() => captionPointNumbers(captions, cfg), [captions, cfg]);
   const shown = useMemo(
@@ -89,7 +91,8 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
     const frame = rootRef.current?.parentElement;
     if (!d || !frame) return;
     setDragging(true);
-    const dpct = ((e.clientY - d.startY) / frame.clientHeight) * 100;
+    const height = dragScale && dragScale !== 1 ? frame.clientHeight * dragScale : frame.clientHeight;
+    const dpct = ((e.clientY - d.startY) / height) * 100;
     onVerticalPos(Math.min(95, Math.max(10, Math.round(d.startPos + dpct))));
   }
   function onPointerUp() { dragRef.current = null; setDragging(false); }
