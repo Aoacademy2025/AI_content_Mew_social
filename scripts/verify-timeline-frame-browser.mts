@@ -39,6 +39,86 @@ const COMPUTER_SIZES = [
 
 const SKIP_CLIP = "[data-te-clip-layers], [data-te-presenter-tool]";
 
+/** Asserts that Tab and Shift+Tab never leave `dialogSelector` and wrap cleanly at both ends. */
+async function assertModalFocusTrap(
+  page: import("puppeteer").Page,
+  dialogSelector: string,
+  label: string,
+): Promise<void> {
+  const focusableCount = await page.$eval(dialogSelector, (dialog) => {
+    const sel = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    return [...dialog.querySelectorAll<HTMLElement>(sel)].filter((el) => el.getClientRects().length > 0).length;
+  });
+  assert.ok(focusableCount >= 1, `${label}: dialog has focusable controls`);
+
+  // Tab through every item + 3 extra presses -> must stay inside dialog on every single step
+  for (let step = 0; step < focusableCount + 3; step += 1) {
+    await page.keyboard.press("Tab");
+    const inside = await page.$eval(
+      dialogSelector,
+      (dialog) => dialog.contains(document.activeElement),
+    );
+    assert.equal(inside, true, `${label}: Tab step ${step + 1} escaped dialog`);
+  }
+
+  // Shift+Tab through every item + 3 extra presses -> must also stay inside dialog on every step
+  for (let step = 0; step < focusableCount + 3; step += 1) {
+    await page.keyboard.down("Shift");
+    await page.keyboard.press("Tab");
+    await page.keyboard.up("Shift");
+    const inside = await page.$eval(
+      dialogSelector,
+      (dialog) => dialog.contains(document.activeElement),
+    );
+    assert.equal(inside, true, `${label}: Shift+Tab step ${step + 1} escaped dialog`);
+  }
+}
+
+/** Asserts no caption row is partially cut by `.te-rows` bottom edge and `อีก N แผ่น` matches true hidden count. */
+async function assertNoCutCaptionRows(page: import("puppeteer").Page, label: string): Promise<{ up: number; down: number }> {
+  const report = await page.evaluate(() => {
+    const rows = document.querySelector<HTMLElement>(".te-rows");
+    if (!rows) return null;
+    const rowsRect = rows.getBoundingClientRect();
+    const topCap = document.querySelector<HTMLElement>("[data-te-cap-up]");
+    const botCap = document.querySelector<HTMLElement>("[data-te-cap-down]");
+    const visibleTop = topCap ? topCap.getBoundingClientRect().bottom : rowsRect.top;
+    const visibleBottom = botCap ? botCap.getBoundingClientRect().top : rowsRect.bottom;
+    const items = [...rows.querySelectorAll<HTMLElement>("[data-caption-id]")];
+    const cutBottom: string[] = [];
+    const cutTop: string[] = [];
+    let hiddenBelow = 0;
+    let hiddenAbove = 0;
+    for (const el of items) {
+      const r = el.getBoundingClientRect();
+      if (r.top < visibleBottom - 1.5 && r.bottom > visibleBottom + 1.5) {
+        cutBottom.push(el.dataset.captionId ?? "?");
+      }
+      if (r.top < visibleTop - 1.5 && r.bottom > visibleTop + 1.5) {
+        cutTop.push(el.dataset.captionId ?? "?");
+      }
+      if (r.bottom > visibleBottom + 1.5) hiddenBelow += 1;
+      if (r.top < visibleTop - 1.5) hiddenAbove += 1;
+    }
+    const downAttr = botCap?.dataset.teCapDown;
+    const upAttr = topCap?.dataset.teCapUp;
+    return {
+      cutBottom,
+      cutTop,
+      hiddenBelow,
+      hiddenAbove,
+      shownDown: downAttr ? Number(downAttr) : 0,
+      shownUp: upAttr ? Number(upAttr) : 0,
+    };
+  });
+  assert.ok(report, `${label}: .te-rows present`);
+  assert.deepEqual(report.cutBottom, [], `${label}: no caption row cut at bottom edge`);
+  assert.deepEqual(report.cutTop, [], `${label}: no caption row cut at top edge`);
+  assert.equal(report.shownDown, report.hiddenBelow, `${label}: อีก N แผ่น (${report.shownDown}) matches true hidden below (${report.hiddenBelow})`);
+  assert.equal(report.shownUp, report.hiddenAbove, `${label}: ก่อนหน้า N แผ่น (${report.shownUp}) matches true hidden above (${report.hiddenAbove})`);
+  return { up: report.shownUp, down: report.shownDown };
+}
+
 const harness = await openTimelineHarness({ parts: PARTS });
 const { check, open } = harness;
 
@@ -98,29 +178,62 @@ check("below 1280px (1180 and 1024): caption list sits behind button, opens in d
   assert.equal(await page.$(".te-list-wrap"), null, "inline caption list hidden below 1280px");
   assert.ok(await page.$(".te-list-toggle"), "caption list button visible below 1280px");
 
-  // Open drawer with mouse
+  // Open drawer with mouse, verify focus trap (Tab & Shift+Tab)
   await page.click(".te-list-toggle");
   await page.waitForSelector(".te-list-drawer");
   await shoot(page, "frame-list-drawer-1180");
   assert.deepEqual(await measureTimeline(page, { skip: SKIP_CLIP }), {}, "open list drawer at 1180x820");
+  await assertModalFocusTrap(page, ".te-list-drawer", "CaptionList drawer 1180");
 
   // Close with Escape and verify focus returns to trigger button
   await page.keyboard.press("Escape");
   await land(page);
   assert.equal(await page.$(".te-list-drawer"), null, "Escape closes drawer");
   const focusedClass = await page.evaluate(() => document.activeElement?.className ?? "");
-  assert.match(focusedClass, /te-list-toggle/, "focus returns to toggle button");
+  assert.match(focusedClass, /te-list-toggle/, "focus returns to toggle button after Escape");
 
-  // Open with keyboard at 1024x768
+  // Open with keyboard at 1024x768, verify drawer backdrop covers TopBar too (item 10)
   await page.setViewport({ width: 1024, height: 768 });
   await land(page);
   await page.focus(".te-list-toggle");
   await page.keyboard.press("Enter");
   await page.waitForSelector(".te-list-drawer");
+  await shoot(page, "frame-list-drawer-1024");
   assert.deepEqual(await measureTimeline(page, { skip: SKIP_CLIP }), {}, "open list drawer at 1024x768");
+  const topCoveredByBackdrop = await page.evaluate(() => {
+    const top = document.querySelector<HTMLElement>(".te-top");
+    if (!top) return false;
+    const r = top.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.right - 80, r.top + r.height / 2);
+    return Boolean(hit?.classList.contains("te-backdrop"));
+  });
+  assert.equal(topCoveredByBackdrop, true, "open drawer backdrop at 1024x768 must cover the top bar too");
+
+  // Close via backdrop click -> focus returns to toggle button
+  await page.evaluate(() => {
+    const top = document.querySelector<HTMLElement>(".te-top")!.getBoundingClientRect();
+    const hit = document.elementFromPoint(top.right - 80, top.top + top.height / 2) as HTMLElement | null;
+    hit?.click();
+  });
+  await land(page);
+  assert.equal(await page.$(".te-list-drawer"), null, "clicking backdrop closes drawer");
+  assert.match(
+    await page.evaluate(() => document.activeElement?.className ?? ""),
+    /te-list-toggle/,
+    "focus returns to toggle button after backdrop click",
+  );
+
+  // Reopen and close via close button -> focus returns to toggle button
+  await page.click(".te-list-toggle");
+  await page.waitForSelector(".te-list-drawer");
   await page.click('[aria-label="ปิดรายการซับ"]');
   await land(page);
   assert.equal(await page.$(".te-list-drawer"), null);
+  assert.match(
+    await page.evaluate(() => document.activeElement?.className ?? ""),
+    /te-list-toggle/,
+    "focus returns to toggle button after close button",
+  );
   await close();
 });
 
@@ -137,6 +250,26 @@ check("TopBar: name edit, save states, steps are not buttons, minutes left, expo
   // Minutes left from /api/user/me (80 - 3 = 77)
   await page.waitForFunction(() => document.querySelector(".te-qt")?.textContent?.includes("77"));
   assert.equal(await page.$eval(".te-qt", (el) => el.textContent?.trim()), "เหลือ 77 นาที");
+
+  // Item 1a: Esc in clip name cancels abandoned words without calling setName
+  const originalName = (await now()).model.name;
+  await page.click('[aria-label="แก้ชื่อคลิป"]');
+  await page.keyboard.type("ชื่อที่ยกเลิก");
+  await page.keyboard.press("Escape");
+  await land(page);
+  assert.equal((await calls("setName")).length, 0, "Esc in clip name must not save abandoned words");
+  assert.equal((await now()).model.name, originalName, "Esc keeps original clip name");
+  assert.equal(await page.$eval(".te-nm", (el) => (el as HTMLInputElement).value), originalName);
+
+  // Item 1b: focusing clip name without typing must not overwrite an external name change on blur
+  await page.focus(".te-nm");
+  await change({ desk: { name: "ชื่ออัปเดตจากภายนอก" } });
+  await land(page);
+  await page.evaluate(() => (document.querySelector<HTMLInputElement>(".te-nm"))?.blur());
+  await land(page);
+  assert.equal((await calls("setName")).length, 0, "blur without typing must not overwrite newer name");
+  assert.equal((await now()).model.name, "ชื่ออัปเดตจากภายนอก");
+  assert.equal(await page.$eval(".te-nm", (el) => (el as HTMLInputElement).value), "ชื่ออัปเดตจากภายนอก");
 
   // Edit clip name via pen button + keyboard
   await page.click('[aria-label="แก้ชื่อคลิป"]');
@@ -205,8 +338,71 @@ check("CaptionList: select, edit text, add caption, off-limits reason, empty cap
   }
 });
 
-check("ClipStage: real preview layers, subtitle drag (1 undo step), and presenter tool kept=false vs kept=true", async () => {
-  // Real layers with logo, headline, staged broll, captions
+check("CaptionList whole-line caps (no cut rows at 1440x900 & 1280x720, true N, click scrolls) & follow while playing", async () => {
+  // Check whole-line caps at rest at 1440x900 and 1280x720 on longName & shortCards
+  for (const [sample, size] of [
+    ["longName", [1440, 900]],
+    ["longName", [1280, 720]],
+    ["shortCards", [1440, 900]],
+    ["shortCards", [1280, 720]],
+  ] as const) {
+    const run = await open(sample, { size: [size[0], size[1]] });
+    await land(run.page);
+    await shoot(run.page, `frame-caps-${sample}`);
+    const atRest = await assertNoCutCaptionRows(run.page, `${sample} at ${size[0]}x${size[1]}`);
+    if (sample === "shortCards") {
+      assert.ok(atRest.down > 0, `shortCards at ${size[0]}x${size[1]} shows อีก N แผ่น`);
+      assert.equal(atRest.up, 0, `shortCards at rest has no ก่อนหน้า cap`);
+      assert.deepEqual(await measureTimeline(run.page, { main: true, skip: SKIP_CLIP }), {}, `shortCards clean at ${size[0]}x${size[1]}`);
+      await land(run.page);
+
+      // Click "อีก N แผ่น" -> scrolls down, reveals "ก่อนหน้า M แผ่น" with true M and no cut bottom row
+      await run.page.click(".te-mr-bottom .te-mr-btn");
+      await land(run.page);
+      const afterDown = await assertNoCutCaptionRows(run.page, `shortCards after clicking อีก N แผ่น at ${size[0]}x${size[1]}`);
+      assert.ok(afterDown.up > 0, "clicking อีก N แผ่น scrolls on and shows ก่อนหน้า M แผ่น");
+      assert.ok(afterDown.down < atRest.down, "hidden below count decreases after scrolling on");
+
+      // Click "ก่อนหน้า M แผ่น" -> scrolls back up
+      await run.page.click(".te-mr-top .te-mr-btn");
+      await land(run.page);
+      const afterUp = await assertNoCutCaptionRows(run.page, `shortCards after clicking ก่อนหน้า M แผ่น at ${size[0]}x${size[1]}`);
+      assert.ok(afterUp.up < afterDown.up, "clicking ก่อนหน้า M แผ่น scrolls back up");
+    }
+    await run.close();
+  }
+
+  // Review gap: following active caption while playing + manual scroll pauses follow + "ตามซับที่กำลังเล่น" resumes
+  const playRun = await open("shortCards", { size: [1280, 720] });
+  await land(playRun.page);
+  const cards = (await playRun.now()).model.rows.captions.cards;
+  const lateCard = cards[cards.length - 1];
+  assert.ok(lateCard, "shortCards has many captions");
+  await playRun.change({ desk: { playing: true }, timeMs: lateCard.startMs + 50 });
+  await land(playRun.page);
+  const scrolledToLate = await playRun.page.$eval(".te-rows", (el) => el.scrollTop);
+  assert.ok(scrolledToLate > 0, `following while playing auto-scrolls .te-rows (scrollTop=${scrolledToLate})`);
+
+  // User manually scrolls up while playing -> "ตามซับที่กำลังเล่น" appears
+  await playRun.page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>(".te-rows");
+    if (el) {
+      el.scrollTop = 0;
+      el.dispatchEvent(new Event("scroll"));
+    }
+  });
+  await land(playRun.page);
+  const followBtn = await playRun.page.$(".te-follow-bar button");
+  assert.ok(followBtn, "manual scroll while playing shows ตามซับที่กำลังเล่น button");
+  await followBtn.click();
+  await land(playRun.page);
+  assert.equal(await playRun.page.$(".te-follow-bar button"), null, "clicking ตามซับที่กำลังเล่น resumes follow");
+  assert.ok((await playRun.page.$eval(".te-rows", (el) => el.scrollTop)) > 0, "resuming follow scrolls back to active caption");
+  await playRun.close();
+});
+
+check("ClipStage: real preview layers (broll, headline, stat cards, logo), headline & subtitle drag, small-clip scale, presenter tool", async () => {
+  // Real layers with staged broll, headline, stat cards, captions + headline drag (item 5) + subtitle drag + small clip scale (item 6)
   const { page, calls, change, now, close } = await open("picturesWait", { size: [1440, 900] });
   const waited = (await now()).model.picture.windows.find((w) => w.edit !== null)!;
   const midMs = Math.round((waited.startMs + waited.endMs) / 2);
@@ -215,11 +411,46 @@ check("ClipStage: real preview layers, subtitle drag (1 undo step), and presente
   assert.ok(await page.$(".te-stage-video"), "video rendered");
   assert.ok(await page.$("[data-staged-broll-preview]"), "real StagedBrollPreview rendered");
 
-  await change({ timeMs: 1_000 });
+  // Inject a stat card at 1s and verify StatCardPreview renders it on the clip (review gap)
+  await change({
+    timeMs: 1_000,
+    session: {
+      player: {
+        plannedStatCards: [
+          { id: "stat-1", valueText: "300%", labelText: "ยอดขายโตขึ้น", startMs: 0, endMs: 4_000 },
+        ],
+      },
+    },
+  });
   await wind(page, 1_000);
   assert.ok(await page.$("[data-headline-hook-preview]"), "real HeadlineHookPreview rendered");
+  await page.waitForSelector('[data-stat-card-preview="true"]');
+  assert.ok(await page.$('[data-stat-card-preview="true"]'), "real StatCardPreview rendered on clip");
 
-  // Seek past headline suppression so live V2CaptionOverlay is visible, then drag vertically
+  // Item 5: plain click on headline creates ZERO undo steps; drag creates ONE undo step (drag.start + headline.set + drag.commit)
+  const headBox = await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>('[data-headline-hook-preview="true"]');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  assert.ok(headBox, "visible HeadlineHookPreview found for click & drag");
+  await page.mouse.click(headBox.x, headBox.y);
+  await land(page);
+  assert.equal((await calls("drag.start")).length, 0, "plain press on headline makes no undo step (drag.start=0)");
+  assert.equal((await calls("drag.commit")).length, 0, "plain press on headline makes no undo step (drag.commit=0)");
+  assert.equal((await calls("headline.set")).length, 0, "plain press on headline does not call headline.set");
+
+  await page.mouse.move(headBox.x, headBox.y);
+  await page.mouse.down();
+  await page.mouse.move(headBox.x, headBox.y + 36, { steps: 5 });
+  await page.mouse.up();
+  await land(page);
+  assert.equal((await calls("drag.start")).length, 1, "headline drag calls drag.start once");
+  assert.equal((await calls("drag.commit")).length, 1, "headline drag calls drag.commit once");
+  assert.ok((await calls("headline.set")).length >= 1, "headline drag updates headline topPercent");
+
+  // Seek past headline suppression so live V2CaptionOverlay is visible, then verify plain click vs drag
   const subTimeMs = (await now()).model.rows.captions.cards.find((c) => c.startMs >= 5_500)?.startMs ?? 6_200;
   const atSubMs = subTimeMs + 100;
   await change({ timeMs: atSubMs });
@@ -240,9 +471,61 @@ check("ClipStage: real preview layers, subtitle drag (1 undo step), and presente
   await page.mouse.move(subBox.x, subBox.y - 30, { steps: 4 });
   await page.mouse.up();
   await land(page);
-  assert.ok((await calls("drag.start")).length >= 1, "subtitle drag calls drag.start");
-  assert.ok((await calls("drag.commit")).length >= 1, "subtitle drag calls drag.commit");
+  assert.equal((await calls("drag.start")).length, 2, "subtitle drag calls drag.start once");
+  assert.equal((await calls("drag.commit")).length, 2, "subtitle drag calls drag.commit once");
+
+  // Item 6: on small clip (< 340px wide at 1024x768), subtitle box scales down with WORDS_DRAWN_AT_PX
+  await page.setViewport({ width: 1024, height: 768 });
+  await land(page);
+  const scaleInfo = await page.evaluate(() => {
+    const screen = document.querySelector<HTMLElement>(".te-stage-screen");
+    const sub = document.querySelector<HTMLElement>(".te-stage-sub-drag");
+    return {
+      screenW: screen ? Math.round(screen.getBoundingClientRect().width) : 0,
+      inlineTransform: sub?.style.transform ?? "",
+      inlineWidth: sub?.style.width ?? "",
+    };
+  });
+  assert.ok(scaleInfo.screenW > 0 && scaleInfo.screenW < 340, `1024x768 clip is narrow (${scaleInfo.screenW}px < 340px)`);
+  assert.match(scaleInfo.inlineTransform, /^scale\(0\.\d+\)$/, `subtitle wrapper scales on small clip: ${scaleInfo.inlineTransform}`);
   await close();
+
+  // Review gap: LogoOverlayPreview renders on the clip for withLogo
+  const logoRun = await open("withLogo", { size: [1440, 900] });
+  await wind(logoRun.page, 1_000);
+  await logoRun.page.waitForSelector('[data-logo-overlay-preview="true"] img');
+  const logoVisible = await logoRun.page.$eval('[data-logo-overlay-preview="true"] img', (img) => {
+    const r = img.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  });
+  assert.equal(logoVisible, true, "LogoOverlayPreview img is visible on clip");
+  await logoRun.close();
+
+  // Item 9: presenter tool at 1024x768 keeps "บันทึกตำแหน่งนี้" on 1 line in poster look (no violet)
+  const pres1024 = await open("presenterPlace", {
+    size: [1024, 768],
+    answer: ({ method, path }) => {
+      if (path.startsWith("/api/avatar-presets/") && method === "GET") return { body: { layout: null } };
+      if (path === "/api/heygen/preview-bg") return { body: { previewUrl: null } };
+      return null;
+    },
+  });
+  await pres1024.page.waitForSelector("[data-te-presenter-tool]");
+  await land(pres1024.page);
+  await shoot(pres1024.page, "frame-presenter-1024");
+  const presBtnMetrics = await pres1024.page.evaluate(() => {
+    const btn = [...document.querySelectorAll<HTMLButtonElement>("[data-te-presenter-tool] button")]
+      .find((b) => b.textContent?.includes("บันทึกตำแหน่งนี้"));
+    if (!btn) return null;
+    const r = btn.getBoundingClientRect();
+    const cs = getComputedStyle(btn);
+    return { height: Math.round(r.height), width: Math.round(r.width), bg: cs.backgroundColor, whiteSpace: cs.whiteSpace };
+  });
+  assert.ok(presBtnMetrics, "presenter save button found at 1024x768");
+  assert.ok(presBtnMetrics.height <= 48, `บันทึกตำแหน่งนี้ must stay on 1 line at 1024x768 (got height=${presBtnMetrics.height}px)`);
+  assert.equal(presBtnMetrics.whiteSpace, "nowrap", "บันทึกตำแหน่งนี้ must not wrap");
+  assert.equal(presBtnMetrics.bg, "rgb(11, 11, 11)", `presenter save button uses poster ink, not violet (got ${presBtnMetrics.bg})`);
+  await pres1024.close();
 
   // Presenter tool: when PATCH /api/videos/jobs/:id fails, kept=false -> page says failure words instead of success
   for (const patchOk of [false, true]) {
@@ -382,7 +665,7 @@ check("MiddleBar & PanelRail: mouse and keyboard controls, off-limits reasons, a
   await close();
 });
 
-check("MoreMenu (อื่น ๆ): projects list (open/filter/delete), notifications, help, account, oldLook", async () => {
+check("MoreMenu (อื่น ๆ): red dot before open, focus trap, projects open/delete, notifications error+retry, help & tours, oldLook", async () => {
   const projectList = [
     { id: "proj-1", title: "โปรเจกต์ปัจจุบัน", status: "post", updatedAt: "2026-12-29T05:00:00.000Z" },
     { id: "proj-2", title: "โปรเจกต์อื่นที่ลบได้", status: "draft", updatedAt: "2026-12-28T05:00:00.000Z" },
@@ -414,10 +697,48 @@ check("MoreMenu (อื่น ๆ): projects list (open/filter/delete), notifica
     },
   });
 
+  // Item 7a: unread red dot appears on "อื่น ๆ" BEFORE the menu is opened
+  await page.waitForSelector(".te-mo .te-mo-dot");
+  assert.ok(await page.$(".te-mo .te-mo-dot"), "unread red dot shows on อื่น ๆ before opening menu");
+
   await page.click(".te-mo");
   await page.waitForSelector(".te-mp");
   await shoot(page, "frame-more-menu");
   assert.deepEqual(await measureTimeline(page, { skip: SKIP_CLIP }), {}, "MoreMenu main view clean");
+
+  // Item 2: focus trap inside MoreMenu (Tab & Shift+Tab) + focus restoration on backdrop click & Esc
+  await assertModalFocusTrap(page, ".te-mp", "MoreMenu dialog");
+  await page.click(".te-backdrop");
+  await land(page);
+  assert.equal(await page.$(".te-mp"), null, "backdrop closes MoreMenu");
+  assert.match(
+    await page.evaluate(() => document.activeElement?.className ?? ""),
+    /te-mo/,
+    "focus returns to อื่น ๆ after backdrop close",
+  );
+
+  // Reopen and verify Item 8: "วิธีใช้งาน" opens in new tab + StudioHelp guided tour links
+  await page.click(".te-mo");
+  await page.waitForSelector(".te-mp");
+  const helpLinks = await page.$$eval(".te-mp a.te-mp-row", (links) =>
+    links.map((a) => ({
+      href: a.getAttribute("href"),
+      target: a.getAttribute("target"),
+      text: a.textContent?.trim() ?? "",
+    })),
+  );
+  assert.ok(
+    helpLinks.some((l) => l.href === "/docs" && l.target === "_blank" && l.text.includes("วิธีใช้งาน")),
+    "วิธีใช้งาน opens /docs in a new tab",
+  );
+  assert.ok(
+    helpLinks.some((l) => l.href === "/dashboard?tour=menu" && l.target === "_blank" && l.text.includes("พาชมเมนูใหม่")),
+    "StudioHelp พาชมเมนูใหม่ link is in MoreMenu",
+  );
+  assert.ok(
+    helpLinks.some((l) => l.href === "/dashboard?tour=first" && l.target === "_blank" && l.text.includes("สอนทำคลิปแรก")),
+    "StudioHelp สอนทำคลิปแรก link is in MoreMenu",
+  );
 
   // Open Projects sub-view
   const projBtn = await page.evaluateHandle(() =>
@@ -439,8 +760,19 @@ check("MoreMenu (อื่น ๆ): projects list (open/filter/delete), notifica
   await page.waitForFunction(() => !document.querySelector('[aria-label="นำโปรเจกต์ โปรเจกต์อื่นที่ลบได้ ออกจากรายการ"]'));
   assert.deepEqual(deletedIds, ["proj-2"]);
 
-  // Back to main -> open Notifications sub-view
-  await page.click(".te-mp-back");
+  // Review gap: clicking a project row opens it via links.openProject(id)
+  const openProj3 = await page.evaluateHandle(() =>
+    [...document.querySelectorAll(".te-mp-proj-open")].find((b) => b.textContent?.includes("โปรเจกต์กำลังเรนเดอร์")),
+  );
+  await (openProj3.asElement() as import("puppeteer").ElementHandle<Element>).click();
+  await land(page);
+  const openProjectCalls = await calls("links.openProject");
+  assert.equal(openProjectCalls.length, 1, "clicking a project row calls links.openProject");
+  assert.equal(openProjectCalls[0][1], "proj-3", "links.openProject called with clicked project id");
+
+  // Reopen -> Notifications sub-view
+  await page.click(".te-mo");
+  await page.waitForSelector(".te-mp");
   const noteBtn = await page.evaluateHandle(() =>
     [...document.querySelectorAll(".te-mp button")].find((b) => b.textContent?.includes("การแจ้งเตือน")),
   );
@@ -456,6 +788,41 @@ check("MoreMenu (อื่น ๆ): projects list (open/filter/delete), notifica
   await (oldLookBtn.asElement() as import("puppeteer").ElementHandle<Element>).click();
   assert.equal((await calls("links.oldLook")).length, 1);
   await close();
+
+  // Item 7b: failed /api/notifications must show an error + retry button (NOT "ไม่มีการแจ้งเตือน")
+  let failNotes = true;
+  const errRun = await open("chosenCaption", {
+    size: [1440, 900],
+    netErrors: true,
+    answer: ({ method, path }) => {
+      if (path === "/api/notifications" && method === "GET") {
+        if (failNotes) return { status: 500, body: { error: "down" } };
+        return {
+          body: [
+            { id: "n2", type: "VIDEO_COMPLETED", title: "กลับมาแล้ว", body: "โหลดได้ปกติ", read: false, createdAt: "2026-12-29T05:00:00.000Z" },
+          ],
+        };
+      }
+      return null;
+    },
+  });
+  await errRun.page.click(".te-mo");
+  await errRun.page.waitForSelector(".te-mp");
+  const errNoteBtn = await errRun.page.evaluateHandle(() =>
+    [...document.querySelectorAll(".te-mp button")].find((b) => b.textContent?.includes("การแจ้งเตือน")),
+  );
+  await (errNoteBtn.asElement() as import("puppeteer").ElementHandle<Element>).click();
+  await errRun.page.waitForSelector('.te-mp [role="alert"]');
+  const errBody = await errRun.page.$eval(".te-mp-body", (el) => el.textContent ?? "");
+  assert.ok(!errBody.includes("ไม่มีการแจ้งเตือน"), "failed notifications fetch must not read ไม่มีการแจ้งเตือน");
+  assert.match(errBody, /ลองอีกครั้ง/, "failed notifications fetch offers retry button");
+
+  // Retry succeeds
+  failNotes = false;
+  await errRun.page.click('.te-mp [role="alert"] button');
+  await errRun.page.waitForSelector(".te-mp-note-item");
+  assert.match(await errRun.page.$eval(".te-mp-note-item", (el) => el.textContent ?? ""), /กลับมาแล้ว/);
+  await errRun.close();
 });
 
 check("Notices: single strip at a time, spokenLength listen, darkOpening advice, question Esc, conflict non-dismissable", async () => {
@@ -482,25 +849,82 @@ check("Notices: single strip at a time, spokenLength listen, darkOpening advice,
   assert.deepEqual(await measureTimeline(dark.page, { main: true, skip: SKIP_CLIP }), {}, "darkOpening clean");
   await dark.close();
 
-  // Question modal: Esc calls no
-  const q = await open("question", { size: [1440, 900] });
+  // Question modal: focus trap (Tab & Shift+Tab), Esc calls no, focus returns to opener
+  const q = await open("chosenCaption", { size: [1440, 900] });
+  await q.page.focus(".te-go");
+  await q.change({
+    desk: {
+      question: {
+        words: "ออกจากหน้านี้ไหม",
+        more: "งานที่แก้ไว้ยังไม่ได้บันทึก",
+        yes: { name: "ออกเลย", run: () => {} },
+        no: { name: "อยู่ต่อ", run: () => {} },
+        busy: false,
+      },
+    },
+  });
+  await q.page.waitForSelector("[data-te-question]");
   assert.deepEqual(await measureTimeline(q.page, { skip: SKIP_CLIP }), {}, "question modal clean");
+  await assertModalFocusTrap(q.page, "[data-te-question]", "Question modal");
   await q.page.keyboard.press("Escape");
   await land(q.page);
-  assert.equal((await q.calls("question.no.run")).length, 1);
   assert.equal(await q.page.$("[data-te-question]"), null);
+  assert.match(
+    await q.page.evaluate(() => document.activeElement?.className ?? ""),
+    /te-go/,
+    "focus returns to opener when Question modal closes",
+  );
   await q.close();
 
-  // Conflict modal: Esc does NOT close; buttons work
-  const c = await open("twoVersions", { size: [1440, 900] });
+  // Also test fixture question Esc calls question.no.run
+  const qFix = await open("question", { size: [1440, 900] });
+  await qFix.page.keyboard.press("Escape");
+  await land(qFix.page);
+  assert.equal((await qFix.calls("question.no.run")).length, 1);
+  assert.equal(await qFix.page.$("[data-te-question]"), null);
+  await qFix.close();
+
+  // Conflict modal: focus trap (Tab & Shift+Tab), Esc does NOT close; both buttons work & restore focus
+  const c = await open("chosenCaption", { size: [1440, 900] });
+  await c.page.focus(".te-go");
+  await c.change({
+    desk: {
+      conflict: {
+        mine: { name: "ฉบับในเครื่อง", changedAt: "2026-12-29T05:00:00.000Z" },
+        newest: { name: "ฉบับบนระบบ", changedAt: "2026-12-29T05:05:00.000Z" },
+        error: null,
+        busy: null,
+        refresh: null,
+        keepMine: () => {},
+        takeNewest: () => {},
+      },
+    },
+  });
+  await c.page.waitForSelector("[data-te-conflict]");
   assert.deepEqual(await measureTimeline(c.page, { skip: SKIP_CLIP }), {}, "conflict modal clean");
+  await assertModalFocusTrap(c.page, "[data-te-conflict]", "Conflict modal");
   await c.page.keyboard.press("Escape");
   await land(c.page);
   assert.ok(await c.page.$("[data-te-conflict]"), "Escape must not dismiss conflict dialog");
   await c.page.click('[data-te-conflict] .te-bt');
   await land(c.page);
   assert.equal((await c.calls("conflict.takeNewest")).length, 1);
+  assert.match(
+    await c.page.evaluate(() => document.activeElement?.className ?? ""),
+    /te-go/,
+    "focus returns to opener when Conflict modal closes",
+  );
   await c.close();
+
+  // Review gap: "ใช้ฉบับในเครื่อง" calls conflict.keepMine
+  const cMine = await open("twoVersions", { size: [1440, 900] });
+  const keepMineBtn = await cMine.page.evaluateHandle(() =>
+    [...document.querySelectorAll("[data-te-conflict] button")].find((b) => b.textContent?.includes("ใช้ฉบับในเครื่อง")),
+  );
+  await (keepMineBtn.asElement() as import("puppeteer").ElementHandle<Element>).click();
+  await land(cMine.page);
+  assert.equal((await cMine.calls("conflict.keepMine")).length, 1, "ใช้ฉบับในเครื่อง calls conflict.keepMine");
+  await cMine.close();
 });
 
 // Keep TIMELINE_SIZES referenced for consistency
