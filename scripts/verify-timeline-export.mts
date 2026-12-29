@@ -381,8 +381,11 @@ for (const edit of ["headline", "logo", "music", "look", "placement", "captions"
     await saved(page);
     await page.evaluate(() => window.__go("/away"));
     const other = await visit(clip, { film: "desktop" });
-    if (edit === "placement") await placePresenter(other.page);
-    else if (edit === "logo") {
+    if (edit === "placement") {
+      const before = await other.page.evaluate(() => window.clip.changes);
+      await placePresenter(other.page);
+      assert.equal(await other.page.evaluate(() => window.clip.changes), before + 1);
+    } else if (edit === "logo") {
       await act(other.page, m => m.logo.file.upload(new File(["x"], "logo.png", { type: "image/png" })));
       await until(other.page, () => !!window.model.logo.value);
     } else await act(other.page, (m, what) => {
@@ -413,6 +416,14 @@ for (const edit of ["headline", "logo", "music", "look", "placement", "captions"
     assert.equal((await words(page)).includes("ตั้งเวลาโพสต์"), current);
     assert.equal((await downloads(page)).length, 1);
     assert.equal((await clip.jobs("export")).length, 1);
+    if (edit === "headline") {
+      await page.click(main);
+      await step(page, "ready");
+      assert.equal((await clip.jobs("export")).length, 2);
+      const titles = clip.burns().map(burn => (burn as { headlineHook?: { headline: string } }).headlineHook?.headline);
+      assert.notEqual(titles[0], "หัวข้อใหม่");
+      assert.equal(titles[1], "หัวข้อใหม่");
+    }
     assert.equal((await clip.jobs("broll-rerender")).length, 0);
     await charged(clip);
     await close();
