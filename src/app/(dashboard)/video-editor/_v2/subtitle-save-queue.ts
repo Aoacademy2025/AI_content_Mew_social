@@ -283,6 +283,13 @@ export function createSubtitleSaveQueue(options: {
       pump();
       return;
     }
+    // pump took unanswered first. Only a newer pagehide request could have filled it
+    // during this send. Keep a successful revision, but never retry or stop on the older request.
+    if (unanswered && outcome.kind !== "saved") {
+      due = true;
+      pump();
+      return;
+    }
     if (leaveOut(sent, outcome)) {
       // The words do not wait for the pictures: once more at once, without what was refused.
       pending ??= item;
@@ -294,15 +301,15 @@ export function createSubtitleSaveQueue(options: {
       withheld = left ? item : null;
       if (sent) endWordsAlone();
       // The time of the words alone ended while they were on their way. Nothing else would bring what was left out.
-      if (left && !pending && wordsAlone.timer === null && JSON.stringify(additionsOf(item).sent) !== JSON.stringify(sent)) {
+      if (left && !pending && !unanswered && wordsAlone.timer === null && JSON.stringify(additionsOf(item).sent) !== JSON.stringify(sent)) {
         pending = item;
         due = true;
       }
       const { kind: _saved, ...saved } = outcome;
       item.onSaved?.(saved, sent);
       if (!closed) options.onSaved?.(item, saved, sent);
-      // Text typed while a retry was waiting has had its pause already.
-      if (pending && timer === null) due = true;
+      // A retry may have used up the typing timer, even if pagehide moved the text to unanswered.
+      if ((pending || unanswered) && timer === null) due = true;
     } else if (outcome.kind === "conflict") {
       stopped = "conflict";
       conflictRevision = expectedRevision;

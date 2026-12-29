@@ -210,7 +210,7 @@ function subtitleConfigEquals(
     && left.verticalPos === right.verticalPos
     && Boolean(left.highlightKeywords) === Boolean(right.highlightKeywords)
     && Boolean(left.numberPoints) === Boolean(right.numberPoints)
-    && left.look === right.look
+    && (left.look ?? undefined) === (right.look ?? undefined)
     && Boolean(left.statCards) === Boolean(right.statCards)
     && (left.sfxMode ?? "none") === (right.sfxMode ?? "none")
   );
@@ -454,7 +454,7 @@ export function writeSubtitleDraft(
   scope: SubtitleDraftScope,
   state: Omit<SubtitleDraftState, "pictures"> & UnsavedPictures,
   now = Date.now(),
-  options?: { preserveKeys?: readonly string[]; evict?: boolean },
+  options?: { preserveKeys?: readonly string[]; evict?: boolean; preservePictures?: boolean },
 ): boolean {
   const detailed = isForDetailedEditor(state);
   const key = subtitleDraftKey({ ...scope, detailed });
@@ -480,7 +480,7 @@ export function writeSubtitleDraft(
   const serialized = JSON.stringify(payload);
   if (utf8ByteLength(serialized) > SUBTITLE_DRAFT_MAX_BYTES) {
     // Without its pictures it would be an ordinary copy, and might take the place of another one.
-    if (!state.unsavedPictures || detailed) return false;
+    if (!state.unsavedPictures || detailed || options?.preservePictures) return false;
     // The words are never given up for the pictures.
     return writeSubtitleDraft(storage, scope, { ...state, unsavedPictures: undefined, onlyPictures: undefined }, now, options);
   }
