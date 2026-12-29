@@ -97,7 +97,7 @@ editor and compares what is sent, `verify:timeline-flow` goes the whole way. Bot
 
 - **ภาพ** — แยกตรงเส้นแดง needs at least one second on each side. ลบ gives the time to the picture before it, or the next one for the first picture. Keep at least one picture. Apply a pending split before splitting its new half again. การขยับ appears only for eligible still pictures. Changing the picture or choosing to show it in full clears its movement.
 - **พาดหัว** — Drag either edge to change the length, or the middle to keep the length. Arrow keys move 0.1 s, Shift and an arrow move 1 s. ย้ายมาตรงเส้นแดง starts it at the playhead where space allows. ทั้งคลิป includes the held end. Press again to restore the previous timing during this visit. After reload the fallback is automatic timing.
-- **เสียงพูด** — The row switch silences the voice and restores the last audible setting. Under เพลง the voice slider runs from 0 (silent) to 2. The middle and กลับค่าเดิม restore the original sound. Peak protection can limit increases. A voice baked into an uploaded video cannot be adjusted separately. The speaker beside Play controls monitoring only.
+- **เสียงพูด** — The row switch silences the voice and restores the last audible setting of this visit. Under เพลง the voice slider runs from 0 (silent) to 2. The middle and กลับค่าเดิม restore the original sound. Peak protection can limit increases. A voice baked into an uploaded video cannot be adjusted separately. The speaker beside Play controls monitoring only.
 - **เพลง** — Switching the row off keeps the song and its level for when it is switched back on. The song and the voice have independent controls.
 
 `EDITOR_WINDOW_STRUCTURE` is a separate server switch for both web and MCP. Unset allows splits and deletions.
