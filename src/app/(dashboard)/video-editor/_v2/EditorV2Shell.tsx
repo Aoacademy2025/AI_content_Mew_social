@@ -113,18 +113,21 @@ function markNewLook(root: HTMLDivElement | null) {
 
 /** What `timeline/EditorEntry` adds for who has the new detailed editor. Without it this shell is the whole editor. */
 type EntryProps = {
-  /** A clip that can be edited is not opened here: its project is written and the clip is handed over. */
-  onClipReady?: (projectId: string, jobId: string) => void;
+  /**
+   * A clip that can be edited is not opened here: its project is written and the clip is handed over to this. "unknown":
+   * the clip waits for the answer. Missing: it is opened here.
+   */
+  clipGoesTo?: "unknown" | ((projectId: string, jobId: string) => void);
   /** That editor gave the shell back for this job, so it is shown here and not handed over again. */
   givenBackJobId?: string | null;
   /** To make the clip again: at its script, or at the price. The finished clip is not opened. */
   startAt?: "script" | "receipt";
 };
 
-/** A project that cannot be written (no answer) does not hold the clip back longer than this. */
+/** A project that is not written by then stays here, with its clip. */
 const HANDOVER_WAIT_MS = 8_000;
 
-export function EditorV2Shell({ savePictures, newLook = !!savePictures, onClipReady, givenBackJobId, startAt }: { savePictures?: boolean; newLook?: boolean } & EntryProps = {}) {
+export function EditorV2Shell({ savePictures, newLook = !!savePictures, clipGoesTo, givenBackJobId, startAt }: { savePictures?: boolean; newLook?: boolean } & EntryProps = {}) {
   // Hydrate DB-backed dynamic Thai loanwords & approved compounds so V2 subtitle
   // preview + manual split match the MCP worker and Remotion burn-in.
   useDynamicThaiLoanwords();
@@ -425,21 +428,32 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures, onClipRe
     }
   }, [makingAgain, editorBlocked, p.projectReady, p.projectId, job.phase, reset, startAt]);
 
-  // The new detailed editor: from the moment the clip is done nothing of the old one is mounted for it.
-  const handsOver = !!onClipReady && job.phase === "done" && !!job.output?.preview && !!job.jobId && job.jobId !== givenBackJobId
-    && !shouldShowUnavailablePreview(job.phase, job.mediaState);
+  // The new detailed editor: from the moment the clip is done nothing of the old one is mounted for it. It takes the clip
+  // only when everything that was changed here is on the server. Otherwise the clip is opened here and stays: the draft
+  // of this shell is then the only one that has the change, and its own save messages say so.
+  const [keptJobId, setKeptJobId] = useState<string | null>(null);
+  const handsOver = !!clipGoesTo && job.phase === "done" && !!job.output?.preview && !!job.jobId && job.jobId !== givenBackJobId
+    && job.jobId !== keptJobId && !shouldShowUnavailablePreview(job.phase, job.mediaState);
   const handedOverRef = useRef<string | null>(null);
+  const handoverTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const { projectId, flushPendingProjectDraft } = p;
   const { jobId } = job;
+  const handoverRef = useRef({ projectId, jobId, clipGoesTo });
+  useEffect(() => { handoverRef.current = { projectId, jobId, clipGoesTo }; });
+  useEffect(() => () => clearTimeout(handoverTimerRef.current), []);
   useEffect(() => {
-    if (!handsOver || makingAgain || editorBlocked || !onClipReady) return;
+    if (!handsOver || makingAgain || editorBlocked || clipGoesTo === "unknown") return;
     if (!projectId || !jobId || handedOverRef.current === jobId) return;
     handedOverRef.current = jobId;
-    const written = flushPendingProjectDraft().catch(() => false);
-    void Promise.race([written, new Promise((resolve) => { setTimeout(resolve, HANDOVER_WAIT_MS); })]).then(() => {
-      if (mountedRef.current && activeProjectIdRef.current === projectId) onClipReady(projectId, jobId);
+    const tooLate = new Promise<false>((resolve) => { handoverTimerRef.current = setTimeout(() => resolve(false), HANDOVER_WAIT_MS); });
+    void Promise.race([flushPendingProjectDraft().catch(() => false), tooLate]).then((isWritten) => {
+      clearTimeout(handoverTimerRef.current);
+      const now = handoverRef.current;
+      if (!mountedRef.current || now.projectId !== projectId || now.jobId !== jobId) return;
+      if (isWritten && typeof now.clipGoesTo === "function") now.clipGoesTo(projectId, jobId);
+      else setKeptJobId(jobId);
     });
-  }, [handsOver, makingAgain, editorBlocked, onClipReady, projectId, flushPendingProjectDraft, jobId]);
+  }, [handsOver, makingAgain, editorBlocked, clipGoesTo, projectId, flushPendingProjectDraft, jobId]);
   const holdsClipBack = handsOver || (makingAgain && job.phase === "done");
 
   function handleSubmitResult(result: SubmitResult, retry: RetryAction) {

@@ -16,7 +16,7 @@ function isNamedTestAccount(accountId: string): boolean {
  * The server's one answer to "does this account get the new detailed editor" (`STUDIO_NEW_EDITOR`). Not set or unknown:
  * nobody. `team`: the people `team` means for the new look. `customers`: everyone.
  *
- * It counts only in the new look, which the browser knows (`newEditorKnown`). It is no right to anything: plans and
+ * It counts only in the new look, which the browser knows (`askNewEditor`). It is no right to anything: plans and
  * limits keep their own checks.
  */
 export function canUseNewEditor(user: Pick<User, "id" | "email">): boolean {

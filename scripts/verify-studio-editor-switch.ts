@@ -1,6 +1,6 @@
 /**
- * Who gets the new detailed editor (`STUDIO_NEW_EDITOR`): what the server answers for an account, what the browser
- * remembers of it, and that it counts only in the new look.
+ * Who gets the new detailed editor (`STUDIO_NEW_EDITOR`): what the server answers for an account, that only an answer of
+ * now counts, what the browser remembers of it, and that it counts only in the new look.
  * Run: node --conditions=react-server --import tsx scripts/verify-studio-editor-switch.ts
  */
 import assert from "node:assert/strict";
@@ -8,11 +8,12 @@ import { readFileSync } from "node:fs";
 import { canUseNewEditor } from "../src/lib/studio-editor.server";
 import { LOOK_AVAILABLE_KEY, LOOK_PREFERENCE_KEY } from "../src/lib/studio-look";
 import { canSeeNewLook } from "../src/lib/studio-look.server";
-import { NEW_EDITOR_KEY, newEditorKnown, rememberNewEditor } from "../src/lib/use-studio-look";
+import { askNewEditor, NEW_EDITOR_KEY, newEditorKnown, rememberNewEditor } from "../src/lib/use-studio-look";
 
 const read = (file: string) => readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 let passed = 0;
 const check = (name: string, run: () => void) => { run(); passed += 1; console.log(`  ok  ${name}`); };
+const checkLater = async (name: string, run: () => Promise<void>) => { await run(); passed += 1; console.log(`  ok  ${name}`); };
 
 /** Runs with these server settings and puts the old ones back. */
 function withServer(values: Record<string, string | undefined>, run: () => void) {
@@ -88,8 +89,8 @@ check("the account's answer carries it, and the browser never sees the switch it
 });
 
 console.log("the browser");
-/** A browser that remembers these things. `denied`: it lets nobody look. */
-function inBrowser(stored: Record<string, string> | "denied", run: (data: Map<string, string>) => void) {
+/** A browser that remembers these things, until it is put back. `denied`: it lets nobody look. */
+function stay(stored: Record<string, string> | "denied") {
   const data = new Map(Object.entries(stored === "denied" ? {} : stored));
   const localStorage = {
     getItem: (key: string) => data.get(key) ?? null,
@@ -98,7 +99,11 @@ function inBrowser(stored: Record<string, string> | "denied", run: (data: Map<st
   };
   const window = stored === "denied" ? { get localStorage() { throw new Error("denied"); } } : { localStorage };
   Object.defineProperty(globalThis, "window", { value: window, configurable: true });
-  try { run(data); } finally { Reflect.deleteProperty(globalThis, "window"); }
+  return Object.assign(() => { Reflect.deleteProperty(globalThis, "window"); }, { data });
+}
+function inBrowser(stored: Record<string, string> | "denied", run: (data: Map<string, string>) => void) {
+  const putBack = stay(stored);
+  try { run(putBack.data); } finally { putBack(); }
 }
 const NEW_LOOK = { [LOOK_AVAILABLE_KEY]: "1" };
 check("never asked, yes and no are three things", () => {
@@ -106,10 +111,13 @@ check("never asked, yes and no are three things", () => {
   inBrowser({ ...NEW_LOOK, [NEW_EDITOR_KEY]: "1" }, () => assert.equal(newEditorKnown(), true));
   inBrowser({ ...NEW_LOOK, [NEW_EDITOR_KEY]: "0" }, () => assert.equal(newEditorKnown(), false));
   inBrowser({ ...NEW_LOOK, [NEW_EDITOR_KEY]: "something" }, () => assert.equal(newEditorKnown(), null));
+  inBrowser({}, () => assert.equal(newEditorKnown(), null, "an empty browser has not chosen the old look"));
 });
 check("the old look has the old editor, whatever the switch says, and nothing is waited for", () => {
-  for (const known of [{}, { [NEW_EDITOR_KEY]: "1" }, { [NEW_EDITOR_KEY]: "0" }]) {
+  for (const known of [{ [NEW_EDITOR_KEY]: "1" }, { [NEW_EDITOR_KEY]: "0" }]) {
     inBrowser(known, () => assert.equal(newEditorKnown(), false, "may not see the new look"));
+  }
+  for (const known of [{}, { [NEW_EDITOR_KEY]: "1" }, { [NEW_EDITOR_KEY]: "0" }]) {
     inBrowser({ ...NEW_LOOK, [LOOK_PREFERENCE_KEY]: "classic", ...known }, () => assert.equal(newEditorKnown(), false, "went back to the old look"));
   }
   inBrowser("denied", () => assert.equal(newEditorKnown(), false, "a browser that remembers nothing"));
@@ -125,4 +133,44 @@ check("an answer is remembered, and a later one takes its place", () => {
   inBrowser("denied", () => rememberNewEditor(true));
 });
 
-console.log(`\n${passed} checks passed`);
+console.log("the question");
+/** What the browser says and remembers after the server has answered this. Null: it did not. */
+async function asked(stored: Record<string, string> | "denied", me: Record<string, unknown> | null) {
+  const { fetch } = globalThis;
+  let questions = 0;
+  globalThis.fetch = async () => {
+    questions += 1;
+    if (!me) throw new TypeError("no network");
+    return Response.json(me);
+  };
+  const putBack = stay(stored);
+  try {
+    const says = await askNewEditor();
+    assert.equal(questions, 1, "the server is asked each time");
+    return { says, look: putBack.data.get(LOOK_AVAILABLE_KEY) ?? null, editor: putBack.data.get(NEW_EDITOR_KEY) ?? null };
+  } finally {
+    putBack();
+    globalThis.fetch = fetch;
+  }
+}
+const MAY = { newLookAvailable: true, newEditorAvailable: true };
+const YES = { ...NEW_LOOK, [NEW_EDITOR_KEY]: "1" };
+void (async () => {
+  await checkLater("only a yes of now is a yes, whatever is remembered, and it is remembered", async () => {
+    for (const stored of [{}, YES, { ...NEW_LOOK, [NEW_EDITOR_KEY]: "0" }]) {
+      assert.deepEqual(await asked(stored, MAY), { says: true, look: "1", editor: "1" });
+      assert.deepEqual(await asked(stored, { newLookAvailable: true }), { says: false, look: "1", editor: "0" });
+      assert.deepEqual(await asked(stored, { newEditorAvailable: true }), { says: false, look: null, editor: "1" });
+    }
+  });
+  await checkLater("no answer is a no, and nothing is forgotten", async () => {
+    assert.deepEqual(await asked(YES, null), { says: false, look: "1", editor: "1" });
+    assert.deepEqual(await asked({}, null), { says: false, look: null, editor: null });
+  });
+  await checkLater("a yes does not count in the old look", async () => {
+    assert.equal((await asked({ ...YES, [LOOK_PREFERENCE_KEY]: "classic" }, MAY)).says, false);
+    assert.equal((await asked("denied", MAY)).says, false);
+  });
+
+  console.log(`\n${passed} checks passed`);
+})().catch((error) => { console.error(error); process.exit(1); });
