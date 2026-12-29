@@ -100,7 +100,7 @@ function MovementChoices({ model, slot }: { model: PanelProps["model"]; slot: Sl
         return { width: size + "%", height: size + "%", left: (100 - size) * x + "%", top: (100 - size) * y + "%" };
       };
       return <button key={path} type="button" className="te-tile" data-path-choice={path}
-        aria-pressed={movement.value === path} aria-disabled={!settings.available}
+        aria-pressed={(movement.value ?? "in") === path} aria-disabled={!settings.available}
         onClick={() => settings.available ? movement.set(path) : model.say(settings.reason)}>
         <span className="te-art" style={{
           "--from-scale": from.scale, "--to-scale": to.scale, "--from-origin": origin(from), "--to-origin": origin(to),

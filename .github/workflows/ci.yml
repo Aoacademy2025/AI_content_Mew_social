@@ -594,7 +594,7 @@ jobs:
       - name: Verify compound AI auto-review, safety guard, and dynamic word-break wiring
         run: npm run verify:compound-auto-review
 
-      # Kept last before Build: once /usr/bin/ffmpeg exists, getFfmpegPath() prefers it
+      # Once /usr/bin/ffmpeg exists, getFfmpegPath() prefers it
       # over the bundled @ffmpeg-installer binary, so earlier steps keep their ffmpeg.
       - name: Verify ffmpeg/ffprobe read user media with a file-only protocol and pinned demuxer (G24)
         run: |

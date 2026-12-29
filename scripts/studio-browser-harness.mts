@@ -57,7 +57,7 @@ if (document.getElementById("root").childElementCount) {
 }
 
 export function studioHtml(ssr: string): string {
-  return `<!doctype html><html lang="th" class="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&family=Kanit:wght@800&family=Mitr:wght@700&display=swap"><link rel="stylesheet" href="/app.css"><body><div id="root">${ssr}</div><script src="/app.js"></script></body></html>`;
+  return `<!doctype html><html lang="th" class="dark"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&family=Kanit:wght@600;700;800&family=Mitr:wght@700&display=swap"><link rel="stylesheet" href="/app.css"><body><div id="root">${ssr}</div><script src="/app.js"></script></body></html>`;
 }
 
 /** The server's HTML of each path, rendered on an empty page as if it were at that path. */
