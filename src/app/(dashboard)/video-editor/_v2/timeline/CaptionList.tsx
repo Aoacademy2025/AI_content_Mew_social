@@ -39,6 +39,7 @@ type EdgeCaps = {
   up: number;
   down: number;
   topCutPx: number;
+  topPadPx: number;
   bottomH: number;
   firstHiddenTop: number | null;
   prevPageTop: number | null;
@@ -49,12 +50,14 @@ const NO_CAPS: EdgeCaps = {
   up: 0,
   down: 0,
   topCutPx: 0,
+  topPadPx: 0,
   bottomH: 0,
   firstHiddenTop: null,
   prevPageTop: null,
 };
 
 const CAP_MIN_H = 40;
+const ROWS_BASE_PAD_TOP = 6;
 
 const CaptionRowItem = memo(function CaptionRowItem({
   card,
@@ -161,8 +164,13 @@ export function CaptionList({ model, layout }: CaptionListProps) {
   const [dragging, setDragging] = useState(false);
   const [follow, setFollow] = useState(true);
   const [caps, setCaps] = useState<EdgeCaps>(NO_CAPS);
+  const capsRef = useRef<EdgeCaps>(NO_CAPS);
   const autoScrollingRef = useRef(false);
   const autoScrollFrameRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    capsRef.current = caps;
+  }, [caps]);
 
   const markAutoScroll = useCallback(() => {
     autoScrollingRef.current = true;
@@ -237,6 +245,7 @@ export function CaptionList({ model, layout }: CaptionListProps) {
 
     const scrollTop = rows.scrollTop;
     const rowsRect = rows.getBoundingClientRect();
+    const curPadTop = Math.max(0, (parseFloat(getComputedStyle(rows).paddingTop) || ROWS_BASE_PAD_TOP) - ROWS_BASE_PAD_TOP);
     const activeEl = document.activeElement;
     const rowEls = [...rows.querySelectorAll<HTMLElement>("[data-caption-id]")];
     const metrics = rowEls.map((el) => {
@@ -245,8 +254,8 @@ export function CaptionList({ model, layout }: CaptionListProps) {
       const isNow = el.classList.contains("te-rw-now") && playing;
       const hasFocus = Boolean(activeEl && el.contains(activeEl));
       return {
-        top: r.top - rowsRect.top + scrollTop - (isSelected ? 4 : 0),
-        bottom: r.bottom - rowsRect.top + scrollTop + (isSelected ? 8 : 0),
+        top: r.top - rowsRect.top + scrollTop - curPadTop - (isSelected ? 4 : 0),
+        bottom: r.bottom - rowsRect.top + scrollTop - curPadTop + (isSelected ? 8 : 0),
         protected: isSelected || isNow || hasFocus,
       };
     });
@@ -256,72 +265,111 @@ export function CaptionList({ model, layout }: CaptionListProps) {
       return;
     }
 
+    // Track focused non-caption control inside `.te-rows` (e.g. a picture thumbnail button)
+    // so neither edge cap ever covers it while focused.
+    let activeThumb: { top: number; bottom: number } | null = null;
+    if (activeEl instanceof HTMLElement && rows.contains(activeEl) && !activeEl.closest("[data-caption-id]")) {
+      const ar = activeEl.getBoundingClientRect();
+      if (ar.height > 0) {
+        activeThumb = {
+          top: ar.top - rowsRect.top + scrollTop - curPadTop,
+          bottom: ar.bottom - rowsRect.top + scrollTop - curPadTop,
+        };
+      }
+    }
+
     const firstTop = metrics[0].top;
     const lastBottom = metrics[metrics.length - 1].bottom;
     const overflows = lastBottom > boxH + 1;
     if (!overflows) {
       setCaps((prev) => (
-        !prev.overflows && prev.up === 0 && prev.down === 0 && prev.bottomH === 0 && prev.topCutPx === 0
+        !prev.overflows && prev.up === 0 && prev.down === 0 && prev.bottomH === 0 && prev.topCutPx === 0 && prev.topPadPx === 0
           ? prev
           : NO_CAPS
       ));
       return;
     }
 
-    // Top edge: paper-coloured cap laid OVER the top of `.te-rows`
+    // Top edge: paper-coloured cap laid OVER the top of `.te-rows`.
+    // When a row right above a protected (selected/playing/focused) row is cut at the top and fewer than
+    // CAP_MIN_H pixels sit above that protected row, add `topPadPx` to `.te-rows` so the protected row
+    // stays completely clear below the 40px top cap while the cut row above is cleanly covered and counted.
     const hasUp = scrollTop > firstTop + 2;
     let topCapTotalH = 0;
+    let topPadPx = 0;
     let up = 0;
     let prevTarget: number | null = null;
     if (hasUp) {
       const baseTopEnd = scrollTop + CAP_MIN_H;
-      const topBlocked = metrics.some((m) => m.protected && m.bottom > scrollTop + 1 && m.top < baseTopEnd - 1);
-      if (!topBlocked) {
+      const protAbove = metrics.find((m) => m.protected && m.bottom > scrollTop + 1 && m.top < baseTopEnd - 1);
+      const thumbBlocksTop = Boolean(activeThumb && activeThumb.bottom > scrollTop + 1 && activeThumb.top < baseTopEnd - 1);
+      if (protAbove && !thumbBlocksTop && protAbove.top >= scrollTop - 1) {
+        topPadPx = Math.max(0, Math.ceil(baseTopEnd - protAbove.top));
+        topCapTotalH = CAP_MIN_H;
+      } else if (!protAbove && !thumbBlocksTop) {
         let extra = 0;
         const cutTop = metrics.find((m) => m.top < baseTopEnd - 1 && m.bottom > baseTopEnd + 1);
         if (cutTop && !cutTop.protected) {
           extra = Math.min(Math.ceil(cutTop.bottom - baseTopEnd), Math.max(0, boxH - CAP_MIN_H - CAP_MIN_H - 44));
         }
         const coverEnd = baseTopEnd + extra;
-        const extraBlocked = metrics.some((m) => m.protected && m.bottom > scrollTop + 1 && m.top < coverEnd - 1);
+        const extraBlocked =
+          metrics.some((m) => m.protected && m.bottom > scrollTop + 1 && m.top < coverEnd - 1)
+          || Boolean(activeThumb && activeThumb.bottom > scrollTop + 1 && activeThumb.top < coverEnd - 1);
         topCapTotalH = CAP_MIN_H + (extraBlocked ? 0 : extra);
-        const visibleTopEdge = scrollTop + topCapTotalH;
+      }
+
+      if (topCapTotalH > 0) {
+        const visibleTopEdge = scrollTop + topCapTotalH - topPadPx;
         const prevRows = metrics.filter((m) => m.top < visibleTopEdge - 1);
         up = prevRows.length;
         if (up === 0) {
           topCapTotalH = 0;
+          topPadPx = 0;
         } else {
-          const pageSpan = Math.max(80, boxH - topCapTotalH - CAP_MIN_H - 40);
-          prevTarget = metrics.find((m) => m.top >= Math.max(0, visibleTopEdge - pageSpan))?.top ?? 0;
+          // Place the last hidden row above flush at the bottom visible edge (`boxH - CAP_MIN_H`)
+          // so pressing "ก่อนหน้า" never skips a single caption going upwards.
+          const lastHiddenUp = prevRows[prevRows.length - 1];
+          const idealTop = Math.ceil(lastHiddenUp.bottom) - (boxH - CAP_MIN_H);
+          prevTarget = idealTop <= 0 ? 0 : idealTop;
         }
       }
     }
-    const visibleTop = scrollTop + topCapTotalH;
+    const visibleTop = scrollTop + topCapTotalH - topPadPx;
 
-    // Bottom edge: paper-coloured cap laid OVER the bottom of `.te-rows` reaching up to the top of the first cut row
-    const hasDown = lastBottom > scrollTop + boxH + 1;
+    // Bottom edge: paper-coloured cap laid OVER the bottom of `.te-rows` reaching up to the top of the first cut row.
+    const effectiveLastBottom = lastBottom + topPadPx;
+    const hasDown = effectiveLastBottom > scrollTop + boxH + 1;
     let bottomH = 0;
     if (hasDown) {
       const maxRowsH = Math.max(0, boxH - CAP_MIN_H);
-      const limit = scrollTop + maxRowsH;
+      const limit = scrollTop + maxRowsH - topPadPx;
       const firstCut = metrics.find((m) => m.bottom > limit + 1);
       if (!firstCut) {
         bottomH = CAP_MIN_H;
       } else if (firstCut.top < limit - 1) {
         if (firstCut.protected) {
-          const roomBelow = boxH - (firstCut.bottom - scrollTop);
+          const roomBelow = boxH - (firstCut.bottom + topPadPx - scrollTop);
           bottomH = roomBelow >= CAP_MIN_H ? Math.floor(roomBelow) : 0;
         } else if (firstCut.top > visibleTop + 40) {
-          bottomH = Math.ceil(boxH - (firstCut.top - scrollTop));
+          bottomH = Math.ceil(boxH - (firstCut.top + topPadPx - scrollTop));
         } else {
           bottomH = CAP_MIN_H;
         }
       } else {
         bottomH = CAP_MIN_H;
       }
+      // Never cover a focused picture thumbnail button with the bottom cap.
+      if (bottomH > 0 && activeThumb) {
+        const visibleBottomBase = scrollTop + boxH - bottomH - topPadPx;
+        if (activeThumb.bottom > visibleBottomBase + 1 && activeThumb.top < scrollTop + boxH - topPadPx - 1) {
+          const roomBelowThumb = boxH - (activeThumb.bottom + topPadPx - scrollTop);
+          bottomH = roomBelowThumb >= CAP_MIN_H ? Math.floor(roomBelowThumb) : 0;
+        }
+      }
     }
 
-    const visibleBottom = scrollTop + Math.max(0, boxH - bottomH);
+    const visibleBottom = scrollTop + Math.max(0, boxH - bottomH) - topPadPx;
     const hiddenBelow = bottomH > 0 ? metrics.filter((m) => m.bottom > visibleBottom + 1) : [];
     const down = hiddenBelow.length;
     const firstHiddenTop = hiddenBelow[0] ? Math.max(0, Math.floor(hiddenBelow[0].top)) : null;
@@ -331,6 +379,7 @@ export function CaptionList({ model, layout }: CaptionListProps) {
       up,
       down,
       topCutPx: topCapTotalH,
+      topPadPx,
       bottomH: down > 0 ? bottomH : 0,
       firstHiddenTop,
       prevPageTop: prevTarget !== null ? Math.max(0, Math.floor(prevTarget)) : null,
@@ -341,6 +390,7 @@ export function CaptionList({ model, layout }: CaptionListProps) {
       && prev.up === next.up
       && prev.down === next.down
       && prev.topCutPx === next.topCutPx
+      && prev.topPadPx === next.topPadPx
       && prev.bottomH === next.bottomH
       && prev.firstHiddenTop === next.firstHiddenTop
       && prev.prevPageTop === next.prevPageTop
@@ -398,11 +448,34 @@ export function CaptionList({ model, layout }: CaptionListProps) {
     measureCaps();
   };
 
+  const handleFocusInRows = (event: React.FocusEvent<HTMLDivElement>) => {
+    const rows = rowsRef.current;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (rows && target && rows.contains(target)) {
+      const rowsRect = rows.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const cur = capsRef.current;
+      const topGuard = cur.topCutPx > 0 ? cur.topCutPx : 0;
+      const botGuard = cur.bottomH > 0 ? cur.bottomH : (cur.overflows ? CAP_MIN_H : 0);
+      const safeBottom = rowsRect.bottom - botGuard;
+      const safeTop = rowsRect.top + topGuard;
+
+      if (botGuard > 0 && targetRect.bottom > safeBottom - 1) {
+        markAutoScroll();
+        rows.scrollTop += Math.ceil(targetRect.bottom - safeBottom) + 6;
+      } else if (topGuard > 0 && targetRect.top < safeTop + 1) {
+        markAutoScroll();
+        rows.scrollTop = Math.max(0, rows.scrollTop - Math.ceil(safeTop - targetRect.top) - 6);
+      }
+    }
+    measureCaps();
+  };
+
   const scrollUp = () => {
     const rows = rowsRef.current;
     if (!rows) return;
     markAutoScroll();
-    rows.scrollTop = caps.prevPageTop ?? Math.max(0, rows.scrollTop - Math.max(80, rows.clientHeight - 40));
+    rows.scrollTop = caps.prevPageTop ?? Math.max(0, rows.scrollTop - Math.max(80, rows.clientHeight - CAP_MIN_H));
     requestAnimationFrame(measureCaps);
   };
 
@@ -410,7 +483,10 @@ export function CaptionList({ model, layout }: CaptionListProps) {
     const rows = rowsRef.current;
     if (!rows) return;
     markAutoScroll();
-    rows.scrollTop = caps.firstHiddenTop ?? (rows.scrollTop + Math.max(80, rows.clientHeight - 40));
+    // Leave room for the top cap (`CAP_MIN_H`) so the first hidden row lands flush below it, never covered.
+    rows.scrollTop = caps.firstHiddenTop !== null
+      ? Math.max(0, caps.firstHiddenTop - CAP_MIN_H)
+      : (rows.scrollTop + Math.max(80, rows.clientHeight - CAP_MIN_H));
     requestAnimationFrame(measureCaps);
   };
 
@@ -421,8 +497,9 @@ export function CaptionList({ model, layout }: CaptionListProps) {
           ref={rowsRef}
           className="te-rows"
           data-overflow={caps.overflows ? "true" : undefined}
+          style={caps.topPadPx > 0 ? { paddingTop: ROWS_BASE_PAD_TOP + caps.topPadPx } : undefined}
           onScroll={handleScroll}
-          onFocusCapture={measureCaps}
+          onFocusCapture={handleFocusInRows}
           onBlurCapture={measureCaps}
         >
           <div ref={rowsInnerRef}>

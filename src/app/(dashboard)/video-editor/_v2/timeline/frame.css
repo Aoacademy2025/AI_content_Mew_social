@@ -339,6 +339,8 @@
 }
 .te-rows[data-overflow="true"] {
   padding-bottom: 88px;
+  scroll-padding-top: 44px;
+  scroll-padding-bottom: 88px;
 }
 .te-mr {
   box-sizing: border-box; flex: none; height: 40px;
