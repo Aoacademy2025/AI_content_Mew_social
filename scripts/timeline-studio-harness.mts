@@ -37,15 +37,15 @@ import { Toaster } from "sonner";
 import { usePathname, useSearchParams } from "next/navigation";
 import { PARTS, TimelineEditorPage } from "./src/app/(dashboard)/video-editor/_v2/timeline/TimelineEditorPage";
 import { ClipStage } from "./src/app/(dashboard)/video-editor/_v2/timeline/ClipStage";
-import { PhoneClipPreview } from "./src/app/(dashboard)/video-editor/_v2/timeline/phone/PhoneClipPreview";
 import { useClipSession } from "./src/app/(dashboard)/video-editor/_v2/use-clip-session";
 import { usePostPhaseEditor } from "./src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor";
 import { ClipGate } from "./src/components/clip/clip-gate";
 
-// The long waits of a page (asking how far a job is, saving once more) are eight times shorter here.
+// The long waits of a page (asking how far a job is, saving once more) are eight times shorter here. Not how long one tab
+// gives another to save (COPY_SETTLES_MS): the save itself is no faster.
 for (const name of ["setTimeout", "setInterval"]) {
   const real = window[name].bind(window);
-  window[name] = (run, ms, ...given) => real(run, ms >= 2000 && ms <= 30000 ? ms / 8 : ms, ...given);
+  window[name] = (run, ms, ...given) => real(run, ms >= 2000 && ms <= 30000 && ms !== 2500 ? ms / 8 : ms, ...given);
 }
 window.models = new Set();
 window.gone = [];
@@ -64,11 +64,13 @@ const Film = ({ session }) => {
     onSeeking={(event) => window.jumps.push(event.currentTarget.currentTime)} onError={player.onVideoError} />;
 };
 /** "film=desktop" and "film=phone" in the address: the film as the page has it there, not the plain one. */
-const FILMS = { desktop: ClipStage, phone: PhoneClipPreview };
+const FILMS = { desktop: false, phone: true };
 const Stage = (given) => {
-  const [Real] = useState(() => FILMS[new URLSearchParams(location.search).get("film")]);
+  const [film] = useState(() => new URLSearchParams(location.search).get("film"));
   window.clip = given.session;
-  return Real ? <div style={{ width: 270, height: 480 }}><Real {...given} /></div> : <Film session={given.session} />;
+  return film && film in FILMS
+    ? <div style={{ width: 270, height: 480 }}><ClipStage {...given} phone={FILMS[film]} /></div>
+    : <Film session={given.session} />;
 };
 Object.assign(PARTS, { TopBar: Probe, ClipStage: Stage, Notices: ({ model }) => { window.model = model; return <i data-notices={model.conflict ? "conflict" : ""} />; } });
 
@@ -132,7 +134,7 @@ export async function openTimelineStudio(options: { charges?: boolean } = {}) {
     });
     await land(page);
   };
-  async function visit(clip: StudioClip, { answer, open = true, film, ...options }: { answer?: Answerer; netErrors?: boolean; open?: boolean; film?: "desktop" | "phone" } = {}): Promise<Visit> {
+  async function visit(clip: StudioClip, { answer, open = true, film, ...options }: { answer?: Answerer; netErrors?: boolean; open?: boolean; film?: "desktop" | "phone"; beside?: Page } = {}): Promise<Visit> {
     const opened = await harness.open("ready", { answer: answer ?? clip.answer, size: [1440, 900], ...options });
     const { page } = opened;
     await studio.serveMedia(page);

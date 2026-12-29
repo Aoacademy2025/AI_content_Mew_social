@@ -559,7 +559,7 @@ export function PicturePanel(props: PanelProps) {
     return <Choices key={model.projectId + ":" + picture.chosen.window.index} {...props} chosen={picture.chosen} />;
   }
   return <section className="te-tools" data-phone={props.phone || undefined} aria-label="ภาพ">
-    <h2>ภาพ</h2>
+    <div className="te-tools-head"><h2>ภาพ</h2></div>
     <p>{picture.right.reason ?? (picture.windows.length ? "เลือกภาพที่จะแก้" : "คลิปนี้ไม่มีภาพ")}</p>
     {picture.right.available && <div className="te-tools-row te-options">
       {model.rows.pictures.cards.map((card, i) => <button key={card.id} type="button" ref={i === 0 ? first : null}

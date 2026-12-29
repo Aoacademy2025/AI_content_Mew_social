@@ -195,6 +195,8 @@ export type OpenOptions = ClipChange & {
   answer?: Answerer;
   /** Requests may fail: the browser's own lines about it are no fault. */
   netErrors?: boolean;
+  /** A second tab of the same browser: this page's storage and server. Its requests are among that page's. */
+  beside?: Page;
 };
 export type OpenClip = {
   page: Page;
@@ -263,11 +265,11 @@ export async function openHarness({ view, frame = false, stubs = {} }: HarnessOp
 
   async function open(sample: ClipSampleName, options: OpenOptions = {}): Promise<OpenClip> {
     const id = String(count += 1);
-    const { size = CLIP_SIZES[0], frame: framed = frame, moving, answer, netErrors, ...over } = options;
+    const { size = CLIP_SIZES[0], frame: framed = frame, moving, answer, netErrors, beside, ...over } = options;
     const requests: Request[] = [];
     worlds.set(id, { answer, requests });
-    const context = await browser.createBrowserContext();
-    await context.setCookie({ name: "case", value: id, domain: "127.0.0.1", path: "/" });
+    const context = beside?.browserContext() ?? await browser.createBrowserContext();
+    if (!beside) await context.setCookie({ name: "case", value: id, domain: "127.0.0.1", path: "/" });
     const page = await context.newPage();
     page.setDefaultTimeout(PATIENCE_MS);
     const problems: string[] = [];
@@ -305,7 +307,7 @@ export async function openHarness({ view, frame = false, stubs = {} }: HarnessOp
       close: async () => {
         assert.deepEqual(problems, [], "errors in the browser");
         worlds.delete(id);
-        await context.close();
+        await (beside ? page : context).close();
       },
     };
   }

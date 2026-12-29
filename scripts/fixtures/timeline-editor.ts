@@ -387,6 +387,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
   /** The model is another one only when the red line changed what can be pressed. */
   let pressed = "";
   let seekingFilm = false;
+  let filmAimMs: number | null = null;
   /** One jump at a time: Chrome never arrives when a film is sent somewhere else and back while it is still on its way. */
   const windFilm = () => {
     const film = videoRef.current;
@@ -396,17 +397,34 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
       film.addEventListener("seeked", windFilm, { once: true });
       return;
     }
-    if (Math.abs(film.currentTime - timeMs / 1_000) > 0.01) {
+    const target = filmAimMs ?? timeMs;
+    if (Math.abs(film.currentTime - target / 1_000) > 0.01) {
+      const sent = target;
       seekingFilm = true;
-      film.addEventListener("seeked", () => { seekingFilm = false; windFilm(); }, { once: true });
-      film.currentTime = timeMs / 1_000;
+      film.addEventListener(
+        "seeked",
+        () => {
+          seekingFilm = false;
+          if (filmAimMs === sent) {
+            filmAimMs = null;
+            return;
+          }
+          windFilm();
+        },
+        { once: true },
+      );
+      film.currentTime = target / 1_000;
     } else {
       seekingFilm = false;
+      filmAimMs = null;
     }
   };
   const stand = (ms: number, wind: boolean) => {
     timeMs = Math.round(Math.max(0, Math.min(endMs(), ms)));
-    if (wind) windFilm();
+    if (wind) {
+      filmAimMs = timeMs;
+      windFilm();
+    }
     listeners.forEach((listener) => listener());
     draw();
   };

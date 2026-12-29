@@ -123,7 +123,7 @@ export const Timeline = memo(function Timeline({ model, phone, rows }: TimelineP
         </div>
       </div>
       {phone && <div className="tr-line" ref={line} />}
-      {narrow && caption && !playing && <span className="tr-short" data-te-dots
+      {narrow && caption && !playing && <span className="tr-short" data-te-small data-te-dots
         style={{ left: limit(pixel(a, caption.startMs) - scroll + 14, 0, width - 152) }}>
         {caption.text || "ซับว่าง"} · {((caption.endMs - caption.startMs) / 1000).toFixed(1)} วิ
       </span>}

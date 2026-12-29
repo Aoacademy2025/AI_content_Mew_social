@@ -123,17 +123,17 @@ import {
   type PendingBrollApply,
 } from "@/lib/broll-apply-recovery";
 import { FREE_RERENDERS_USED_CODE, RERENDER_NOT_FREE_CODE } from "@/lib/rerender-skip-budget";
+import { addCopy, browserCopies, sameCopy } from "./browser-copies";
 import { PENDING_EDIT_BANNER_TEXT, type WebPendingEdit, type WebPendingEditDraft } from "./pending-edit-view";
 import {
   SUBTITLE_DRAFT_DEBOUNCE_MS,
   SUBTITLE_DRAFT_RESTORE_COPY,
+  SUBTITLE_DRAFT_STORAGE_PREFIX,
   SUBTITLE_DRAFT_VERSION,
   clearSubtitleDraft,
   cloneSubtitleDraftState,
   decidePendingEditResyncAction,
   hasUnsavedSubtitleChanges,
-  isForDetailedEditor,
-  joinSubtitleDrafts,
   readSubtitleDraft,
   rekeySubtitleDraft,
   safeSubtitleDraftStorage,
@@ -195,6 +195,8 @@ export type PendingBrollIntent = "export" | "new-project";
 
 const SUBTITLE_CONFLICT_TEXT = 'ซับคลิปนี้ถูกแก้จากที่อื่น โหลดฉบับล่าสุดให้แล้ว ถ้าจะใช้ที่เพิ่งแก้ในหน้านี้ กด "กู้คืนการแก้ไข"';
 const DETAILED_WAITS_TEXT = "การแก้จากหน้าปรับแบบละเอียดยังไม่ได้บันทึก เก็บไว้ในเครื่องนี้";
+/** Longer than a save takes. Until then a copy that another tab has just written may only be on its way to the server. */
+const COPY_SETTLES_MS = 2_500;
 /** One toast at a time says what stops a save or an export. */
 const SUBTITLE_NOTICE = { id: "editor-subtitle-notice" };
 
@@ -235,9 +237,6 @@ export type ClipWork = {
 };
 /** `windows`: whole changes for some of them. `null`: nothing waits there. */
 export type ClipWorkParts = Partial<Omit<ClipWork, "windows">> & { windows?: { index: number; edit: WindowEdit | null }[] };
-
-/** Where a browser keeps this copy. */
-const placeOf = (copy: UnsavedPictures) => (isForDetailedEditor(copy) ? "detailed" : "ordinary");
 
 type ClipRefusal = Extract<ClipExportResult, { ok: false }>;
 const refusal = (code: ClipExportCode, message?: unknown): ClipRefusal => ({ ok: false, code, message: customerSentence(message) });
@@ -611,8 +610,15 @@ export function usePostPhaseEditor(
   const [restorableSubtitleDraft, setRestorableSubtitleDraft] = useState<StoredSubtitleDraft | null>(null);
   const restorableSubtitleDraftRef = useRef<StoredSubtitleDraft | null>(null);
   restorableSubtitleDraftRef.current = restorableSubtitleDraft;
+  /** The copies the detailed editor may touch. The other pages have their one ordinary copy. */
+  const [copies] = useState(() => browserCopies(safeSubtitleDraftStorage));
+  /** Another tab changed what the banner offers. "again": and the person had answered the old question. */
+  const [offerChanged, setOfferChanged] = useState<"changed" | "again" | null>(null);
+  const offerChangedRef = useRef(offerChanged);
   /** On every page but the detailed editor: what waits in this browser for that one (`isForDetailedEditor`). */
   const [detailedCopy, setDetailedCopy] = useState<StoredSubtitleDraft | null>(null);
+  /** The order that was let go here while its pictures found no other place yet (`letOrderGo`). */
+  const leftOrderRef = useRef<string | null>(null);
   const dismissedRestorableDraftRef = useRef(false);
   const hasEditedSubtitlesInSessionRef = useRef(false);
   const activeDraftJobIdRef = useRef<string | null>(job.jobId);
@@ -1038,39 +1044,88 @@ export function usePostPhaseEditor(
     return { ...words, ...(nothing ? {} : { unsavedPictures }), ...(onlyPictures ? { onlyPictures } : {}) };
   }
 
+  /** The clip whose copies these are: the one on screen, or another video of it. */
+  function copyScope(jobId = activeDraftJobIdRef.current ?? currentApplyOwnerRef.current.jobId): SubtitleDraftScope {
+    const { accountId, projectId } = currentApplyOwnerRef.current;
+    return { accountId, projectId, jobId };
+  }
+
   function writeBrowserCopy(scope: SubtitleDraftScope) {
     const copy = browserCopy();
-    if (copy) writeSubtitleDraft(safeSubtitleDraftStorage(), scope, copy, Date.now(), { alone: picturesAreFree });
-    else if (savePictures && hasEditedSubtitlesInSessionRef.current) clearCopies(scope);
+    if (!clip?.detailed) {
+      if (copy) writeSubtitleDraft(safeSubtitleDraftStorage(), scope, copy);
+      else if (savePictures && hasEditedSubtitlesInSessionRef.current) clearCopies(scope);
+      return;
+    }
+    const kept = !copy || copies.keep(scope, copy);
+    if (!copy) copies.clear();
+    if (kept && !copies.holdsMore(scope)) clearLeftOrder();
+    askAgain();
   }
 
   /** The copies this page may clear. What waits for the detailed editor is cleared there, or by "throw it away". */
   function clearCopies(scope: SubtitleDraftScope) {
-    clearSubtitleDraft(safeSubtitleDraftStorage(), scope);
-    if (clip?.detailed) clearSubtitleDraft(safeSubtitleDraftStorage(), { ...scope, detailed: true });
+    if (clip?.detailed) copies.clear();
+    else clearSubtitleDraft(safeSubtitleDraftStorage(), scope);
   }
 
-  /** The copies this page may offer, the one to ask about first. In the detailed editor there can be two: its own, and
-   *  what a clip page could not save since. Asked in that order the later one wins. */
-  function copiesToOffer(jobId: string | null | undefined): StoredSubtitleDraft[] {
-    const owner = currentApplyOwnerRef.current;
-    const read = (detailed: boolean) => readSubtitleDraft(safeSubtitleDraftStorage(), { accountId: owner.accountId, projectId: owner.projectId, jobId, detailed });
-    return [clip?.detailed ? read(true) : null, read(false)].filter((copy) => copy !== null);
+  function offer(copy: StoredSubtitleDraft | null, changed: typeof offerChanged = null) {
+    restorableSubtitleDraftRef.current = copy;
+    setRestorableSubtitleDraft(copy);
+    offerChangedRef.current = changed;
+    setOfferChanged(changed);
+  }
+
+  /** The detailed editor: the banner asks about the oldest copy that says anything new, beside the server and `shown`. */
+  function askAgain(shown: SubtitleDraftState = currentSubtitleStateRef.current) {
+    const waiting = copies.waiting(copyScope());
+    const says = waiting.filter((copy) => isWorthOffering(copy, subtitleBaselineRef.current, shown));
+    const asked = restorableSubtitleDraftRef.current;
+    const isAsked = (copy: StoredSubtitleDraft) => sameCopy(copy, asked);
+    if (says.some(isAsked) || (!asked && !says.length)) return;
+    offer(says[0] ?? null, asked && !waiting.some(isAsked) ? "changed" : null);
+  }
+
+  /** The server has these: nobody needs to be asked about them. */
+  function releaseSavedCopies() {
+    for (const one of copies.waiting(copyScope())) if (!isWorthOffering(one, subtitleBaselineRef.current)) copies.answer(copyScope(), one);
+  }
+
+  /** Whether the answer is one to what is there now. Else nothing may be done with it: another tab has dealt with that copy,
+   *  or has changed it, and then the person is asked anew. The first press after a change may still mean the old question. */
+  function takesAnswer(asked: StoredSubtitleDraft): boolean {
+    if (!clip?.detailed || (offerChangedRef.current !== "changed" && copies.answer(copyScope(), asked))) return true;
+    askAgain();
+    offer(restorableSubtitleDraftRef.current, "again");
+    return false;
+  }
+
+  /** The clip has a new video, and everything that is kept goes along. */
+  function takeCopiesAlong(from: string | null, to: string) {
+    const { accountId, projectId } = currentApplyOwnerRef.current;
+    cancelSubtitleDraftWrite();
+    copies.carry({ accountId, projectId }, from, to);
+    activeDraftJobIdRef.current = to;
+    const copy = browserCopy();
+    if (from && from !== to) {
+      if (copy) copies.keep(copyScope(), copy);
+      else copies.clear();
+    }
+    askAgain();
   }
 
   /** Looks again what waits for the detailed editor. */
   function findDetailedCopy() {
     if (clip?.detailed) return;
-    const { accountId, projectId, jobId } = currentApplyOwnerRef.current;
-    setDetailedCopy(readSubtitleDraft(safeSubtitleDraftStorage(), { accountId, projectId, jobId: activeDraftJobIdRef.current ?? jobId, detailed: true }));
+    const left = leftOrder();
+    if (left && keepForDetailedEditor(left)) clearLeftOrder();
+    setDetailedCopy(readSubtitleDraft(safeSubtitleDraftStorage(), { ...copyScope(), detailed: true }) ?? (left && copyOfOrder(left)));
   }
 
   function flushSubtitleDraftNow(overrideJobId?: string | null) {
     cancelSubtitleDraftWrite();
-    if (restorableSubtitleDraftRef.current) return;
-    const owner = currentApplyOwnerRef.current;
-    const targetJobId = overrideJobId ?? activeDraftJobIdRef.current ?? owner.jobId;
-    writeBrowserCopy({ accountId: owner.accountId, projectId: owner.projectId, jobId: targetJobId });
+    if (restorableSubtitleDraftRef.current && !clip?.detailed) return;
+    writeBrowserCopy(copyScope(overrideJobId ?? undefined));
   }
 
   /** `pictures`, with the project's own headline, logo and music where no agent's draft holds them. */
@@ -1093,18 +1148,14 @@ export function usePostPhaseEditor(
     });
   }
 
-  /** `only`: this place, because what is in the other one was not asked about or not saved yet. */
-  function clearStoredSubtitleDraft(jobIds: Array<string | null | undefined>, only?: "ordinary" | "detailed") {
+  function clearStoredSubtitleDraft(jobIds: Array<string | null | undefined>) {
     cancelSubtitleDraftWrite();
-    const owner = currentApplyOwnerRef.current;
     const seen = new Set<string>();
     for (const rawId of jobIds) {
       const id = typeof rawId === "string" ? rawId.trim() : "";
       if (!id || seen.has(id)) continue;
       seen.add(id);
-      const scope = { accountId: owner.accountId, projectId: owner.projectId, jobId: id };
-      if (only) clearSubtitleDraft(safeSubtitleDraftStorage(), { ...scope, detailed: only === "detailed" });
-      else clearCopies(scope);
+      clearCopies(copyScope(id));
     }
   }
 
@@ -1186,13 +1237,11 @@ export function usePostPhaseEditor(
   /** Shows the banner with this copy, and keeps it in the browser: the creator is told why. */
   function offerCopy(copy: StoredSubtitleDraft) {
     cancelSubtitleDraftWrite();
-    const { current: before } = restorableSubtitleDraftRef;
     // Without room in the browser's storage the banner still holds it while this page is open.
-    writeSubtitleDraft(safeSubtitleDraftStorage(), {
-      accountId: currentApplyOwnerRef.current.accountId, projectId: currentApplyOwnerRef.current.projectId, jobId: copy.jobId,
-    }, copy, Date.now(), { alone: picturesAreFree && before !== null && !isForDetailedEditor(before) });
-    restorableSubtitleDraftRef.current = copy;
-    setRestorableSubtitleDraft(copy);
+    if (clip?.detailed) copies.leave(copyScope(copy.jobId), copy);
+    else writeSubtitleDraft(safeSubtitleDraftStorage(), copyScope(copy.jobId), copy);
+    if (clip?.detailed) askAgain();
+    else offer(copy);
     toast(SUBTITLE_CONFLICT_TEXT, SUBTITLE_NOTICE);
   }
 
@@ -1214,17 +1263,46 @@ export function usePostPhaseEditor(
       inOneRender(new Map([...windows, ...(draftEdits as [number, WindowEdit][])]), brollTransition ?? transition));
   }
 
-  /** Nothing came of it: what only this browser has of it waits for the detailed editor. */
-  function keepForDetailedEditor(operation: PendingBrollApply) {
+  /** That, as a copy for the detailed editor. Without the words, so that it needs little more room than the order. */
+  function copyOfOrder(operation: PendingBrollApply): StoredSubtitleDraft | null {
     const lost = onlyInOrder(operation);
-    if (lost) {
-      const { accountId, projectId } = currentApplyOwnerRef.current;
-      const copy = copyOf(subtitleBaselineRef.current, { onlyPictures: true, unsavedPictures: { ...lost, freeOnly: true } });
-      const scope = { accountId, projectId, jobId: copy.jobId, detailed: true };
-      const waits = readSubtitleDraft(safeSubtitleDraftStorage(), scope);
-      writeSubtitleDraft(safeSubtitleDraftStorage(), scope, waits ? joinSubtitleDrafts(waits, copy) : copy);
+    return lost && copyOf({ ...subtitleBaselineRef.current, captions: [], overrides: {} }, { onlyPictures: true, unsavedPictures: { ...lost, freeOnly: true } });
+  }
+
+  /** What only this browser has of such an order waits for the detailed editor. False: there is no place for it now. */
+  function keepForDetailedEditor(operation: PendingBrollApply): boolean {
+    const copy = copyOfOrder(operation);
+    return !copy || addCopy(safeSubtitleDraftStorage(), copyScope(), copy);
+  }
+
+  /** Nothing comes of this order. An order of the detailed editor leaves the journal only when the server has its pictures
+   *  or a copy in this browser does. Until then it stays there (`leftOrder`): it stands in nobody's way, and is tried
+   *  again. False: the journal cannot be changed. */
+  function letOrderGo(operation: PendingBrollApply): boolean {
+    if (!clip?.detailed && !isDetailedOrder(operation)) {
+      if (!clearPendingBrollApply(brollStorage(), operation)) return false;
+      pendingApplyRef.current = null;
+      return true;
     }
-    findDetailedCopy();
+    pendingApplyRef.current = null;
+    leftOrderRef.current = operation.idempotencyKey;
+    if (clip?.detailed) writeBrowserCopy(copyScope());
+    else findDetailedCopy();
+    const left = leftOrder();
+    // Found again later it is one that never went out: nobody asks for its job, and no other page sends it.
+    if (left) writePendingBrollApply(brollStorage(), { ...left, jobId: null, expectedPendingRevision: "unsent", thenMakeFile: undefined });
+    return true;
+  }
+  function leftOrder(): PendingBrollApply | null {
+    const { accountId, projectId } = currentApplyOwnerRef.current;
+    if (!leftOrderRef.current || !accountId || !projectId) return null;
+    const saved = readPendingBrollApply(brollStorage(), accountId, projectId);
+    return saved.kind === "found" && saved.operation.idempotencyKey === leftOrderRef.current ? saved.operation : null;
+  }
+  function clearLeftOrder() {
+    const left = leftOrder();
+    if (left) clearPendingBrollApply(brollStorage(), left);
+    leftOrderRef.current = null;
   }
 
   /** What is on screen, on top of the draft revision this page knows. */
@@ -1257,6 +1335,7 @@ export function usePostPhaseEditor(
         subtitleBaselineRef.current = saved;
         hasUnsavedSubtitleEditsRef.current = hasUnsavedSubtitleChanges(currentSubtitleStateRef.current, saved);
         setSubtitleBaseline(saved);
+        if (clip?.detailed) releaseSavedCopies();
       },
       onConflict: (error) => {
         if (!mountedRef.current) return false;
@@ -1384,6 +1463,7 @@ export function usePostPhaseEditor(
     historyRef.current = { past: [], future: [] };
     dismissedRestorableDraftRef.current = false;
     hasEditedSubtitlesInSessionRef.current = false;
+    copies.forget();
     saveConflictRef.current = "none";
     if (sameBase) return;
     appliedPendingMediaRef.current = new Map();
@@ -1412,7 +1492,9 @@ export function usePostPhaseEditor(
 
     const storage = safeSubtitleDraftStorage();
     const previousJobId = activeDraftJobIdRef.current;
-    if (!ownerChanged && previousJobId && job.jobId && previousJobId !== job.jobId) {
+    if (clip?.detailed && job.jobId) {
+      takeCopiesAlong(previousJobId, job.jobId);
+    } else if (!ownerChanged && previousJobId && job.jobId && previousJobId !== job.jobId) {
       const copy = browserCopy();
       if (copy && !restorableSubtitleDraftRef.current) {
         cancelSubtitleDraftWrite();
@@ -1422,9 +1504,9 @@ export function usePostPhaseEditor(
           { accountId, projectId, jobId: job.jobId },
           copy,
           Date.now(),
-          prevKey ? { preserveKeys: [prevKey], alone: picturesAreFree } : undefined,
+          prevKey ? { preserveKeys: [prevKey] } : undefined,
         );
-        if (wrote) clearCopies({ accountId, projectId, jobId: previousJobId });
+        if (wrote) clearSubtitleDraft(storage, { accountId, projectId, jobId: previousJobId });
       } else {
         rekeySubtitleDraft(storage, { accountId, projectId }, previousJobId, job.jobId);
       }
@@ -1441,7 +1523,12 @@ export function usePostPhaseEditor(
     const finishedFrom = pendingBroll.kind === "found"
       && pendingBroll.operation.jobId === job.jobId
       && pendingBroll.operation.sourceJobId !== job.jobId ? pendingBroll.operation.sourceJobId : null;
+    if (clip?.detailed) {
+      if (finishedFrom) takeCopiesAlong(finishedFrom, job.jobId);
+      return;
+    }
     if (finishedFrom) rekeySubtitleDraft(storage, { accountId, projectId }, finishedFrom, job.jobId, true);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- what waits in the browser is only known by looking
     findDetailedCopy();
     if (wordsAreUnsaved() || dismissedRestorableDraftRef.current) return;
 
@@ -1449,15 +1536,8 @@ export function usePostPhaseEditor(
       rekeySubtitleDraft(storage, { accountId, projectId }, finishedFrom, job.jobId);
     }
 
-    const stored = copiesToOffer(job.jobId)
-      .find((copy) => isWorthOffering(copy, subtitleBaselineRef.current, currentSubtitleStateRef.current));
-    if (stored) {
-      restorableSubtitleDraftRef.current = stored;
-      setRestorableSubtitleDraft(stored);
-    } else {
-      restorableSubtitleDraftRef.current = null;
-      setRestorableSubtitleDraft(null);
-    }
+    const stored = readSubtitleDraft(storage, { accountId, projectId, jobId: job.jobId });
+    offer(stored && isWorthOffering(stored, subtitleBaselineRef.current, currentSubtitleStateRef.current) ? stored : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the helpers read refs
   }, [accountId, projectId, job.jobId, opening]);
 
@@ -1467,10 +1547,11 @@ export function usePostPhaseEditor(
   const savedBaseline = savePictures ? subtitleBaseline : null;
 
   // Debounced per-job localStorage autosave whenever post-phase subtitle state differs from
-  // the loaded baseline. Never overwrites a pending un-restored draft awaiting user choice.
+  // the loaded baseline. Never overwrites a pending un-restored draft awaiting user choice
+  // (the detailed editor keeps its own work beside that one: `browserCopies`).
   useEffect(() => {
     if (!accountId || !projectId || !job.jobId) return;
-    if (restorableSubtitleDraft !== null) return;
+    if (restorableSubtitleDraft !== null && !clip?.detailed) return;
     if (hasUnsavedSubtitleEdits) {
       hasEditedSubtitlesInSessionRef.current = true;
       cancelSubtitleDraftWrite();
@@ -1482,11 +1563,9 @@ export function usePostPhaseEditor(
     }
     if (hasEditedSubtitlesInSessionRef.current) {
       cancelSubtitleDraftWrite();
-      clearCopies({
-        accountId,
-        projectId,
-        jobId: activeDraftJobIdRef.current ?? job.jobId,
-      });
+      const scope = { accountId, projectId, jobId: activeDraftJobIdRef.current ?? job.jobId };
+      if (clip?.detailed) writeBrowserCopy(scope);
+      else clearCopies(scope);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the helpers read refs
   }, [accountId, projectId, job.jobId, currentSubtitleState, hasUnsavedSubtitleEdits, restorableSubtitleDraft, applying, savedBaseline]);
@@ -1532,8 +1611,10 @@ export function usePostPhaseEditor(
     ? hasUnsavedSubtitleEdits || (!savesTransition && brollTransitionDraft !== (pendingDraft?.brollTransition ?? null))
     : hasUnsavedChanges;
   useEffect(() => {
-    if (!leavingLosesChanges) return;
+    if (!leavingLosesChanges && !clip?.detailed) return;
     const warnAboutUnsavedChanges = (event: BeforeUnloadEvent) => {
+      // Something the person is still asked about may be held by this page only.
+      if (!leavingLosesChanges && !copies.holdsMore(copyScope())) return;
       flushSubtitleDraftNow();
       event.preventDefault();
       event.returnValue = "";
@@ -1542,12 +1623,12 @@ export function usePostPhaseEditor(
       flushSubtitleDraftNow();
     };
     window.addEventListener("beforeunload", warnAboutUnsavedChanges);
-    window.addEventListener("pagehide", persistOnPageHide);
+    if (leavingLosesChanges) window.addEventListener("pagehide", persistOnPageHide);
     return () => {
       window.removeEventListener("beforeunload", warnAboutUnsavedChanges);
       window.removeEventListener("pagehide", persistOnPageHide);
     };
-  }, [leavingLosesChanges]);
+  }, [leavingLosesChanges, clip?.detailed]);
 
   function commitWindowEdits(next: Map<number, WindowEdit>) {
     if (pendingApplyRef.current) return;
@@ -1776,16 +1857,18 @@ export function usePostPhaseEditor(
       toast.error("กู้สถานะ B-roll ไม่ได้ กรุณาเปิดหน้านี้อีกครั้งก่อนสั่งงานใหม่");
       return null;
     }
+    /** Let go here before, and in the journal for want of another place: it is no order of this press. */
+    const left = leftOrder();
+    if (left) saved = { kind: "empty" };
     let operation: PendingBrollApply;
     /** Clip pages: nothing will come of the sent change. It is let go, so that a press can start afresh. */
     const letGo = (why: ClipRefusal, onAnotherVideo = false) => {
-      clearPendingBrollApply(storage, operation);
+      // What a job has taken over is in a video of the clip, though not in the newest.
+      const release = () => (onAnotherVideo && operation.jobId ? clearPendingBrollApply(storage, operation) : letOrderGo(operation));
+      if (!clip?.detailed) release();
       pendingApplyRef.current = null;
       setApplyingWindows(null);
-      if (isDetailedOrder(operation)) {
-        // What a job has taken over is in a video of the clip, though not in the newest.
-        if (!onAnotherVideo || !operation.jobId) keepForDetailedEditor(operation);
-      } else if (onAnotherVideo) {
+      if (onAnotherVideo && !isDetailedOrder(operation)) {
         // Its pictures were chosen for a video that is not the clip any more.
         const { pictures: held = NO_PICTURES } = currentSubtitleStateRef.current;
         const { pictures: known = NO_PICTURES } = subtitleBaselineRef.current;
@@ -1794,10 +1877,11 @@ export function usePostPhaseEditor(
           holdPictures({ ...there!, overlays: held.overlays }, known);
           // The server never had them.
           const lost = operation.jobId ? null : picturesDiff(there!, here!);
-          if (lost) offerCopy(withLost(restorableSubtitleDraftRef.current, lost));
+          if (lost) offerCopy(withLost(clip?.detailed ? null : restorableSubtitleDraftRef.current, lost));
         } else setWindowEditsState(webPendingWindowEdits(pendingDraft));
         if (!savesTransition) setBrollTransitionDraft(pendingDraft?.brollTransition ?? null);
       }
+      if (clip?.detailed) release();
       applyRefusalRef.current = why;
       return null;
     };
@@ -1844,7 +1928,8 @@ export function usePostPhaseEditor(
         ...(thenMakeFileRef.current ? { thenMakeFile: true as const } : {}),
         ...(picturesAreFree ? { mustBeFree: true as const } : {}),
       };
-      if (!writePendingBrollApply(storage, operation)) {
+      // The detailed editor has the pictures of the one that was left on screen, so they are in this one.
+      if ((left && (clip?.detailed ? copies.holdsMore(copyScope()) : !keepForDetailedEditor(left))) || !writePendingBrollApply(storage, operation)) {
         toast.error("บันทึกสถานะ B-roll ไม่ได้ กรุณาลองอีกครั้ง");
         return null;
       }
@@ -1887,10 +1972,9 @@ export function usePostPhaseEditor(
         if (!saved && clip) return letGo(refusal("stale_revision"));
         if (!saved) {
           // A newer version of the subtitles is loading. The staged B-roll edits stay.
-          if (!clearPendingBrollApply(storage, operation)) {
+          if (!letOrderGo(operation)) {
             throw new Error("กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll");
           }
-          pendingApplyRef.current = null;
           setApplyingWindows(null);
           return null;
         }
@@ -1932,7 +2016,7 @@ export function usePostPhaseEditor(
           && updateOperation({ ...operation, expectedPendingRevision: pendingRevisionRef.current ?? null }))) {
           // Nothing was sent, and there is no journal to ask for the result with, or no longer
           // the video these edits were made on.
-          clearPendingBrollApply(storage, operation);
+          letOrderGo(operation);
           pendingApplyRef.current = null;
           setApplyingWindows(null);
           applyRefusalRef.current = refusal("failed");
@@ -1974,12 +2058,10 @@ export function usePostPhaseEditor(
           // Chosen in the detailed editor: refused rather than charged, here as well.
           const notFree = res.status === 409 && (comesLater(d?.error) || d?.error === RERENDER_NOT_FREE_CODE);
           if ([400, 403, 404, 422].includes(res.status) || staleRevision || notFree) {
-            if (!clearPendingBrollApply(storage, operation)) {
+            if (!letOrderGo(operation)) {
               throw new Error("กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll");
             }
-            pendingApplyRef.current = null;
             setApplyingWindows(null);
-            if (isDetailedOrder(operation)) keepForDetailedEditor(operation);
             applyRefusalRef.current = refusal("stale_revision");
             if (staleRevision) {
               saveConflictRef.current = "open";
@@ -2087,7 +2169,9 @@ export function usePostPhaseEditor(
           const draftStorage = safeSubtitleDraftStorage();
           const previousDraftJobId = activeDraftJobIdRef.current;
           const copy = browserCopy();
-          if (copy && !restorableSubtitleDraftRef.current) {
+          if (clip?.detailed) {
+            for (const from of new Set([previousDraftJobId, operation.sourceJobId])) takeCopiesAlong(from, newJobId);
+          } else if (copy && !restorableSubtitleDraftRef.current) {
             cancelSubtitleDraftWrite();
             const preserveKeys = [operation.sourceJobId, previousDraftJobId]
               .map((id) => subtitleDraftKey({ accountId, projectId, jobId: id }))
@@ -2097,34 +2181,29 @@ export function usePostPhaseEditor(
               { accountId, projectId, jobId: newJobId },
               copy,
               Date.now(),
-              preserveKeys.length > 0 ? { preserveKeys, alone: picturesAreFree } : undefined,
+              preserveKeys.length > 0 ? { preserveKeys } : undefined,
             );
             if (wroteAdopted) {
               if (operation.sourceJobId && operation.sourceJobId !== newJobId) {
-                clearCopies({ accountId, projectId, jobId: operation.sourceJobId });
+                clearSubtitleDraft(draftStorage, { accountId, projectId, jobId: operation.sourceJobId });
               }
               if (
                 previousDraftJobId
                 && previousDraftJobId !== newJobId
                 && previousDraftJobId !== operation.sourceJobId
               ) {
-                clearCopies({ accountId, projectId, jobId: previousDraftJobId });
+                clearSubtitleDraft(draftStorage, { accountId, projectId, jobId: previousDraftJobId });
               }
             }
           } else {
-            rekeySubtitleDraft(
+            const migrated = rekeySubtitleDraft(
               draftStorage,
               { accountId, projectId },
               operation.sourceJobId,
               newJobId,
             );
-            if (clip?.detailed) rekeySubtitleDraft(draftStorage, { accountId, projectId }, operation.sourceJobId, newJobId, true);
-            const migrated = dismissedRestorableDraftRef.current ? undefined : copiesToOffer(newJobId)
-              .find((one) => isWorthOffering(one, subtitleBaselineRef.current, currentSubtitleStateRef.current));
-            if (migrated) {
-              restorableSubtitleDraftRef.current = migrated;
-              setRestorableSubtitleDraft(migrated);
-            }
+            if (migrated && !dismissedRestorableDraftRef.current
+              && isWorthOffering(migrated, subtitleBaselineRef.current, currentSubtitleStateRef.current)) offer(migrated);
           }
           activeDraftJobIdRef.current = newJobId;
           if (!clip?.detailed) {
@@ -2164,6 +2243,7 @@ export function usePostPhaseEditor(
           }
           toast.success("อัปเดตวิดีโอแล้ว");
           pendingApplyRef.current = null;
+          leftOrderRef.current = null;
           setApplyingWindows(null);
           const applied: BrollExportSource = {
             jobId: newJobId,
@@ -2184,12 +2264,10 @@ export function usePostPhaseEditor(
           return applied;
         }
         if (p.status === "failed" || p.status === "canceled") {
-          if (!clearPendingBrollApply(storage, operation)) {
+          if (!letOrderGo(operation)) {
             throw new Error("กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll");
           }
-          pendingApplyRef.current = null;
           setApplyingWindows(null);
-          if (isDetailedOrder(operation)) keepForDetailedEditor(operation);
           // Somebody else wrote before the pictures were in: the worker leaves a clip alone that is no longer the newest.
           const newerWaits = Boolean(clip) && p.errorCode === "stale_revision";
           applyRefusalRef.current = newerWaits ? refusal("stale_revision")
@@ -2303,6 +2381,7 @@ export function usePostPhaseEditor(
       && current.idempotencyKey === saved.operation.idempotencyKey
       ? current : saved.operation;
     pendingApplyRef.current = operation;
+    leftOrderRef.current = null;
     const own = !isDetailedOrder(operation);
     if (own && !savesTransition) setBrollTransitionDraft(operation.brollTransition ?? null);
     if (own && !savePictures) setWindowEditsState(new Map(operation.draftEdits as [number, WindowEdit][]));
@@ -2796,26 +2875,28 @@ export function usePostPhaseEditor(
       historyRef.current = { past: [], future: [] };
       syncHistoryCounts(historyRef.current);
     }
-    const { accountId, projectId, jobId } = currentApplyOwnerRef.current;
-    const scope = { accountId, projectId, jobId: activeDraftJobIdRef.current ?? jobId };
-    const stored = forced || dismissedRestorableDraftRef.current ? [] : copiesToOffer(scope.jobId);
-    const banner = restorableSubtitleDraftRef.current;
-    const ownCopy = !banner && forced && own ? copyOf(own, {}) : null;
+    const scope = copyScope();
     const isNews = (one: StoredSubtitleDraft) => isWorthOffering(one, subtitleBaselineRef.current, currentSubtitleStateRef.current);
-    const kept = banner ?? ownCopy ?? stored.find(isNews) ?? stored[0] ?? null;
+    const banner = clip?.detailed ? null : restorableSubtitleDraftRef.current;
+    const ownCopy = !banner && forced && own ? copyOf(own, {}) : null;
+    if (clip?.detailed) {
+      const gaveWay = lost ? withLost(ownCopy, lost) : ownCopy;
+      if (gaveWay && isNews(gaveWay)) offerCopy(gaveWay);
+      releaseSavedCopies();
+      writeBrowserCopy(scope);
+      return;
+    }
+    const stored = forced || dismissedRestorableDraftRef.current ? null : readSubtitleDraft(safeSubtitleDraftStorage(), scope);
+    const kept = banner ?? ownCopy ?? stored;
     const copy = lost ? withLost(kept, lost) : kept;
     if (copy && isNews(copy)) {
       if (lost || ownCopy) offerCopy(copy);
-      else {
-        restorableSubtitleDraftRef.current = copy;
-        setRestorableSubtitleDraft(copy);
-      }
+      else offer(copy);
       return;
     }
     // The server has this copy: nothing is left to restore.
-    for (const one of stored) if (!isWorthOffering(one, subtitleBaselineRef.current)) clearStoredSubtitleDraft([scope.jobId], placeOf(one));
-    restorableSubtitleDraftRef.current = null;
-    setRestorableSubtitleDraft(null);
+    if (stored && !isWorthOffering(stored, subtitleBaselineRef.current)) clearSubtitleDraft(safeSubtitleDraftStorage(), scope);
+    offer(null);
   }
 
   // What waits in this browser for the detailed editor. The other pages say that it does, and leave it alone.
@@ -2828,33 +2909,30 @@ export function usePostPhaseEditor(
   }
   const detailedWaits = detailedCopy !== null && saysMoreThanServer(detailedCopy);
   /** Another tab may have the detailed editor open: what is there now counts, not what this page has read. */
-  function detailedCopyNow(): { scope: SubtitleDraftScope; copy: StoredSubtitleDraft | null } {
-    const { accountId, projectId } = currentApplyOwnerRef.current;
-    const scope = { accountId, projectId, jobId: detailedCopy?.jobId, detailed: true };
-    return { scope, copy: readSubtitleDraft(safeSubtitleDraftStorage(), scope) };
+  const detailedScope = () => ({ ...copyScope(detailedCopy?.jobId), detailed: true });
+  const detailedStands = () => sameCopy(readSubtitleDraft(safeSubtitleDraftStorage(), detailedScope()), detailedCopy);
+  /** Only what the person was told of. */
+  function dropDetailedCopy() {
+    const left = leftOrder();
+    if (detailedStands()) clearSubtitleDraft(safeSubtitleDraftStorage(), detailedScope());
+    else if (left && sameCopy(copyOfOrder(left), detailedCopy)) clearLeftOrder();
   }
   const detailedEdits = detailedCopy && detailedWaits ? {
     told: detailedCopy.told === true,
     /** The person knows, and it goes on waiting. */
     keep() {
-      const { scope, copy } = detailedCopyNow();
-      const told = copy && { ...copy, told: true as const };
-      if (told) writeSubtitleDraft(safeSubtitleDraftStorage(), scope, told, told.savedAt);
+      const told = { ...detailedCopy, told: true as const };
+      if (detailedStands()) writeSubtitleDraft(safeSubtitleDraftStorage(), detailedScope(), told, told.savedAt, { evict: false });
       setDetailedCopy(told);
     },
-    /** Only what the person was told of. */
     discard() {
-      const { scope, copy } = detailedCopyNow();
-      const same = copy?.savedAt === detailedCopy.savedAt;
-      if (same) clearSubtitleDraft(safeSubtitleDraftStorage(), scope);
-      setDetailedCopy(same ? null : copy);
+      dropDetailedCopy();
+      findDetailedCopy();
     },
   } : null;
   const detailedIsSaved = detailedCopy !== null && !detailedWaits && !pendingEditUnread;
   useEffect(() => {
-    if (!detailedIsSaved) return;
-    const { scope, copy } = detailedCopyNow();
-    if (copy?.savedAt === detailedCopy?.savedAt) clearSubtitleDraft(safeSubtitleDraftStorage(), scope);
+    if (detailedIsSaved) dropDetailedCopy();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- this copy, once
   }, [detailedIsSaved]);
   // The old editor has no page to say it on.
@@ -2865,6 +2943,32 @@ export function usePostPhaseEditor(
     detailedEdits?.keep();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once
   }, [saysOnce]);
+
+  // Another tab has written, changed or removed a copy, or has made room for the order that was left. Answers do not rest on
+  // this: they look again themselves (`takesAnswer`, `dropDetailedCopy`).
+  const lookAgainRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    lookAgainRef.current = () => {
+      if (!clip?.detailed) findDetailedCopy();
+      else if (leftOrderRef.current) writeBrowserCopy(copyScope());
+      else askAgain();
+    };
+  });
+  const listens = clip !== undefined;
+  useEffect(() => {
+    if (!listens) return;
+    let timer = 0;
+    const onStorage = ({ key, newValue }: StorageEvent) => {
+      if (key?.startsWith(SUBTITLE_DRAFT_STORAGE_PREFIX) === false && !(leftOrderRef.current && newValue === null)) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => lookAgainRef.current(), COPY_SETTLES_MS);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [listens]);
 
   /** The creator's unsaved version, before the one on the server replaces it on screen. */
   function keepOwnSubtitles(incoming: SubtitleDraftState): StoredSubtitleDraft | null {
@@ -2946,10 +3050,11 @@ export function usePostPhaseEditor(
     const kept = savePictures ? draft.unsavedPictures : undefined;
     // While pictures are being put in, none can be changed.
     if (kept && pendingApplyRef.current) return false;
+    if (!takesAnswer(draft)) return false;
     const { pictures = NO_PICTURES, ...wordsHere } = currentSubtitleStateRef.current;
-    const next = nextToOffer(draft, {
-      ...(draft.onlyPictures ? wordsHere : draft), pictures: kept ? applyPicturesPatch(withTools(pictures), kept) : pictures,
-    });
+    offer(null);
+    // The next question, unless this answer says the same.
+    if (clip?.detailed) askAgain({ ...(draft.onlyPictures ? wordsHere : draft), pictures: kept ? applyPicturesPatch(withTools(pictures), kept) : pictures });
     if (kept) putPicturesBack(kept);
     if (!draft.onlyPictures) {
       const nextCaptions = cloneCaptions(draft.captions);
@@ -2969,30 +3074,19 @@ export function usePostPhaseEditor(
     }
     dismissedRestorableDraftRef.current = true;
     hasEditedSubtitlesInSessionRef.current = true;
-    restorableSubtitleDraftRef.current = next;
-    setRestorableSubtitleDraft(next);
     toast.success("กู้คืนการแก้ไขซับแล้ว");
     return true;
   }
 
-  /** The detailed editor may have two copies (`copiesToOffer`): the one to ask about after `answered`, unless it says no
-   *  more than the server or `shown`. At once: while a question stands, no other copy is written over it. */
-  function nextToOffer(answered: StoredSubtitleDraft, shown: SubtitleDraftState): StoredSubtitleDraft | null {
-    if (!clip?.detailed || !isForDetailedEditor(answered)) return null;
-    return copiesToOffer(activeDraftJobIdRef.current ?? job.jobId)
-      .find((copy) => !isForDetailedEditor(copy) && isWorthOffering(copy, subtitleBaselineRef.current, shown)) ?? null;
-  }
-
   function discardSubtitleDraft() {
     const pendingBanner = restorableSubtitleDraftRef.current;
-    const next = pendingBanner && nextToOffer(pendingBanner, currentSubtitleStateRef.current);
-    // The other copy may be what stands here and is not saved yet.
-    const only = pendingBanner && (next || hasUnsavedSubtitleEditsRef.current) ? placeOf(pendingBanner) : undefined;
-    clearStoredSubtitleDraft([pendingBanner?.jobId, activeDraftJobIdRef.current, job.jobId], only);
+    if (pendingBanner && !takesAnswer(pendingBanner)) return;
+    clearStoredSubtitleDraft([pendingBanner?.jobId, activeDraftJobIdRef.current, job.jobId]);
     dismissedRestorableDraftRef.current = true;
     if (pendingBanner !== null) {
-      restorableSubtitleDraftRef.current = next;
-      setRestorableSubtitleDraft(next);
+      // What stands here and is not saved yet is kept again, and the next question asked.
+      offer(null);
+      if (clip?.detailed) writeBrowserCopy(copyScope());
       if (!hasUnsavedSubtitleEditsRef.current) {
         hasEditedSubtitlesInSessionRef.current = false;
         // The same version may still be waiting to be saved from before this editor opened.
@@ -3584,8 +3678,7 @@ export function usePostPhaseEditor(
       // subtitle draft and reset the baseline so dirty state + beforeunload clear immediately.
       // In the detailed editor what was offered and not answered is in no file, so it goes on waiting.
       const unanswered = clip?.detailed ? restorableSubtitleDraftRef.current : null;
-      if (!unanswered) clearStoredSubtitleDraft([exportSource.jobId, job.jobId, activeDraftJobIdRef.current]);
-      else if (!isForDetailedEditor(unanswered)) clearStoredSubtitleDraft([exportSource.jobId, job.jobId, activeDraftJobIdRef.current], "detailed");
+      clearStoredSubtitleDraft([exportSource.jobId, job.jobId, activeDraftJobIdRef.current]);
       const exportedBaseline = cloneSubtitleDraftState({
         captions,
         overrides,
@@ -3917,6 +4010,7 @@ export function usePostPhaseEditor(
     hasUnsavedSubtitleEdits,
     restorableSubtitleDraft,
     restoresOnlyPart,
+    offerChanged,
     restoreSubtitleDraft,
     discardSubtitleDraft,
     detailedEdits,

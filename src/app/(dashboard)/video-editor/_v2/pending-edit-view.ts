@@ -196,6 +196,16 @@ function plain(value: unknown): string {
     ? Object.fromEntries(Object.entries(item).sort(([left], [right]) => (left < right ? -1 : 1))) : item)) ?? "null";
 }
 
+/** Whether two patches change the same in the same way. */
+export function samePatch(left: PicturesPatch | null | undefined, right: PicturesPatch | null | undefined): boolean {
+  const [one, other] = [left, right].map((patch) => {
+    const windows: Record<number, object> = {};
+    for (const [index, parts] of patch?.windows ?? []) windows[index] = { ...windows[index], ...parts };
+    return plain({ windows, transition: patch?.transition, overlays: patch?.overlays ?? {} });
+  });
+  return one === other;
+}
+
 function partOf(edit: HeldEdit | undefined, part: Part): HeldEdit | null {
   const fields = PARTS[part].flatMap((key) => (edit?.[key] === undefined ? [] : [[key, edit[key]] as const]));
   return fields.length > 0 ? Object.fromEntries(fields) : null;

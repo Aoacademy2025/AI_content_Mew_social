@@ -9,7 +9,7 @@
  * - `tool`: play+time + full-screen icon + contextual stepper/summary for the open tab
  * - `write`: mini caption list while editing a caption/name; steps aside while writing a headline
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { GoButton } from "@/components/create/kit";
 import { press, useTime, type TimelineEditorModel } from "../types";
 import { PhoneCommandRow } from "./PhoneCommandRow";
@@ -17,6 +17,9 @@ import { PhoneTransportBar } from "./PhoneTransportBar";
 import { formatMinutesSeconds, formatSecondsOneDecimal } from "./phone-format";
 import { PhoneIcon } from "./phone-icons";
 import type { PhoneMode, PhoneViewportState, PhoneWriteKind } from "./use-phone-viewport";
+
+const MIN_CAP_ROW_PX = 46;
+const MAX_CAP_ROW_PX = 56;
 
 function MiniCaptionRows({
   model,
@@ -31,27 +34,84 @@ function MiniCaptionRows({
   const cards = model.rows.captions.cards;
   const spokenIdx = cards.findIndex((card) => nowMs >= card.startMs && nowMs < card.endMs);
   const selectedId = model.selection?.row === "captions" ? model.selection.id : null;
+  const selectedIdx = selectedId ? cards.findIndex((card) => card.id === selectedId) : -1;
   const listRef = useRef<HTMLDivElement>(null);
+  const [rowsLayout, setRowsLayout] = useState<{ count: number; rowH: number }>({ count: 3, rowH: MIN_CAP_ROW_PX });
+  const [scrollStart, setScrollStart] = useState(0);
 
+  // Measure the parent column and snap the list height to an exact whole number of rows
+  // so the last visible row is never sliced through its letters (at any phone size or with a notice strip).
+  useLayoutEffect(() => {
+    const box = listRef.current;
+    const col = box?.parentElement;
+    if (!box || !col) return;
+    const measure = () => {
+      const colStyle = getComputedStyle(col);
+      const padY = (parseFloat(colStyle.paddingTop) || 0) + (parseFloat(colStyle.paddingBottom) || 0);
+      const gap = parseFloat(colStyle.rowGap || colStyle.gap) || 0;
+      let otherH = 0;
+      let otherCount = 0;
+      for (const child of Array.from(col.children)) {
+        if (child === box) continue;
+        otherH += (child as HTMLElement).offsetHeight;
+        otherCount++;
+      }
+      const avail = Math.floor(col.clientHeight - padY - otherH - gap * otherCount);
+      if (avail < MIN_CAP_ROW_PX) {
+        setRowsLayout((prev) => (prev.count === 0 ? prev : { count: 0, rowH: MIN_CAP_ROW_PX }));
+        return;
+      }
+      const count = Math.max(1, Math.floor(avail / MIN_CAP_ROW_PX));
+      const rowH = Math.min(MAX_CAP_ROW_PX, Math.floor(avail / count));
+      setRowsLayout((prev) => (prev.count === count && prev.rowH === rowH ? prev : { count, rowH }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(col);
+    return () => ro.disconnect();
+  }, [editing]);
+
+  // Snap scrollTop to a whole row boundary so both the spoken and selected captions stay in view cleanly.
   useEffect(() => {
     const box = listRef.current;
-    if (!box) return;
-    const active = box.querySelector<HTMLElement>(".te-ph-cap-row.is-selected, .te-ph-cap-row.is-now");
-    if (!active) return;
-    const top = active.offsetTop;
-    const bottom = top + active.offsetHeight;
-    if (top < box.scrollTop || bottom > box.scrollTop + box.clientHeight) {
-      box.scrollTop = Math.max(0, top - Math.floor(box.clientHeight / 3));
+    if (!box || rowsLayout.count <= 0) return;
+    const { count, rowH } = rowsLayout;
+    const anchor = spokenIdx >= 0 ? spokenIdx : Math.max(0, selectedIdx);
+    let startRow = anchor - Math.floor((count - 1) / 2);
+    if (selectedIdx >= 0 && Math.abs(selectedIdx - anchor) < count) {
+      startRow = Math.max(
+        Math.max(selectedIdx, anchor) - count + 1,
+        Math.min(Math.min(selectedIdx, anchor), startRow),
+      );
     }
-  }, [selectedId, spokenIdx]);
+    const maxStart = Math.max(0, cards.length - count);
+    const clampedStart = Math.max(0, Math.min(maxStart, startRow));
+    box.scrollTop = clampedStart * rowH;
+    setScrollStart(clampedStart);
+  }, [selectedIdx, spokenIdx, cards.length, rowsLayout]);
 
   return (
-    <div ref={listRef} className="te-ph-caps-scroll" role="list" aria-label="รายการซับ">
+    <div
+      ref={listRef}
+      className="te-ph-caps-scroll"
+      role="list"
+      aria-label="รายการซับ"
+      hidden={rowsLayout.count === 0}
+      onScroll={(event) => {
+        const next = Math.round(event.currentTarget.scrollTop / rowsLayout.rowH);
+        setScrollStart((prev) => (prev === next ? prev : next));
+      }}
+      style={{
+        "--ph-cr": `${rowsLayout.rowH}px`,
+        height: rowsLayout.count > 0 ? `${rowsLayout.count * rowsLayout.rowH}px` : "0px",
+      } as CSSProperties}
+    >
       {cards.map((card, index) => {
         const isSelected = selectedId === card.id;
         const isSpoken = index === spokenIdx;
+        const isVisible = index >= scrollStart && index < scrollStart + rowsLayout.count;
         return (
-          <div key={card.id} role="listitem" className="te-ph-cap-item">
+          <div key={card.id} role="listitem" className="te-ph-cap-item" data-offscreen={!isVisible ? "true" : undefined}>
             <button
               type="button"
               className={[
@@ -141,7 +201,31 @@ function ToolSideContext({
             <PhoneIcon name="back" flip plate={idx < pics.length - 1} />
           </button>
         </div>
-        <p className="te-ph-meta">ยาว {formatSecondsOneDecimal(active.endMs - active.startMs)} วิ</p>
+        {chosenPic ? (
+          <div className="te-ph-lenp">
+            <button
+              type="button"
+              className="te-ph-cmd-btn te-ph-lenp-btn"
+              aria-label={chosenPic.shorter.name}
+              aria-disabled={!chosenPic.shorter.available}
+              onClick={() => press(chosenPic.shorter, model.say)}
+            >
+              <PhoneIcon name="minus" plate={chosenPic.shorter.available} />
+            </button>
+            <span className="te-ph-lenp-val">ยาว {formatSecondsOneDecimal(active.endMs - active.startMs)} วิ</span>
+            <button
+              type="button"
+              className="te-ph-cmd-btn te-ph-lenp-btn"
+              aria-label={chosenPic.longer.name}
+              aria-disabled={!chosenPic.longer.available}
+              onClick={() => press(chosenPic.longer, model.say)}
+            >
+              <PhoneIcon name="plus" plate={chosenPic.longer.available} />
+            </button>
+          </div>
+        ) : (
+          <p className="te-ph-meta">ยาว {formatSecondsOneDecimal(active.endMs - active.startMs)} วิ</p>
+        )}
       </div>
     );
   }
@@ -162,7 +246,13 @@ function ToolSideContext({
       model.select({ row: "captions", id: next.id });
       model.transport.seek(next.startMs + Math.min(200, Math.floor((next.endMs - next.startMs) / 3)));
     };
-    const { scope } = model.subtitle;
+    const { scope, colors, look, clearColor } = model.subtitle;
+    const chosenOverride = model.words.overrides[active.index];
+    const hasCardColorOverride = Boolean(clearColor) && scope.value === "one" && (
+      Boolean(chosenOverride?.textColor || chosenOverride?.accentColor)
+      || colors.textColor.toLowerCase() !== look.textColor.toLowerCase()
+      || colors.accentColor.toLowerCase() !== look.accentColor.toLowerCase()
+    );
     return (
       <div className="te-ph-tool-ctx">
         <div className="te-ph-stepper">
@@ -220,6 +310,15 @@ function ToolSideContext({
           >
             {low ? "แผ่นนี้" : `เฉพาะซับ ${active.number}`}
           </button>
+          {hasCardColorOverride && (
+            <button
+              type="button"
+              className="te-ph-cmd-btn"
+              onClick={() => clearColor?.()}
+            >
+              คืนค่าเดิม
+            </button>
+          )}
         </div>
       </div>
     );
@@ -228,7 +327,15 @@ function ToolSideContext({
   if (tab === "headline") {
     const h = model.headline.value;
     if (!h.enabled) {
-      return <span className="te-ph-chip is-ink">ไม่มีพาดหัว</span>;
+      return (
+        <div className="te-ph-tool-ctx">
+          <span className="te-ph-chip is-ink">ไม่มีพาดหัว</span>
+          <button type="button" className="te-ph-cmd-btn" data-phone-opener="write-headline-1" onClick={() => onEditHeadline(1)}>
+            <PhoneIcon name="pen" />
+            <span>เขียนพาดหัว</span>
+          </button>
+        </div>
+      );
     }
     const endMs = Math.min(h.durationMs, model.transport.durationMs);
     return (
@@ -343,19 +450,28 @@ export function PhoneSideColumn({
   }
 
   // Compact home (390x664, 360x640): play, strip, all captions, full-screen and export stand beside the clip.
+  // When tight (e.g. notice strip or wrapped commands at 360x640), full-screen moves inline beside play+time so export never clips.
   if (mode === "home" && vp.compact) {
     return (
-      <div className="te-ph-col is-compact">
-        <PhoneTransportBar model={model} showStrip showMute className="is-stacked" />
+      <div className={["te-ph-col is-compact", vp.tightCompact ? "is-tight" : ""].filter(Boolean).join(" ")}>
+        <PhoneTransportBar
+          model={model}
+          showStrip
+          showMute
+          trailing={vp.tightCompact ? fullScreenIconBtn : undefined}
+          className="is-stacked"
+        />
         <button type="button" className="te-ph-all-btn is-plain" onClick={onOpenList}>
           <PhoneIcon name="rows" />
           <b>ซับทั้งหมด</b>
           <span>{model.rows.captions.cards.length}</span>
         </button>
-        <button type="button" className="te-ph-fs-btn" onClick={onOpenFull}>
-          <PhoneIcon name="full" />
-          <span>ดูเต็มจอ</span>
-        </button>
+        {!vp.tightCompact && (
+          <button type="button" className="te-ph-fs-btn" onClick={onOpenFull}>
+            <PhoneIcon name="full" />
+            <span>ดูเต็มจอ</span>
+          </button>
+        )}
         <GoButton className="te-ph-go is-compact" icon="down" onClick={model.exporting.open}>
           {exportButtonLabel(model)}
         </GoButton>
@@ -397,6 +513,7 @@ export function PhoneSideColumn({
         <PhoneCommandRow
           model={model}
           stacked
+          compactHead={vp.low}
           hideIcons={vp.low}
           headTrailing={mode === "rows" ? fullScreenIconBtn : undefined}
           onWriteCaption={() => {

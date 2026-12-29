@@ -20,6 +20,7 @@ export type PhoneViewportState = {
   viewportTop: number;
   landscape: boolean;
   compact: boolean;
+  tightCompact: boolean;
   low: boolean;
   narrow: boolean;
   veryLow: boolean;
@@ -52,6 +53,8 @@ export function usePhoneViewport({
   mode,
   writeKind,
   writeBarHeight,
+  noticeHeight = 0,
+  cmdHeight = 0,
   hasPresenterRow,
   showToolStrip,
 }: {
@@ -59,6 +62,8 @@ export function usePhoneViewport({
   mode: PhoneMode;
   writeKind: PhoneWriteKind | null;
   writeBarHeight?: number | null;
+  noticeHeight?: number;
+  cmdHeight?: number;
   hasPresenterRow: boolean;
   showToolStrip: boolean;
 }): PhoneViewportState {
@@ -119,18 +124,20 @@ export function usePhoneViewport({
     const width = Math.max(320, box.width);
     const baseHeight = box.height || box.winHeight;
     const outerHeight = vvState.keyboardOpen ? vvState.height : baseHeight;
-    const innerHeight = Math.max(120, outerHeight - box.safeTop - box.safeBottom);
+    const rawInnerHeight = Math.max(120, outerHeight - box.safeTop - box.safeBottom);
+    const effectiveNoticeH = mode === "full" ? 0 : Math.max(0, noticeHeight);
+    const innerHeight = Math.max(120, rawInnerHeight - effectiveNoticeH);
 
     // Compare layout viewport dimensions (innerWidth vs innerHeight), never the keyboard-reduced height.
     const landscape = box.winWidth > box.winHeight && box.winHeight <= 500;
-    const compact = (mode === "home" || mode === "export") && (innerHeight < 815 || landscape);
+    const compact = (mode === "home" || mode === "export") && (rawInnerHeight < 815 || landscape);
     const low = innerHeight < 760 || compact;
     const narrow = width < 375;
 
     const toolKeyboard = mode === "tool" && vvState.keyboardOpen;
     const topH = (mode === "write" && (low || vvState.keyboardOpen || landscape)) || toolKeyboard ? 0 : low ? 48 : 52;
     const playH = 56;
-    const cmdH = 48;
+    const cmdH = mode === "home" && cmdHeight > 48 ? Math.min(120, cmdHeight) : 48;
     const goH = 58;
     const r0 = 34;
     const laneH = 44;
@@ -148,13 +155,13 @@ export function usePhoneViewport({
     // Maximum clip frame height so the side column keeps enough horizontal space.
     const sideReserve = compact
       ? (width < 345 ? 174 : 186)
-      : 22 + (mode === "rows" ? 168 : narrow ? 148 : 158);
+      : 22 + (mode === "rows" ? 162 : narrow ? 142 : 150);
     const maxClipByWidth = ((width - sideReserve) - 14) / 0.5625 + 14;
     const writeBarH = writeBarHeight && writeBarHeight > 0 ? writeBarHeight : writeKind === "headline" ? 124 : 68;
 
     let fh: number;
     if (mode === "full") {
-      fh = Math.min(innerHeight - 122, (width - 34) / 0.5625 + 14);
+      fh = Math.min(rawInnerHeight - 122, (width - 34) / 0.5625 + 14);
     } else if (mode === "write") {
       // Never let the clip frame intrude into the writing bar, even when wrapped headline grows tall.
       fh = innerHeight - topH - writeBarH - (low || landscape ? 14 : 18);
@@ -215,11 +222,16 @@ export function usePhoneViewport({
       const maxForKbd = Math.max(48, innerHeight - topH - 120);
       const minForKbd = Math.min(104, maxForKbd);
       boundedFh = Math.floor(clamp(fh, minForKbd, Math.max(minForKbd, Math.min(maxClipByWidth, maxForKbd))));
+    } else if (mode === "home" && compact && !landscape) {
+      // Keep the compact side column tall enough for the 4-row tight stack (184px) while leaving room for the timeline.
+      const minCompact = Math.min(188, Math.max(132, innerHeight - topH - pg - cmdH - tabsH - r0 - laneH - 96));
+      boundedFh = Math.floor(clamp(fh, minCompact, Math.max(minCompact, maxClipByWidth)));
     } else {
       const minFh = landscape ? 120 : 140;
       boundedFh = Math.floor(clamp(fh, minFh, Math.max(minFh, maxClipByWidth)));
     }
 
+    const tightCompact = compact && !landscape && boundedFh < 238;
     const stepQ = Math.min(58, Math.max(44, (boundedFh - (mode === "home" ? 46 : 0)) / 4));
 
     const style: Record<string, string> = {
@@ -251,13 +263,14 @@ export function usePhoneViewport({
       viewportTop: vvState.offsetTop,
       landscape,
       compact,
+      tightCompact,
       low,
       narrow,
       veryLow,
       clipFrameHeight: boundedFh,
       style: style as CSSProperties,
     };
-  }, [box, vvState, mode, writeKind, writeBarHeight, hasPresenterRow, showToolStrip]);
+  }, [box, vvState, mode, writeKind, writeBarHeight, noticeHeight, cmdHeight, hasPresenterRow, showToolStrip]);
 }
 
 /**
@@ -270,7 +283,7 @@ export function usePhoneTouchGuard(rootRef: RefObject<HTMLDivElement | null>) {
     if (!root) return;
 
     const blockMultiTouch = (event: TouchEvent) => {
-      if (event.touches.length >= 2) event.preventDefault();
+      if (event.touches.length >= 2 && event.cancelable) event.preventDefault();
     };
     const onGesture = (event: Event) => {
       event.preventDefault();
