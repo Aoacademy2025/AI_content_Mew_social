@@ -4,10 +4,10 @@ import { moveBrollBoundary } from "../src/lib/broll-timeline-boundary";
 import { axis, captionMove, mapWindow, moment, pixel, snapTime, ticks, visible, zoomScroll, type Part } from "../src/lib/timeline-geometry";
 
 const cards = [0, 1, 2].map(index => ({ index, startMs: index * 2000, endMs: index * 2000 + 1500 }));
-const move = (part: Part, target: number, restore = false) => captionMove(cards, 1, part, target, 6000, TIMELINE, restore);
+const move = (part: Part, target: number) => captionMove(cards, 1, part, target, 6000, TIMELINE);
 assert.deepEqual(move("start", -1), [{ ...cards[1], startMs: 300 }, { ...cards[0], endMs: 300 }]);
 assert.deepEqual(move("end", 6000), [{ ...cards[1], endMs: 5200 }, { ...cards[2], startMs: 5200 }]);
-assert.deepEqual(move("end", 3616, true), [{ ...cards[1], endMs: 3620 }, cards[2]]);
+assert.deepEqual(move("end", 3616), [{ ...cards[1], endMs: 3620 }]);
 assert.equal(move("end", 0)[0].endMs, 2300);
 assert.equal(move("start", 5000)[0].startMs, 3200);
 assert.deepEqual(move("whole", -100), [{ index: 1, startMs: 1500, endMs: 3000 }]);

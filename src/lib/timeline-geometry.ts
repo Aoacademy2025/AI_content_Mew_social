@@ -23,6 +23,13 @@ export function zoomScroll(before: Axis, after: Axis, scroll: number, time: numb
   return limit(pixel(after, time) - (anchor < 0 || anchor > before.width ? after.width / 2 : anchor), 0, after.max);
 }
 
+/** Bring a card picked in a collapsed band back to a usable width. */
+export function revealZoom(a: Axis, zoom: number, card: Span) {
+  if (a.ratio <= 1) return zoom;
+  const width = (card.endMs - card.startMs) * a.scale;
+  return limit(zoom + Math.log(64 / width) / Math.log(a.ratio), zoom, 1);
+}
+
 export function mapWindow(a: Axis, scroll: number) {
   const width = Math.min(a.width, Math.max(10, a.width * a.width / a.extent));
   const travel = a.width - width;
@@ -54,11 +61,11 @@ export function snapTime(target: number, stops: readonly number[], radius: numbe
 }
 
 /**
- * Compute from the press, never from the last move. When the pointer comes back after
- * taking time, send the neighbour again to give it back, including its original gap.
+ * Compute from the press, never from the last move. Returning after taking
+ * time restores the neighbour and any original gap automatically.
  */
 export function captionMove(cards: readonly Caption[], index: number, part: Part, target: number, duration: number,
-  rules: { captionMinMs: number; captionStepMs: number }, restore = false) {
+  rules: { captionMinMs: number; captionStepMs: number }) {
   const { captionMinMs: min, captionStepMs: step } = rules;
   const { startMs, endMs } = cards[index];
   const previous = cards[index - 1], next = cards[index + 1];
@@ -76,7 +83,7 @@ export function captionMove(cards: readonly Caption[], index: number, part: Part
   if (low > high) return [];
   const at = limit(time, low, high);
   const result = [{ index, startMs: left ? at : startMs, endMs: left ? endMs : at }];
-  if (neighbour && (restore || (left ? at < neighbour.endMs : at > neighbour.startMs))) {
+  if (neighbour && (left ? at < neighbour.endMs : at > neighbour.startMs)) {
     result.push({
       index: neighbour.index, startMs: left ? neighbour.startMs : Math.max(at, neighbour.startMs),
       endMs: left ? Math.min(at, neighbour.endMs) : neighbour.endMs,
