@@ -10,6 +10,9 @@ import {
   type StudioLook,
 } from "@/lib/studio-look";
 
+/** STUDIO_NEW_EDITOR, as the account last answered in this browser: "1" or "0". Missing: it has not been asked yet. */
+export const NEW_EDITOR_KEY = "studio-new-editor-available";
+
 const listeners = new Set<() => void>();
 /** The account has answered, or could not. */
 let answered = false;
@@ -72,6 +75,7 @@ export function useStudioLook(checkAccount = true): StudioLook {
     void fetchMe().then((me) => {
       // No answer (offline, signed out) is not a "no": keep what we knew.
       if (!me) return;
+      rememberNewEditor(me.newEditorAvailable === true);
       const available = me.newLookAvailable === true;
       if (available === (browserStorage()?.getItem(LOOK_AVAILABLE_KEY) === "1")) return;
       change(() => rememberLookAvailable(browserStorage(), available));
@@ -103,4 +107,27 @@ export function useCanReturnToNewLook(): boolean {
     () => browserStorage()?.getItem(LOOK_AVAILABLE_KEY) === "1" && currentStudioLook() === "classic",
     () => false,
   );
+}
+
+/**
+ * Does this browser know which detailed editor the person gets? Always the old one in the old look. Null: the account has
+ * not said it here yet (`askNewEditor`). A later answer counts for the next clip, never for the one that is open.
+ */
+export function newEditorKnown(): boolean | null {
+  if (currentStudioLook() !== "poster") return false;
+  const known = browserStorage()?.getItem(NEW_EDITOR_KEY);
+  return known === "1" ? true : known === "0" ? false : null;
+}
+
+export function rememberNewEditor(available: boolean) {
+  if (browserStorage()?.getItem(NEW_EDITOR_KEY) === (available ? "1" : "0")) return;
+  change(() => browserStorage()?.setItem(NEW_EDITOR_KEY, available ? "1" : "0"));
+}
+
+/** For the first clip in a browser. No answer: null, and nothing is remembered. */
+export async function askNewEditor(): Promise<boolean | null> {
+  const me = await fetchMe().catch(() => null);
+  if (!me) return null;
+  rememberNewEditor(me.newEditorAvailable === true);
+  return me.newEditorAvailable === true;
 }
