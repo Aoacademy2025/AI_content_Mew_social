@@ -42,17 +42,24 @@ export function createFilmClock({ film, endMs, moved }: {
     const video = film();
     if (!video || aim === null || onItsWay === video) return;
     const to = Math.min(aim / 1_000, Number.isFinite(video.duration) ? video.duration : Infinity);
+    let sent: number | null = null;
     if (!video.seeking) {
       if (Math.abs(video.currentTime - to) < .001) { aim = null; return; }
+      sent = aim;
       video.currentTime = to;
       // Without a film in it, it keeps the time for when there is one.
       if (!video.seeking) { aim = null; return; }
     }
     onItsWay = video;
-    const arrived = () => {
+    const arrived = (event: Event) => {
       video.removeEventListener("seeked", arrived);
       video.removeEventListener("emptied", arrived);
       if (onItsWay === video) onItsWay = null;
+      // A playing film is already past `to` when `seeked` fires; if the aim did not change, it has arrived.
+      if (event.type === "seeked" && sent !== null && aim === sent) {
+        aim = null;
+        return;
+      }
       wind();
     };
     video.addEventListener("seeked", arrived);

@@ -84,7 +84,7 @@ export type DragDisplay = ReturnType<typeof dragDisplay>;
 type Gesture = {
   track?: { row: TimelineRowId; ids: string[] };
   editing?: boolean;
-  move: (x: number, alt: boolean) => void;
+  move: (x: number, y: number, alt: boolean) => void;
   end: (cancel: boolean) => void;
 };
 export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: boolean) {
@@ -148,10 +148,10 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
   function down(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || !(event.target instanceof Element) || event.target.closest(".tr-add,.tr-away")) return;
     const viewport = event.currentTarget;
-    const { pointerId, clientX: x } = event;
+    const { pointerId, clientX: x, clientY: y } = event;
     viewport.setPointerCapture(pointerId);
     const points = touches.current;
-    points.set(pointerId, { x, y: event.clientY });
+    points.set(pointerId, { x, y });
     if (points.size > 1) {
       finish(true);
       const distance = () => {
@@ -186,12 +186,23 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
     // (including hidden captions) on each pointer sample would starve the next frame.
     let edit: ReturnType<typeof prepare> | undefined;
     let pending: Readout | null = null;
+    let vScroll: { el: HTMLElement; startTop: number } | null = null;
     if (!phone && !item) seek(x);
     active.current = {
       track: draggable && cards ? { row, ids: cards.map(c => c.id) } : undefined,
-      move(pos, alt) {
+      move(pos, posY, alt) {
         const delta = pos - x;
-        if (!moved && Math.abs(delta) < threshold) return;
+        const deltaY = posY - y;
+        if (!moved) {
+          const dist = phone && !draggable ? Math.hypot(delta, deltaY) : Math.abs(delta);
+          if (dist < threshold) return;
+          if (phone && !draggable) {
+            const root = viewport.closest<HTMLElement>(".tr-root");
+            if (root && root.scrollHeight > root.clientHeight + 1 && Math.abs(deltaY) > Math.abs(delta)) {
+              vScroll = { el: root, startTop: root.scrollTop };
+            }
+          }
+        }
         if (!moved && draggable) {
           if (!able.available) model.say(able.reason);
           else {
@@ -202,7 +213,9 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
           }
         }
         moved = true;
-        if (edit) {
+        if (vScroll) {
+          vScroll.el.scrollTop = vScroll.startTop - deltaY;
+        } else if (edit) {
           pending = edit(delta / axis.scale, model.view.snap && !alt);
           display.set(pending);
         } else if (!draggable && phone) model.transport.seek(Math.round(limit(now - delta / axis.scale, 0, axis.duration)));
@@ -244,7 +257,7 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
       onPointerMove(event: PointerEvent) {
         if (!touches.current.has(event.pointerId)) return;
         touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-        active.current?.move(event.clientX, event.altKey);
+        active.current?.move(event.clientX, event.clientY, event.altKey);
       },
       onPointerUp: up, onPointerCancel: up, onLostPointerCapture: up,
     },
