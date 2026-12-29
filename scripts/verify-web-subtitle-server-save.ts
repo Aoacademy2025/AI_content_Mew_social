@@ -1376,6 +1376,55 @@ async function serverChecks() {
       await chatPage.waitForFunction(() => Boolean((window as unknown as { __ready?: boolean }).__ready));
       await until(chatPage, "H16 thrown away on the web, the clip looks as it did", (shown) => thrown.ok && shown.looks === "null null");
       await chatPage.close();
+
+      // A closing save reached the server but its answer never cleared the browser copy.
+      // Another device made the file with A, leaving no pending draft to load here.
+      async function exportedElsewhere(editor: string, connection: "online" | "offline" | "unread") {
+        const name = `H17 ${editor}, ${connection}`;
+        const disconnected = connection !== "online";
+        const { id, base } = await project();
+        const page = await device(id, `?editor=${editor}`);
+        const url = page.url();
+        const reopen = async () => {
+          await page.goto(url);
+          await page.waitForFunction(() => Boolean((window as unknown as { __ready?: boolean }).__ready));
+        };
+        await act(page, "type", "A");
+        await until(page, `${name}: typed`, (s) => s.unsaved);
+        await page.goto("about:blank");
+        await waitFor(() => saves.some((save) => save.project === id));
+        check(`${name}: the closing save arrived`, await savedText(id) === "A");
+        const output = JSON.parse(base.outputJson!);
+        output.preview.captions[0].text = "A";
+        await prisma.videoJob.update({ where: { id: base.id }, data: { outputJson: JSON.stringify(output) } });
+        await prisma.editorProject.update({ where: { id }, data: { pendingEditJson: null, pendingEditRevision: { increment: 1 } } });
+        if (connection === "unread") net.failReads = 100;
+        await reopen();
+        const opened = await show(page);
+        check(`${name}: A is in the file and the browser, with no offer`,
+          opened.text === "A" && opened.local === "A" && opened.restorable === null);
+        offline = disconnected;
+        await act(page, "type", "B");
+        const next = await until(page, `${name}: save answered`, (s) => disconnected ? s.status === "error" : s.status === "saved" && !s.unsaved);
+        if (connection === "unread") {
+          check(`${name}: leave A alone while the draft is unknown`, net.failReads < 100 && next.local === "A");
+          net.failReads = 0;
+          await goOnline(page);
+          await until(page, `${name}: the read succeeds and B can be kept`, (s) => s.local === "B", 2_000);
+        } else {
+          check(`${name}: browser keeps only unsaved words`, next.local === (disconnected ? "B" : null), String(next.local));
+        }
+        await reopen();
+        await until(page, `${name}: offer B only if unsaved, never A`,
+          (s) => disconnected ? s.text === "A" && s.restorable === "B" : s.text === "B" && s.restorable === null);
+        await page.close();
+        offline = false;
+      }
+      for (const editor of ["clip", "wizard", "detailed"]) {
+        await exportedElsewhere(editor, "offline");
+        await exportedElsewhere(editor, "online");
+        await exportedElsewhere(editor, "unread");
+      }
       check("no page error", errors.length === 0, errors.join(" | "));
     } finally {
       delete process.env.EDITOR_SUBTITLE_SERVER_SAVE;
@@ -1401,7 +1450,10 @@ const exports = [];
 let shell, ed, surfaceNow, firstText;
 
 function Editor({ surface, job, onAdoptJob, draft, onExportJob, autoExportOnReady, onAutoExportTriggered }) {
+  const editor = new URLSearchParams(location.search).get("editor");
   ed = usePostPhaseEditor(job, "", {
+    pendingEditUnread: draft.pendingEditUnread,
+    ...(editor && editor !== "wizard" ? { clip: { opening: 1, detailed: editor === "detailed" }, savePictures: true } : {}),
     projectId: boot.projectId, accountId: "account-a", narrativeSourceKind: "manual", surface,
     onExportJob: async (input) => { exports.push(input); return onExportJob(input); },
     onAdoptJob, onNewProject: () => {}, pendingEdit: draft.pendingEdit, onReloadPendingEdit: draft.reloadPendingEdit,

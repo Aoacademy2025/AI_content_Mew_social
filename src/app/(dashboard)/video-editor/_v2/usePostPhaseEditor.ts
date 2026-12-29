@@ -362,7 +362,7 @@ export type UsePostPhaseEditorOptions = {
   /** Changed pictures, and over an agent's draft headline, logo and music, are saved like the subtitles: `subtitleSave`
    *  sends them, and whatever is unsaved counts as an unsaved subtitle edit. There from the first render, or never. */
   savePictures?: boolean;
-  /** With `savePictures`: `pendingEdit: null` means "could not be read", not "no draft". */
+  /** With a failed read, `pendingEdit: null` means the draft is unknown. */
   pendingEditUnread?: boolean;
 };
 
@@ -586,6 +586,9 @@ export function usePostPhaseEditor(
   }));
   const subtitleBaselineRef = useRef<SubtitleDraftState>(subtitleBaseline);
   subtitleBaselineRef.current = subtitleBaseline;
+  // Pagehide and unmount can still be using a handler from before the last read.
+  const unreadRef = useRef(pendingEditUnread);
+  unreadRef.current = pendingEditUnread;
   const overAgentDraft = Boolean(subtitleBaseline.pictures?.overlays);
   const pictures = useMemo<DraftPictures | null>(() => (savePictures ? {
     ...inOneRender(windowEdits, savesTransition ? brollTransitionDraft ?? undefined : undefined),
@@ -1049,6 +1052,9 @@ export function usePostPhaseEditor(
 
   function writeBrowserCopy(scope: SubtitleDraftScope) {
     const copy = browserCopy();
+    // A file made elsewhere can contain the closing save and leave no server draft.
+    // Only a match with the saved baseline can give up its place to the next edit.
+    if (copy && !unreadRef.current) releaseSavedCopies();
     const kept = !copy || copies.keep(scope, copy);
     if (!copy) copies.clear();
     if (clip?.detailed && kept && !copies.holdsMore(scope)) clearLeftOrder();
@@ -1489,9 +1495,9 @@ export function usePostPhaseEditor(
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the helpers read refs
   }, [accountId, projectId, job.jobId, opening]);
 
-  // With `savePictures` these drive the effects below as well; without it they never change.
+  // Retry a blocked local write when the server draft becomes known, even if it is empty.
   const applying = savePictures && applyingWindows !== null;
-  const unread = savePictures && pendingEditUnread;
+  const unread = pendingEditUnread;
   const savedBaseline = savePictures ? subtitleBaseline : null;
 
   // Debounced per-job localStorage autosave whenever post-phase subtitle state differs from
@@ -1515,7 +1521,7 @@ export function usePostPhaseEditor(
       writeBrowserCopy(scope);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the helpers read refs
-  }, [accountId, projectId, job.jobId, currentSubtitleState, hasUnsavedSubtitleEdits, restorableSubtitleDraft, applying, savedBaseline]);
+  }, [accountId, projectId, job.jobId, currentSubtitleState, hasUnsavedSubtitleEdits, restorableSubtitleDraft, applying, savedBaseline, unread]);
 
   // Save the same edits on the server. An unanswered restore banner does not hold this up: it
   // only protects the browser's own copy.
