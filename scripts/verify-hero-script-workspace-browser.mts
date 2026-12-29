@@ -39,7 +39,7 @@ const bundle = await build({
       contents: args.path === "next/link" ? `export default function Link(p){return <a {...p}/>} `
         : args.path === "next/font/google" ? `const face=()=>({variable:""}); export const Anuphan=face, Mitr=face, Kanit=face;`
         : args.path === "next/navigation" ? `export function useRouter(){return {push:(url)=>{window.__fixtureManageUrl=url;(window.__fixtureRoutes??=[]).push(url)}}}`
-          : args.path === "@/lib/use-me" ? `export async function fetchMe(){return {id:'fixture-account',plan:'PRO'}}`
+          : args.path === "@/lib/use-me" ? `export async function fetchMe(){return {id:'fixture-account',plan:'PRO'}} export { fetchMe as askMe };`
             : args.path === "@/lib/authenticated-fetch" ? `export const authenticatedFetch=fetch`
               : args.path === "sonner" ? `export const toast={error:(message)=>(window.__fixtureToasts??=[]).push(String(message)),success:()=>{},warning:()=>{}}`
                 : `export const trackEvent=()=>{}`,

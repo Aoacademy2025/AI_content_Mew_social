@@ -509,6 +509,21 @@ async function run() {
     await close();
   });
 
+  check("subtitle tool opens on the caption at the red line with no selection", async () => {
+    const { page, change, now, close } = await open("normal", { size: [390, 844], desk: { toolOpen: false }, answer: phoneAnswer });
+    const card = (await now()).model.rows.captions.cards[3];
+    await change({ timeMs: card.startMs + 100 });
+    assert.equal((await now()).model.selection, null);
+    await page.click('[data-phone-tab="subtitle"]');
+    await land(page);
+    const edit = '[data-phone-opener="write-caption"]';
+    assert.equal(await page.$eval(edit, el => el.getAttribute("aria-label")), "แก้คำซับ " + card.number);
+    await page.click(edit);
+    await land(page);
+    assert.equal((await now()).model.selection?.id, card.id);
+    await close();
+  });
+
   check("3. all six real tools open: sub-tabs in head row beside เสร็จ, ส่งออกคลิป hidden, panel scrolls, clip visible", async () => {
     const { page, close } = await open("chosenCaption", { size: [390, 844], desk: { toolOpen: false }, answer: phoneAnswer });
 
@@ -1082,6 +1097,14 @@ async function run() {
     assert.equal(presInfo.overflowX, 0);
     for (const b of presInfo.btns) {
       assert.ok(b.h >= 43.5 && b.w >= 43.5 && b.right <= 391, `presenter button fits & >= 44px: ${JSON.stringify(b)}`);
+    }
+    for (const reverse of [false, true]) {
+      if (reverse) await page.keyboard.down("Shift");
+      for (let i = 0; i < 7; i++) {
+        await page.keyboard.press("Tab");
+        assert.ok(await page.$("[data-te-presenter-tool] :focus"), "Tab stays inside the presenter tool");
+      }
+      if (reverse) await page.keyboard.up("Shift");
     }
     await page.keyboard.press("Escape");
     await land(page);

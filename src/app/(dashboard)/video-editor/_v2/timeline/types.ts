@@ -834,7 +834,7 @@ export type TimelineExportInput = {
     project?: { canRunProjectOperation: () => boolean; activeExportJobId: string | null };
     /** Picture count includes changes to transitions. The banner also covers edits without individual marks. */
     editor?: Pick<PostPhaseEditor, "pendingBrollEditCount"> & Partial<Pick<PostPhaseEditor,
-      "firstEmptyCaption" | "pendingEditBanner" | "dualTikTokExport" | "setDualTikTokExport"
+      "firstEmptyCaption" | "pendingEditBanner" | "dualTikTokExport" | "setDualTikTokExport" | "baseUrl" | "work" | "voiceVolume"
     >>;
   };
   model: Omit<TimelineEditorModel, "exporting">;

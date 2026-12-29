@@ -236,7 +236,8 @@ function ToolSideContext({
       model.selection?.row === "captions"
         ? caps.findIndex((c) => c.id === model.selection!.id)
         : -1;
-    const idx = selectedIdx >= 0 ? selectedIdx : 0;
+    const now = model.transport.clock.now();
+    const idx = selectedIdx >= 0 ? selectedIdx : Math.max(0, caps.findIndex(c => now >= c.startMs && now < c.endMs));
     const active = caps[idx];
     if (!active) return null;
     const step = (delta: -1 | 1) => {
@@ -516,13 +517,7 @@ export function PhoneSideColumn({
           compactHead={vp.low}
           hideIcons={vp.low}
           headTrailing={mode === "rows" ? fullScreenIconBtn : undefined}
-          onWriteCaption={() => {
-            const selectedId =
-              model.selection?.row === "captions"
-                ? model.selection.id
-                : model.rows.captions.cards[0]?.id;
-            if (selectedId) onEditCaption(selectedId);
-          }}
+          onWriteCaption={onEditCaption}
           onWriteHeadline={() => onEditHeadline(1)}
         />
         {mode === "rows" && !vp.veryLow && (

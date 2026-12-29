@@ -9,6 +9,7 @@ import { trackEvent } from "@/lib/client-telemetry";
 import { trackClipDownload } from "@/lib/clip-download-telemetry";
 import { buildHeroSocialHandoffUrl, buildSocialPostCaptionPack, resolveStudioHandoffVideoUrl } from "@/lib/social-post-handoff";
 import { clipStarted } from "@/lib/use-active-clips";
+import { fingerprintVideoJobRequest } from "@/lib/video-job-idempotency";
 import { resolveVideoDownloadFilename } from "@/lib/video-export-name";
 import type { ClipExportResult, ClipLatestFile } from "../clip-session-types";
 import { CAN } from "./timeline-commands";
@@ -60,11 +61,10 @@ function refusedState({ code, message, captionIndex }: Refused, { model, session
   }
 }
 
-type Answer = { changes: number; given: TimelineExportState | { jobId: string; again: boolean; editedBeforeReload?: boolean | null } };
+type Answer = { changes: number; given: TimelineExportState | { jobId: string; again: boolean; fingerprint: string | null } };
 
-// The worker clears the ordered caption draft only on success. Its presence while rendering
-// does not distinguish that draft from later edits. Project autosaves can bump the project
-// revision on their own, so remember actual edits to the film separately.
+// A caption draft disappears after export. A project revision also changes on rename.
+// Compare the film and its overlays instead, keeping only their digest in browser storage.
 type Session = TimelineExportInput["session"];
 const receiptKey = (s: Session) => `timeline-order:${s.accountId}:${s.projectId}`;
 function restoreMusicChoice(s: Session) {
@@ -74,21 +74,38 @@ function restoreMusicChoice(s: Session) {
   } catch { /* Keep the choice already in the session. */ }
 }
 
-function rememberOrder(s: Session, jobId: string, changed: boolean) {
+function rememberOrder(s: Session, jobId: string, fingerprint: string | null) {
   try {
-    localStorage.setItem(receiptKey(s), JSON.stringify({ jobId, changed, draft: s.draftRevision }));
+    localStorage.setItem(receiptKey(s), JSON.stringify({ jobId, fingerprint }));
   } catch { /* A live order still works without storage. */ }
 }
 
-/** Null means this editor has no reliable record of what went into the file. */
-function editedSince(s: Session, jobId: string): boolean | null {
+function readOrder(s: Session, jobId: string): string | null {
   try {
     const saved = JSON.parse(localStorage.getItem(receiptKey(s)) ?? "null");
-    if (saved?.jobId !== jobId || typeof saved.changed !== "boolean"
-      || (saved.draft !== null && (!Number.isSafeInteger(saved.draft) || saved.draft < 0))) return null;
-    return saved.changed || (s.draftRevision !== null && saved.draft !== s.draftRevision);
+    return saved?.jobId === jobId && typeof saved.fingerprint === "string" && /^[a-f0-9]{64}$/.test(saved.fingerprint)
+      ? saved.fingerprint : null;
   } catch { return null; }
 }
+
+function useFileInputs({ session, model }: TimelineExportInput) {
+  const { work, baseUrl } = session.editor ?? {};
+  // With its time: when it starts, how long it stays, the whole clip.
+  const headline = model.headline.value;
+  const music = model.music.value;
+  const voice = session.editor?.voiceVolume?.value;
+  const transition = model.picture.transitionDefault.value;
+  return useMemo(() => work && baseUrl ? {
+    baseUrl, words: work.words, look: work.cfg, layers: work.layers, tail: work.tailHoldMs,
+    headline, logo: work.logo, music, voice, transition,
+    // What waits, not the windows on the time line: one that was taken away is not among those any more.
+    pictures: [...work.windows].sort(([left], [right]) => left - right),
+  } : null, [baseUrl, work, headline, music, voice, transition]);
+}
+
+type FileInputs = ReturnType<typeof useFileInputs>;
+const fingerprintOf = (inputs: FileInputs) =>
+  inputs ? fingerprintVideoJobRequest("export", inputs).catch(() => null) : Promise.resolve(null);
 
 const picturesWait = ({ editor, windows }: TimelineExportInput["session"]) =>
   (editor?.pendingBrollEditCount ?? 0) > 0 || windows.some(({ edit }) => edit);
@@ -98,8 +115,9 @@ export const useTimelineExport: UseTimelineExport = (input) => {
   const { latestFile, puttingPicturesIn, changes, expiringGrant, projectId, status, afterPicturesAreIn } = session;
   // The file ledger belongs to Clerk, not the database id on the session.
   const { userId } = useAuth();
-  const now = useRef(input);
-  useInsertionEffect(() => { now.current = input; });
+  const inputs = useFileInputs(input);
+  const now = useRef({ ...input, inputs });
+  useInsertionEffect(() => { now.current = { ...input, inputs }; });
   const [isOpen, setOpen] = useState(false);
   const [asking, setAsking] = useState(false);
   const [answer, setAnswer] = useState<Answer | null>(null);
@@ -149,10 +167,12 @@ export const useTimelineExport: UseTimelineExport = (input) => {
     if (result.ok) {
       const { jobId } = result;
       const again = result.reused && askedFiles(userId).some((f) => f.jobId === jobId && f.state === "handed");
-      rememberOrder(current.session, jobId, current.session.changes !== session.changes);
+      // Picture jobs replace the base before the export. Never sign edits that arrived after the request.
+      const fingerprint = current.session.changes === session.changes ? await fingerprintOf(current.inputs) : null;
+      rememberOrder(current.session, jobId, fingerprint);
       rememberAsked(userId, { jobId, projectId: session.projectId });
       if (current.session.latestFile?.state !== "ready" || current.session.latestFile.jobId !== jobId) clipStarted();
-      setAnswer({ given: { jobId, again }, changes: session.changes });
+      setAnswer({ given: { jobId, again, fingerprint }, changes: session.changes });
     } else {
       const given = refusedState(result, current);
       if (given.step === "empty-caption") current.model.select({ row: "captions", id: given.cardId });
@@ -185,13 +205,16 @@ export const useTimelineExport: UseTimelineExport = (input) => {
   // Follow an order from this visit or one the browser still has outstanding after a reload.
   const given = answer?.given;
   const order = given && "jobId" in given ? given : null;
-  // The clip page shares the file ledger but has no timeline receipt. Its draft can still
-  // be cleared when the session reads the finished job. Never create a receipt on its behalf.
-  const outside = order?.editedBeforeReload === null;
-  const edited = answer?.changes !== changes || (outside ? session.draftRevision !== null : order?.editedBeforeReload === true);
+  const [verified, setVerified] = useState<{ inputs: FileInputs; fingerprint: string } | null>(null);
   useEffect(() => {
-    if (order && !outside && edited && order.jobId === latestFile?.jobId) rememberOrder(now.current.session, order.jobId, true);
-  }, [order, outside, edited, latestFile?.jobId]);
+    if (!order?.fingerprint || !inputs) return;
+    let active = true;
+    void fingerprintOf(inputs).then(hash => {
+      if (active && hash && hash === order.fingerprint) setVerified({ inputs, fingerprint: hash });
+    });
+    return () => { active = false; };
+  }, [inputs, order]);
+  const edited = !verified || verified.inputs !== inputs || verified.fingerprint !== order?.fingerprint;
   const delivered = useRef<Answer["given"] | null>(null);
   const recovered = useRef<string | null>(null);
   const follow = useEffectEvent(() => {
@@ -201,10 +224,10 @@ export const useTimelineExport: UseTimelineExport = (input) => {
       if ((given && "step" in given) || recovered.current === jobId) return;
       const file = askedFiles(userId).find((f) => f.projectId === projectId && f.jobId === jobId);
       if (!file) return;
-      const editedBeforeReload = editedSince(session, jobId);
-      if (file.state === "handed" && editedBeforeReload === null) return;
+      const fingerprint = readOrder(session, jobId);
+      if (file.state === "handed" && fingerprint === null) return;
       recovered.current = jobId;
-      setAnswer({ given: { jobId, again: false, editedBeforeReload }, changes: 0 });
+      setAnswer({ given: { jobId, again: false, fingerprint }, changes: 0 });
       return;
     }
     if (state !== "ready" || !resolveStudioHandoffVideoUrl(latestFile.videoUrl) || delivered.current === order) return;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { startPlayback } from "@/lib/media-playback";
 import { TeIcon } from "./icons";
 import { press, type NoticesProps } from "./types";
 import { useModalDialog } from "./use-modal-dialog";
@@ -13,19 +14,68 @@ function formatConflictTime(iso: string | null): string {
   return new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
+/** Each notice owns its audio. A late answer cannot turn a paused or replaced notice back on. */
+function NoticeAudio({ src, pauseClip }: { src: string; pauseClip: () => void }) {
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const request = useRef<Promise<boolean> | null>(null);
+  const [listening, setListening] = useState(false);
+
+  useLayoutEffect(() => {
+    const audio = audioRef.current;
+    return () => {
+      request.current = null;
+      audio?.pause();
+    };
+  }, []);
+
+  const stop = () => {
+    request.current = null;
+    setListening(false);
+  };
+  const toggle = async () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (request.current) {
+      stop();
+      audio.pause();
+      return;
+    }
+    pauseClip();
+    const pending = startPlayback(audio);
+    request.current = pending;
+    const started = await pending;
+    if (request.current !== pending) return;
+    if (started) setListening(true);
+    else stop();
+  };
+
+  return (
+    <>
+      <audio
+        ref={audioRef}
+        src={src}
+        preload="none"
+        onEnded={stop}
+        onPause={(event) => { if (event.currentTarget.paused) stop(); }}
+      />
+      <button type="button" className="te-notice-btn" aria-pressed={listening} onClick={toggle}>
+        <TeIcon name={listening ? "stop" : "play"} />
+        <span>{listening ? "หยุดฟัง" : "ฟังเสียง"}</span>
+      </button>
+    </>
+  );
+}
+
 export function Notices({ model, phone }: NoticesProps) {
   const firstNotice = model.notices[0] ?? null;
   const advice = !firstNotice ? model.transport.opening.advice : null;
   const stripRef = useRef<HTMLDivElement>(null);
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const [listeningSrc, setListeningSrc] = useState<string | null>(null);
   const [dismissedTurn, setDismissedTurn] = useState<number | null>(null);
   const questionRef = useRef<HTMLDivElement>(null);
   const conflictRef = useRef<HTMLDivElement>(null);
   const questionTitleId = useId();
   const conflictTitleId = useId();
 
-  const listening = Boolean(firstNotice?.listen && listeningSrc === firstNotice.listen);
   const shownSaid = model.said && dismissedTurn !== model.said.turn ? model.said : null;
 
   // Keep `--te-notice-h` on `.te-grid` accurate so the clip uses all free height below the strip.
@@ -42,15 +92,6 @@ export function Notices({ model, phone }: NoticesProps) {
       grid.style.removeProperty("--te-notice-h");
     };
   }, [firstNotice?.id, advice?.words, phone]);
-
-  // Pause audio element if notice listen source changes
-  useEffect(() => {
-    const el = audioRef.current;
-    if (el) {
-      el.pause();
-      el.currentTime = 0;
-    }
-  }, [firstNotice?.listen]);
 
   // Auto-hide `model.said` after 4 seconds
   useEffect(() => {
@@ -74,19 +115,6 @@ export function Notices({ model, phone }: NoticesProps) {
     },
   });
 
-  const toggleListen = () => {
-    const el = audioRef.current;
-    const src = firstNotice?.listen;
-    if (!el || !src) return;
-    if (listening) {
-      el.pause();
-      setListeningSrc(null);
-    } else {
-      model.transport.pause();
-      void el.play().then(() => setListeningSrc(src)).catch(() => setListeningSrc(null));
-    }
-  };
-
   return (
     <>
       {firstNotice ? (
@@ -101,23 +129,7 @@ export function Notices({ model, phone }: NoticesProps) {
           <p className="te-notice-words">{firstNotice.words}</p>
           <div className="te-notice-actions">
             {firstNotice.listen ? (
-              <>
-                <audio
-                  ref={audioRef}
-                  src={firstNotice.listen}
-                  preload="none"
-                  onEnded={() => setListeningSrc(null)}
-                />
-                <button
-                  type="button"
-                  className="te-notice-btn"
-                  aria-pressed={listening}
-                  onClick={toggleListen}
-                >
-                  <TeIcon name={listening ? "stop" : "play"} />
-                  <span>{listening ? "หยุดฟัง" : "ฟังเสียง"}</span>
-                </button>
-              </>
+              <NoticeAudio key={firstNotice.id + ":" + firstNotice.listen} src={firstNotice.listen} pauseClip={model.transport.pause} />
             ) : null}
             {firstNotice.buttons.slice(0, 2).map((btn) => (
               <button

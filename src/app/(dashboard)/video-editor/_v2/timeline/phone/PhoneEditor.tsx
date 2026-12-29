@@ -381,13 +381,12 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
       setListOpen(false);
       setAllRowsOpen(false);
       if (model.exporting.isOpen) model.exporting.close();
-      if (tabId === "picture" && model.selection?.row !== "pictures") {
-        const pics = model.rows.pictures.cards;
-        if (pics.length > 0) {
-          const now = model.transport.clock.now();
-          const current = pics.find((p) => now >= p.startMs && now < p.endMs) ?? pics[0];
-          model.select({ row: "pictures", id: current.id });
-        }
+      const row = tabId === "picture" ? "pictures" : tabId === "subtitle" ? "captions" : null;
+      if (row && model.selection?.row !== row) {
+        const cards = model.rows[row].cards;
+        const now = model.transport.clock.now();
+        const current = cards.find((card) => now >= card.startMs && now < card.endMs) ?? cards[0];
+        if (current) model.select({ row, id: current.id });
       }
       model.panel.open(tabId);
     },
@@ -461,11 +460,6 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     tabButtonRefs.current[nextIdx]?.focus();
     if (mode === "tool") openToolTab(nextTab.id);
   };
-
-  const selectedCaptionId =
-    model.selection?.row === "captions"
-      ? model.selection.id
-      : model.rows.captions.cards[0]?.id ?? null;
 
   const toolKeyboard = mode === "tool" && vp.keyboardOpen;
   const showTopBar = mode !== "full" && !toolKeyboard && !(mode === "write" && (vp.low || vp.keyboardOpen || vp.landscape));
@@ -577,7 +571,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
           <PhoneCommandRow
             model={model}
             hideIcons={false}
-            onWriteCaption={() => { if (selectedCaptionId) openCaptionWrite(selectedCaptionId); }}
+            onWriteCaption={openCaptionWrite}
             onWriteHeadline={() => openHeadlineWrite(1)}
           />
         </div>
