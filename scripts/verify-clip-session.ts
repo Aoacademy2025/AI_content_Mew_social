@@ -497,7 +497,8 @@ const AGENT_HEADLINE = normalizeHeadlineHookDraft({ enabled: true, headline: "Ag
 const MUSIC = (track: string) => ({ track, volume: 0.2, ducking: true });
 
 /** A queue with its own clock and a server that answers with `reply`. */
-function queueWith(reply: (body: Json, turn: number) => { status: number; body: Json } | "no net") {
+type Reply = { status: number; body: Json } | "no net";
+function queueWith(reply: (body: Json, turn: number) => Reply | Promise<Reply>) {
   let now = 0;
   let timers: Array<{ at: number; run: () => void }> = [];
   const sent: Array<{ at: number; body: Json; keepalive: boolean }> = [];
@@ -511,7 +512,7 @@ function queueWith(reply: (body: Json, turn: number) => { status: number; body: 
     transport: async (request, { keepalive }) => {
       const body = JSON.parse(subtitleSaveBody(request)) as Json;
       sent.push({ at: now, body, keepalive });
-      const answer = reply(body, sent.length);
+      const answer = await reply(body, sent.length);
       if (answer === "no net") throw new TypeError("Failed to fetch");
       return answer;
     },
@@ -637,6 +638,20 @@ const PLAIN: Array<{ name: string; run: () => void | Promise<void> }> = [
       broken = false;
       await q.wait(60_000);
       assert.deepEqual([said(q.sent).at(-1), q.status()], ["typed + windows", "saved"]);
+    },
+  },
+  {
+    name: "the words alone are still on their way when the pictures may go again: the pictures follow, and it does not stay unsaved",
+    async run() {
+      let arrive = () => {};
+      const slow = new Promise<void>((resolve) => { arrive = resolve; });
+      const q = queueWith((_body, turn) => (turn === 1 ? { status: 500, body: { error: "unknown" } } : turn === 2 ? slow.then(() => yes(turn)) : yes(turn)));
+      q.push("typed", withPicture("new"));
+      await q.wait(40_000);
+      assert.deepEqual(said(q.sent), ["typed + windows", "typed"], "one after the other");
+      arrive();
+      await q.wait(0);
+      assert.deepEqual([said(q.sent).slice(2), q.status()], [["typed + windows"], "saved"]);
     },
   },
   {
