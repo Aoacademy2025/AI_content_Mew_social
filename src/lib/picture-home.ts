@@ -34,31 +34,24 @@ export function findHome({ jobId, windows }: PictureLayout, home: PictureHome): 
 
 const nameOf = ({ jobId, windows }: PictureLayout) => JSON.stringify([jobId, windows.map(({ index, startMs, endMs }) => [index, startMs, endMs])]);
 
+/** An explicit deletion and its inverse have the same survivor. Times alone cannot tell which half it was. */
+export type PictureDeletion = { parent: number; side: "left" | "right" };
 export type HomeStep = (home: PictureHome) => PictureHome;
 
 /** Looks at every change of the windows of one page and says where each home is after it. */
 export function createHomeKeeper() {
   let before: PictureLayout | null = null;
   let name = "";
-  /** The first half of this window is about to be taken away: the second one gets its number. */
-  let leaving: number | null = null;
-  /** The changes that did so. Undo and redo go the same way, back and forth. */
-  const firstLeft = new Set<string>();
-
   return {
     layout: () => before,
-    /** Told before the command that deletes it. `null`: it was not done. */
-    firstLeaves: (parent: number | null) => { leaving = parent; },
     /** `own`: this page has made the change itself, so nothing about it is unknown. Null: every window is where it was. */
-    follow(now: PictureLayout, own: boolean): HomeStep | null {
+    follow(now: PictureLayout, own: boolean, deletion?: PictureDeletion): HomeStep | null {
       if (before?.windows === now.windows && before.jobId === now.jobId) return null;
       const nowName = nameOf(now);
       if (!now.windows.length || nowName === name) return null;
-      const [was, wasName] = [before, name];
+      const was = before;
       [before, name] = [now, nowName];
       if (!was) return null;
-      const deleted = leaving;
-      leaving = null;
       return (home) => {
         const at = findHome(was, home);
         if (at === null) return home;
@@ -70,14 +63,14 @@ export function createHomeKeeper() {
         const parent = parentOf(window);
         const halves = ({ windows }: PictureLayout) => [false, true].map((half) => windows.find((one) => parentOf(one) === parent && isHalf(one) === half));
         const [[first, second], [nextFirst, nextSecond]] = [halves(was), halves(now)];
+        const leftDeleted = deletion?.parent === parent && deletion.side === "left";
         let next = isHalf(window) ? nextSecond : nextFirst;
         if (first && second && nextFirst && !nextSecond) {
           // One half is left under the number of the first. Which one it is can be seen, unless nothing stands before it.
-          if (deleted === parent) firstLeft.add(`${wasName}>${nowName}`);
-          const secondStays = firstLeft.has(`${wasName}>${nowName}`) || (!own && near(nextFirst.startMs, second.startMs));
+          const secondStays = leftDeleted || (!own && near(nextFirst.startMs, second.startMs));
           const certain = own || secondStays || (near(nextFirst.startMs, first.startMs) && was.windows.some(({ startMs }) => startMs < first.startMs));
           next = certain && secondStays === isHalf(window) ? nextFirst : undefined;
-        } else if (first && !second && nextSecond && firstLeft.has(`${nowName}>${wasName}`)) next = nextSecond;
+        } else if (first && !second && nextSecond && leftDeleted) next = nextSecond;
         return next ? homeOf(now.jobId, next) : home;
       };
     },
