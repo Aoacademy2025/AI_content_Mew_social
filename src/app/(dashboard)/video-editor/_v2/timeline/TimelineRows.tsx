@@ -1,11 +1,11 @@
-import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { pixel, revealZoom, visible, type Axis, type Part } from "@/lib/timeline-geometry";
 import {
   type CaptionCard, type CommandPreview, type HeadlineCard, type FilmStrip, type MusicCard, type PictureCard, type TimelineCard,
   type TimelineEditorModel, type TimelineMove, type TimelineRowId, type TimelineRows, type TimelineSelection, type VoiceCard,
 } from "./types";
 import type { StripReader } from "./use-film-strip";
-import type { DragDisplay } from "./use-timeline-drag";
+import { movement, type DragDisplay } from "./use-timeline-drag";
 
 export const names = {
   pictures: "ภาพ", captions: "ซับ", headline: "พาดหัว", presenter: "พิธีกร", voice: "เสียงพูด", music: "เพลง",
@@ -120,7 +120,11 @@ function label(row: TimelineRowId, card: TimelineCard) {
 function moving(rows: TimelineRows, change: TimelineMove): TimelineCard[] {
   if (change.row === "captions") {
     const cards = rows.captions.cards.slice();
-    for (const patch of change.cards) cards[patch.index] = { ...cards[patch.index], ...patch };
+    for (const patch of change.cards) {
+      // A render can precede cancellation when a row has just lost cards.
+      if (!cards[patch.index]) return rows.captions.cards;
+      cards[patch.index] = { ...cards[patch.index], ...patch };
+    }
     return cards;
   }
   if (change.row === "headline") return rows.headline.cards.map(c => ({ ...c, endMs: change.endMs }));
@@ -139,11 +143,24 @@ export const TimelineRow = memo(function TimelineRow({ model, rows, row, selecti
   const quiet = row === "music" && rows === model.rows ? !model.music.isOn : shown?.on === false;
   const selected = selection?.row === row ? cards.findIndex(c => c.id === selection.id) : -1;
   const range = visible<TimelineCard>(cards, axis, scroll);
+  const track = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<string | null>(null);
+  // Selection can seek outside the rendered range. Wait for the scroll to
+  // mount the requested card, without taking focus on unrelated selections.
+  useLayoutEffect(() => {
+    const id = pendingFocus.current;
+    if (!id || selected < 0 || cards[selected].id !== id) return;
+    const next = track.current?.querySelector<HTMLButtonElement>(`.tr-card[data-card-id="${CSS.escape(id)}"]`);
+    if (next) {
+      pendingFocus.current = null;
+      next.focus({ preventScroll: true });
+    }
+  }, [cards, selected, scroll, axis]);
   const add = row === "music" ? "music" : row === "headline" ? "headline" : null;
   const out = !range.length && (row === "headline" || row === "presenter")
     ? cards.find(card => pixel(axis, card.startMs) >= scroll + axis.width) ?? cards.at(-1) : undefined;
   const back = out && pixel(axis, out.endMs) <= scroll;
-  return <div className="tr-row" data-track={row} data-quiet={quiet || undefined}>
+  return <div ref={track} className="tr-row" data-track={row} data-quiet={quiet || undefined}>
     {out && <button type="button" data-te-card className="tr-away"
       style={{ left: scroll + (back ? 10 : axis.width - 10), translate: back ? undefined : "-100% 0" }}
       onClick={() => {
@@ -192,7 +209,10 @@ export const TimelineRow = memo(function TimelineRow({ model, rows, row, selecti
             if (event.key === "ArrowUp" || event.key === "ArrowDown") {
               event.preventDefault();
               const next = cards[(chosen ? selected : first) + (event.key === "ArrowUp" ? -1 : 1)];
-              if (next) model.select({ row, id: next.id });
+              if (next) {
+                pendingFocus.current = next.id;
+                model.select({ row, id: next.id });
+              }
             } else onKey(event, row, card, "whole");
           }}>
           {picture?.strip && !band && <Frames film={film} strip={picture.strip} shift={shift} width={width} start={left} axis={axis} scroll={scroll} phone={phone} />}
@@ -204,7 +224,7 @@ export const TimelineRow = memo(function TimelineRow({ model, rows, row, selecti
           {card.byAgent && room >= 80 && <span className="tr-ai">AI แก้</span>}
         </button>
         {chosen && !band && (["start", "end"] as const).map(edge => {
-          const able = card.moves[edge];
+          const able = movement(rows, row, card, edge);
           if (!able) return null;
           const start = edge === "start";
           const x = left - scroll + (start ? 0 : width);

@@ -46,7 +46,7 @@ export const Timeline = memo(function Timeline({ model, phone, rows }: TimelineP
   const data = preview?.done ?? model;
   const tracks = rows.filter(row => data.rows[row]);
   const film = useFilmStrip(playing);
-  const { bind, display, key } = useTimelineDrag(model, a, phone);
+  const { bind, display, key, isEditing } = useTimelineDrag(model, a, phone);
   const map = !phone && a.max > 1;
   const names = !phone || rows.length > 2;
 
@@ -66,22 +66,24 @@ export const Timeline = memo(function Timeline({ model, phone, rows }: TimelineP
     const node = viewport.current!;
     const old = previous.current;
     const now = clock.now();
-    if (phone) go(a.scale * now);
-    else if (old !== a) go(old ? zoomScroll(old, a, node.scrollLeft, now) : pixel(a, now) - width / 2);
+    if (!isEditing()) {
+      if (phone) go(a.scale * now);
+      else if (old !== a) go(old ? zoomScroll(old, a, node.scrollLeft, now) : pixel(a, now) - width / 2);
+    }
     previous.current = a;
     const draw = () => {
       const time = clock.now();
       if (phone) {
-        node.scrollLeft = a.scale * time;
+        if (!isEditing()) node.scrollLeft = a.scale * time;
         return;
       }
       const x = pixel(a, time);
       line.current!.style.transform = `translateX(${x}px)`;
-      if (x < node.scrollLeft || x > node.scrollLeft + width - 1) go(x - width * (playing ? .12 : .5));
+      if (!isEditing() && (x < node.scrollLeft || x > node.scrollLeft + width - 1)) go(x - width * (playing ? .12 : .5));
     };
     line.current!.style.transform = `translateX(${phone ? width / 2 : pixel(a, now)}px)`;
     return clock.subscribe(draw);
-  }, [a, clock, go, phone, playing, width]);
+  }, [a, clock, go, isEditing, phone, playing, width]);
 
   const selected = data.selection;
   const caption = selected?.row === "captions" && data.rows.captions.cards.find(c => c.id === selected.id);

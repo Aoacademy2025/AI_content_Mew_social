@@ -1,24 +1,39 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { moveBrollBoundary } from "@/lib/broll-timeline-boundary";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { MIN_BROLL_TIMELINE_WINDOW_MS, moveBrollBoundary } from "@/lib/broll-timeline-boundary";
 import { clampHeadlineHookDurationMs } from "@/lib/headline-hook";
 import { captionMove, limit, moment, revealZoom, snapTime, type Axis, type Part } from "@/lib/timeline-geometry";
-import { TIMELINE, type TimelineCard, type TimelineEditorModel, type TimelineMove, type TimelineRowId } from "./types";
+import { TIMELINE, type TimelineCard, type TimelineEditorModel, type TimelineMove, type TimelineRowId, type TimelineRows } from "./types";
 
 type Hit = { row: TimelineRowId; card: TimelineCard; part: Part };
 export type Readout = { row: TimelineRowId; from: number; at: number; snapped: boolean; part: Part; length: number; change: TimelineMove };
 const origin = ({ card, part }: Hit) => part === "end" ? card.endMs : card.startMs;
+
+/** The model supplies availability (including processing locks). An otherwise
+ * available joint still needs enough time for both windows to fit. */
+export function movement(rows: TimelineRows, row: TimelineRowId, card: TimelineCard, part: Part) {
+  const able = card.moves[part];
+  if (!able?.available || row !== "pictures" || part === "whole") return able;
+  const cards = rows.pictures.cards;
+  const index = cards.findIndex(other => other.id === card.id) - Number(part === "start");
+  const left = cards[index], right = cards[index + 1];
+  if (!left || !right || right.endMs - left.startMs <= 2 * MIN_BROLL_TIMELINE_WINDOW_MS) {
+    return { available: false, reason: "ภาพสองช่วงนี้สั้นเกินไป" } as const;
+  }
+  return able;
+}
 
 function prepare(model: TimelineEditorModel, hit: Hit, axis: Axis, keyboard = false) {
   const { row, card, part } = hit;
   const from = origin(hit);
   const length = card.endMs - card.startMs;
   const { rows, transport } = model;
-  const stops = [0, axis.duration, transport.clock.now()];
+  const clipEnd = axis.duration - model.picture.tailHoldMs;
+  const stops = [0, clipEnd, axis.duration, transport.clock.now()];
   for (const [name, track] of Object.entries(rows)) {
     for (const other of track?.cards ?? []) {
       if (name === row && other.id === card.id) continue;
       for (const edge of [other.startMs, other.endMs]) {
-        if (row !== name || row !== "pictures" || edge !== from) stops.push(edge);
+        if (row !== name || part === "whole" || edge !== from) stops.push(edge);
       }
     }
   }
@@ -30,7 +45,7 @@ function prepare(model: TimelineEditorModel, hit: Hit, axis: Axis, keyboard = fa
     let change: TimelineMove;
     let target: number;
     if (row === "captions") {
-      const cards = captionMove(rows.captions.cards, index, part, time, axis.duration, keyboard ? { ...TIMELINE, captionStepMs: 1 } : TIMELINE);
+      const cards = captionMove(rows.captions.cards, index, part, time, clipEnd, keyboard ? { ...TIMELINE, captionStepMs: 1 } : TIMELINE);
       if (!cards.length) return null;
       target = part === "end" ? cards[0].endMs : cards[0].startMs;
       change = { row, cards };
@@ -41,7 +56,7 @@ function prepare(model: TimelineEditorModel, hit: Hit, axis: Axis, keyboard = fa
       target = joint.boundaryMs;
       change = { row, leftIndex, timeMs: target };
     } else if (row === "headline") {
-      target = clampHeadlineHookDurationMs(time, axis.duration);
+      target = clampHeadlineHookDurationMs(time, clipEnd);
       change = { row, endMs: target };
     } else return null;
     return { row, from, at: target, snapped: snapped && Math.abs(target - time) <= 5, part, length, change };
@@ -66,16 +81,30 @@ function dragDisplay() {
 }
 export type DragDisplay = ReturnType<typeof dragDisplay>;
 
-type Gesture = { move: (x: number, alt: boolean) => void; end: (cancel: boolean) => void };
+type Gesture = {
+  track?: { row: TimelineRowId; ids: string[] };
+  editing?: boolean;
+  move: (x: number, alt: boolean) => void;
+  end: (cancel: boolean) => void;
+};
 export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: boolean) {
   const [display] = useState(dragDisplay);
   const active = useRef<Gesture | null>(null);
-  const touches = useRef(new Map<number, number>());
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+  const isEditing = useCallback(() => !!active.current?.editing, []);
   function finish(cancel: boolean) {
     const current = active.current;
     active.current = null;
     current?.end(cancel);
   }
+  // Moves address positions. An undo, redo or remote edit can change which
+  // card owns a position even before the first pointer move arrives.
+  useLayoutEffect(() => {
+    const track = active.current?.track;
+    if (!track) return;
+    const cards = model.rows[track.row]?.cards;
+    if (cards?.length !== track.ids.length || track.ids.some((id, i) => cards[i].id !== id)) finish(true);
+  }, [model.rows]);
   useEffect(() => {
     const cancel = () => {
       touches.current.clear();
@@ -103,7 +132,7 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
 
   const key = useCallback((event: KeyboardEvent, row: TimelineRowId, card: TimelineCard, part: Part) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" || event.ctrlKey || event.metaKey) return;
-    const able = card.moves[part];
+    const able = movement(model.rows, row, card, part);
     if (!able) return;
     event.preventDefault();
     if (!able.available) return model.say(able.reason);
@@ -122,10 +151,13 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
     const { pointerId, clientX: x } = event;
     viewport.setPointerCapture(pointerId);
     const points = touches.current;
-    points.set(pointerId, x);
+    points.set(pointerId, { x, y: event.clientY });
     if (points.size > 1) {
       finish(true);
-      const distance = () => Math.max(1, Math.abs([...points.values()][0] - [...points.values()][1]));
+      const distance = () => {
+        const [a, b] = points.values();
+        return Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+      };
       const start = distance();
       if (phone && axis.ratio > 1) active.current = {
         move: () => model.view.setZoom(limit(model.view.zoom + Math.log(distance() / start) / Math.log(axis.ratio), 0, 1)),
@@ -145,7 +177,8 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
       cards.find(one => one.startMs <= time && time < one.endMs)) || cards.find(one => one.id === item!.dataset.cardId));
     const part = (item?.dataset.edge ?? "whole") as Part;
     const selected = model.selection?.id === card?.id && model.selection?.row === row;
-    const able = card?.moves[part];
+    const able = card && movement(model.rows, row, card, part);
+    const threshold = event.pointerType === "touch" ? 8 : 3;
     const draggable = card && able && !item?.hasAttribute("data-band") && (part !== "whole" || !phone || selected);
     const seek = (pos: number) => model.transport.seek(moment(axis, pos - offset + scroll));
     let moved = false;
@@ -155,12 +188,14 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
     let pending: Readout | null = null;
     if (!phone && !item) seek(x);
     active.current = {
+      track: draggable && cards ? { row, ids: cards.map(c => c.id) } : undefined,
       move(pos, alt) {
         const delta = pos - x;
-        if (!moved && Math.abs(delta) < 3) return;
+        if (!moved && Math.abs(delta) < threshold) return;
         if (!moved && draggable) {
           if (!able.available) model.say(able.reason);
           else {
+            this.editing = true;
             if (!selected) model.select({ row, id: card.id });
             model.drag.start();
             edit = prepare(model, { row, card, part }, axis);
@@ -203,12 +238,12 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
     finish(event.type !== "pointerup");
   }
   return {
-    display, key,
+    display, key, isEditing,
     bind: {
       onPointerDown: down,
       onPointerMove(event: PointerEvent) {
         if (!touches.current.has(event.pointerId)) return;
-        touches.current.set(event.pointerId, event.clientX);
+        touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
         active.current?.move(event.clientX, event.altKey);
       },
       onPointerUp: up, onPointerCancel: up, onLostPointerCapture: up,
