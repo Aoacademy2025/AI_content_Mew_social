@@ -26,6 +26,10 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
   const presenterRef = useRef<HTMLDivElement>(null);
   useModalDialog({ open: phone && showPresenterTool, dialogRef: presenterRef, onEscape: model.presenter?.close });
 
+  useEffect(() => {
+    if (showPresenterTool && !phone) presenterRef.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus({ preventScroll: true });
+  }, [showPresenterTool, phone]);
+
   const effective = useMemo(() => {
     if (!previewDone) return session;
     return {

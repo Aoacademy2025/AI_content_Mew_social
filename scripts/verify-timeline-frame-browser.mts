@@ -426,7 +426,7 @@ check("caption divider never shrinks the list on Right after resizing both other
 });
 
 for (const test of ["save over subtitles", "keyboard placement"]) check("presenter tool " + test, async () => {
-  const { page, change, close } = await open("presenterPlace", {
+  const { page, change, close, calls } = await open("presenterPlace", {
     size: [1280, 720],
     answer: ({ path }) => {
       if (path.startsWith("/api/avatar-presets/")) return { body: { layout: null } };
@@ -452,6 +452,11 @@ for (const test of ["save over subtitles", "keyboard placement"]) check("present
     });
     assert.deepEqual(hits, { overlap: true, save: true, layer: false });
   } else {
+    assert.ok(await page.$(tool + " [tabindex='0']:focus"), "opening focuses the presenter");
+    await page.keyboard.press("Space");
+    await land(page);
+    assert.equal((await page.$eval(tool + " [tabindex='0']", el => getComputedStyle(el).outlineColor)), "rgb(255, 255, 255)");
+    assert.equal((await calls("transport.toggle")).length, 0);
     const slider = tool + " input[type=range]";
     await page.focus(slider);
     await page.keyboard.down("Shift");

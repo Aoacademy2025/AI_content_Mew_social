@@ -585,6 +585,7 @@ button.te-rw:hover .te-rw-pen { color: var(--pk-ink); }
 }
 
 /* Presenter adjustment tool: scoped strictly to the detailed editor so the old editor stays unchanged */
+.te [data-te-presenter-tool] [role="group"]:focus-visible { outline: 2px solid white; outline-offset: -4px; }
 .te [data-te-presenter-tool] > div {
   border-radius: 2px !important;
   background: var(--pk-ink) !important;
