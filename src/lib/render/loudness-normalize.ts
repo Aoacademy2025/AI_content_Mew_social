@@ -10,13 +10,12 @@ const execFileAsync = promisify(execFile);
  * default applied for everyone needs no control on either front-end). Integrated target
  * −14 LUFS, true peak ≤ −1.5 dBTP.
  *
- * Runs AFTER the burn/export render already produced `filePath` (the muxed MP4 both web
+ * For unedited voice, runs AFTER the burn/export render produced `filePath` (the muxed MP4 both web
  * "Burn & Download" and MCP `export_video` deliver — they share run-render.ts's one burn
  * path). Two-pass ffmpeg `loudnorm`:
  *   1. measure (no output) → `measured_*` stats
- *   2. apply with `linear=true` — a pure per-sample gain, so it never shifts audio timing or
- *      changes the sample count (unlike the limiter/dynamic mode), which is what keeps the
- *      85 ms sync fix (aac-priming.ts) intact.
+ *   2. request linear gain. FFmpeg switches to dynamic processing if the
+ *      measured true peak or loudness range requires it. Output stays at 48 kHz.
  *
  * Video is stream-copied (`-c:v copy`, never re-encoded). Audio is re-encoded with ffmpeg's
  * OWN native `aac` encoder (never `libfdk_aac`) — exactly the encoder whose priming ffmpeg's
@@ -59,6 +58,20 @@ type LoudnormMeasured = {
   input_thresh: string;
   target_offset: string;
 };
+
+function loudnormFilter(target: number, measured?: LoudnormMeasured): string {
+  const base = `loudnorm=I=${target}:TP=${LOUDNESS_TARGET_TP}:LRA=${LOUDNESS_TARGET_LRA}`;
+  if (!measured) return `${base}:print_format=json`;
+  return [
+    base,
+    `measured_I=${measured.input_i}`,
+    `measured_TP=${measured.input_tp}`,
+    `measured_LRA=${measured.input_lra}`,
+    `measured_thresh=${measured.input_thresh}`,
+    `offset=${measured.target_offset}`,
+    "linear=true",
+  ].join(":");
+}
 
 function parseLoudnormJson(stderr: string): LoudnormMeasured | null {
   // ffmpeg's loudnorm (print_format=json) writes ONE json object; it is the last `{...}` block
@@ -108,7 +121,7 @@ async function runNormalizePasses(
   isTimedOut: () => boolean,
 ): Promise<LoudnessNormalizeResult> {
   const ffmpeg = getFfmpegPath();
-  const measureFilter = `loudnorm=I=${LOUDNESS_TARGET_I}:TP=${LOUDNESS_TARGET_TP}:LRA=${LOUDNESS_TARGET_LRA}:print_format=json`;
+  const measureFilter = loudnormFilter(LOUDNESS_TARGET_I);
   let measured: LoudnormMeasured | null;
   try {
     const { stderr } = await execFileAsync(ffmpeg, [
@@ -130,15 +143,7 @@ async function runNormalizePasses(
     return { applied: false, reason: "silent_or_no_audio" };
   }
 
-  const applyFilter = [
-    `loudnorm=I=${LOUDNESS_TARGET_I}:TP=${LOUDNESS_TARGET_TP}:LRA=${LOUDNESS_TARGET_LRA}`,
-    `measured_I=${measured.input_i}`,
-    `measured_TP=${measured.input_tp}`,
-    `measured_LRA=${measured.input_lra}`,
-    `measured_thresh=${measured.input_thresh}`,
-    `offset=${measured.target_offset}`,
-    "linear=true",
-  ].join(":");
+  const applyFilter = loudnormFilter(LOUDNESS_TARGET_I, measured);
   const tmpOut = `${filePath}.loudnorm-${process.pid}-${Date.now()}.mp4`;
   try {
     await execFileAsync(ffmpeg, [
@@ -166,4 +171,45 @@ async function runNormalizePasses(
     return { applied: false, reason: `replace_failed: ${errorMessage(error)}` };
   }
   return { applied: true, beforeLufs: inputI, targetLufs: LOUDNESS_TARGET_I };
+}
+
+/** Edited voice mixes stay floating point through the final pass. Applying
+ * loudnorm in the mux avoids clipping on the way into an AAC file.
+ * Both files are interleaved 48 kHz stereo float PCM. */
+export function floatMixInput(file: string): string[] {
+  return ["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", file];
+}
+
+export async function voiceLoudnessArgs(edited: string, reference: string, signal?: AbortSignal): Promise<string[]> {
+  const deadline = AbortSignal.timeout(OVERALL_TIMEOUT_MS);
+  const measureSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  async function measure(file: string, target = LOUDNESS_TARGET_I) {
+    const { stderr } = await execFileAsync(getFfmpegPath(), [
+      "-hide_banner", "-nostats", ...floatMixInput(file),
+      "-af", loudnormFilter(target),
+      "-f", "null", "-",
+    ], { signal: measureSignal });
+    const stats = parseLoudnormJson(stderr);
+    if (!stats) throw new Error("Unable to measure voice mix");
+    const level = stats.input_i === "-inf" ? -Infinity : Number(stats.input_i);
+    const peak = stats.input_tp === "-inf" ? -Infinity : Number(stats.input_tp);
+    if (!(level < Infinity && peak < Infinity)) throw new Error("Invalid voice loudness measurement");
+    return { level, peak, stats };
+  }
+
+  const actual = await measure(edited);
+  if (actual.peak === -Infinity) return []; // Digital silence, including a muted voice without music.
+  // A very short signal may have a peak but no integrated reading.
+  if (actual.level === -Infinity) {
+    const headroom = LOUDNESS_TARGET_TP - actual.peak;
+    return headroom < 0 ? ["-af", `volume=${headroom.toFixed(5)}dB:precision=float`] : [];
+  }
+  const start = await measure(reference);
+  const delta = Number.isFinite(start.level) ? actual.level - start.level : 0;
+  const target = Math.min(-5, Math.max(-70, LOUDNESS_TARGET_I + delta));
+
+  // The input statistics are independent of the target, but target_offset
+  // must come from the first pass at the actual target for dynamic mode.
+  const { stats } = target === LOUDNESS_TARGET_I ? actual : await measure(edited, target);
+  return ["-af", loudnormFilter(target, stats)];
 }

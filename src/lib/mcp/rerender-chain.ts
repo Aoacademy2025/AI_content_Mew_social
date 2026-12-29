@@ -235,6 +235,7 @@ export async function continueMcpRerenderChain(input: {
       // edits the agent added while the re-render ran stay for the next export_video.
       ...(!draftHasBrollChanges(state.draft) ? { pendingEditRevision: state.revision } : {}),
       ...(state.draft.backgroundMusic ? { backgroundMusic: state.draft.backgroundMusic } : {}),
+      ...(state.draft.voiceVolume !== undefined ? { voiceVolume: state.draft.voiceVolume } : {}),
       // The customer already ordered this export (export_video); the server finishes it.
       inflightCap: false,
       projectTransition: "while_in_flight",

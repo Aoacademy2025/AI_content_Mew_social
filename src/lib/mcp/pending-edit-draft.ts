@@ -29,7 +29,7 @@ import {
 import {
   automaticHeadlineHook,
   fillHeadlineFromScript,
-  normalizeHeadlineHook,
+  normalizeHeadlineHook, savedHeadlineHook,
   resolveInitialHeadlineHookFromJobInput,
   titleInLook,
   type HeadlineHookConfig,
@@ -38,7 +38,8 @@ import { isFirstLookClip } from "@/lib/look";
 import { isActiveStylePackId, stylePack } from "@/lib/style-pack-catalog";
 import { titleForPreview, titleOfPair, type OpeningScene } from "@/lib/title-placement";
 import { normalizeLogoOverlayConfig, type LogoOverlayConfig } from "@/lib/logo-overlay";
-import { normalizeBackgroundMusicEdit, type BackgroundMusicEdit } from "@/lib/background-music";
+import { backgroundMusicVoiceFile } from "@/lib/background-music.server";
+import { baseVoiceVolume, isVoiceVolume, normalizeBackgroundMusicEdit, type BackgroundMusicEdit } from "@/lib/background-music";
 import { MAX_EDITOR_PROJECT_DRAFT_BYTES, MAX_EDITOR_PROJECT_DRAFT_REVISION } from "@/lib/editor-projects";
 import {
   isBrollFit,
@@ -136,6 +137,7 @@ export type PendingEditDraft = {
   /** EP5 U7: the music chosen after creation (`set_background_music`). Absent = the base
    *  render's own music, burned exactly as today. */
   backgroundMusic?: BackgroundMusicEdit;
+  voiceVolume?: number;
   /** EP5 backlog #14 (ADR 0066: shared draft field, exposed to both web and MCP). 0-3000 ms,
    *  default 0 = today's behaviour. */
   tailHoldMs: number;
@@ -221,6 +223,19 @@ function parseJson(raw: string | null | undefined): unknown {
  *  identical clip-duration definition (never duplicated). */
 export function draftDurationMs(preview: VideoJobPreviewData, captions: readonly V2Caption[]): number {
   return Math.max(preview.audioDurationMs || 0, captions[captions.length - 1]?.endMs ?? 0, 1_000);
+}
+
+/** Use the exact two frame roundings in buildV2BurnConfig, including the held tail. */
+export function timelineDurationMs(preview: VideoJobPreviewData, captions: readonly V2Caption[], tailHoldMs = 0) {
+  return Math.round((Math.round(draftDurationMs(preview, captions) * 30 / 1000)
+    + Math.round(clampTailHoldMs(tailHoldMs) * 30 / 1000)) * 1000 / 30);
+}
+
+export function bindTimelineTitle(draft: PendingEditDraft, preview: VideoJobPreviewData) {
+  if (draft.headlineHook?.wholeClip || draft.headlineHook?.startMs) {
+    draft.headlineHook = normalizeHeadlineHook(draft.headlineHook,
+      timelineDurationMs(preview, draft.captions, draft.tailHoldMs), draft.subtitleConfig.verticalPos) ?? undefined;
+  }
 }
 
 function editorFields(draft: Pick<PendingEditDraft, "captions" | "originalCaptions" | "subtitleConfig" | "cardLen" | "captionOverrides" | "tailHoldMs">): EditorExportDraft {
@@ -383,6 +398,7 @@ export function pendingEditDraftJson(draft: PendingEditDraft): string {
   if (draft.freeOnly) draft = { ...draft, freeOnly: stillFreeOnly(draft.freeOnly, draft) };
   if (!draft.webOnly) return JSON.stringify(draft);
   const { words: _words, fullText: _fullText, headlineHook: _headline, logoOverlay: _logo, backgroundMusic: _music, agentChanges: _changes, ...own } = draft;
+  delete own.voiceVolume;
   const pictures = draft.windowEdits.length > 0 || draft.brollTransition !== undefined;
   return JSON.stringify({ ...own, ...(pictures ? { webPictures: true } : {}) });
 }
@@ -422,9 +438,10 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
   const fullText = typeof input.fullText === "string" ? input.fullText : undefined;
   const headlineHook = input.headlineHook === undefined
     ? undefined
-    : normalizeHeadlineHook(input.headlineHook, 86_400_000, editor.subtitleConfig.verticalPos);
+    : savedHeadlineHook(input.headlineHook, 86_400_000, editor.subtitleConfig.verticalPos);
   const logoOverlay = input.logoOverlay === undefined ? undefined : normalizeLogoOverlayConfig(input.logoOverlay);
   const backgroundMusic = input.backgroundMusic === undefined ? undefined : normalizeBackgroundMusicEdit(input.backgroundMusic);
+  if (input.voiceVolume !== undefined && !isVoiceVolume(input.voiceVolume)) return null;
   if (headlineHook === null || logoOverlay === null || backgroundMusic === null) return null;
   const subtitleConfig = editor.subtitleConfig as V2SubConfig;
   if (input.brollTransition !== undefined && !isBrollTransition(input.brollTransition)) return null;
@@ -445,6 +462,7 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
     ...(headlineHook ? { headlineHook: titleInLook(headlineHook, subtitleConfig.look) } : {}),
     ...(logoOverlay ? { logoOverlay } : {}),
     ...(backgroundMusic ? { backgroundMusic } : {}),
+    ...(isVoiceVolume(input.voiceVolume) ? { voiceVolume: input.voiceVolume } : {}),
     tailHoldMs: clampTailHoldMs(editor.tailHoldMs),
     windowEdits,
     ...(isBrollTransition(input.brollTransition) ? { brollTransition: input.brollTransition } : {}),
@@ -554,7 +572,7 @@ export function nextAgentChanges(
   const soundChanged = sounds[0] !== sounds[1] && (agent || (sounds[0] !== undefined && sounds[1] !== undefined));
   const differs = {
     headline: !sameJson(before.headlineHook, after.headlineHook),
-    music: !sameJson(before.backgroundMusic, after.backgroundMusic),
+    music: !sameJson(before.backgroundMusic, after.backgroundMusic) || before.voiceVolume !== after.voiceVolume,
     look: soundChanged || !sameJson(look(before), look(after)),
   };
   return {
@@ -604,7 +622,9 @@ export function seedPendingEditDraft(input: {
   const captions = !edits && design.cardLen !== "sentence" && originalCaptions.length && !isFirstLookClip(preview)
     ? freshWordCaptions(preview, design.cardLen, subtitleConfig)
     : (edits?.captions ?? originalCaptions).map(caption => ({ ...caption }));
-  const totalDurationMs = draftDurationMs(preview, captions);
+  const savedTitle = record(projectDraft.headlineHook ?? job.headlineHook);
+  const totalDurationMs = savedTitle?.wholeClip || savedTitle?.startMs
+    ? timelineDurationMs(preview, captions, edits?.tailHoldMs) : draftDurationMs(preview, captions);
   const projectHeadlineHook = projectDraft.headlineHook !== undefined
     ? normalizeHeadlineHook(projectDraft.headlineHook, totalDurationMs, subtitleConfig.verticalPos)
     : undefined;
@@ -643,6 +663,7 @@ export function seedPendingEditDraft(input: {
     ...(headlineHook ? { headlineHook } : {}),
     ...(logoOverlay ? { logoOverlay } : {}),
     ...(backgroundMusic ? { backgroundMusic } : {}),
+    ...(isVoiceVolume(projectDraft.voiceVolume) && backgroundMusicVoiceFile(preview) ? { voiceVolume: projectDraft.voiceVolume } : {}),
     tailHoldMs: clampTailHoldMs(edits?.tailHoldMs),
     windowEdits: input.webDraft?.windowEdits.map((edit) => ({ ...edit })) ?? [],
     ...(input.webDraft?.brollTransition ? { brollTransition: input.webDraft.brollTransition } : {}),
@@ -774,6 +795,7 @@ export async function loadPendingEditState(
   const reRenderedBase = baseInput.mode === "broll-rerender" && baseInput.mcpRootJobId === root.id ? baseInput.sourceJobId : null;
   const webDraft = stored?.webOnly && (stored.baseJobId === base.id || stored.baseJobId === reRenderedBase) ? stored : undefined;
   if (stored && !stored.webOnly && stored.rootJobId === root.id) {
+    bindTimelineTitle(stored, base.preview);
     return { ok: true, state: { projectId: project.id, revision: project.pendingEditRevision, draft: stored, stored: true, base } };
   }
   const draft = seedPendingEditDraft({
@@ -895,6 +917,7 @@ export async function updatePendingEditDraft(
     if (!mutation.ok) return { ok: false, code: mutation.code, message: mutation.message };
     const { webOnly, ...before } = state.draft;
     delete mutation.draft.webOnly;
+    bindTimelineTitle(mutation.draft, state.base.preview);
     if (mutation.draft.headlineHook) mutation.draft.headlineHook = titleInLook(mutation.draft.headlineHook, mutation.draft.subtitleConfig.look);
     mutation.draft.windowEdits = keepWebWindowFields(before, mutation.draft, mutation.takenBack);
     const edits = mutation.draft.windowEdits;
@@ -913,7 +936,7 @@ export async function updatePendingEditDraft(
       const { movementsAllowed } = await import("../broll-movement.server");
       if (ready.filter(e => e.movement).length !== edits.filter(e => e.movement).length
         || !await movementsAllowed(userId, state.base.preview, first?.preview ?? null, ready)) {
-        return { ok: false, code: "invalid_input", message: "ช่วงนี้ใช้การขยับภาพไม่ได้" };
+        return { ok: false, code: "invalid_input", message: "ช่วงนี้ใช้การขยับภาพไม่ได้ ดู windows[].allowedMovements ใน get_edit_state" };
       }
     }
     const current = state.stored && !webOnly
@@ -943,15 +966,16 @@ type ProjectDraftHeadlineWrite =
 function projectDraftWithHeadline(
   draftJson: string | null,
   draftRevision: number,
-  exported: { headlineHook?: HeadlineHookConfig; backgroundMusic?: BackgroundMusicEdit },
+  exported: { headlineHook?: HeadlineHookConfig; backgroundMusic?: BackgroundMusicEdit; voiceVolume?: number },
 ): ProjectDraftHeadlineWrite {
   const draft = draftJson ? record(parseJson(draftJson)) : {};
   if (!draft) return { kind: "blocked", reason: "draft_not_object" };
   const patch: Record<string, unknown> = {};
   if (exported.headlineHook) {
-    const current = draft.headlineHook === undefined ? null : normalizeHeadlineHook(draft.headlineHook, 86_400_000);
+    const current = draft.headlineHook === undefined ? null : savedHeadlineHook(draft.headlineHook, 86_400_000);
     if (!current || JSON.stringify(current) !== JSON.stringify(exported.headlineHook)) patch.headlineHook = exported.headlineHook;
   }
+  if (isVoiceVolume(exported.voiceVolume) && exported.voiceVolume !== draft.voiceVolume) patch.voiceVolume = exported.voiceVolume;
   if (exported.backgroundMusic) {
     const current = normalizeBackgroundMusicEdit(draft.backgroundMusic);
     if (!current || JSON.stringify(current) !== JSON.stringify(exported.backgroundMusic)) patch.backgroundMusic = exported.backgroundMusic;
@@ -1019,10 +1043,11 @@ export async function clearPendingEditDraftIfRevision(
     });
     if (!project) return false;
     const stored = parsePendingEditDraft(project.pendingEditJson);
-    const headlineWrite = options.persistHeadlineHook && (stored?.headlineHook || stored?.backgroundMusic)
+    const headlineWrite = options.persistHeadlineHook && (stored?.headlineHook || stored?.backgroundMusic || stored?.voiceVolume !== undefined)
       ? projectDraftWithHeadline(project.draftJson, project.draftRevision, {
         headlineHook: stored.headlineHook,
         backgroundMusic: stored.backgroundMusic,
+        voiceVolume: stored.voiceVolume,
       })
       : null;
     if (headlineWrite?.kind === "blocked") {
@@ -1129,7 +1154,8 @@ export function toBurnConfig(draft: PendingEditDraft, base: Pick<PendingEditBase
   const baseAlreadyHasAudibleSfx =
     baseConfigSfx === "subtle"
     && base.preview.avatarMode !== "direct"
-    && !draft.backgroundMusic;
+    && !draft.backgroundMusic && (draft.voiceVolume === undefined || draft.voiceVolume === baseVoiceVolume(base.preview.config)
+      || !backgroundMusicVoiceFile(base.preview));
   const effectiveSfx = requestedSfx === "subtle" && !baseAlreadyHasAudibleSfx ? "subtle" : "none";
   const rawBgVideos = Array.isArray((base.preview.config as { bgVideos?: unknown } | undefined)?.bgVideos)
     ? ((base.preview.config as { bgVideos: Array<{ start?: number; brollEnabled?: boolean; src?: string }> }).bgVideos)
@@ -1138,14 +1164,15 @@ export function toBurnConfig(draft: PendingEditDraft, base: Pick<PendingEditBase
   const sfxCues = effectiveSfx === "subtle"
     ? planTransitionSfxCues({
         sfxMode: "subtle",
-        hasOpeningHook: Boolean(draft.headlineHook?.enabled),
+        hasOpeningHook: Boolean(draft.headlineHook?.enabled && !draft.headlineHook.startMs),
+        headlineStartMs: draft.headlineHook?.enabled ? draft.headlineHook.startMs : undefined,
         brollStartTimesSec: rawBgVideos
           .filter((v) => v && v.brollEnabled !== false && Boolean(v.src) && typeof v.start === "number")
           .map((v) => v.start as number),
         punchCueTimesSec: exportCaptions
           .filter((c) => c.tag === "hook")
           .map((c) => c.startMs / 1000),
-        totalDurationSec: audioDurMs / 1000,
+        totalDurationSec: (draft.headlineHook?.startMs ? timelineDurationMs(base.preview, exportCaptions, draft.tailHoldMs) : audioDurMs) / 1000,
       })
     : undefined;
   const burn = buildV2BurnConfig(
@@ -1212,6 +1239,7 @@ export type PendingEditForWeb = {
     /** The logo an agent's export burns (its draft holds the one the project had then). */
     logoOverlay?: LogoOverlayConfig;
     backgroundMusic?: BackgroundMusicEdit;
+    voiceVolume?: number;
     /** Always there for an agent's draft, also when empty. */
     agentChanges?: AgentChanges;
     tailHoldMs: number;
@@ -1247,6 +1275,7 @@ export function pendingEditForWeb(project: {
       ...(draft.headlineHook ? { headlineHook: draft.headlineHook } : {}),
       ...(draft.logoOverlay ? { logoOverlay: draft.logoOverlay } : {}),
       ...(draft.backgroundMusic ? { backgroundMusic: draft.backgroundMusic } : {}),
+      ...(draft.voiceVolume !== undefined ? { voiceVolume: draft.voiceVolume } : {}),
       ...(draft.sfxMode ? { sfxMode: draft.sfxMode } : {}),
       tailHoldMs: draft.tailHoldMs,
     },
@@ -1265,6 +1294,8 @@ export async function pendingEditForWebResolved(userId: string, project: Paramet
   const baseOutput = parseVideoJobOutput(base.outputJson);
   const basePreview = baseOutput?.preview;
   if (!basePreview) return null;
+  bindTimelineTitle(draft, basePreview);
+  if (draft.headlineHook) view.draft.headlineHook = draft.headlineHook;
   const first = root.projectId ? await firstCreateJob(userId, root.projectId, root.id) : null;
   const rootPreview = first?.preview ?? parseVideoJobOutput(root.outputJson)?.preview ?? null;
   const windowMedia = resolvePendingWindowMedia(rootPreview, draft.windowEdits, await ownedDraftImports(userId, draft), basePreview.config);

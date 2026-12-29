@@ -16,12 +16,24 @@ export type BackgroundMusicEdit = {
   ducking: boolean;
 };
 
+export function isVoiceVolume(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 2;
+}
+
+export function baseVoiceVolume(config?: Record<string, unknown> | null): number {
+  const value = config?.voiceVolume;
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(2, Math.max(0, value)) : 1;
+}
+
 export type SpeechSegment = { startMs: number; endMs: number };
 
 /** The burn's audio when the music was edited: the base video is muted and these play instead. */
 export type SubtitleAudioMix = {
   voiceFile: string;
   voiceVolume: number;
+  /** Present together only for a change from the starting gain. */
+  voiceEdited?: true;
+  voiceBaseVolume?: number;
   bgmFile?: string;
   bgmVolume: number;
   ducking: boolean;
@@ -304,6 +316,7 @@ export function normalizeAudioMix(value: unknown): SubtitleAudioMix | null {
   return {
     voiceFile: raw.voiceFile,
     voiceVolume,
+    ...(raw.voiceEdited === true ? { voiceEdited: true, voiceBaseVolume: isVoiceVolume(raw.voiceBaseVolume) ? raw.voiceBaseVolume : 1 } : {}),
     ...(typeof raw.bgmFile === "string" && raw.bgmFile.trim() ? { bgmFile: raw.bgmFile } : {}),
     bgmVolume,
     ducking: raw.ducking === true,

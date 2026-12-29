@@ -7,7 +7,7 @@ import { remotionSourceFingerprint } from "./remotion-bundle-pointer";
 import { signalRemotionAacPriming } from "@/lib/render/aac-priming";
 import {
   checkFastSubtitleBurnEligibility,
-  renderFastSubtitleBurn,
+  renderFastSubtitleBurn, muxEditedVoice,
 } from "@/lib/render/burn-overlay-compositor";
 import {
   applyPrerenderedMotionWindows,
@@ -243,6 +243,7 @@ export async function runRender(
   } = payload;
   // A queued job is stored in between, so it is cleaned here as well as in the route.
   const resolvedSubtitleConfig = clientRenderConfig(givenSubtitleConfig);
+  const voiceEdited = isSubtitleOverlay && resolvedSubtitleConfig?.audioMix?.voiceEdited === true;
   const resolvedShortConfig = clientRenderConfig(givenShortConfig);
 
   // HERO-145: forward integer % / phase changes AND periodic same-percentage liveness
@@ -909,6 +910,7 @@ export async function runRender(
             // Signal the AAC encoder priming in the MP4 edit list so the voice is not 42.7 ms late
             // per render (85.3 ms after a burn). See aac-priming.ts.
             ffmpegOverride: signalRemotionAacPriming,
+            ...(voiceEdited ? { muted: true } : {}),
             outputLocation,
             inputProps,
             envVariables: remotionEnvVariables,
@@ -950,6 +952,9 @@ export async function runRender(
           await checkSuperseded("render_bundle_retry");
         }
       }
+      if (voiceEdited) {
+        await muxEditedVoice(inputProps, outputLocation, rendersDir, activeComposition.fps, activeComposition.durationInFrames, cancelSignal);
+      }
     }
 
     // Legacy ordering: clearCancelHandles() + finishJob() + the "render_complete"
@@ -962,8 +967,10 @@ export async function runRender(
     // EP5 backlog #8 + HERO-141: final export audio loudness (isSubtitleOverlay) AND ShortVideo
     // preview / broll-rerender parity (-14 LUFS, opt-out via PREVIEW_AUDIO_LOUDNORM=0).
     // Fails open: a skip or an error here never fails the render.
+    // A voice edit already received its final loudness pass on floating point
+    // PCM before the first AAC encode. Never normalize that result a second time.
     const shouldNormalizeAudio =
-      isSubtitleOverlay || (isShortVideo && process.env.PREVIEW_AUDIO_LOUDNORM !== "0");
+      (isSubtitleOverlay && !voiceEdited) || (isShortVideo && process.env.PREVIEW_AUDIO_LOUDNORM !== "0");
     let telemetryLoudnormMs: number | null = null;
     if (shouldNormalizeAudio) {
       const loudnormStartedAt = Date.now();
@@ -1023,9 +1030,11 @@ export async function runRender(
         durationSec: Math.max(1, effectiveDurationFrames / effectiveFps),
         voiceSource: voiceSrc,
         voiceVolume: voiceVol,
+        ...(voiceEdited ? { voiceEdited: true, voiceBaseVolume: activeCfg.audioMix.voiceBaseVolume } : {}),
         clipAudioSources,
         sfxCues: Array.isArray(activeCfg?.sfxCues) ? activeCfg.sfxCues : undefined,
         sfxMode: activeCfg?.sfxMode,
+        headlineStartMs: activeCfg?.headlineHook?.enabled ? activeCfg.headlineHook.startMs : undefined,
         storyOverlays: Array.isArray(activeCfg?.storyOverlays) ? activeCfg.storyOverlays : undefined,
       }).catch((err) => ({ ok: false as const, reason: String(err) }));
       if (dualResult.ok) {

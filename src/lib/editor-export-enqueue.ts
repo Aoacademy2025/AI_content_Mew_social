@@ -20,7 +20,8 @@ import {
 import { normalizeHeadlineHook } from "@/lib/headline-hook";
 import { projectHasAdmittedPersistedPin } from "@/lib/project-look.server";
 import { isInternalAiBetaEnabledFor } from "@/lib/internal-ai-access";
-import { buildBackgroundMusicAudioMix } from "@/lib/background-music.server";
+import { baseVoiceVolume, isVoiceVolume } from "@/lib/background-music";
+import { backgroundMusicVoiceFile, buildBackgroundMusicAudioMix } from "@/lib/background-music.server";
 
 /**
  * T5 (ADR 0064): the editor's two follow-up job enqueues — the durable Export and the free
@@ -170,6 +171,7 @@ export async function enqueueEditorExport(input: {
    * `audioMix` from server-held data; a client-sent `audioMix` is never trusted.
    */
   backgroundMusic?: unknown;
+  voiceVolume?: unknown;
   /**
    * The clip pages (plan 2026-12-24, section 2): answer with the export that already holds exactly
    * this content instead of making the file again, and refuse to export around picture changes the
@@ -220,8 +222,20 @@ export async function enqueueEditorExport(input: {
     return refuse(400, "invalid_editor_snapshot", "ข้อมูลสถานะล่าสุดของหน้าตัดต่อไม่ถูกต้อง");
   }
 
-  if (input.backgroundMusic !== undefined && input.backgroundMusic !== null) {
-    const mix = await buildBackgroundMusicAudioMix(user.id, input.backgroundMusic, parsed.preview);
+  let voice = input.voiceVolume;
+  if (isVoiceVolume(voice)) {
+    if (!backgroundMusicVoiceFile(parsed.preview)) {
+      // A previous version's setting can still be present in a project autosave.
+      const project = await prisma.editorProject.findFirst({
+        where: { id: sourceProjectId, userId: user.id }, select: { draftJson: true },
+      });
+      if (JSON.parse(project?.draftJson ?? "null")?.voiceVolume === voice) voice = undefined;
+    } else if (voice === baseVoiceVolume(parsed.preview.config)) {
+      voice = undefined;
+    }
+  }
+  if (input.backgroundMusic != null || voice !== undefined) {
+    const mix = await buildBackgroundMusicAudioMix(user.id, input.backgroundMusic, parsed.preview, voice);
     if (!mix.ok) return refuse(400, mix.error, mix.message);
     subtitleOverlayConfig.audioMix = mix.audioMix;
     // The mix carries the music; a stray overlay BGM would be ignored by the burn anyway.
@@ -251,7 +265,9 @@ export async function enqueueEditorExport(input: {
           : undefined;
     const headlineHook = normalizeHeadlineHook(
       rawHeadlineHook,
-      Math.max(parsed.preview.audioDurationMs, overlayDurationMs),
+      overlayDurationMs && rawHeadlineHook && typeof rawHeadlineHook === "object"
+        && ("startMs" in rawHeadlineHook || "wholeClip" in rawHeadlineHook)
+        ? overlayDurationMs : Math.max(parsed.preview.audioDurationMs, overlayDurationMs),
       exportSubtitleVerticalPos,
     );
     if (!headlineHook) {

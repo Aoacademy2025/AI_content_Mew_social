@@ -1837,7 +1837,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const avatarSfxCues = avatarSfxMode === "subtle"
         ? planTransitionSfxCues({
             sfxMode: "subtle",
-            hasOpeningHook: Boolean(avatarHook?.enabled),
+            hasOpeningHook: Boolean(avatarHook?.enabled && !avatarHook.startMs),
+            headlineStartMs: avatarHook?.enabled ? avatarHook.startMs : undefined,
             brollStartTimesSec: avatarBgVideos
               .filter((v) => v && v.brollEnabled !== false && Boolean(v.src) && typeof v.start === "number")
               .map((v) => v.start as number),
@@ -2824,7 +2825,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         && input.headlineHook !== null
         && input.headlineHook.enabled === false;
       const upHeadlineHookEndMs = upHeadlineHook?.enabled
-        ? upHeadlineHook.durationMs
+        ? (upHeadlineHook.startMs ? 0 : upHeadlineHook.durationMs)
         : upExplicitHookDisabled ? 0 : titleToComeMs(input, upFullText, upDurMs, !!clipStyleSlug);
       const upLook = directionFor([currentLook && input.title, ...upCaps.map(c => c.text)].filter(Boolean).join(" "), resolvedSubtitleDesign.fontFamily);
       // Only the news split recipe pairs the speaker with its first real
@@ -2845,7 +2846,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         windows: upPlannedWindows,
         headlineEndMs: upHeadlineHookEndMs,
         headlineOnTop: (upHeadlineHook?.topPercent ?? 20) <= 45,
-        title: upHeadlineHook?.enabled ? upHeadlineHook.headline
+        title: upHeadlineHook?.enabled && !upHeadlineHook.startMs ? upHeadlineHook.headline
           : upHeadlineHookEndMs > 0 ? scriptHeadline(upFullText).headline : undefined,
         clipLook: upLook,
         keepFirstPiece: splitScreenNews && upPlannedWindows.length > 1,
@@ -4007,7 +4008,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       && input.headlineHook !== null
       && input.headlineHook.enabled === false;
     const scriptHeadlineHookEndMs = scriptInitialHook?.enabled
-      ? scriptInitialHook.durationMs
+      ? (scriptInitialHook.startMs ? 0 : scriptInitialHook.durationMs)
       : scriptExplicitHookDisabled ? 0 : titleToComeMs(input, input.script ?? "", durMs, !!clipStyleSlug);
     const scriptStockIsPaced = !brollDisabled && shouldCapAutoBrollWindows({
       brollDisabled,
@@ -4039,7 +4040,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const scriptClock = inJobLook(() => phraseClock({
       script: input.script ?? "", captions: timedCaptionInput, words: capRes.words, audioEndMs: durMs,
     }));
-    const scriptTitle = scriptInitialHook?.enabled ? scriptInitialHook.headline
+    const scriptTitle = scriptInitialHook?.enabled && !scriptInitialHook.startMs ? scriptInitialHook.headline
       : scriptHeadlineHookEndMs > 0 ? scriptHeadline(input.script ?? "").headline : undefined;
     const presenterSeconds = { mode: input.avatarMode, introSecs: input.avatarIntroSecs ?? 5, tailSecs: input.avatarTailSecs ?? 5 };
     // With no time to read a card, the background or the footage carries the moment under the caption.
@@ -4575,7 +4576,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const scriptSfxCues = resolvedSfxMode === "subtle"
       ? planTransitionSfxCues({
           sfxMode: "subtle",
-          hasOpeningHook: Boolean(scriptHook?.enabled),
+          hasOpeningHook: Boolean(scriptHook?.enabled && !scriptHook.startMs),
+          headlineStartMs: scriptHook?.enabled ? scriptHook.startMs : undefined,
           brollStartTimesSec: scriptBgVideos
             .filter((v) => v && v.brollEnabled !== false && Boolean(v.src) && typeof v.start === "number")
             .map((v) => v.start as number),

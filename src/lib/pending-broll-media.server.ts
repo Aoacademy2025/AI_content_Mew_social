@@ -1,3 +1,4 @@
+import { backgroundMusicVoiceFile } from "./background-music.server";
 import { movementsAllowed, pictureMovementStates } from "./broll-movement.server";
 import { MAX_BROLL_WINDOW_EDITS, mergeWindowEdits, validateWindowEdits, type WindowEdit } from "@/lib/broll-rerender";
 import { hasStructure, originalWindowIndex, pictureLayout } from "./broll-window-structure";
@@ -311,6 +312,7 @@ const FILE_CHECKS_AT_ONCE = 8;
 
 export type FirstPicturesForWeb = {
   revision: number;
+  voiceAvailable?: boolean;
   windows?: Awaited<ReturnType<typeof pictureMovementStates>>;
   /** `src: null` = the file is gone. Windows whose first render showed no picture are left out. */
   firstPictures: { index: number; src: string | null; stillImage: boolean }[];
@@ -347,7 +349,7 @@ export async function firstPicturesForWeb(userId: string, projectId: string, inc
   const windows = includeMovement && preview ? await pictureMovementStates(userId, preview, first?.preview ?? null,
     media.flatMap(row => row.edit ? [row.edit] : []), new Set(media.filter(row => row.status !== "ready").map(row => row.index))) : undefined;
   return {
-    ...(windows ? { windows } : {}),
+    ...(windows ? { windows, voiceAvailable: Boolean(preview && backgroundMusicVoiceFile(preview)) } : {}),
     revision: project.pendingEditRevision,
     firstPictures: pictures.map((picture) => ({ ...picture, src: there.get(picture.src) ? picture.src : null })),
   };

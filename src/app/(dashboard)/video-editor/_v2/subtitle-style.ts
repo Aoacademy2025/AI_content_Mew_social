@@ -632,8 +632,9 @@ export function buildV2BurnConfig(
     };
   });
   const normalizedLogo = normalizeLogoOverlayConfig(logoOverlay);
-  const normalizedHeadlineHook = titleInLook(normalizeHeadlineHook(headlineHook, durMs, cfg.verticalPos), cfg.look);
   const tailHoldFrames = Math.round((clampTailHoldMs(tailHoldMs) / 1000) * fps);
+  const titleMs = headlineHook?.startMs || headlineHook?.wholeClip ? (durationInFrames + tailHoldFrames) * 1000 / fps : durMs;
+  const normalizedHeadlineHook = titleInLook(normalizeHeadlineHook(headlineHook, titleMs, cfg.verticalPos), cfg.look);
   const resolvedSfxMode = effectiveSfxMode(sfxMode ?? cfg.sfxMode);
   return {
     videoUrl: baseVideoUrl,

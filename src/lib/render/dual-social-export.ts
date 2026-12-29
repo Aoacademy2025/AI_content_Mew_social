@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { getFfmpegPath } from "@/lib/ffmpeg-path";
-import { normalizeFinalAudioLoudness } from "@/lib/render/loudness-normalize";
+import { floatMixInput, normalizeFinalAudioLoudness, voiceLoudnessArgs } from "@/lib/render/loudness-normalize";
 import { planStoryOverlaySfxCues, type StoryOverlayItem } from "@/lib/story-overlays";
 import {
   effectiveSfxMode,
@@ -51,6 +51,9 @@ export type BuildDualTikTokExportInput = {
   /** Local filesystem path or HTTP URL to the clean voiceover audio (optional when clip-only). */
   voiceSource?: string | null;
   voiceVolume?: number;
+  voiceEdited?: boolean;
+  voiceBaseVolume?: number;
+  headlineStartMs?: number;
   /** Optional native-audio B-roll clips (`keepClipAudio: true`). */
   clipAudioSources?: readonly DualExportClipAudioSource[];
   /** Explicit or planned SFX cues. */
@@ -117,15 +120,15 @@ export async function createDualTikTokSoundMp4(
 
     // 1. Voice track (if present)
     const resolvedVoice = input.voiceSource ? resolveRef(input.voiceSource) : null;
+    if (input.voiceEdited && !resolvedVoice) return { ok: false, reason: "voice_file_unresolved" };
     if (resolvedVoice) {
       inputArgs.push("-i", resolvedVoice);
       const idx = nextInputIdx++;
       const vol = typeof input.voiceVolume === "number" && Number.isFinite(input.voiceVolume)
         ? Math.max(0, Math.min(2, input.voiceVolume))
         : 1;
-      filterParts.push(
-        `[${idx}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${vol.toFixed(4)}[voice]`,
-      );
+      const voice = `[${idx}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo`;
+      filterParts.push(input.voiceEdited ? `${voice}[voice]` : `${voice},volume=${vol.toFixed(4)}[voice]`);
       mixLabels.push("[voice]");
     }
 
@@ -162,7 +165,7 @@ export async function createDualTikTokSoundMp4(
     const baseSfx = input.sfxCues && input.sfxCues.length > 0
       ? [...input.sfxCues]
       : effectiveSfxMode(input.sfxMode) === "subtle"
-        ? planTransitionSfxCues({ sfxMode: "subtle", totalDurationSec: durationSec })
+        ? planTransitionSfxCues({ sfxMode: "subtle", headlineStartMs: input.headlineStartMs, totalDurationSec: durationSec })
         : [];
     const storySfx = planStoryOverlaySfxCues(input.storyOverlays, durationSec);
     const allCues = [...baseSfx, ...storySfx].filter(
@@ -188,9 +191,35 @@ export async function createDualTikTokSoundMp4(
     }
 
     // Mix without amix's 1/N attenuation (`normalize=0` on newer ffmpeg, or compensate `volume=${mixLabels.length}` on 4.4)
-    filterParts.push(
-      `${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=first:dropout_transition=0,volume=${mixLabels.length},alimiter=limit=0.95[aout]`,
-    );
+    let muxInputs = inputArgs;
+    let audioMap: string[];
+    let gain: string[] = [];
+    if (input.voiceEdited) {
+      // Split every stem before applying the two voice levels. Padding
+      // keeps amix's divisor constant when individual effects end.
+      const paths = ["edited", "reference"].map(name => path.join(tmpDir, name + ".f32"));
+      const volumes = [input.voiceVolume, input.voiceBaseVolume].map(v =>
+        typeof v === "number" && Number.isFinite(v) ? Math.min(2, Math.max(0, v)) : 1);
+      mixLabels.forEach((label, i) => {
+        filterParts.push(`${label}${i ? "apad," : ""}asplit=2[left${i}][right${i}]`);
+      });
+      const outputs = ["left", "right"].flatMap((side, j) => {
+        filterParts.push(`[${side}1]volume=${volumes[j]}[${side}Voice]`);
+        const stems = mixLabels.map((_, i) => `[${side}${i === 1 ? "Voice" : i}]`).join("");
+        filterParts.push(`${stems}amix=inputs=${mixLabels.length}:duration=first:dropout_transition=0,volume=${mixLabels.length}[${side}]`);
+        return ["-map", `[${side}]`, "-ar", "48000", "-ac", "2", "-f", "f32le", paths[j]];
+      });
+      await execFileAsync(ffmpeg, ["-v", "error", "-y", ...inputArgs, "-filter_complex", filterParts.join(";"), ...outputs],
+        { timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
+      gain = await voiceLoudnessArgs(paths[0], paths[1]);
+      muxInputs = ["-i", input.masterMp4Path, ...floatMixInput(paths[0])];
+      audioMap = ["-map", "0:v:0", "-map", "1:a:0", ...gain];
+    } else {
+      filterParts.push(
+        `${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=first:dropout_transition=0,volume=${mixLabels.length},alimiter=limit=0.95[aout]`,
+      );
+      audioMap = ["-filter_complex", filterParts.join(";"), "-map", "0:v:0", "-map", "[aout]"];
+    }
 
     const tmpOut = `${input.outputMp4Path}.part.mp4`;
     await execFileAsync(
@@ -200,13 +229,8 @@ export async function createDualTikTokSoundMp4(
         "-loglevel",
         "error",
         "-y",
-        ...inputArgs,
-        "-filter_complex",
-        filterParts.join(";"),
-        "-map",
-        "0:v:0",
-        "-map",
-        "[aout]",
+        ...muxInputs,
+        ...audioMap,
         "-c:v",
         "copy",
         "-c:a",
@@ -229,6 +253,7 @@ export async function createDualTikTokSoundMp4(
     }
 
     fs.renameSync(tmpOut, input.outputMp4Path);
+    if (input.voiceEdited) return { ok: true, outputMp4Path: input.outputMp4Path, loudnessApplied: gain.length > 0 };
     const loudnorm = await normalizeFinalAudioLoudness(input.outputMp4Path).catch(() => ({
       applied: false as const,
       reason: "loudnorm_threw",

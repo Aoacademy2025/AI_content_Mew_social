@@ -36,7 +36,7 @@ import {
   directTemplateTitle,
   createDefaultHeadlineHook,
   SMART_DEFAULT_HEADLINE_DURATION_MS,
-  normalizeHeadlineHook,
+  normalizeHeadlineHook, savedHeadlineHook,
   scriptHeadline,
   timeOfStyle,
   type HeadlineHookConfig,
@@ -798,7 +798,7 @@ export async function applyStyleCommunityItemToProject(
         ...(title.headline ? {} : { headlineFromScript: true as const }),
       };
       nextDraft.headlineHook =
-        normalizeHeadlineHook(candidateHook, 60_000, existingSubVertical) ?? candidateHook;
+        savedHeadlineHook(candidateHook, 60_000, existingSubVertical) ?? candidateHook;
       // The captions come along: one clip has one look.
       if (nextDraft.brandSubtitleDefault && typeof nextDraft.brandSubtitleDefault === "object") {
         nextDraft.brandSubtitleDefault = { ...nextDraft.brandSubtitleDefault, look: CURRENT_LOOK };
@@ -1109,7 +1109,7 @@ export async function buildClipStyleProject(input: {
       ? (nextDraft.headlineHook as HeadlineHookConfig)
       : null;
   if (existingHook && existingHook.headline?.trim()) {
-    const patched = normalizeHeadlineHook(
+    const patched = savedHeadlineHook(
       {
         ...existingHook,
         ...directTemplateTitle(existingHook, resolvedDefaults.titleDirection, resolvedDefaults.headlineHookPreset),

@@ -82,7 +82,7 @@ import {
   MAX_HEADLINE_HOOK_OFFSET_PERCENT,
   MIN_HEADLINE_HOOK_DURATION_MS,
   MIN_HEADLINE_HOOK_OFFSET_PERCENT,
-  normalizeHeadlineHook,
+  normalizeHeadlineHook, validHeadlineTiming, clampHeadlineHookDurationMs,
   timeOfStyle,
   titleInLook,
   type HeadlineHookConfig,
@@ -97,17 +97,17 @@ import { clampTailHoldMs, TAIL_HOLD_MS_MAX, TAIL_HOLD_MS_MIN } from "@/lib/tail-
 import { resolveTemplatePostEdit } from "@/lib/video-template-apply";
 import {
   DEFAULT_BGM_VOLUME,
-  normalizeBackgroundMusicEdit,
+  normalizeBackgroundMusicEdit, isVoiceVolume, baseVoiceVolume,
   type BackgroundMusicEdit,
 } from "@/lib/background-music";
 import {
-  findBackgroundMusicTrackById,
+  findBackgroundMusicTrackById, backgroundMusicVoiceFile, VOICE_UNAVAILABLE,
   findBackgroundMusicTrackByPath,
   listBackgroundMusicTracks,
 } from "@/lib/background-music.server";
 import {
   discardPendingEditDraft,
-  draftDurationMs,
+  draftDurationMs, timelineDurationMs,
   draftHasBrollChanges,
   STYLE_ONLY_REPLACEMENT_KIND,
   loadPendingEditState,
@@ -251,7 +251,13 @@ export const setSubtitleStyleInputShape = {
 
 const HEADLINE_HOOK_FONT_VALUES = HEADLINE_HOOK_FONTS.map((font) => font.value);
 
+const startField = z.number().int().optional().describe("เวลาเริ่มพาดหัวเป็น ms จากต้นคลิป ระบบเลื่อนกลับให้พอดีถ้าเกินท้ายคลิป");
+const wholeField = z.boolean().optional().describe("แสดงทั้งคลิปรวมเวลาค้างท้าย แทนเวลาเริ่มและความยาว");
+const voiceField = z.number().optional().describe("ความดังเสียงพูด 0-2 (0 ปิด ส่งค่า voiceBaseVolume จาก get_edit_state เพื่อคืนระดับเดิม) เมื่อ voiceAvailable เป็น true");
+
 export const setHeadlineHookInputShape = {
+  startMs: startField,
+  wholeClip: wholeField,
   jobId: z.string().describe("jobId ที่ได้จาก create_video_job (exportMode \"hold\")"),
   enabled: z.boolean().optional().describe("เปิด/ปิดพาดหัว (ต้องมี headline ด้วยถึงจะเปิดได้จริง)"),
   headline: z.string().optional().describe("ข้อความพาดหัว (ไม่เกิน 64 ตัวอักษร 2 บรรทัด — ระบบตัดให้เองถ้ายาวเกิน)"),
@@ -269,6 +275,7 @@ export const setHeadlineHookInputShape = {
 } satisfies z.ZodRawShape;
 
 export const setBackgroundMusicInputShape = {
+  voiceVolume: voiceField,
   jobId: z.string().describe("jobId ที่ได้จาก create_video_job (exportMode \"hold\") — ส่ง jobId อย่างเดียวเพื่อดูรายการเพลง (tracks) และเพลงปัจจุบัน"),
   trackId: z.string().optional().describe("เพลงที่จะใช้: tracks[].trackId จากการเรียกด้วย jobId อย่างเดียว หรือ \"none\" = ไม่ใส่เพลง"),
   volume: z.number().int().optional().describe("ความดังเพลง 0-100 (%) — ค่าเริ่มต้นของระบบคือ 12"),
@@ -391,6 +398,10 @@ export const batchEditVideoInputShape = {
     .describe("เปิด/ปิดเลขลำดับบนซับ (1, 2, 3) — ขึ้นเฉพาะเมื่อสคริปต์บอกจำนวนข้อแล้วไล่ทีละข้อ"),
   verticalPos: z.number().int().optional()
     .describe("ตำแหน่งแนวตั้งของซับ 10-95 (% จากขอบบน)"),
+  headlineHookStartMs: startField,
+  headlineHookWholeClip: wholeField,
+  voiceVolume: voiceField,
+  brollMovement: z.enum(BROLL_MOVEMENTS).optional().describe("การขยับภาพที่ brollWindowIndex ดู windows[].allowedMovements"),
   headlineHookEnabled: z.boolean().optional()
     .describe("เปิด/ปิดพาดหัวช่วงต้นคลิป (ต้องมีข้อความพาดหัวด้วยถึงจะเปิดได้จริง)"),
   headlineHookText: z.string().optional()
@@ -522,6 +533,7 @@ export async function loadState(userId: string, root: McpChainRow) {
 /** T7: the common tail of every `updatePendingEditDraft` / `discardPendingEditDraft` failure
  *  branch (shared with T6's `set_caption_text`, which keeps its own inline copy unchanged). */
 function mapUpdateFailure(code: string, message: string | undefined, next: string): EditToolFailure {
+  if (message?.includes("allowedMovements")) next = "ดู windows[].allowedMovements ใน get_edit_state";
   if (code === "stale_revision") return STALE_REVISION;
   if (code === "project_not_found" || code === "source_not_exportable") {
     return LOAD_FAILURE[code as "project_not_found" | "source_not_exportable"];
@@ -597,6 +609,12 @@ function effectiveBackgroundMusic(draft: PendingEditDraft, preview: VideoJobPrev
 
 /** Agent view: `trackId` ("none" = no music; null = a track no longer in the library), volume in
  *  %, and `changed` = the draft overrides the preview's own music. */
+function voiceView(draft: PendingEditDraft, preview: VideoJobPreviewData) {
+  return backgroundMusicVoiceFile(preview)
+    ? { voiceAvailable: true, voiceBaseVolume: baseVoiceVolume(preview.config), voiceVolume: draft.voiceVolume ?? baseVoiceVolume(preview.config) }
+    : { voiceAvailable: false };
+}
+
 async function backgroundMusicView(userId: string, draft: PendingEditDraft, preview: VideoJobPreviewData) {
   const current = effectiveBackgroundMusic(draft, preview);
   const option = current.track ? await findBackgroundMusicTrackByPath(userId, current.track) : null;
@@ -891,6 +909,8 @@ export async function getEditStateTool(userId: string, jobId: unknown) {
     reportableWindowEdits(held.root, state.draft.windowEdits, imports, state.base.preview.config),
     new Set(state.draft.windowEdits.filter(e => e.importId && imports.get(e.importId)?.status !== "ready").map(e => e.index)));
   const byWindow = new Map(movementStates.map(row => [row.index, row]));
+  const duration = timelineDurationMs(state.base.preview, state.draft.captions, state.draft.tailHoldMs);
+  const voice = voiceView(state.draft, state.base.preview);
   const rendered = renderedWindowSpansMs(mergedBgVideos, previewDurationMs(state.base.preview) / 1_000, RENDER_FPS);
   return {
     jobId: held.root.id,
@@ -903,7 +923,7 @@ export async function getEditStateTool(userId: string, jobId: unknown) {
     captions: captionsView(state.draft),
     cardLen: state.draft.cardLen,
     subtitleStyle: subtitleStyleView(state.draft.subtitleConfig),
-    headlineHook: state.draft.headlineHook ?? null,
+    headlineHook: state.draft.headlineHook ? { startMs: 0, wholeClip: false, ...state.draft.headlineHook } : null,
     backgroundMusic: await backgroundMusicView(userId, state.draft, state.base.preview),
     tailHoldMs: state.draft.tailHoldMs,
     windows: editWindows(held.root, state.draft, state.base, imports, rendered).map(w => {
@@ -917,7 +937,14 @@ export async function getEditStateTool(userId: string, jobId: unknown) {
     punchZoom: draftProjectPunchZoom(state.draft, state.base),
     sfxMode: draftProjectSfxMode(state.draft, state.base),
     draftRevision: state.revision,
-    allowed: ALLOWED,
+    ...voice,
+    allowed: {
+      ...ALLOWED,
+      headlineHook: { ...ALLOWED.headlineHook, wholeClip: true,
+        durationMs: { min: clampHeadlineHookDurationMs(0, duration), max: Math.min(duration, ALLOWED.headlineHook.durationMs.max) },
+        startMs: { min: 0, max: duration - clampHeadlineHookDurationMs(0, duration) } },
+      ...(voice.voiceAvailable ? { voiceVolume: { min: 0, max: 2 } } : {}),
+    },
   };
 }
 
@@ -1192,10 +1219,26 @@ export async function setSubtitleStyleTool(userId: string, args: ShapeArgs<typeo
 
 // ── set_headline_hook (G18) ───────────────────────────────────────────────────────────────────
 
+/** A timed card binds to the exported frame count. Preserve the old duration
+ * input for opening styles, including the automatic reading-time rules. */
+function titleClipMs(preview: VideoJobPreviewData, draft: PendingEditDraft, tail = draft.tailHoldMs, timed = false) {
+  return timed || draft.headlineHook?.startMs || draft.headlineHook?.wholeClip
+    ? timelineDurationMs(preview, draft.captions, tail)
+    : draftDurationMs(preview, draft.captions);
+}
+
+function timingPatch(startMs?: number, wholeClip?: boolean, durationMs?: number) {
+  return {
+    ...(startMs !== undefined ? { startMs, timeChosen: true as const } : {}),
+    ...(wholeClip !== undefined || startMs !== undefined || durationMs !== undefined ? { wholeClip: wholeClip === true } : {}),
+  };
+}
+
 function headlineHookPatchFields(args: ShapeArgs<typeof setHeadlineHookInputShape>): Record<string, unknown> {
   const fields: Record<string, unknown> = {};
   if (args.enabled !== undefined) fields.enabled = args.enabled;
   if (args.headline !== undefined) Object.assign(fields, { headline: args.headline, typed: true });
+  Object.assign(fields, timingPatch(args.startMs, args.wholeClip, args.durationMs));
   if (args.subheadline !== undefined) fields.subheadline = args.subheadline;
   if (args.durationMs !== undefined) Object.assign(fields, { durationMs: args.durationMs, timeChosen: true });
   if (args.preset !== undefined) {
@@ -1220,7 +1263,8 @@ export async function setHeadlineHookTool(userId: string, args: ShapeArgs<typeof
   if (!held.ok) return held.failure;
 
   const updated = await updatePendingEditDraft(userId, held.root, (draft, state) => {
-    const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
+    if (!validHeadlineTiming(args)) return { ok: false, code: "invalid_input", message: "เวลาเริ่มต้องเป็นจำนวนเต็มตั้งแต่ 0 และ wholeClip ต้องเป็น true หรือ false" };
+    const totalDurationMs = titleClipMs(state.base.preview, draft, draft.tailHoldMs, Boolean(args.startMs || args.wholeClip));
     // A chosen title style brings the captions along: one clip has one look.
     if (args.preset !== undefined) draft.subtitleConfig.look = CURRENT_LOOK;
     const merged = {
@@ -1252,7 +1296,8 @@ export async function setBackgroundMusicTool(userId: string, args: ShapeArgs<typ
   const held = await resolveHeldRoot(userId, args.jobId);
   if (!held.ok) return held.failure;
 
-  if (args.trackId === undefined && args.volume === undefined && args.ducking === undefined) {
+  const editsMusic = args.trackId !== undefined || args.volume !== undefined || args.ducking !== undefined;
+  if (!editsMusic && args.voiceVolume === undefined) {
     const loaded = await loadState(userId, held.root);
     if (!loaded.ok) return loaded.failure;
     const tracks = await listBackgroundMusicTracks(userId);
@@ -1260,6 +1305,7 @@ export async function setBackgroundMusicTool(userId: string, args: ShapeArgs<typ
       ok: true,
       jobId: held.root.id,
       backgroundMusic: await backgroundMusicView(userId, loaded.state.draft, loaded.state.base.preview),
+      ...voiceView(loaded.state.draft, loaded.state.base.preview),
       tracks: tracks.map(({ trackId, title, kind, mood }) => ({ trackId, title, kind, mood })),
       draftRevision: loaded.state.revision,
       next: "ถาม user ว่าอยากได้เพลงไหน แล้วเรียก set_background_music(jobId, trackId, volume) — trackId \"none\" = ไม่ใส่เพลง; เลือกเพลงใหม่ระบบจะลดเสียงเพลงตอนมีเสียงพูดให้เอง (ducking:false เพื่อปิด)",
@@ -1284,6 +1330,12 @@ export async function setBackgroundMusicTool(userId: string, args: ShapeArgs<typ
   }
 
   const updated = await updatePendingEditDraft(userId, held.root, (draft, state) => {
+    if (args.voiceVolume !== undefined) {
+      if (!isVoiceVolume(args.voiceVolume)) return { ok: false, code: "invalid_input", message: "ความดังเสียงพูดต้องเป็นตัวเลข 0-2" };
+      if (!backgroundMusicVoiceFile(state.base.preview)) return { ok: false, code: "invalid_input", message: VOICE_UNAVAILABLE };
+      draft.voiceVolume = args.voiceVolume;
+    }
+    if (!editsMusic) return { ok: true, draft };
     const current = effectiveBackgroundMusic(draft, state.base.preview);
     const track = pickedTrack === undefined ? current.track : pickedTrack;
     // Ducking is on by default only for a NEW music picked here; otherwise it keeps its value.
@@ -1303,6 +1355,7 @@ export async function setBackgroundMusicTool(userId: string, args: ShapeArgs<typ
   return {
     ok: true,
     jobId: held.root.id,
+    ...voiceView(updated.state.draft, updated.state.base.preview),
     backgroundMusic: await backgroundMusicView(userId, updated.state.draft, updated.state.base.preview),
     draftRevision: updated.state.revision,
     next: NEXT_MORE_EDITS,
@@ -1826,7 +1879,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
 
 // ── set_broll_style (EP5 #11 hard cut, U3 fit, #4 punchZoom, #3 sfxMode) ────────────────────
 
-const NEXT_STYLE = "ส่ง transition (\"dissolve\" / \"cut\" / \"default\"), fit (\"cover\" / \"contain\"), punchZoom (true / false) และ/หรือ sfxMode (\"none\" / \"subtle\") — ดูค่าที่ใช้ได้ที่ allowed.brollWindowTransitions / allowed.brollFits / allowed.sfxModes ของ get_edit_state";
+const NEXT_STYLE = "ส่ง movement (still / in / out / left / right / up ตาม windows[].allowedMovements), transition (\"dissolve\" / \"cut\" / \"default\"), fit (\"cover\" / \"contain\"), punchZoom (true / false) และ/หรือ sfxMode (\"none\" / \"subtle\") — ดูค่าที่ใช้ได้ที่ allowed.brollWindowTransitions / allowed.brollFits / allowed.sfxModes ของ get_edit_state";
 const NO_STYLE = editToolFailure("invalid_input", "ต้องส่ง transition, fit, movement, punchZoom หรือ sfxMode อย่างน้อยหนึ่งค่า", NEXT_STYLE);
 const BAD_TRANSITION = editToolFailure("invalid_input", "รูปแบบการเปลี่ยนฉาก b-roll ไม่ถูกต้อง", NEXT_STYLE);
 const BAD_FIT = editToolFailure("invalid_input", "รูปแบบการจัดภาพ b-roll ไม่ถูกต้อง", NEXT_STYLE);
@@ -2127,7 +2180,7 @@ export async function applyVideoTemplateTool(user: User, args: ShapeArgs<typeof 
 
   let motionWindowsPlanned = 0;
   const updated = await updatePendingEditDraft(user.id, root, (draft, state) => {
-    const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
+    const totalDurationMs = titleClipMs(state.base.preview, draft);
     const sourceText = draft.fullText?.trim()
       || draft.captions.map((c) => c.text).join(" ").trim();
     const resolved = resolveTemplatePostEdit({
@@ -2364,7 +2417,7 @@ export async function applyStyleCommunityItemTool(
     }
 
     const updated = await updatePendingEditDraft(user.id, root, (draft, state) => {
-      const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
+      const totalDurationMs = titleClipMs(state.base.preview, draft);
       if (recipe.insertKind === "motion_broll" && targetWindowIndex !== undefined) {
         const previous = draft.windowEdits.find((candidate) => candidate.index === targetWindowIndex);
         const style = previous ? windowEditStyle(previous) : {};
@@ -2499,7 +2552,7 @@ export async function applyStyleCommunityItemTool(
 
   let motionWindowsPlanned = 0;
   const updated = await updatePendingEditDraft(user.id, root, (draft, state) => {
-    const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
+    const totalDurationMs = titleClipMs(state.base.preview, draft);
     const sourceText = draft.fullText?.trim()
       || draft.captions.map((c) => c.text).join(" ").trim();
 
@@ -2710,6 +2763,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
     || args.headlineHookText !== undefined
     || args.headlineHookSubtext !== undefined
     || args.headlineHookPreset !== undefined
+    || args.headlineHookStartMs !== undefined || args.headlineHookWholeClip !== undefined
     || args.headlineHookDurationMs !== undefined;
 
   const hasExplicitBgmPatch =
@@ -2722,7 +2776,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
     args.brollWindowIndex !== undefined
     || args.sfxMode !== undefined
     || args.brollTransition !== undefined
-    || args.brollFit !== undefined
+    || args.brollFit !== undefined || args.brollMovement !== undefined
     || args.punchZoom !== undefined;
 
   const hasAnyEdit =
@@ -2735,7 +2789,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
     || hasSubtitlePatch
     || hasHeadlinePatch
     || hasExplicitBgmPatch
-    || args.tailHoldMs !== undefined
+    || args.tailHoldMs !== undefined || args.voiceVolume !== undefined
     || hasBrollPatch;
 
   if (!hasAnyEdit) {
@@ -2927,6 +2981,13 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
     );
   }
 
+  if (!validHeadlineTiming({ startMs: args.headlineHookStartMs, wholeClip: args.headlineHookWholeClip })) {
+    return editToolFailure("invalid_input", "เวลาเริ่มต้องเป็นจำนวนเต็มตั้งแต่ 0 และ headlineHookWholeClip ต้องเป็น true หรือ false", NEXT_BATCH);
+  }
+  if (args.voiceVolume !== undefined && !isVoiceVolume(args.voiceVolume)) {
+    return editToolFailure("invalid_input", "ความดังเสียงพูดต้องเป็นตัวเลข 0-2", NEXT_BATCH);
+  }
+
   // 5. Background music & tailHoldMs validation
   if (args.disableBgm !== undefined && typeof args.disableBgm !== "boolean") {
     return editToolFailure("invalid_input", "disableBgm ต้องเป็น true หรือ false", NEXT_BATCH);
@@ -2985,12 +3046,15 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
   if (args.punchZoom !== undefined && typeof args.punchZoom !== "boolean") return BAD_PUNCH_ZOOM;
 
   const windowIdx = args.brollWindowIndex;
+  if (args.brollMovement !== undefined && (!isBrollMovement(args.brollMovement) || args.brollFit === "contain" || windowIdx === undefined)) {
+    return editToolFailure("invalid_input", "ระบุช่วงและการขยับภาพที่ใช้ได้", NEXT_STYLE);
+  }
   if (windowIdx !== undefined) {
     if (typeof windowIdx !== "number" || !Number.isInteger(windowIdx) || windowIdx < 0) return NO_WINDOW;
-    if (args.brollTransition === undefined && args.brollFit === undefined) {
+    if (args.brollTransition === undefined && args.brollFit === undefined && args.brollMovement === undefined) {
       return editToolFailure(
         "invalid_input",
-        "เมื่อระบุ brollWindowIndex ต้องส่ง brollTransition หรือ brollFit อย่างน้อยหนึ่งค่า",
+        "เมื่อระบุ brollWindowIndex ต้องส่ง brollTransition, brollMovement หรือ brollFit อย่างน้อยหนึ่งค่า",
         NEXT_STYLE,
       );
     }
@@ -3022,7 +3086,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
     windowIdx !== undefined
     || args.motionThemeId !== undefined
     || args.brollTransition !== undefined
-    || args.brollFit !== undefined
+    || args.brollFit !== undefined || args.brollMovement !== undefined
     || args.punchZoom !== undefined;
   if (needsBrollGate && !canRerenderBroll) return WINDOW_EDIT_NOT_ENABLED;
 
@@ -3099,7 +3163,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
 
     // (a) Template base recipe
     if (pack) {
-      const totalDurationMs = draftDurationMs(state.base.preview, nextDraft.captions);
+      const totalDurationMs = titleClipMs(state.base.preview, nextDraft, args.tailHoldMs);
       const sourceText = nextDraft.fullText?.trim()
         || nextDraft.captions.map((c) => c.text).join(" ").trim();
       const resolved = resolveTemplatePostEdit({
@@ -3276,8 +3340,8 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
 
     // (e) Headline hook overrides
     if (hasHeadlinePatch) {
-      const totalDurationMs = draftDurationMs(state.base.preview, nextDraft.captions);
-      const patch: Record<string, unknown> = {};
+      const totalDurationMs = titleClipMs(state.base.preview, nextDraft, args.tailHoldMs, Boolean(args.headlineHookStartMs || args.headlineHookWholeClip));
+      const patch: Record<string, unknown> = timingPatch(args.headlineHookStartMs, args.headlineHookWholeClip, args.headlineHookDurationMs);
       if (args.headlineHookEnabled !== undefined) patch.enabled = args.headlineHookEnabled;
       if (args.headlineHookText !== undefined) {
         Object.assign(patch, { headline: args.headlineHookText, typed: true });
@@ -3310,6 +3374,11 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
       ops.push("headline_hook");
     }
 
+    if (args.voiceVolume !== undefined) {
+      if (!backgroundMusicVoiceFile(state.base.preview)) return { ok: false, code: "invalid_input", message: VOICE_UNAVAILABLE };
+      nextDraft.voiceVolume = args.voiceVolume;
+      ops.push("voice_volume");
+    }
     // (f) Explicit background music overrides
     if (hasExplicitBgmPatch) {
       const current = effectiveBackgroundMusic(nextDraft, state.base.preview);
@@ -3382,6 +3451,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
         else nextWindowEdit.fit = args.brollFit;
         if (args.brollFit === "contain") delete nextWindowEdit.movement;
       }
+      if (args.brollMovement !== undefined) nextWindowEdit.movement = args.brollMovement;
       const others = nextDraft.windowEdits.filter((candidate) => candidate.index !== windowIdx);
       const emptyStyleOnly = nextWindowEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
         && nextWindowEdit.transition === undefined
@@ -3432,6 +3502,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
         }
       : {}),
     headlineHook: finalDraft.headlineHook ?? null,
+    ...voiceView(finalDraft, updatedBase.preview),
     backgroundMusic: await backgroundMusicView(user.id, finalDraft, updatedBase.preview),
     tailHoldMs: finalDraft.tailHoldMs,
     sfxMode: draftProjectSfxMode(finalDraft, updatedBase),
@@ -3816,6 +3887,7 @@ export async function exportVideoTool(
       rootJobId: root.id,
       pendingEditRevision: state.revision,
       ...(state.draft.backgroundMusic ? { backgroundMusic: state.draft.backgroundMusic } : {}),
+      ...(state.draft.voiceVolume !== undefined ? { voiceVolume: state.draft.voiceVolume } : {}),
     });
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;
@@ -3947,7 +4019,7 @@ export function registerEditTools(server: McpServer, principal: GatingPrincipal,
     "set_headline_hook",
     {
       title: "Set headline hook",
-      description: "ตั้ง/ปรับพาดหัว (headline hook) ที่ค้างอยู่บนวิดีโอช่วงต้น ส่งเฉพาะฟิลด์ที่จะเปลี่ยน ฟิลด์ที่เว้นว่างคงค่าเดิม — ต้องส่ง enabled:true ด้วยถ้าต้องการให้พาดหัวแสดงจริง. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ.",
+      description: "ตั้ง/ปรับพาดหัว (headline hook) เลือกเวลาเริ่มหรือแสดงทั้งคลิปได้ ส่งเฉพาะฟิลด์ที่จะเปลี่ยน ฟิลด์ที่เว้นว่างคงค่าเดิม — ต้องส่ง enabled:true ด้วยถ้าต้องการให้พาดหัวแสดงจริง. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ.",
       inputSchema: setHeadlineHookInputShape,
     },
     async (args, extra) =>
@@ -3960,7 +4032,7 @@ export function registerEditTools(server: McpServer, principal: GatingPrincipal,
     "set_background_music",
     {
       title: "Set background music",
-      description: "เปลี่ยนเพลงประกอบ (BGM) และความดังของวิดีโอ exportMode \"hold\" หลังสร้างแล้ว โดยไม่ต้องสร้างใหม่. เรียกด้วย jobId อย่างเดียว = ดูรายการเพลง (tracks) + เพลงปัจจุบัน ไม่แก้อะไร. ส่ง trackId (จาก tracks หรือ \"none\" = ไม่ใส่เพลง) และ/หรือ volume 0-100 เพื่อแก้. เลือกเพลงใหม่ = ระบบลดเสียงเพลงตอนมีเสียงพูดให้อัตโนมัติ (ducking) ปิดได้ด้วย ducking:false. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ (ไม่ตัดโควต้าเพิ่ม).",
+      description: "เปลี่ยนเพลงประกอบ (BGM) และความดังของวิดีโอ exportMode \"hold\" หลังสร้างแล้ว โดยไม่ต้องสร้างใหม่. เรียกด้วย jobId อย่างเดียว = ดูรายการเพลง (tracks) + เพลงปัจจุบัน ไม่แก้อะไร. ส่ง trackId (จาก tracks หรือ \"none\" = ไม่ใส่เพลง) และ/หรือ volume 0-100 เพื่อแก้ ปรับเสียงพูดแยกด้วย voiceVolume 0-2. เลือกเพลงใหม่ = ระบบลดเสียงเพลงตอนมีเสียงพูดให้อัตโนมัติ (ducking) ปิดได้ด้วย ducking:false. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ (ไม่ตัดโควต้าเพิ่ม).",
       inputSchema: setBackgroundMusicInputShape,
     },
     async (args, extra) =>
@@ -4012,7 +4084,7 @@ export function registerEditTools(server: McpServer, principal: GatingPrincipal,
     "set_broll_style",
     {
       title: "Set B-roll style",
-      description: "ตั้งรูปแบบของช่วง B-roll โดยไม่เปลี่ยนภาพ ในดราฟต์ของวิดีโอ exportMode \"hold\": transition = ตอนจบของช่วง (\"dissolve\" ละลายเข้าช่วงถัดไป ค่าเดิม / \"cut\" ตัดชน / \"default\" ตามค่าหลักของคลิป), fit = การจัดภาพ (\"cover\" เต็มจอครอปขอบ ค่าเดิม / \"contain\" เห็นภาพครบ ขอบเป็นภาพเดียวกันแบบเบลอและมืด). ส่ง windowIndex เพื่อตั้งทีละช่วง หรือไม่ส่ง windowIndex แล้วส่ง transition \"dissolve\"/\"cut\" เพื่อตั้งค่าหลักของทั้งคลิป (ช่วงที่ตั้งเองแล้วไม่เปลี่ยน). transition และ fit อยู่ต่อเมื่อเปลี่ยนภาพ ส่วน movement ต้องเลือกใหม่จาก windows[].allowedMovements. ดูค่าปัจจุบันที่ get_edit_state.windows[].transition/fit และ brollTransition. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ (ไม่ตัดโควต้าเพิ่ม).",
+      description: "ตั้งรูปแบบของช่วง B-roll โดยไม่เปลี่ยนภาพ ในดราฟต์ของวิดีโอ exportMode \"hold\": transition = ตอนจบของช่วง (\"dissolve\" ละลายเข้าช่วงถัดไป ค่าเดิม / \"cut\" ตัดชน / \"default\" ตามค่าหลักของคลิป), fit = การจัดภาพ (\"cover\" เต็มจอครอปขอบ ค่าเดิม / \"contain\" เห็นภาพครบ ขอบเป็นภาพเดียวกันแบบเบลอและมืด). ส่ง windowIndex เพื่อตั้งทีละช่วง หรือไม่ส่ง windowIndex แล้วส่ง transition \"dissolve\"/\"cut\" เพื่อตั้งค่าหลักของทั้งคลิป (ช่วงที่ตั้งเองแล้วไม่เปลี่ยน). transition และ fit อยู่ต่อเมื่อเปลี่ยนภาพ ส่วน movement (still / in / out / left / right / up) ต้องเลือกใหม่จาก windows[].allowedMovements. ดูค่าปัจจุบันที่ get_edit_state.windows[].transition/fit และ brollTransition. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ (ไม่ตัดโควต้าเพิ่ม).",
       inputSchema: setBrollStyleInputShape,
     },
     async (args, extra) =>

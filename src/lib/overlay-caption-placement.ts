@@ -1,5 +1,5 @@
 import { matchCaptionTimedWords, normalizeCaptionLexicalText, type CaptionTimedWordInput } from "./caption-timed-words";
-import type { CoordinatedSubtitlePopup } from "./face-safe-placement";
+import { coordinateSubtitlePopups, subtitleWaitsForHeadline, type FaceBox, type CoordinatedSubtitlePopup } from "./face-safe-placement";
 import { isCurrentLook, withLookText, type Look } from "./look";
 import type { OverlayMotionCard } from "./motion-visible-copy";
 import { headlineHookEndFrame, type HeadlineHookConfig } from "./headline-hook";
@@ -56,7 +56,7 @@ type CaptionPopup = {
 };
 type Surfaces = {
   fps: number;
-  headlineHook?: { enabled?: boolean; headline?: string; subheadline?: string; topPercent?: number } | null;
+  headlineHook?: { enabled?: boolean; headline?: string; subheadline?: string; topPercent?: number; startMs?: number; wholeClip?: boolean } | null;
   hookEndFrame?: number;
   motionCards?: readonly OverlayMotionCard[] | null;
   /** Omitted: a caption design from before this step. Its captions stay as they come. */
@@ -251,8 +251,9 @@ function afterTitle(popup: CaptionPopup, fps: number, titles: readonly Surface[]
 /** The captions of the web preview, laid out like the exported file. `popup.index` is the caption's place in the list. */
 export function previewCaptions(
   captions: readonly { text: string; startMs: number; endMs: number }[],
-  { suppressUntilMs = 0, topPercent, words, pointNumbers, clipMs = 0, ...surfaces }: Omit<Surfaces, "hookEndFrame"> & {
+  { suppressUntilMs = 0, topPercent, words, pointNumbers, clipMs = 0, resolveFaceBoxesAtMs, ...surfaces }: Omit<Surfaces, "hookEndFrame"> & {
     headlineHook?: HeadlineHookConfig | null; suppressUntilMs?: number; topPercent: number;
+    resolveFaceBoxesAtMs?: (ms: number) => readonly FaceBox[] | undefined;
     /** When each word is said, as the file gets it. */
     words?: readonly CaptionTimedWordInput[] | null;
     pointNumbers?: ReadonlyMap<number, number>;
@@ -279,6 +280,17 @@ export function previewCaptions(
     popups = smoothFlashPopupTimings(queuePopupTimings(filled, total)
       .flatMap((time, i) => time ? [popup(filled[i].index, filled[i].text, time.start, time.end)] : []), total, fps);
   } else popups = captions.map(({ text, startMs, endMs }, index) => popup(index, text, frame(startMs), frame(endMs)));
+  const hookEndFrame = headlineHookEndFrame(surfaces.headlineHook, fps, total);
+  const timed = surfaces.headlineHook?.startMs || surfaces.headlineHook?.wholeClip;
+  if (timed) {
+    const cards = popups.map((item, i) => ({
+      ...item, topPercent,
+      contiguousPrev: i > 0 && item.start - popups[i - 1].end <= 2,
+      contiguousNext: i + 1 < popups.length && popups[i + 1].start - item.end <= 2,
+    }));
+    return settleCaptions(coordinateSubtitlePopups({ popups: cards, fps, resolveFaceBoxesAtMs, headlineHook: surfaces.headlineHook, hookEndFrame }),
+      { ...surfaces, hookEndFrame });
+  }
   return settleCaptions(popups.map((item, i) => {
     const { start, end } = item, caption = captions[item.index], visibleStart = Math.max(start, frame(suppressUntilMs));
     const before = popups[i - 1], after = popups[i + 1];
@@ -292,7 +304,7 @@ export function previewCaptions(
       visibleStart, dur: Math.max(0, end - visibleStart),
       startMs: Math.max(at(start, caption.startMs), suppressUntilMs), endMs: at(end, caption.endMs), topPercent,
     };
-  }), { ...surfaces, hookEndFrame: headlineHookEndFrame(surfaces.headlineHook, fps, total) });
+  }), { ...surfaces, hookEndFrame });
 }
 
 /** The numbers of a list stand on all of its captions or on none: the ones a card says cannot carry theirs. */
@@ -319,7 +331,7 @@ export function settleCaptions<T extends CaptionPopup>(
 ): CoordinatedSubtitlePopup<T>[] {
   if (!isCurrentLook(look)) return list;
   const surfaces: Surface[] = [];
-  if (headlineHook?.enabled && hookEndFrame > 0) {
+  if (headlineHook?.enabled && !headlineHook.startMs && !headlineHook.wholeClip && hookEndFrame > 0) {
     for (const text of [headlineHook.headline, headlineHook.subheadline]) {
       if (text?.trim()) surfaces.push({ text, fromMs: 0, toMs: hookEndFrame / fps * 1000 });
     }
@@ -373,7 +385,11 @@ export function settleCaptions<T extends CaptionPopup>(
     if (caption.dur <= 0 || !DEFAULT_TOPS.includes(caption.topPercent)) return caption;
     const { startMs, endMs } = caption;
     const card = zones.find(zone => Math.min(zone.endMs, endMs) - Math.max(zone.startMs, startMs) > (endMs - startMs) * .6);
-    if (!card?.captionTop || card.captionTop === caption.topPercent || card.captionTop < TITLE_ENDS && caption.visibleStart < hookEndFrame) return caption;
+    if (!card?.captionTop || card.captionTop === caption.topPercent) return caption;
+    if (headlineHook?.wholeClip || headlineHook?.startMs) {
+      if (caption.visibleStart < hookEndFrame && endMs > (headlineHook.startMs ?? 0)
+        && subtitleWaitsForHeadline(card.captionTop, { topPercent: headlineHook.topPercent })) return caption;
+    } else if (card.captionTop < TITLE_ENDS && caption.visibleStart < hookEndFrame) return caption;
     return { ...caption, topPercent: card.captionTop, popup: { ...caption.popup, topPercent: card.captionTop } };
   }) : settled;
   if (!changed) return wholeLists(placed);

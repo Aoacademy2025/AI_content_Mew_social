@@ -179,6 +179,7 @@ type Body = {
   expectedProjectRevision?: unknown;
   // EP5 U7: music changed in the Post phase (validated by enqueueEditorExport).
   backgroundMusic?: unknown;
+  voiceVolume?: unknown;
   // Only exactly `true` counts: give the export that already holds this content (export-reuse.ts).
   reuseUnchanged?: unknown;
 };
@@ -426,6 +427,7 @@ export async function POST(req: Request) {
           expectedPendingRevision: num(body.expectedPendingRevision, 0, MAX_PENDING_EDIT_REVISION),
           expectedProjectRevision: num(body.expectedProjectRevision, 0, Number.MAX_SAFE_INTEGER),
           backgroundMusic: body.backgroundMusic,
+          voiceVolume: body.voiceVolume,
           reuseUnchanged: body.reuseUnchanged === true,
         });
         if (!result.ok) return editorEnqueueRefusalResponse(result);
