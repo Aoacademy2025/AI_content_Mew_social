@@ -117,7 +117,9 @@ export function useClipHistory(session: ClipSession): ClipHistory & {
         const [left, right] = [now.windows[place], now.windows[place + 1]];
         const landed = now.moveJoint(leftIndex, targetMs);
         if (landed !== null && left && right && landed !== Math.round(left.endMs)) {
-          remember({ kind: "joint", before: [{ index: left.index, edit: left.edit }, { index: right.index, edit: right.edit }] });
+          const number = ({ index, baseIndex = index }: typeof left) => baseIndex;
+          const back = number(right) - number(left) > 1 ? { back: { leftIndex, ms: Math.round(left.endMs) } } : {};
+          remember({ kind: "joint", before: [{ index: left.index, edit: left.edit }, { index: right.index, edit: right.edit }], ...back });
         }
         return landed;
       },
@@ -168,7 +170,7 @@ export function useClipHistory(session: ClipSession): ClipHistory & {
           visit.current.words = step.before;
           return now.setWords(step.before);
         case "picture": return now.setWindowEdits([step.before]);
-        case "joint": return now.setWindowEdits(step.before);
+        case "joint": return step.back ? void now.moveJoint(step.back.leftIndex, step.back.ms) : now.setWindowEdits(step.before);
         case "look": return now.setLook(whole(step.before, now.look));
         case "headline": return now.setHeadline(whole(step.before, now.headline));
         case "logo": return now.setLogo(step.before);

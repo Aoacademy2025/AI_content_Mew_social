@@ -448,7 +448,9 @@ export function BrollWindowInspector({
   const [motionRight, setMotionRight] = useState("");
   const [styleCommunityMotionOpen, setStyleCommunityMotionOpen] = useState(false);
 
-  const rawEntry = index != null ? rawBgVideoAt(ed.previewConfig, index) : null;
+  /** The window of the present base. A new half shows the one it was cut from. */
+  const inBase = (windowIndex: number) => ed.windowEdits.get(windowIndex)?.splitFrom ?? windowIndex;
+  const rawEntry = index != null ? rawBgVideoAt(ed.previewConfig, inBase(index)) : null;
   const clipLook = (ed.previewConfig as { look?: unknown } | null)?.look;
   /** A card is written by the rules of the clip that will draw it. */
   const inClipLook = <T,>(plan: () => T): T => withLookText(clipLook, plan);
@@ -826,7 +828,7 @@ export function BrollWindowInspector({
     imageJobId?: string;
     motionTemplate?: MotionTemplateConfig;
   } | null {
-    const raw = rawBgVideoAt(ed.previewConfig, windowIndex);
+    const raw = rawBgVideoAt(ed.previewConfig, inBase(windowIndex));
     const staged = ed.windowEdits.get(windowIndex);
     const src = editableInternalSrc(staged?.src ?? raw?.src);
     if (!src) return null;
@@ -986,7 +988,7 @@ export function BrollWindowInspector({
     }
     try {
       const { data: d, ...res } = await tools.fetch("/api/videos/broll-window/generate", {
-        requestId, videoJobId, sceneIndex: index!, durationSec: windowDurationSec,
+        requestId, videoJobId, sceneIndex: inBase(index!), durationSec: windowDurationSec,
         treatment: selectedTreatment || undefined, prompt: customPrompt,
       });
       // A definite HTTP response closes this attempt. Only an ambiguous network
@@ -1878,7 +1880,8 @@ export function BrollWindowInspector({
               ช่วงที่ {pos}
               {e.src ? ` · ${sourceLabel(e.kind ?? null)}` : ""}
               {typeof e.enabled === "boolean" ? ` · ${e.enabled ? "เปิด" : "ปิด"}` : ""}
-              {typeof e.startSec === "number" || typeof e.endSec === "number" ? " · ปรับเวลา" : ""}
+              {e.removed ? " · ลบ" : e.splitFrom !== undefined ? " · แยกจากช่วงก่อน" : typeof e.startSec === "number" || typeof e.endSec === "number" ? " · ปรับเวลา" : ""}
+              {e.movement ? " · การขยับ" : ""}
               {e.fit ? ` · ${e.fit === "contain" ? "พอดีภาพ" : "เต็มจอ"}` : ""}
               {e.transition ? ` · ตอนจบ${e.transition === "default" ? "ตามค่าหลัก" : transitionLabel(e.transition)}` : ""}
             </span>

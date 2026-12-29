@@ -99,7 +99,7 @@ import {
   type BrollExportSource,
 } from "@/lib/broll-rerender";
 import { brollWindowSpans } from "@/lib/broll-spans";
-import { hasNewStructure, mergedWindows, moveJointNow, numberHalves, placesNow, windowsNow } from "@/lib/broll-windows-now";
+import { hasNewStructure, mergedWindows, moveJointNow, numberHalves, placesNow, windowsNow, withoutEdit } from "@/lib/broll-windows-now";
 import {
   effectiveBrollFit,
   effectiveBrollTransition,
@@ -1704,10 +1704,17 @@ export function usePostPhaseEditor(
     setWindowHistory({ undo: windowUndoRef.current.length, redo: 0 });
   }
 
+  /** A movement belongs to the picture it was chosen for. */
+  function withEdit(there: WindowEdit | undefined, edit: WindowEdit): WindowEdit {
+    const next = { ...there, ...edit };
+    if (edit.src && !edit.movement) delete next.movement;
+    return next;
+  }
+
   function setWindowEdit(index: number, edit: WindowEdit) {
     if (pendingApplyRef.current) return;
     const next = new Map(windowEdits);
-    next.set(index, { ...(next.get(index) ?? {}), ...edit });
+    next.set(index, withEdit(next.get(index), edit));
     commitWindowEdits(next);
     if (edit.src) {
       const span = brollTimelineSpans.find((item) => item.index === index);
@@ -1726,7 +1733,7 @@ export function usePostPhaseEditor(
     if (pendingApplyRef.current) return;
     const next = new Map(windowEdits);
     for (const { index, edit } of edits) {
-      next.set(index, { ...(next.get(index) ?? {}), ...edit });
+      next.set(index, withEdit(next.get(index), edit));
     }
     commitWindowEdits(next);
     trackEvent("editor_broll_edit_staged", {
@@ -1811,6 +1818,10 @@ export function usePostPhaseEditor(
     if (pendingApplyRef.current) return;
     if (!windowEdits.has(index)) return;
     const current = windowEdits.get(index);
+    if (baseWindows && hasNewStructure(windowEdits)) {
+      commitWindowEdits(withoutEdit(baseWindows, windowEdits, index));
+      return;
+    }
     const next = new Map(windowEdits);
     next.delete(index);
     const position = baseBrollTimelineSpans.findIndex((span) => span.index === index);
@@ -1837,11 +1848,12 @@ export function usePostPhaseEditor(
     return raw && typeof raw === "object" ? raw as { transition?: unknown; fit?: unknown } : null;
   }
 
-  /** EP5 #11 / U3: a window's transition/fit after its staged edit — what the next apply renders. */
+  /** A new half is made of the window it was cut from. */
   function inBase(index: number): number {
     return windowEdits.get(index)?.splitFrom ?? index;
   }
 
+  /** EP5 #11 / U3: a window's transition/fit after its staged edit — what the next apply renders. */
   function brollWindowStyle(index: number) {
     const staged = windowEdits.get(index);
     const base = baseBrollWindow(index);
@@ -1866,6 +1878,8 @@ export function usePostPhaseEditor(
     if (style.fit !== undefined) {
       if (style.fit === effectiveBrollFit(base?.fit)) delete edit.fit;
       else edit.fit = style.fit;
+      // The server refuses the two together.
+      if (style.fit === "contain") delete edit.movement;
     }
     const next = new Map(windowEdits);
     if (Object.values(edit).some((value) => value !== undefined)) next.set(index, edit);

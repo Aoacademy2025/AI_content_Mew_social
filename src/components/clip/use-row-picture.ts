@@ -294,7 +294,7 @@ export function useRowPicture(props: PicturePickerProps, panel: RefObject<HTMLEl
   useLayoutEffect(() => { latest.current = props; });
   const { work, trouble, stop } = useSyncExternalStore(subscribe, () => under.get(key) ?? NOTHING);
 
-  const wanted: Wanted = { baseJobId, windowIndex: span.index, durationSec: (span.endMs - span.startMs) / 1_000 };
+  const wanted: Wanted = { baseJobId, windowIndex: span.baseIndex ?? span.index, durationSec: (span.endMs - span.startMs) / 1_000 };
   const order = useRef(wanted);
   useLayoutEffect(() => { order.current = wanted; });
 

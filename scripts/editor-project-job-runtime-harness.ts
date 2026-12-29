@@ -7,6 +7,7 @@ import * as cutawayPlanModule from "../src/lib/cutaway-plan";
 import * as quotaErrorModule from "../src/lib/quota-error";
 import * as renderPlanPreflightModule from "../src/lib/render-plan-preflight";
 import * as avatarDurationModule from "../src/lib/avatar-duration";
+import * as backgroundMusicPure from "../src/lib/background-music";
 import * as editorStylePresetContract from "../src/lib/editor-style-preset-contract";
 import * as orchestratorSteps from "../src/lib/mcp/orchestrator-steps";
 import * as headlineHookModule from "../src/lib/headline-hook";
@@ -2447,6 +2448,7 @@ async function jobsRouteReplaysSameUserIdempotentJob(source: string): Promise<vo
     // headline-hook/etc., none of which this scenario exercises, so stub just the constant
     // the route actually uses (kept byte-equal to the real module's value).
     if (specifier === "@/lib/mcp/pending-edit-draft") return { MAX_PENDING_EDIT_REVISION: 2_147_483_646 };
+    if (specifier === "@/lib/background-music") return backgroundMusicPure;
     if (specifier === "@/lib/tts-pace") return ttsPaceModule;
     if (specifier === "@/lib/presenter-tighten") return presenterTightenModule;
     if (specifier === "@/lib/broll-window-style") return brollWindowStyleModule;
@@ -2881,6 +2883,7 @@ async function runExactReplayRouteScenario(input: {
         },
       };
     }
+    if (specifier === "@/lib/background-music") return backgroundMusicPure;
     if (specifier === "@/lib/tts-pace") return ttsPaceModule;
     if (specifier === "@/lib/presenter-tighten") return presenterTightenModule;
     if (specifier === "@/lib/broll-window-style") return brollWindowStyleModule;

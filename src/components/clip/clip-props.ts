@@ -125,8 +125,8 @@ export type ClipStep =
   /** Typing in one row is one step, until another row or tool is touched. */
   | { kind: "words"; rowIndex: number; before: ClipWords }
   | { kind: "picture"; before: ClipWindowEdit }
-  /** Both neighbours of the joint. */
-  | { kind: "joint"; before: [ClipWindowEdit, ClipWindowEdit] }
+  /** Both neighbours of the joint. `back`: deleted pictures lie between them and went along, so it is moved back instead. */
+  | { kind: "joint"; before: [ClipWindowEdit, ClipWindowEdit]; back?: { leftIndex: number; ms: number } }
   | { kind: "look"; before: ClipSession["look"] }
   | { kind: "headline"; before: HeadlineHookConfig }
   | { kind: "logo"; before: LogoOverlayConfig | null }

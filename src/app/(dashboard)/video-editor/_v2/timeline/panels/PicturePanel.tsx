@@ -325,7 +325,7 @@ function Choices({ model, phone, chosen }: PanelProps & { chosen: Chosen }) {
     if (!before && (aiBlock || stop)) return setNotice(aiBlock || stop || "");
     if (!before && pending) return work.update({ pending: null });
     const order = before ?? {
-      requestId: crypto.randomUUID(), videoJobId, sceneIndex: index, durationSec: seconds(slot),
+      requestId: crypto.randomUUID(), videoJobId, sceneIndex: slot.baseIndex ?? index, durationSec: seconds(slot),
       prompt, treatment: style || undefined,
     };
     const finish = () => { keepOrder(key, null); work.update({ pending: null }); };

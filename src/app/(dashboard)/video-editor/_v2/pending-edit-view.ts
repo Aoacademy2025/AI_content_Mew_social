@@ -1,4 +1,5 @@
 import { validateWindowEdits, type WindowEdit } from "@/lib/broll-rerender";
+export { originalWindowIndex } from "@/lib/broll-window-structure";
 import type { PendingWindowMedia } from "@/lib/pending-broll-media";
 import type { ExternalWindowState } from "@/lib/external-media";
 import { isBrollMovement, isBrollTransition, type BrollTransition } from "@/lib/broll-window-style";

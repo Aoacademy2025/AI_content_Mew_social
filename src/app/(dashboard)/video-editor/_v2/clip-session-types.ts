@@ -51,6 +51,15 @@ export type FirstPicture =
 export type ClipWindow = ClipSpan & {
   /** The number the server knows it by. Not its place on the time line. */
   index: number;
+  /** Its place among the others while splits or deletes wait. Without it the number says it. */
+  place?: number;
+  /** The window of the present base it is made of, and of the clip as it was first made. Missing: the same as `index`. */
+  baseIndex?: number;
+  originalIndex?: number;
+  /** The window as the next file has it. Only while something waits. The preview draws from it. */
+  window?: Record<string, unknown>;
+  /** A movement can be chosen for the picture it shows, as far as the server has said. Only the detailed editor asks. */
+  canMove?: boolean;
   /** What is on screen now: the waiting picture if there is one, else the one in the clip. Null for a scene drawn by code that is not in the film yet. */
   picture: ClipPicture | null;
   /** The word its picture was searched with. Null when it was not searched. */
@@ -442,6 +451,10 @@ export type DetailedClipSession = ClipSessionFromHook & {
   pictureWaits: () => void;
   /** Null: there is one version. */
   conflict: ClipConflict | null;
+  /** The server takes no splits and no deletes. Known from the first one it refused. */
+  structureOff: boolean;
+  /** Whether the voice of the clip is a file of its own, in the server's words. Null: it has not said it. */
+  voiceAvailable: boolean | null;
   /** Why no AI picture can be made for this clip, in the server's words. Null: it can, or nobody said why not. */
   aiPictureReason: string | null;
 };

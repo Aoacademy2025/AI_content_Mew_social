@@ -1,7 +1,6 @@
 /** Which staged B-roll asset covers the playhead. Pure: no render job and no file. */
 import { isStillBroll, resolveBrollPlaybackPlan } from "./broll-playback";
 import { movementClock, type MovementClock } from "./broll-window-style";
-import { hasStructure } from "./broll-window-structure";
 import { isMotionBrollUri, type MotionTemplateConfig } from "./motion-broll-catalog";
 
 export type StagedBrollSpan = {
@@ -10,6 +9,8 @@ export type StagedBrollSpan = {
   endMs: number;
   /** The window of the present base it is made of, and how the next file has it (`windowsNow`). */
   baseIndex?: number;
+  /** Only while splits or deletes wait. */
+  place?: number;
   window?: Record<string, unknown>;
 };
 
@@ -53,7 +54,7 @@ function fileSecond(window: FilmWindow, timeSec: number, fps: number): number {
 /** The film of the clip shows something else at this time than the next file will. */
 function filmDiffers(base: readonly unknown[], span: StagedBrollSpan, window: FilmWindow, timeSec: number, fps: number): boolean {
   const at = base.findIndex((item) => isWindow(item) && timeSec >= item.start - 0.0005 && timeSec < item.end - 0.0005);
-  if (at !== span.baseIndex) return true;
+  if (at !== (span.baseIndex ?? span.index)) return true;
   const shown = base[at] as FilmWindow;
   const [was, will] = [movementClock(shown, fps), movementClock(window, fps)];
   if (was || will) {
@@ -76,7 +77,7 @@ export function stagedBrollOverlayAt(
   if (!span) return null;
   const edit = edits.get(span.index);
   if (edit?.enabled === false) return null;
-  const next = film && nextPictureAt(timeMs / 1_000, span, edit, edits, film);
+  const next = film && nextPictureAt(timeMs / 1_000, span, edit, film);
   if (next) return next;
   const src = edit?.src?.trim();
   if (!src) return null;
@@ -91,12 +92,11 @@ export function stagedBrollOverlayAt(
 
 /** Only a waiting movement, split or delete is drawn from the window of the next file. */
 function nextPictureAt(
-  timeSec: number, span: StagedBrollSpan, edit: StagedBrollEdit | undefined, edits: ReadonlyMap<number, StagedBrollEdit>,
+  timeSec: number, span: StagedBrollSpan, edit: StagedBrollEdit | undefined,
   film: { bgVideos?: unknown; fps?: unknown },
 ): StagedBrollOverlay | null {
-  const { window } = span;
-  const structural = [...edits.values()].some(hasStructure);
-  if ((!structural && !edit?.movement) || !isWindow(window) || !Array.isArray(film.bgVideos)) return null;
+  const { window, place } = span;
+  if ((place === undefined && !edit?.movement) || !isWindow(window) || !Array.isArray(film.bgVideos)) return null;
   const scene = isScene(window);
   const src = scene && !isMotionBrollUri(window.src as string)
     ? `motion://${(window.motionTemplate as MotionTemplateConfig).templateId}` : window.src;

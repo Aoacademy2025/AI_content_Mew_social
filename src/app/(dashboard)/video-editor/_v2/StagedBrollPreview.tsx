@@ -57,7 +57,9 @@ export function StagedBrollPreview({
       !Array.from(edits.values()).some((e) => e.motionTemplate?.brandCi?.followFootage)
     )
       return;
-    const merged = mergeWindowEdits(
+    // While splits or deletes wait the windows are given as the next file has them.
+    const place = spans.some((span) => span.place !== undefined) ? new Map(spans.map(({ index }, at) => [index, at])) : null;
+    const merged = place ? { bgVideos: spans.map(({ window }) => window!) } : mergeWindowEdits(
       base.bgVideos,
       Array.from(edits, ([index, e]) => ({
         ...e,
@@ -67,7 +69,6 @@ export function StagedBrollPreview({
       })),
     );
     if ("error" in merged) return;
-    const place = merged.layout && new Map(merged.layout.map((row, at) => [row.index, at]));
     const controller = new AbortController();
     const rows = merged.bgVideos as unknown as BrollVideo[];
     const fps = typeof base.fps === "number" && base.fps > 0 ? base.fps : 30;
@@ -86,7 +87,7 @@ export function StagedBrollPreview({
       setMatched({ source: edits, base: config, transition, rows: next, plates, fps });
     });
     return () => controller.abort();
-  }, [config, edits, transition]);
+  }, [config, edits, spans, transition]);
   const current =
     matched?.source === edits && matched.base === config && matched.transition === transition ? matched.rows : edits;
   const staged = stagedBrollOverlayAt(timeMs, spans, current, config as { bgVideos?: unknown; fps?: unknown } | null);

@@ -14,6 +14,8 @@ type Raw = Record<string, unknown>;
 export type WindowNow = {
   /** The number the server knows it by. A new half has a number after those of the base. */
   index: number;
+  /** Where it plays among the others. Only while splits or deletes wait: else its number says it. */
+  place?: number;
   /** The window of the present base it is made of, and of the clip as it was first made. */
   baseIndex: number;
   originalIndex: number;
@@ -60,7 +62,7 @@ export function windowsNow(
     const last = spans.at(-1)?.endMs ?? 0;
     return layout.flatMap(({ start, end, ...row }, at) => {
       const [startMs, endMs] = [start, end].map((time) => Math.min(last, boundaryMs(time)));
-      return endMs > startMs ? [{ ...row, startMs, endMs, window: merged?.[at] ?? (base[row.baseIndex] as Raw) }] : [];
+      return endMs > startMs ? [{ ...row, place: at, startMs, endMs, window: merged?.[at] ?? (base[row.baseIndex] as Raw) }] : [];
     });
   }
   return spans.map(({ index, startMs, endMs }) => {
@@ -156,6 +158,19 @@ const pictureOf = <T extends WaitingTimes>(edit: T | undefined): T => {
   for (const key of TIMES) delete picture[key];
   return picture;
 };
+
+/** Nothing waits for this window any more, as far as the others allow it: where it is goes back only if all still fit. */
+export function withoutEdit<T extends WaitingTimes>(base: readonly unknown[], edits: Edits<T>, index: number): Map<number, T> {
+  const own = edits.get(index);
+  if (!own) return new Map(edits);
+  if (own.splitFrom !== undefined) return deleteWindow(base, edits, index) ?? new Map(edits);
+  const bare = new Map(edits);
+  bare.delete(index);
+  if (placesNow(base, bare)) return bare;
+  const kept = new Map(edits);
+  put(kept, index, timesOf(own) as T);
+  return placesNow(base, kept) ? kept : new Map(edits);
+}
 
 /**
  * Takes a window away. The one before it plays on; of the first ones, the one after it begins earlier. A half that is

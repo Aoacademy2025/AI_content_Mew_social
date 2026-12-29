@@ -109,7 +109,8 @@ export function createSubtitleSaveQueue(options: {
   transport: SubtitleSaveTransport;
   clock?: SubtitleSaveClock;
   // For the owner of the queue; not called once it is closed. `off`: nothing is saved at all.
-  onStatus?: (status: SubtitleSaveStatus, off: boolean) => void;
+  // `structureOff`: the server takes no splits and no deletes.
+  onStatus?: (status: SubtitleSaveStatus, off: boolean, structureOff: boolean) => void;
   onSaved?: (item: SubtitleSaveItem, saved: SubtitleSaved, sent: WebDraftAdditions | undefined) => void;
   onConflict?: (error: SubtitleSaveConflict) => void;
 }) {
@@ -137,6 +138,9 @@ export function createSubtitleSaveQueue(options: {
   let wasOff = false;
   /** The server takes no pictures. */
   let picturesOff = false;
+  /** It takes pictures, but no splits and no deletes. */
+  let structureOff = false;
+  let wasStructureOff = false;
   /** What the server refused, word for word: it is not sent again as it is. */
   const refused: { pictures?: string; overlays?: string } = {};
   /** The server broke on a save with pictures. Until this timer ends the words go alone. */
@@ -201,7 +205,11 @@ export function createSubtitleSaveQueue(options: {
     const hasPictures = Object.keys(pictures).length > 0;
     if (outcome.kind === "disabled") {
       if (!hasPictures || picturesOff) return false;
-      picturesOff = true;
+      if (pictures.windows?.some(({ edit }) => edit?.splitFrom !== undefined || edit?.removed)) {
+        // Taken back, everything else can be saved again.
+        structureOff = true;
+        refused.pictures = JSON.stringify(pictures);
+      } else picturesOff = true;
       return true;
     }
     if (outcome.kind !== "rejected") return false;
@@ -251,10 +259,11 @@ export function createSubtitleSaveQueue(options: {
       : stopped || failing || withheld ? "error"
         : unsaved ? "saving"
           : lastSaved ? "saved" : "idle";
-    if (next !== status || off !== wasOff) {
+    if (next !== status || off !== wasOff || structureOff !== wasStructureOff) {
       status = next;
       wasOff = off;
-      if (!closed) options.onStatus?.(next, off);
+      wasStructureOff = structureOff;
+      if (!closed) options.onStatus?.(next, off, structureOff);
     }
     if (!sending && (stopped || holders.size > 0 || !unsaved)) endFlushes();
   }
