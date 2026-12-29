@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { DraftPictures, HeldEdit, PicturesPatch } from "../src/app/(dashboard)/video-editor/_v2/pending-edit-view";
 
-const module = await import("../src/app/(dashboard)/video-editor/_v2/pending-edit-view");
-const view = ((module as { default?: unknown }).default ?? module) as typeof module;
+const loaded = await import("../src/app/(dashboard)/video-editor/_v2/pending-edit-view");
+const view = ((loaded as { default?: unknown }).default ?? loaded) as typeof loaded;
 const { applyPicturesPatch, mergePictures, picturesDiff, readPicturesPatch, draftAdditions } = view;
 
 const overlays = { headlineHook: null, logoOverlay: null, backgroundMusic: null, voiceVolume: null };

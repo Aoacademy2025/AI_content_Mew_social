@@ -47,6 +47,14 @@ const go = async (opened: Visit, clip: StudioClip, to: "clip-page" | "old-editor
 };
 const pictures = (clip: StudioClip) => clip.windowsInClip().then((all) => all.map(({ start, end, src, movement }) => [Number(start) * 1_000, Number(end) * 1_000, src, movement ?? null]));
 
+/** Waits for the server, not for the page. */
+async function soon(is: () => Promise<boolean>, words: string) {
+  for (const end = Date.now() + 10_000; !(await is());) {
+    assert.ok(Date.now() < end, words);
+    await new Promise((done) => setTimeout(done, 50));
+  }
+}
+
 /** A clip with one of each, saved by the detailed editor. */
 async function changed() {
   const clip = await studio.clip(STILLS);
@@ -105,7 +113,7 @@ check("the page a person has of it: a row for every picture as it will be, and a
   const field = await page.waitForSelector(".ed-row.on textarea");
   await field!.click({ count: 3 });
   await page.keyboard.type("แถวที่สาม");
-  while (!JSON.stringify((await clip.draft())!.captions).includes("แถวที่สาม")) await new Promise((done) => setTimeout(done, 50));
+  await soon(async () => JSON.stringify((await clip.draft())!.captions).includes("แถวที่สาม"), "the words are saved");
   assert.deepEqual(sorted(await EDITS(clip)), ONE_OF_EACH);
   assert.deepEqual((await elsewhere(clip, clipNow)).windows, now.windows);
   await opened.close();
@@ -125,7 +133,26 @@ check("the old editor opens it, shows its pictures, and does not lose it when it
   await until(page, () => window.old.saving === "saved");
   assert.deepEqual(sorted(await EDITS(clip)), ONE_OF_EACH);
   assert.deepEqual(await elsewhere(clip, clipNow), { ...now, words: "แมวของฉัน" });
+  await page.evaluate(() => window.old.editor.setBrollWindowStyle(2, { fit: "contain" }));
+  await soon(async () => !JSON.stringify(await EDITS(clip)).includes('"in"'), "a whole picture is saved without its movement");
+  assert.equal((await clip.draft())!.windowEdits.find(({ index }) => index === 2)!.fit, "contain", "the server refuses the two together");
   await opened.close();
+});
+
+check("a card drawn over the clip goes with its picture while the picture still waits", async () => {
+  const card = { src: "motion://bento.feature-matrix", motionTemplate: { templateId: "bento.feature-matrix", themeId: "bento-grid-tech", props: { copySource: "script", items: ["ซื้อ 2 แถม 1"] } } };
+  const clip = await studio.clip({ ...CLIP, windows: CLIP.lines.map((_, at) => (at === 3 ? card : {})) });
+  const { page, close } = await visit(clip);
+  const cards = () => act(page, () => (window.clip.player.motionCards ?? []).map(({ startMs, endMs }) => [startMs, endMs]));
+  assert.deepEqual(await cards(), [[9_000, 12_000]]);
+  await remove(page, 4);
+  assert.deepEqual(await cards(), [[9_000, 15_000]]);
+  await remove(page, 3);
+  assert.deepEqual(await cards(), []);
+  await steps(page, "undo");
+  assert.deepEqual(await cards(), [[9_000, 12_000]]);
+  await saved(page);
+  await close();
 });
 
 check("two windows: what one splits and the other moves are both there, in both and on the server", async () => {
@@ -187,7 +214,7 @@ check("an agent splits a picture while the page is open: it comes, what was chos
   assert.deepEqual(await elsewhere(clip, clipNow), now);
   await steps(page, "undo");
   await saved(page);
-  assert.equal((await clipNow(page)).windows.length, 7);
+  assert.deepEqual(await clipNow(page), now, "no step from before with a picture goes back: the windows would not fit");
   assert.deepEqual((await elsewhere(clip, clipNow)).windows, (await clipNow(page)).windows);
   await close();
 });

@@ -273,6 +273,16 @@ check("the headline: from the red line, by its edges, over the whole clip and ba
   assert.deepEqual(await now(page), first);
   await steps(page, "redo");
   assert.deepEqual(await now(page), late);
+  // Held inside a clip that is shorter for a while, it has its own start again when the clip is longer.
+  const tail = (ms: number) => act(page, ({ picture }, to) => picture.setTailHoldMs(to), ms);
+  await tail(2_000);
+  await drag({ startMs: 18_500, endMs: 20_000 });
+  const inTail = (await now(page)).title;
+  await tail(0);
+  assert.ok((await now(page)).title[1]! <= 18_000);
+  await act(page, ({ headline }) => headline.set({ topPercent: 30 }));
+  await tail(2_000);
+  assert.deepEqual((await now(page)).title, inTail);
   await close();
 });
 
