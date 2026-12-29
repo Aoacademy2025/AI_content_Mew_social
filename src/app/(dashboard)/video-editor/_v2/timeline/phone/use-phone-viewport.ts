@@ -51,18 +51,22 @@ export function usePhoneViewport({
   rootRef,
   mode,
   writeKind,
+  writeBarHeight,
   hasPresenterRow,
   showToolStrip,
 }: {
   rootRef: RefObject<HTMLDivElement | null>;
   mode: PhoneMode;
   writeKind: PhoneWriteKind | null;
+  writeBarHeight?: number | null;
   hasPresenterRow: boolean;
   showToolStrip: boolean;
 }): PhoneViewportState {
   const [box, setBox] = useState(() => ({
     width: typeof window === "undefined" ? 390 : Math.min(window.innerWidth, 700),
     height: typeof window === "undefined" ? 844 : window.innerHeight,
+    winWidth: typeof window === "undefined" ? 390 : window.innerWidth,
+    winHeight: typeof window === "undefined" ? 844 : window.innerHeight,
     safeTop: 0,
     safeBottom: 0,
   }));
@@ -78,6 +82,8 @@ export function usePhoneViewport({
       setBox({
         width: node.clientWidth || Math.min(window.innerWidth, 700),
         height: node.clientHeight || window.innerHeight,
+        winWidth: window.innerWidth,
+        winHeight: window.innerHeight,
         safeTop,
         safeBottom,
       });
@@ -89,7 +95,14 @@ export function usePhoneViewport({
   }, [rootRef]);
 
   useEffect(() => {
-    const sync = () => setVvState(readVisualViewport());
+    const sync = () => {
+      setVvState(readVisualViewport());
+      setBox((prev) =>
+        prev.winWidth === window.innerWidth && prev.winHeight === window.innerHeight
+          ? prev
+          : { ...prev, winWidth: window.innerWidth, winHeight: window.innerHeight },
+      );
+    };
     sync();
     window.addEventListener("resize", sync);
     const vv = window.visualViewport;
@@ -104,16 +117,18 @@ export function usePhoneViewport({
 
   return useMemo(() => {
     const width = Math.max(320, box.width);
-    const baseHeight = box.height || (typeof window === "undefined" ? 844 : window.innerHeight);
+    const baseHeight = box.height || box.winHeight;
     const outerHeight = vvState.keyboardOpen ? vvState.height : baseHeight;
     const innerHeight = Math.max(120, outerHeight - box.safeTop - box.safeBottom);
 
-    const landscape = width > baseHeight && baseHeight <= 500;
+    // Compare layout viewport dimensions (innerWidth vs innerHeight), never the keyboard-reduced height.
+    const landscape = box.winWidth > box.winHeight && box.winHeight <= 500;
     const compact = (mode === "home" || mode === "export") && (innerHeight < 815 || landscape);
     const low = innerHeight < 760 || compact;
     const narrow = width < 375;
 
-    const topH = mode === "write" && (low || vvState.keyboardOpen || landscape) ? 0 : low ? 48 : 52;
+    const toolKeyboard = mode === "tool" && vvState.keyboardOpen;
+    const topH = (mode === "write" && (low || vvState.keyboardOpen || landscape)) || toolKeyboard ? 0 : low ? 48 : 52;
     const playH = 56;
     const cmdH = 48;
     const goH = 58;
@@ -121,7 +136,7 @@ export function usePhoneViewport({
     const laneH = 44;
     const hdH = low ? 46 : 48;
     const r4 = low ? 36 : 44;
-    let tabsH = low ? 52 : 54;
+    let tabsH = toolKeyboard ? 0 : low ? 52 : 54;
     let rc = mode === "rows" && low ? 36 : 45;
     let rp = 2 * rc;
     const pg = (mode === "home" && !compact) || mode === "rows" ? 8 : 9;
@@ -135,13 +150,13 @@ export function usePhoneViewport({
       ? (width < 345 ? 174 : 186)
       : 22 + (mode === "rows" ? 168 : narrow ? 148 : 158);
     const maxClipByWidth = ((width - sideReserve) - 14) / 0.5625 + 14;
-    const writeBarH = writeKind === "headline" ? 124 : 68;
+    const writeBarH = writeBarHeight && writeBarHeight > 0 ? writeBarHeight : writeKind === "headline" ? 124 : 68;
 
     let fh: number;
     if (mode === "full") {
       fh = Math.min(innerHeight - 122, (width - 34) / 0.5625 + 14);
     } else if (mode === "write") {
-      // Never let the clip frame intrude into the writing bar, even on tight landscape keyboards.
+      // Never let the clip frame intrude into the writing bar, even when wrapped headline grows tall.
       fh = innerHeight - topH - writeBarH - (low || landscape ? 14 : 18);
     } else if (mode === "export") {
       fh = landscape ? Math.min(220, innerHeight * 0.5) : innerHeight - topH - (low ? 312 : 330);
@@ -166,10 +181,10 @@ export function usePhoneViewport({
       } else {
         fh = innerHeight - topH - pg - playH - cmdH - tlHome - tabsH - goH;
       }
-    } else if (mode === "tool" && vvState.keyboardOpen) {
-      // Tool open while real virtual keyboard is up: shrink clip so open field & clip stay visible.
-      const room = Math.max(48, innerHeight - topH - tabsH - 130);
-      fh = clamp(innerHeight * 0.34, Math.min(110, room), room);
+    } else if (toolKeyboard) {
+      // Tool open while virtual keyboard is up: leave generous scrollable height for the panel body.
+      const room = Math.max(56, innerHeight - 170);
+      fh = clamp(innerHeight * 0.3, Math.min(90, room), Math.min(140, room));
     } else {
       fh = landscape ? clamp(innerHeight * 0.42, 120, 210) : innerHeight * 0.31 + 15;
     }
@@ -193,6 +208,9 @@ export function usePhoneViewport({
       const maxForWrite = Math.max(48, innerHeight - topH - writeBarH - 14);
       const minForWrite = Math.min(104, maxForWrite);
       boundedFh = Math.floor(clamp(fh, minForWrite, Math.max(minForWrite, Math.min(maxClipByWidth, maxForWrite))));
+    } else if (toolKeyboard) {
+      const maxForToolKbd = Math.max(56, innerHeight - 170);
+      boundedFh = Math.floor(clamp(fh, Math.min(72, maxForToolKbd), Math.min(maxClipByWidth, maxForToolKbd)));
     } else if (vvState.keyboardOpen) {
       const maxForKbd = Math.max(48, innerHeight - topH - 120);
       const minForKbd = Math.min(104, maxForKbd);
@@ -239,7 +257,7 @@ export function usePhoneViewport({
       clipFrameHeight: boundedFh,
       style: style as CSSProperties,
     };
-  }, [box, vvState, mode, writeKind, hasPresenterRow, showToolStrip]);
+  }, [box, vvState, mode, writeKind, writeBarHeight, hasPresenterRow, showToolStrip]);
 }
 
 /**

@@ -1162,7 +1162,20 @@
   border-radius: 0;
 }
 
+.te-ph-field.is-multiline {
+  align-items: flex-start;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.te-ph-field.is-multiline span {
+  padding-top: 10px;
+}
+
 .te-ph-field textarea {
+  width: 100%;
+  field-sizing: content;
+  max-height: calc(4 * 1.4em + 16px);
   resize: none;
   padding: 8px 0;
   line-height: 1.4;

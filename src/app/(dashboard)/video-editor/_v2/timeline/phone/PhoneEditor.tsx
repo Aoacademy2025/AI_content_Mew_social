@@ -67,6 +67,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
   const [listOpen, setListOpen] = useState(false);
   const [fullScreen, setFullScreen] = useState(false);
   const [writeState, setWriteState] = useState<WriteState | null>(null);
+  const [writeBarHeight, setWriteBarHeight] = useState<number | null>(null);
   const [handledWishTurn, setHandledWishTurn] = useState<number | null>(null);
   const [wasExportOpen, setWasExportOpen] = useState(model.exporting.isOpen);
   const [wasPanelOpen, setWasPanelOpen] = useState(model.panel.isOpen);
@@ -182,23 +183,38 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
     rootRef,
     mode,
     writeKind,
+    writeBarHeight: mode === "write" ? writeBarHeight : null,
     hasPresenterRow: model.rows.presenter !== null,
     showToolStrip,
   });
 
   usePhoneTouchGuard(rootRef);
 
-  // When a real virtual keyboard opens for an input inside a tool panel, keep that input in view.
+  // When a virtual keyboard opens or a field inside a tool panel receives focus, scroll it into view above the keyboard.
   useEffect(() => {
     if (!vp.keyboardOpen) return;
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && rootRef.current?.contains(active)) {
-      const id = requestAnimationFrame(() => {
+    const scrollFocused = () => {
+      const active = document.activeElement;
+      const body = panelBodyRef.current;
+      if (!(active instanceof HTMLElement)) return;
+      if (body && body.contains(active)) {
+        const bodyRect = body.getBoundingClientRect();
+        const targetRect = active.getBoundingClientRect();
+        const delta = targetRect.bottom - bodyRect.bottom + 12;
+        if (delta > 0) body.scrollTop += delta;
+        else if (targetRect.top < bodyRect.top + 8) body.scrollTop -= bodyRect.top + 8 - targetRect.top;
+      } else if (rootRef.current?.contains(active)) {
         active.scrollIntoView({ block: "nearest", behavior: "instant" });
-      });
-      return () => cancelAnimationFrame(id);
-    }
-  }, [vp.keyboardOpen, vp.height]);
+      }
+    };
+    const id = requestAnimationFrame(() => requestAnimationFrame(scrollFocused));
+    const body = panelBodyRef.current;
+    body?.addEventListener("focusin", scrollFocused);
+    return () => {
+      cancelAnimationFrame(id);
+      body?.removeEventListener("focusin", scrollFocused);
+    };
+  }, [vp.keyboardOpen, vp.height, mode]);
 
   const openFullScreen = useCallback(() => {
     rememberOpener("full", ".te-ph-fs-btn, .te-ph-fs-icon");
@@ -250,6 +266,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
 
   const closeWrite = useCallback(() => {
     setWriteState(null);
+    setWriteBarHeight(null);
     restoreFocus("write", ".te-ph-title-btn");
   }, [restoreFocus]);
 
@@ -361,11 +378,12 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
       ? model.selection.id
       : model.rows.captions.cards[0]?.id ?? null;
 
-  const showTopBar = mode !== "full" && !(mode === "write" && (vp.low || vp.keyboardOpen || vp.landscape));
+  const toolKeyboard = mode === "tool" && vp.keyboardOpen;
+  const showTopBar = mode !== "full" && !toolKeyboard && !(mode === "write" && (vp.low || vp.keyboardOpen || vp.landscape));
   const showCommandBar = mode === "home";
   const showBottomTransport = mode === "home" && !vp.compact;
   const showTimeline = mode === "home" || mode === "rows";
-  const showToolRail = mode === "home" || mode === "tool";
+  const showToolRail = (mode === "home" || mode === "tool") && !toolKeyboard;
   const showBottomExport = mode === "home" && !vp.compact;
 
   const activeTabIdx = TOOL_TABS.findIndex((t) => t.id === model.panel.tab);
@@ -586,6 +604,7 @@ export function PhoneEditor({ model, session, parts }: PhoneEditorProps) {
           kind={activeWriteState.kind}
           captionCard={writingCaptionCard}
           headlineFocusLine={activeWriteState.kind === "headline" ? activeWriteState.line : 1}
+          onHeightChange={setWriteBarHeight}
           onDone={closeWrite}
         />
       )}

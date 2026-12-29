@@ -3,12 +3,15 @@
 /**
  * Keyboard-docked writing bar (`mode === "write"`).
  * - Caption: bound to a stable `CaptionCard` (by card id, looked up each render).
- * - Headline: line 1 uses a single-row `<textarea>` so existing line breaks (`\n`) in old headlines
- *   are preserved; only sets `enabled: true` when non-blank so emptying the field never refills the script.
- * - Name: commits once on "เสร็จ", Enter, blur, or unmount (never blank); Escape restores the old name.
+ * - Headline: line 1 uses `AutoGrowTextarea` (grows up to 4 rows with scrollHeight fallback,
+ *   preserving existing `\n`); sends `enabled: true` only when non-blank.
+ * - Name: commits once on "เสร็จ", Enter, blur, or unmount (never blank). Editing again after blur
+ *   marks the draft dirty again; Esc reverts to the last saved name.
+ * - Reports its measured height via `onHeightChange` so the clip frame yields room cleanly.
  * - IME composition (`isComposing`) on Enter never closes the bar.
  */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { AutoGrowTextarea } from "../panels/panel-shared";
 import type { CaptionCard, TimelineEditorModel } from "../types";
 import type { PhoneWriteKind } from "./use-phone-viewport";
 
@@ -17,14 +20,17 @@ export function PhoneWriteBar({
   kind,
   captionCard,
   headlineFocusLine,
+  onHeightChange,
   onDone,
 }: {
   model: TimelineEditorModel;
   kind: PhoneWriteKind;
   captionCard: CaptionCard | null;
   headlineFocusLine: 1 | 2;
+  onHeightChange?: (height: number) => void;
   onDone: () => void;
 }) {
+  const barRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const headlineLine1Ref = useRef<HTMLTextAreaElement>(null);
   const headlineLine2Ref = useRef<HTMLInputElement>(null);
@@ -38,16 +44,28 @@ export function PhoneWriteBar({
     setNameRef.current = model.setName;
   }, [model.setName]);
 
+  // Measure the real bar height (including wrapped multi-row headline textarea) so the clip stays clear.
+  useEffect(() => {
+    const node = barRef.current;
+    if (!node || !onHeightChange) return;
+    const report = () => onHeightChange(Math.ceil(node.getBoundingClientRect().height));
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [onHeightChange]);
+
   const commitNameOnce = useCallback(() => {
     if (kind !== "name" || nameSettledRef.current) return;
     nameSettledRef.current = true;
     const trimmed = nameDraftRef.current.trim();
     if (trimmed && trimmed !== initialNameRef.current) {
+      initialNameRef.current = trimmed;
       setNameRef.current(trimmed);
     }
   }, [kind]);
 
-  // Commit name on unmount unless already settled (or cancelled by Esc).
+  // Commit pending name edit on unmount unless already settled or cancelled by Esc.
   useEffect(() => () => { commitNameOnce(); }, [commitNameOnce]);
 
   useEffect(() => {
@@ -91,15 +109,13 @@ export function PhoneWriteBar({
 
   if (kind === "headline") {
     const h = model.headline.value;
-    const hasLineBreak = h.headline.includes("\n");
     return (
-      <div className="te-ph-write" role="region" aria-label="แก้พาดหัว">
+      <div ref={barRef} className="te-ph-write" role="region" aria-label="แก้พาดหัว">
         <div className="te-ph-write-fields">
           <label className="te-ph-field is-multiline">
             <span>บรรทัด 1</span>
-            <textarea
+            <AutoGrowTextarea
               ref={headlineLine1Ref}
-              rows={hasLineBreak ? 2 : 1}
               aria-label="บรรทัดแรก"
               placeholder="บรรทัดแรก"
               value={h.headline}
@@ -138,7 +154,7 @@ export function PhoneWriteBar({
 
   if (kind === "name") {
     return (
-      <div className="te-ph-write" role="region" aria-label="แก้ชื่อคลิป">
+      <div ref={barRef} className="te-ph-write" role="region" aria-label="แก้ชื่อคลิป">
         <div className="te-ph-write-fields">
           <label className="te-ph-field">
             <span>ชื่อคลิป</span>
@@ -154,6 +170,7 @@ export function PhoneWriteBar({
               onChange={(event) => {
                 const next = event.target.value;
                 nameDraftRef.current = next;
+                nameSettledRef.current = false;
                 setNameDraft(next);
               }}
               onBlur={commitNameOnce}
@@ -176,7 +193,7 @@ export function PhoneWriteBar({
   if (!captionCard) return null;
 
   return (
-    <div className="te-ph-write" role="region" aria-label="แก้ข้อความซับ">
+    <div ref={barRef} className="te-ph-write" role="region" aria-label="แก้ข้อความซับ">
       <div className="te-ph-write-fields">
         <label className="te-ph-field">
           <span>ซับ {captionCard.number}</span>
