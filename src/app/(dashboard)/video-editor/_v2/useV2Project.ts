@@ -1419,6 +1419,12 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
       );
   }
 
+  /** The version of the draft on the server that this page's own stands on. Null: none is known. */
+  const confirmedProjectRevision = useCallback((): number | null => {
+    const tracker = autosaveLineageRef.current;
+    return tracker && tracker.projectId === currentProjectIdRef.current ? tracker.confirmed.revision : null;
+  }, []);
+
   function settleProjectDraftFlushWaiters(projectId: string | null, saved: boolean): void {
     const pending = projectDraftFlushWaitersRef.current;
     projectDraftFlushWaitersRef.current = [];
@@ -3113,7 +3119,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     brandContentPreflightId, setBrandContentPreflightId,
     projectStylePack, setProjectStylePack,
     saveStatus, retryProjectSave,
-    flushPendingProjectDraft,
+    flushPendingProjectDraft, confirmedProjectRevision,
     recovery, retryProjectBootstrap, chooseLocalProjectDraft, chooseServerProjectDraft, retryConflictServerRefresh,
     canRunProjectOperation, saveAccountVideoDefaults,
     acceptAuthoritativeProjectSnapshot,

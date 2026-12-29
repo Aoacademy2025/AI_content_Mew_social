@@ -177,6 +177,8 @@ export type PicturesPatch = {
   windows: [index: number, parts: Partial<Record<Part, HeldEdit | null>>][];
   transition?: BrollTransition | null;
   overlays: WebDraftOverlays;
+  /** Only in what a browser keeps: chosen in the detailed editor, so putting them in never costs a minute. */
+  freeOnly?: true;
 };
 export const NO_PICTURES: DraftPictures = { windows: new Map(), overlays: null };
 
@@ -428,5 +430,6 @@ export function readPicturesPatch(value: unknown): PicturesPatch | null {
       ...(logoOverlay === undefined ? {} : { logoOverlay: logo }),
       ...(backgroundMusic === undefined ? {} : { backgroundMusic: music }),
     },
+    ...(value.freeOnly === true ? { freeOnly: true } : {}),
   };
 }

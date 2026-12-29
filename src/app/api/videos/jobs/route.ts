@@ -175,6 +175,8 @@ type Body = {
   subtitleOverlayConfig?: unknown; exportSceneCount?: unknown; editorSnapshot?: unknown;
   // T8 (ADR 0064, G21): the Pending Edit Draft revision the Post phase loaded, if any.
   expectedPendingRevision?: unknown;
+  // The version of the project the detailed editor shows; without it nothing is compared.
+  expectedProjectRevision?: unknown;
   // EP5 U7: music changed in the Post phase (validated by enqueueEditorExport).
   backgroundMusic?: unknown;
   // Only exactly `true` counts: give the export that already holds this content (export-reuse.ts).
@@ -414,6 +416,7 @@ export async function POST(req: Request) {
           exportScript: str(body.script, 20000),
           exportSceneCount: num(body.exportSceneCount, 1, 1000),
           expectedPendingRevision: num(body.expectedPendingRevision, 0, MAX_PENDING_EDIT_REVISION),
+          expectedProjectRevision: num(body.expectedProjectRevision, 0, Number.MAX_SAFE_INTEGER),
           backgroundMusic: body.backgroundMusic,
           reuseUnchanged: body.reuseUnchanged === true,
         });

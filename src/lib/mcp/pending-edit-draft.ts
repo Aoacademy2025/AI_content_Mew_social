@@ -147,7 +147,17 @@ export type PendingEditDraft = {
   /** Absent on a `webOnly` draft, after a reset, and on a draft of an older release
    *  (`agentChangesOf` works it out then). Never part of an MCP answer. */
   agentChanges?: AgentChanges;
+  freeOnly?: FreeOnlyChanges;
 };
+
+/**
+ * What was changed of the pictures in the web's detailed editor, where putting pictures in never costs a minute. The
+ * promise belongs to the change, not to the page: whatever page puts it in is refused rather than charged. Only the
+ * changed fields stand here, as they were saved (`src: null`: the picture itself was not changed). What the draft does
+ * not hold like that any more was put in, replaced or taken away, and is not promised any longer (`stillFreeOnly`).
+ * An older release does not know the key and drops it.
+ */
+export type FreeOnlyChanges = Pick<PendingEditDraft, "windowEdits" | "brollTransition">;
 
 /** True when the next export must re-render the B-roll/base (window edits, project transition, or punchZoom). */
 export function draftHasBrollChanges(draft: Pick<PendingEditDraft, "windowEdits" | "brollTransition" | "punchZoom">): boolean {
@@ -280,6 +290,63 @@ function parseWindowEdits(value: unknown): PendingEditWindowEdit[] | null {
   return edits;
 }
 
+const BESIDE_THE_PICTURE = ["start", "end", "transition", "fit"] as const;
+/** What a re-render is asked for has no `null` and no kind it does not need; the draft has both. */
+type ChangedWindow = Partial<Omit<PendingEditWindowEdit, "src">> & { index: number; src?: string | null };
+
+/** The first picture of a window that had none: off, without saying so. */
+const switchOf = ({ enabled, replacementKind, src }: ChangedWindow) => enabled ?? (replacementKind === "original" && !src ? false : undefined);
+
+/** Of `promised` what is still there, word for word, in a draft or in what a page asks to put in. Undefined: nothing. */
+export function stillFreeOnly(
+  promised: FreeOnlyChanges | undefined, now: { windowEdits: ChangedWindow[]; brollTransition?: BrollTransition },
+): FreeOnlyChanges | undefined {
+  if (!promised) return undefined;
+  const edits = new Map(now.windowEdits.map((edit) => [edit.index, edit]));
+  const windowEdits = promised.windowEdits.flatMap(({ index, src, replacementKind, motionTemplate, enabled, ...beside }) => {
+    const edit = edits.get(index);
+    if (!edit) return [];
+    const picture = src !== null && edit.src === src && (!motionTemplate || sameJson(motionTemplate, edit.motionTemplate));
+    const switched = src === null && enabled !== undefined && switchOf(edit) === enabled && (!enabled || !edit.src);
+    const same = BESIDE_THE_PICTURE.filter((field) => beside[field] !== undefined && beside[field] === edit[field]);
+    return picture || switched || same.length > 0 ? [{
+      index, src: picture ? src : null, replacementKind: picture ? replacementKind : STYLE_ONLY_REPLACEMENT_KIND,
+      ...(picture && motionTemplate ? { motionTemplate } : {}),
+      ...(switched ? { enabled } : {}),
+      ...Object.fromEntries(same.map((field) => [field, beside[field]])),
+    }] : [];
+  });
+  const transition = promised.brollTransition !== undefined && promised.brollTransition === now.brollTransition;
+  return windowEdits.length > 0 || transition
+    ? { windowEdits, ...(transition ? { brollTransition: promised.brollTransition } : {}) } : undefined;
+}
+
+/** What is promised once the detailed editor has saved `after` over `before`. */
+export function freeOnlyAfter(before: Pick<PendingEditDraft, "windowEdits" | "brollTransition" | "freeOnly"> | null, after: PendingEditDraft): FreeOnlyChanges | undefined {
+  const byIndex = (edits: PendingEditWindowEdit[] = []) => new Map(edits.map((edit) => [edit.index, edit]));
+  const [earlier, promised] = [byIndex(before?.windowEdits), byIndex(before?.freeOnly?.windowEdits)];
+  const windowEdits = after.windowEdits.map((edit) => {
+    const was: ChangedWindow = earlier.get(edit.index) ?? { index: edit.index, src: null };
+    const { index, src, replacementKind, motionTemplate } = edit;
+    const enabled = switchOf(edit);
+    const picture = (was.src ?? null) !== src || !sameJson(was.motionTemplate, motionTemplate) || switchOf(was) !== enabled;
+    return {
+      ...(promised.get(index) ?? { index, src: null, replacementKind: STYLE_ONLY_REPLACEMENT_KIND }),
+      ...(picture ? { src, replacementKind, motionTemplate, enabled } : {}),
+      ...Object.fromEntries(BESIDE_THE_PICTURE.filter((field) => edit[field] !== undefined && edit[field] !== was[field]).map((field) => [field, edit[field]])),
+    };
+  });
+  const brollTransition = after.brollTransition !== before?.brollTransition ? after.brollTransition : before?.freeOnly?.brollTransition;
+  return stillFreeOnly({ windowEdits, ...(brollTransition ? { brollTransition } : {}) }, after);
+}
+
+function parseFreeOnly(value: unknown): FreeOnlyChanges | undefined {
+  const input = record(value);
+  const windowEdits = input && parseWindowEdits(input.windowEdits);
+  if (!windowEdits) return undefined;
+  return { windowEdits, ...(isBrollTransition(input.brollTransition) ? { brollTransition: input.brollTransition } : {}) };
+}
+
 /** Malformed reads as absent: the list is only for display and can be worked out again. */
 function parseAgentChanges(value: unknown): AgentChanges | undefined {
   const input = record(value);
@@ -301,6 +368,7 @@ function parseAgentChanges(value: unknown): AgentChanges | undefined {
  * to window edits, or to a `brollTransition`, was never written before, and stays unbelieved without that mark.
  */
 export function pendingEditDraftJson(draft: PendingEditDraft): string {
+  if (draft.freeOnly) draft = { ...draft, freeOnly: stillFreeOnly(draft.freeOnly, draft) };
   if (!draft.webOnly) return JSON.stringify(draft);
   const { words: _words, fullText: _fullText, headlineHook: _headline, logoOverlay: _logo, backgroundMusic: _music, agentChanges: _changes, ...own } = draft;
   const pictures = draft.windowEdits.length > 0 || draft.brollTransition !== undefined;
@@ -316,6 +384,7 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
   const editor = normalizeEditorExportDraft({ ...input, version: 1 });
   const windowEdits = parseWindowEdits(input.windowEdits);
   if (!editor || !windowEdits) return null;
+  const freeOnly = parseFreeOnly(input.freeOnly);
   if (input.webOnly === true && ((windowEdits.length === 0 && input.brollTransition === undefined) || input.webPictures === true)
     && input.punchZoom === undefined) {
     // Whatever else is stored is ignored: the project's own headline, logo and music, and the
@@ -334,6 +403,7 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
       ...(isBrollTransition(input.brollTransition) ? { brollTransition: input.brollTransition } : {}),
       ...(isSfxMode(input.sfxMode) ? { sfxMode: input.sfxMode } : {}),
       webOnly: true,
+      ...(freeOnly ? { freeOnly } : {}),
     };
   }
   const words = Array.isArray(input.words) ? input.words as PendingEditDraft["words"] : undefined;
@@ -369,6 +439,7 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
     ...(typeof input.punchZoom === "boolean" ? { punchZoom: input.punchZoom } : {}),
     ...(isSfxMode(input.sfxMode) ? { sfxMode: input.sfxMode } : {}),
     ...(agentChanges ? { agentChanges } : {}),
+    ...(freeOnly ? { freeOnly } : {}),
   };
 }
 
@@ -560,6 +631,7 @@ export function seedPendingEditDraft(input: {
     windowEdits: input.webDraft?.windowEdits.map((edit) => ({ ...edit })) ?? [],
     ...(input.webDraft?.brollTransition ? { brollTransition: input.webDraft.brollTransition } : {}),
     ...(input.webDraft?.sfxMode ? { sfxMode: input.webDraft.sfxMode } : {}),
+    ...(input.webDraft?.freeOnly ? { freeOnly: input.webDraft.freeOnly } : {}),
     ...(input.webDraft ? { webOnly: true as const } : {}),
   };
 }
@@ -956,6 +1028,7 @@ export async function clearPendingEditDraftIfRevision(
         ...(stored.brollTransition ? { brollTransition: stored.brollTransition } : {}),
         ...(typeof stored.punchZoom === "boolean" ? { punchZoom: stored.punchZoom } : {}),
         ...(stored.sfxMode ? { sfxMode: stored.sfxMode } : {}),
+        ...(stored.freeOnly ? { freeOnly: stored.freeOnly } : {}),
       });
       if (Buffer.byteLength(next, "utf8") > MAX_EDITOR_PROJECT_DRAFT_BYTES) return false;
     }

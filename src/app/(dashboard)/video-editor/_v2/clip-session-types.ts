@@ -192,6 +192,8 @@ export type WebDraftAdditions = {
   /** How one picture gives way to the next in the whole clip. Null: as the clip was made. */
   brollTransition?: BrollTransition | null;
   overlays?: WebDraftOverlays;
+  /** The detailed editor chose these pictures: putting them in never costs a minute, whatever page does it. */
+  freeOnly?: true;
 };
 
 /** Body of `DELETE /api/editor-projects/:id/pending-edit` ("กลับไปก่อน AI แก้"). */

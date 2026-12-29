@@ -302,7 +302,8 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
   const editor = usePostPhaseEditor(job, p.mode === "script" ? p.script : "", {
     ...editorProps,
     onExportJob: async (input) => {
-      const result = await clipJob.submitExport(input);
+      const revision = detailed ? p.confirmedProjectRevision() : null;
+      const result = await clipJob.submitExport({ ...input, ...(revision === null ? {} : { expectedProjectRevision: revision }) });
       if (result.ok && result.jobId) {
         ownFilesRef.current.add(result.jobId);
         clipJob.followFile(result.jobId);
@@ -506,16 +507,20 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
       try { await readDraft(); } finally { subtitleSave?.resume(READING); }
     };
 
+    /** The detailed editor: the project has to be on the server as it is here. Whether somebody else has changed it shows
+     *  then: before there is a file, not after. Null: it is. */
+    const projectNotSaved = async (): Promise<ClipExportResult | null> => {
+      const saved = !detailed || await latest.current.p.flushPendingProjectDraft();
+      await rendered();
+      if (latest.current.p.recovery.status === "conflict") return changedElsewhere;
+      return saved ? null : failed;
+    };
     const make = async (): Promise<ClipExportResult> => {
       await settlingRef.current;
       await rendered();
       if (latest.current.status !== "ready") return failed;
-      if (detailed) {
-        // Whether somebody else has changed the project shows when it is saved: before there is a file, not after.
-        await latest.current.p.flushPendingProjectDraft();
-        await rendered();
-      }
-      if (latest.current.p.recovery.status === "conflict") return changedElsewhere;
+      const unsaved = await projectNotSaved();
+      if (unsaved) return unsaved;
       const captionIndex = latest.current.editor.firstEmptyCaption();
       if (captionIndex !== null) return { ok: false, code: "empty_row", message: null, captionIndex };
       const picturesWait = () => latest.current.editor.pendingBrollEditCount > 0 || latest.current.editor.applyingWindows !== null;
@@ -527,6 +532,8 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
         await rendered();
         if (refused) return refused;
         if (thenFileRef.current !== "as asked") return { ok: false, code: "pictures_stopped", message: null };
+        const unsaved = await projectNotSaved();
+        if (unsaved) return unsaved;
       }
       return await latest.current.editor.exportVideo(true) ?? failed;
     };

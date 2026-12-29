@@ -10,6 +10,7 @@ import type { Dialog, Page } from "puppeteer";
 import { PATIENCE_MS, land, openHarness, type Answerer, type OpenClip } from "./clip-browser-harness.mts";
 import { openStudio, type StudioClip, type StudioClipOptions } from "./clip-studio-server.ts";
 import type { DetailedClipSession } from "../src/app/(dashboard)/video-editor/_v2/clip-session-types.ts";
+import type { PostPhaseEditor } from "../src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor.ts";
 import type { TimelineEditorModel, TimelineRowId } from "../src/app/(dashboard)/video-editor/_v2/timeline/types.ts";
 
 declare global {
@@ -17,6 +18,8 @@ declare global {
     __go: (href: string) => void;
     model: TimelineEditorModel;
     clip: DetailedClipSession;
+    /** The old editor at `/old-editor`: what its panels press. */
+    old: { editor: PostPhaseEditor; saving: string };
     /** Every model the page has drawn, and where it went. */
     models: Set<TimelineEditorModel>;
     gone: string[];
@@ -34,6 +37,7 @@ import { Toaster } from "sonner";
 import { usePathname, useSearchParams } from "next/navigation";
 import { PARTS, TimelineEditorPage } from "./src/app/(dashboard)/video-editor/_v2/timeline/TimelineEditorPage";
 import { useClipSession } from "./src/app/(dashboard)/video-editor/_v2/use-clip-session";
+import { usePostPhaseEditor } from "./src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor";
 
 // The long waits of a page (asking how far a job is, saving once more) are eight times shorter here.
 for (const name of ["setTimeout", "setInterval"]) {
@@ -64,10 +68,23 @@ const ClipPage = ({ projectId }) => {
   return <div data-clip-page="clip"><Film session={session} /></div>;
 };
 
+/** The old editor as a person gets it who comes from a clip page and has no new one ("detail=1" of page.tsx), without its panels. */
+const OldFilm = ({ given, job, clipJob, saving }) => {
+  const editor = usePostPhaseEditor(job, "", { ...given, onExportJob: clipJob.submitExport, onAdoptJob: clipJob.adoptJob, onNewProject() {}, surface: "desktop", brollEditAvailable: true });
+  window.old = { editor, saving };
+  return <video ref={editor.videoRef} src={editor.previewVideoUrl || undefined} muted playsInline preload="auto" />;
+};
+const OldEditor = () => {
+  const { clipJob, draft, postPhaseProjectProps } = useClipSession({ savePictures: true });
+  const { job } = clipJob;
+  return <div data-clip-page="old"><Toaster />{job.phase === "done" && job.output?.preview ? <OldFilm given={postPhaseProjectProps} job={job} clipJob={clipJob} saving={draft.subtitleSaveStatus} /> : <i data-old={job.phase} />}</div>;
+};
+
 const onLeave = (leaving) => { window.left.push(leaving); };
 const View = () => {
   const projectId = useSearchParams().get("projectId");
-  if (usePathname() === "/clip-page") return <ClipPage projectId={projectId} />;
+  if (usePathname() === "/clip-page") return <ClipPage key={projectId} projectId={projectId} />;
+  if (usePathname() === "/old-editor") return <OldEditor key={projectId} />;
   if (usePathname() !== "/video-editor" || !projectId || projectId === "sample-clip") return <main data-clip-page="away">another page</main>;
   return <div data-clip-page="detailed" className="flex min-h-0 flex-1 flex-col"><Toaster /><TimelineEditorPage key={projectId} projectId={projectId} onLeave={onLeave} /></div>;
 };`;
@@ -87,9 +104,10 @@ export const useRouter = () => router;`,
 export type Visit = OpenClip & { again: () => Promise<void> };
 const timeout = Number(process.env.CLIP_PATIENCE) || PATIENCE_MS;
 
-export async function openTimelineStudio() {
+/** `charges`: see `openStudio`. */
+export async function openTimelineStudio(options: { charges?: boolean } = {}) {
   const opening = openHarness({ frame: true, view, stubs });
-  const studio = await openStudio(opening);
+  const studio = await openStudio(opening, options);
   const harness = await opening;
 
   const until = <Given,>(page: Page, what: (given: Given) => boolean, given?: Given) =>

@@ -9,6 +9,7 @@ import {
   agentChangesOf,
   discardPendingEditDraft,
   firstCreateJob,
+  freeOnlyAfter,
   latestExportSnapshot,
   nextAgentChanges,
   parsePendingEditDraft,
@@ -108,6 +109,8 @@ type ParsedInput = {
   brollTransition: BrollTransition | null | undefined;
   /** Only the fields that were sent; undefined in one of them = taken away. */
   overlays: Overlays | undefined;
+  /** The detailed editor saves: what this changes of the pictures never costs a minute (`FreeOnlyChanges`). */
+  freeOnly: boolean;
 };
 
 /** Read by the same rules as a stored draft. Null when a field is there and is not what it says. */
@@ -141,7 +144,7 @@ function parseInput(value: unknown): ParsedInput | "invalid_draft" | "invalid_wi
     ? undefined
     : parseOverlays(input.overlays, words.fields.subtitleConfig.verticalPos);
   if (overlays === null) return "invalid_overlays";
-  return { ...words, windows, brollTransition, overlays };
+  return { ...words, windows, brollTransition, overlays, freeOnly: input.freeOnly === true };
 }
 
 function parseSubtitles(value: unknown): Pick<ParsedInput, "baseJobId" | "expectedRevision" | "fields" | "namesLook"> | null {
@@ -284,6 +287,7 @@ export async function saveWebSubtitleDraft(
       ...(start.webOnly ? {} : overlays),
     };
     if (next.headlineHook) next.headlineHook = titleInLook(next.headlineHook, next.subtitleConfig.look);
+    if (input.freeOnly) next.freeOnly = freeOnlyAfter(live, next);
 
     // Nothing to write. Over an agent's draft only when this page knows its latest revision:
     // the agent may have changed something other than the subtitles, which the page must load. The
