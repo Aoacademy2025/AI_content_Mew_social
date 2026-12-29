@@ -1587,14 +1587,15 @@ async function prepareBurnAudio(opts: {
  * voice edit, use exactly the same floating-point mixer as the fast burn
  * and stream-copy the finished pictures. No pass for legacy exports. */
 export async function muxEditedVoice(
-  cfg: SubtitleOverlayConfig, video: string, rendersDir: string, fps: number, durationInFrames: number, cancel: CancelSignal,
+  cfg: SubtitleOverlayConfig, video: string, rendersDir: string, fps: number, durationInFrames: number,
+  signal: AbortSignal, onHeartbeat: () => void,
 ) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "voice-mix-"));
   const output = video + ".voice.mp4";
-  const controller = new AbortController();
-  cancel(() => controller.abort());
-  const context = { signal: controller.signal, liveChildren: new Set<ChildProcess>() };
+  const context = { signal, liveChildren: new Set<ChildProcess>() };
+  const heartbeat = setInterval(onHeartbeat, HEARTBEAT_INTERVAL_MS);
   try {
+    onHeartbeat();
     const audio = await prepareBurnAudio({
       cfg, localVideoPath: video, tmpDir, rendersDir, fps, durationInFrames,
       baseDurationInFrames: Math.max(1, durationInFrames - Math.round(cfg.tailHoldFrames ?? 0)), ...context,
@@ -1606,6 +1607,7 @@ export async function muxEditedVoice(
     ], context);
     fs.renameSync(output, video);
   } finally {
+    clearInterval(heartbeat);
     fs.rmSync(output, { force: true });
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
