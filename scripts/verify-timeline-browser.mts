@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { type Page } from "puppeteer";
-import { contrast, land, shoot } from "./clip-browser-harness.mts";
+import { contrast, focusOrder, land, shoot } from "./clip-browser-harness.mts";
 import { measureTimeline, openTimelineHarness, TIMELINE_SIZES } from "./timeline-browser-harness.mts";
 import { openTimelineStudio } from "./timeline-studio-harness.mts";
 import { openTimeline } from "./fixtures/timeline-editor";
@@ -68,6 +68,30 @@ check("the seven widths, with switches and chosen caption", async () => {
     const failures = await measureStrip(page);
     assert.deepEqual(failures, {}, JSON.stringify({ width, failures }));
   }
+  await close();
+});
+
+check("Tab reaches every visible caption when the strip starts in the gap after a card", async () => {
+  const { page, close } = await open("presenterCanHide", {
+    size: [768, 1024], desk: { zoom: .55, selection: { row: "captions", id: "caption-3" } }, timeMs: 4400,
+  });
+  // One pixel of the two-pixel gap remains. The previous caption is entirely off screen.
+  await page.$eval(caption(0), (first) => {
+    const strip = first.closest(".tr-scroll")!;
+    strip.scrollLeft += first.getBoundingClientRect().right - strip.getBoundingClientRect().left + 1;
+  });
+  await land(page);
+  const visible = await page.evaluate(() => {
+    const { left, right } = document.querySelector(".tr-scroll")!.getBoundingClientRect();
+    return [...document.querySelectorAll('[data-track="captions"] .tr-card')].filter((card) => {
+      const box = card.getBoundingClientRect();
+      return box.right > left && box.left < right;
+    }).map((card) => card.getAttribute("aria-label")!);
+  });
+  assert.ok(visible.some((name) => name.startsWith("ซับ 6 ")));
+  const { order, problems } = await focusOrder(page);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(order.filter((name) => visible.includes(name)), visible);
   await close();
 });
 

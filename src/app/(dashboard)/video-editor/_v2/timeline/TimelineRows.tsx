@@ -180,6 +180,9 @@ export const TimelineRow = memo(function TimelineRow({ model, rows, row, selecti
       const card = cards[chosen ? selected : first];
       const left = pixel(axis, cards[first].startMs);
       const width = Math.max(1, (cards[last].endMs - cards[first].startMs) * axis.scale - (band ? 0 : 2));
+      // visible() includes the trailing gap. Tabbing to a button hidden
+      // entirely before the strip scrolls back and unmounts later cards.
+      if (left + width <= scroll) return null;
       const picture = row === "pictures" ? card as PictureCard : null;
       const text = label(row, card);
       const title = [names[row], row === "captions" ? (card as CaptionCard).number : "", text, card.byAgent ? "AI แก้" : ""].filter(Boolean).join(" ");
