@@ -34,4 +34,22 @@ const project = stagedBrollPlan({ bgVideos, brollTransition: "dissolve" }, spans
 assert.deepEqual(stagedFrameAt(project, 4000, false).layers.map(layer => layer.src), [bgVideos[1].src]);
 const dissolve = stagedBrollPlan({ bgVideos, brollTransition: "cut" }, spans, new Map(), "dissolve")!;
 assert.deepEqual(stagedFrameAt(dissolve, 4134, false).layers.map(layer => layer.opacity), [1, .5]);
+for (const changed of [project, dissolve]) {
+  for (const ms of [500, 3999, 4300, 7400]) assert.equal(stagedFrameAt(changed, ms, false).draw, false, "only a seam at " + ms);
+  assert.equal(stagedFrameAt(changed, 7900, false).draw, true);
+}
+const unchanged = { bgVideos, brollTransition: "cut", durationInFrames: 240 };
+assert.equal(stagedBrollPlan(unchanged, spans, new Map(), "cut", { baked: { avatarMode: "full" } }), null);
+for (const baked of [{}, { avatarMode: "bookend" }, { avatarMode: "bookend-both", avatarIntroSecs: 2 }]) {
+  const safe = stagedBrollPlan(unchanged, windowsNow(bgVideos, off, spans), off, "cut", { baked })!;
+  assert.equal(stagedFrameAt(safe, 7000, false).draw, false, "unknown times protect the whole film");
+}
+const ends = stagedBrollPlan(unchanged, windowsNow(bgVideos, off, spans), off, "cut",
+  { baked: { avatarMode: "bookend-both", avatarIntroSecs: 1, avatarTailSecs: 2 } })!;
+assert.equal(stagedFrameAt(ends, 5999, false).draw, true);
+assert.equal(stagedFrameAt(ends, 6000, false).draw, false);
+const talk = stagedBrollPlan(unchanged, spans, new Map(), "dissolve", { src: "person.mp4", ranges: [{ start: 0, end: 4 }] })!;
+assert.equal(stagedFrameAt(talk, 1000, false).draw, false, "a transition leaves the existing speaker in place");
+const brandGap = stagedBrollPlan({ ...unchanged, backgroundColors: ["#112233"], bgVideos: [bgVideos[0]] }, spans.slice(0, 1), new Map(), "dissolve")!;
+assert.equal(stagedFrameAt(brandGap, 5000, false).draw, false, "an unchanged brand gap stays in the film");
 console.log("staged b-roll preview ok");

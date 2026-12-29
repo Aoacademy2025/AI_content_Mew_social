@@ -72,7 +72,7 @@ export function StagedBrollPreview({
   const { draw, layers, fade } = stagedFrameAt(plan, ms, playing);
   if (!draw && !layers.length) return null;
   return (
-    <div className={FILLS} style={{ background: draw ? plan.background : undefined }}>
+    <div className={`${FILLS} has-[[data-awaiting-frame]]:opacity-0`} style={{ background: draw ? plan.background : undefined }}>
       {layers.map(layer => (
         <Picture key={layer.key} layer={layer} playing={playing && !layer.warm} fps={plan.fps} config={config}
           card={layer.shot && matched?.plan === plan ? matched.cards.get(layer.shot.startFrame) : undefined} />
@@ -87,33 +87,56 @@ function Picture({ layer, playing, fps, config, card }: {
 }) {
   const { shot, src, offsetSec, durationSec, frame } = layer;
   const video = useRef<HTMLVideoElement>(null);
+  const painted = useRef<HTMLVideoElement | null>(null);
   const image = useRef<HTMLImageElement>(null);
   const bands = useRef<HTMLCanvasElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const backdrop = card?.motionBackdrop;
   const motionConfig = useMemo(() => {
+    if (layer.replacement?.motionTemplate) return layer.replacement.motionTemplate;
     if (card?.motionTemplate) return card.motionTemplate;
     if (shot?.motionTemplate) return shot.motionTemplate;
     if (!isMotionBrollUri(src)) return null;
     const tid = parseMotionTemplateIdFromUri(src);
     return tid ? normalizeMotionTemplateConfig({ templateId: tid }) : null;
-  }, [card, shot, src]);
+  }, [card, shot, src, layer.replacement]);
 
   const contain = shot?.fit === "contain";
   const held = !!shot?.clock;
+  // Wait for both sides of a dissolve once. Later seeks keep the last frame the decoder painted.
   useLayoutEffect(() => {
     const element = video.current;
+    const still = image.current;
+    if (still) {
+      const ready = () => still.toggleAttribute("data-awaiting-frame", !layer.warm && !still.naturalWidth);
+      ready();
+      still.addEventListener("load", ready);
+      return () => still.removeEventListener("load", ready);
+    }
     if (!element) return;
+    const reset = () => {
+      painted.current = null;
+      element.toggleAttribute("data-awaiting-frame", !layer.warm);
+    };
     const sync = () => {
+      if (!element.readyState || element.error) return reset();
       const time = element.duration > 0 ? offsetSec % element.duration : offsetSec;
       if (Math.abs(element.currentTime - time) > (playing && !held ? .1 : .4 / fps)) element.currentTime = time;
       if (!playing || held) element.pause();
       else if (element.paused) void element.play().catch(() => {});
+      if (!element.seeking && element.readyState >= 2) painted.current = element;
+      element.toggleAttribute("data-awaiting-frame", !layer.warm && painted.current !== element);
     };
-    if (element.readyState) sync();
-    else element.addEventListener("loadedmetadata", sync);
-    return () => element.removeEventListener("loadedmetadata", sync);
-  }, [fps, held, offsetSec, playing]);
+    sync();
+    const cleared = ["emptied", "error"];
+    const ready = ["loadedmetadata", "loadeddata", "seeked", "canplay"];
+    for (const name of cleared) element.addEventListener(name, reset);
+    for (const name of ready) element.addEventListener(name, sync);
+    return () => {
+      for (const name of cleared) element.removeEventListener(name, reset);
+      for (const name of ready) element.removeEventListener(name, sync);
+    };
+  }, [fps, held, offsetSec, playing, layer.warm, src]);
 
   // The blurred bands reuse the foreground decoder, at the compositor’s 54 × 96 resolution.
   const paintBands = () => {
@@ -131,7 +154,7 @@ function Picture({ layer, playing, fps, config, card }: {
   }, [contain, frame]);
 
   const progress = Math.max(0, Math.min(1, offsetSec / durationSec));
-  const startFrame = shot?.startFrame ?? 0;
+  const startFrame = shot?.startFrame ?? Math.round((layer.replacement?.startMs ?? 0) * fps / 1000);
   // The new base video is made the same way: a card leaves its words to the captions.
   const coveredByCaptions = useMemo(() => captionsSpeakForCard(
     motionConfig, captionTrackPopups((config as { captionTrack?: unknown } | null)?.captionTrack, fps),
@@ -161,7 +184,7 @@ function Picture({ layer, playing, fps, config, card }: {
           {contain && <canvas ref={bands} width={54} height={96} className={FILLS}
             style={{ filter: "brightness(.5) blur(9px)" }} />}
           <div data-movement={shot?.clock?.movement} className="absolute inset-0" style={camera ?? drift(layer)}>
-            {shot?.image ? (
+            {shot?.image || layer.replacement?.image ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={src} ref={image} alt="" onLoad={paintBands} data-staged-broll-preview="true" className={fit} />
             ) : (

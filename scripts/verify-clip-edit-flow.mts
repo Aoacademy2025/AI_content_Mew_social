@@ -816,6 +816,64 @@ async function theNewLook(page: Page) {
   await page.waitForSelector("[data-editor-timeline]", { timeout });
 }
 
+async function postPhase(page: Page, clip: StudioClip) {
+  await page.evaluate(() => { window.__editor = undefined!; });
+  await goTo(page, `/video-editor?projectId=${clip.id}&detail=1`);
+  await page.waitForSelector("[data-editor-timeline]", { timeout });
+  await until(page, () => !!window.__editor?.videoRef.current?.readyState);
+}
+
+check("Late headline starts and seeks at its own time on the present timeline", async () => {
+  const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: true, headline: "แมว", durationMs: 3000, startMs: 6000, timeChosen: true } } });
+  const { page, close } = await visit(clip);
+  try {
+    await postPhase(page, clip);
+    const title = '[data-editor-timeline] [title^="พาดหัว "]';
+    const mask = '[title="ช่วงนี้ซับถูกซ่อนใต้พาดหัว"]';
+    for (const part of [title, mask]) assert.equal(await page.$eval(part, node => (node as HTMLElement).style.left), "348px");
+    await page.click(title);
+    assert.equal(await page.evaluate(() => window.__editor.timeMs), 6000);
+  } finally { await close(); }
+});
+
+for (const avatarMode of ["full", "bookend", "bookend-both"]) for (const post of [true, false]) {
+  check(`HeyGen ${avatarMode} on ${post ? "PostPhase" : "the clip page"} keeps the film except for replacement files`, async () => {
+    const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: false } }, config: { brollTransition: "cut" },
+      preview: { avatarModel: "presenter", avatarMode, avatarIntroSecs: 4, avatarTailSecs: 2, avatarScale: .6, avatarOffsetX: .2 } });
+    const { page, close } = await visit(clip);
+    try {
+      if (post) await postPhase(page, clip);
+      const at = async (ms: number) => {
+        await page.evaluate(time => window.__editor.setTimeMs(time), ms);
+        await land(page);
+        return page.$$eval("[data-staged-broll-preview]", nodes => nodes.map(node => node.getAttribute("src")));
+      };
+      const middle = avatarMode !== "full";
+      assert.deepEqual(await at(500), []);
+      await page.evaluate(() => window.__editor.setBrollTransitionDefault("dissolve"));
+      assert.deepEqual(await at(500), [], "opening film");
+      assert.deepEqual(await at(3100), [], "opening across a seam");
+      assert.equal((await at(6100)).length, middle ? 2 : 0);
+      assert.equal((await at(17900)).length, avatarMode === "bookend" ? 1 : 0);
+      await page.evaluate(() => window.__editor.setBrollTransitionDefault("cut"));
+      await land(page);
+      if (post) await page.click('[data-post-template-id="thai-ghost"]');
+      else await page.evaluate(() => window.__editor.applyVideoTemplate("thai-ghost"));
+      await land(page);
+      assert.equal(await page.evaluate(() => window.__editor.activeTemplateId), "thai-ghost");
+      assert.deepEqual(await at(3100), [], "style card");
+      await page.evaluate(() => window.__editor.setBrollWindowStyle(0, { fit: "contain" }));
+      assert.deepEqual(await at(1200), [], "fit alone");
+      const src = clip.stock("news");
+      await page.evaluate(file => window.__editor.setWindowEdits([0, 2].map(index =>
+        ({ index, edit: { src: file, kind: "stock", keyword: "news" } }))), src);
+      await land(page);
+      assert.deepEqual(await at(1200), [src]);
+      assert.deepEqual(await at(7400), [src]);
+    } finally { await close(); }
+  });
+}
+
 check("the detailed editor and back: a picture that is changed there is here, and one from here is there", async () => {
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip);

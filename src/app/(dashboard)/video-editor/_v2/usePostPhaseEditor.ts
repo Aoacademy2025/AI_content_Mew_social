@@ -2473,9 +2473,11 @@ export function usePostPhaseEditor(
     ...persistedLayerVisibility,
     avatar: canToggleAvatar ? persistedLayerVisibility.avatar : true,
   };
-  const stagedPresenter = useMemo(() => isUploadedPresenter && effectiveLayerVisibility.avatar && preview?.avatarVideoUrl
-    ? { src: preview.avatarVideoUrl, ranges: cutawayPersonRanges ?? legacyCutawayBaseRanges } : undefined,
-  [isUploadedPresenter, effectiveLayerVisibility.avatar, preview?.avatarVideoUrl, cutawayPersonRanges, legacyCutawayBaseRanges]);
+  const stagedPresenter = useMemo(() => {
+    if (!hasAvatar || !effectiveLayerVisibility.avatar || !preview) return;
+    if (!isUploadedPresenter) return { baked: preview };
+    if (preview.avatarVideoUrl) return { src: preview.avatarVideoUrl, ranges: cutawayPersonRanges ?? legacyCutawayBaseRanges };
+  }, [hasAvatar, effectiveLayerVisibility.avatar, preview, isUploadedPresenter, cutawayPersonRanges, legacyCutawayBaseRanges]);
   const logoConfig = normalizeLogoOverlayConfig(logoOverlay);
   const editorLayerVisibility: Record<EditableEditorLayer, boolean> = {
     avatar: effectiveLayerVisibility.avatar,

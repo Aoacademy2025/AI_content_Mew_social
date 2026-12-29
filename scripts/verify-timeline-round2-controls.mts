@@ -52,7 +52,12 @@ for (const target of ["headline", "slider"]) {
       await page.keyboard.up("ArrowLeft");
       await land(page);
       assert.ok(await read() < before, "the key moved it");
-      await page.click('[aria-label="ย้อนกลับ"]');
+      if (target === "slider") {
+        assert.ok(await page.evaluate(() => document.activeElement?.matches('input[type="range"]')));
+        await page.keyboard.down("Control");
+        await page.keyboard.press("z");
+        await page.keyboard.up("Control");
+      } else await page.click('[aria-label="ย้อนกลับ"]');
       await land(page);
       assert.equal(await read(), before);
     } finally { await close(); }
