@@ -8,7 +8,9 @@
  * - Accessible toggle switch, slider and color-picker with drag transactions, and saved-looks shelf
  */
 import {
+  forwardRef,
   memo,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -16,6 +18,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type TextareaHTMLAttributes,
 } from "react";
 import { KitIcon } from "@/components/create/kit";
 import type { HeadlineHookConfig } from "@/lib/headline-hook";
@@ -726,10 +729,12 @@ export function ColorPickerSwatch({
   useEffect(() => {
     const node = inputRef.current;
     if (!node) return;
-    const onNativeChange = () => commit();
-    node.addEventListener("change", onNativeChange);
+    const onNativeEnd = () => commit();
+    node.addEventListener("change", onNativeEnd);
+    node.addEventListener("cancel", onNativeEnd);
     return () => {
-      node.removeEventListener("change", onNativeChange);
+      node.removeEventListener("change", onNativeEnd);
+      node.removeEventListener("cancel", onNativeEnd);
       if (dragging.current) {
         dragging.current = false;
         dragRef.current.commit();
@@ -757,6 +762,9 @@ export function ColorPickerSwatch({
             say(lockedReason);
           }
         }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") commit();
+        }}
         onBlur={commit}
         onChange={(event) => {
           if (locked) {
@@ -773,6 +781,83 @@ export function ColorPickerSwatch({
     </label>
   );
 }
+
+// ── Auto-growing Textarea (field-sizing: content + scrollHeight fallback) ──
+
+/**
+ * Single-row-by-default textarea that grows with wrapped/multi-line text up to CSS `max-height` (~4 rows),
+ * then scrolls. Uses native `field-sizing: content` when supported & active, and falls back to measuring
+ * `scrollHeight` on value, width, and font changes for browsers without `field-sizing`.
+ */
+export const AutoGrowTextarea = forwardRef<
+  HTMLTextAreaElement,
+  Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "rows"> & { value: string }
+>(function AutoGrowTextarea({ value, ...rest }, forwardedRef) {
+  const localRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const setRefs = useCallback(
+    (node: HTMLTextAreaElement | null) => {
+      localRef.current = node;
+      if (typeof forwardedRef === "function") forwardedRef(node);
+      else if (forwardedRef) forwardedRef.current = node;
+    },
+    [forwardedRef],
+  );
+
+  const syncHeight = useCallback(() => {
+    const el = localRef.current;
+    if (!el) return;
+    const cs = getComputedStyle(el);
+    const nativeFieldSizing =
+      typeof CSS !== "undefined"
+      && typeof CSS.supports === "function"
+      && CSS.supports("field-sizing", "content")
+      && cs.getPropertyValue("field-sizing").trim() === "content";
+    if (nativeFieldSizing) {
+      if (el.style.height) el.style.height = "";
+      return;
+    }
+    const borderY = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+    const minH = parseFloat(cs.minHeight) || 0;
+    const maxH = parseFloat(cs.maxHeight);
+    el.style.height = "auto";
+    const needed = Math.ceil(el.scrollHeight + borderY);
+    const clamped = Number.isFinite(maxH) ? Math.min(needed, Math.ceil(maxH)) : needed;
+    el.style.height = `${Math.max(minH, clamped)}px`;
+  }, []);
+
+  useLayoutEffect(() => {
+    syncHeight();
+  }, [value, syncHeight]);
+
+  useEffect(() => {
+    const el = localRef.current;
+    if (!el) return;
+    let lastWidth = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = el.clientWidth;
+      if (nextWidth !== lastWidth) {
+        lastWidth = nextWidth;
+        syncHeight();
+      }
+    });
+    observer.observe(el);
+    const fonts = typeof document !== "undefined" ? document.fonts : undefined;
+    let alive = true;
+    const onFontChange = () => {
+      if (alive) syncHeight();
+    };
+    void fonts?.ready.then(onFontChange);
+    fonts?.addEventListener?.("loadingdone", onFontChange);
+    return () => {
+      alive = false;
+      observer.disconnect();
+      fonts?.removeEventListener?.("loadingdone", onFontChange);
+    };
+  }, [syncHeight]);
+
+  return <textarea ref={setRefs} rows={1} value={value} {...rest} />;
+});
 
 // ── Saved Looks Shelf ("ชุดที่บันทึกไว้") ───────────────────────────────────
 
@@ -830,7 +915,7 @@ export function SavedLooksSection<Look extends { id: string; name: string }>({
           data-te-control={`saved-name-${kindLabel}`}
           onChange={(event) => setName(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
               event.preventDefault();
               if (!saved.busy) void handleSave();
             }

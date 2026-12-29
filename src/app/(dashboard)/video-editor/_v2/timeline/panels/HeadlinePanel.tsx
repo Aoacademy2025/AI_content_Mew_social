@@ -41,6 +41,7 @@ import { stylePack } from "@/lib/style-pack-catalog";
 import { MoreSettings } from "../MoreSettings";
 import { press, type PanelProps } from "../types";
 import {
+  AutoGrowTextarea,
   DragSlider,
   HeadlineBandSample,
   MiniClipSample,
@@ -364,9 +365,8 @@ export function HeadlinePanel({ model, phone }: PanelProps) {
         <div className="te-lk-plate">
           <label className="te-lk-field">
             <span className="te-lk-field-lbl">บรรทัด 1</span>
-            <textarea
+            <AutoGrowTextarea
               ref={line1Ref}
-              rows={hook.headline.includes("\n") ? 2 : 1}
               data-te-control="head-line1"
               value={hook.headline}
               maxLength={MAX_HEADLINE_HOOK_CHARS}
