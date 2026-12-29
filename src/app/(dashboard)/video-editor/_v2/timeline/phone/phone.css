@@ -634,6 +634,11 @@
   padding: 2px 4px 3px;
 }
 
+/* Keep the number, split and removal in view even on a long clip. */
+@media (max-width: 410px) {
+  .te-ph-cmd:not(.is-stacked):has([data-phone-command="picture-split"]) .te-ph-cmd-btn { padding-inline: 3px; }
+  .te-ph-cmd:not(.is-stacked):has([data-phone-command="picture-split"]) .te-ph-chip { padding-inline: 4px; }
+}
 .te-ph-cmd.is-stacked {
   flex-direction: column;
   flex-wrap: nowrap;

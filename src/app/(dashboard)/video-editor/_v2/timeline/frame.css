@@ -762,6 +762,15 @@ button.te-rw:hover .te-rw-pen { color: var(--pk-ink); }
   background: radial-gradient(circle, var(--pk-ink) 9.5px, var(--pk-paper) 10px 12.5px, transparent 13px);
 }
 
+/* The length controls already have their full labels in the picture panel. */
+@container te (min-width: 1280px) and (max-width: 1620px) {
+  .te-b1:has([data-te-command="picture-split"]) { min-width: max-content; }
+  .te-cm :is([data-te-command="picture-shorter"], [data-te-command="picture-longer"]) {
+    width: 40px; padding: 0; justify-content: center;
+  }
+  .te-cm :is([data-te-command="picture-shorter"], [data-te-command="picture-longer"]) span { display: none; }
+}
+
 /* Compact 1280-1460px wide bar: keep every label whole on one row */
 @container te (max-width: 1500px) {
   .te-ur .te-lk .te-ic { display: none; }

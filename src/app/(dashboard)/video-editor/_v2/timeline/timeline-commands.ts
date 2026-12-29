@@ -386,7 +386,7 @@ export function commandsOf(view: ClipView, timeMs: number, run: (id: TimelineCom
       ],
     };
     case "voice": return {
-      name: "เสียงพูด", commands: [command("voice-muted", clip.voice > 0 ? "ปิดเสียง" : "เปิดเสียง", facts.canChangeVoice)],
+      name: "เสียงพูด", commands: [command("voice-muted", clip.voice > 0 ? "ปิดเสียงพูด" : "เปิดเสียงพูด", facts.canChangeVoice)],
     };
     case "music": return {
       name: "เพลง",

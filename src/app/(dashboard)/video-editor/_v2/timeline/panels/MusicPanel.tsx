@@ -30,7 +30,7 @@ function Rhythm({ name }: { name: string }) {
 
 export function MusicPanel({ model, phone }: PanelProps) {
   const { music, transport, panel, say } = model;
-  const { right, isOn, value, level, ownFile, backToFirst } = music;
+  const { right, isOn, value, level, ownFile, backToFirst, voiceVolume } = music;
   const [library, setLibrary] = useState<Library>();
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -170,6 +170,17 @@ export function MusicPanel({ model, phone }: PanelProps) {
       </div>
       {isOn && <Level model={model} label="ความดังเพลง" value={Math.round(value.volume * 100)} right={level}
         set={(percent) => music.set({ volume: percent / 100 })} />}
+      {voiceVolume && <div className="te-voice">
+        <Level model={model} label={phone ? "เสียงพูดดัง" : "ความดังเสียงพูด"} value={voiceVolume.value} max={2} step={.01}
+          unit="" set={voiceVolume.set} right={voiceVolume} />
+        <button type="button" className="te-action" aria-disabled={!voiceVolume.available || voiceVolume.value === 1}
+          onClick={() => {
+            if (!voiceVolume.available) return say(voiceVolume.reason);
+            if (voiceVolume.value === 1) return say("เสียงพูดอยู่ที่ค่าเดิมแล้ว");
+            voiceVolume.set(1);
+          }}>กลับค่าเดิม</button>
+        {voiceVolume.value > 1 && <p>ถ้าเสียงเดิมดังอยู่แล้ว อาจดังขึ้นได้อีกนิดเดียว</p>}
+      </div>}
       <MoreSettings tab="music">
         <Toggle model={model} label="เบาเพลงตอนพูด" control={{ ...level, on: value.ducking, set: (ducking) => music.set({ ducking }) }} />
         {backToFirst && <button type="button" className="te-action" aria-disabled={!backToFirst.available}
