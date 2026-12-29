@@ -1054,6 +1054,8 @@ declare global {
   interface Window {
     /** What stood there after each mount: "old", "new", or both, which must never be. */
     __mounted: string[];
+    /** To another address without loading the page anew (`studio-browser-harness.mts`). */
+    __go: (to: string) => void;
     /** Why React threw the server's HTML away. */
     __redrawn?: string[];
     __leave: (leaving: TimelineLeaving) => void;

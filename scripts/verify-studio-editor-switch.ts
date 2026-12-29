@@ -117,7 +117,7 @@ check("the old look has the old editor, whatever the switch says, and nothing is
   for (const known of [{ [NEW_EDITOR_KEY]: "1" }, { [NEW_EDITOR_KEY]: "0" }]) {
     inBrowser(known, () => assert.equal(newEditorKnown(), false, "may not see the new look"));
   }
-  for (const known of [{}, { [NEW_EDITOR_KEY]: "1" }, { [NEW_EDITOR_KEY]: "0" }]) {
+  for (const known of [{}, { [NEW_EDITOR_KEY]: "1" }, { [NEW_EDITOR_KEY]: "0" }] as Record<string, string>[]) {
     inBrowser({ ...NEW_LOOK, [LOOK_PREFERENCE_KEY]: "classic", ...known }, () => assert.equal(newEditorKnown(), false, "went back to the old look"));
   }
   inBrowser("denied", () => assert.equal(newEditorKnown(), false, "a browser that remembers nothing"));
