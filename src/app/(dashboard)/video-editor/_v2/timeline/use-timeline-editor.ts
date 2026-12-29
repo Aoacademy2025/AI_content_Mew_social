@@ -100,7 +100,9 @@ function noticesOf(session: DetailedClipSession, engine: TimelineEngine): Timeli
   if (session.status === "ready" && missing) all.push({ id: "pictures-failed", tone: "trouble", words: missing, buttons: [], dismiss: null });
   if (restore) {
     all.push({
-      id: "newer-subtitles", tone: "news", words: "มีซับที่แก้ค้างไว้ในเครื่องนี้",
+      id: "newer-subtitles", tone: "news",
+      words: !editor.restorableSubtitleDraft?.unsavedPictures ? "มีซับที่แก้ค้างไว้ในเครื่องนี้"
+        : editor.restoresOnlyPart ? "มีการแก้ค้างไว้ในเครื่องนี้ ภาพบางช่วงใส่กลับไม่ได้แล้ว" : "มีการแก้ค้างไว้ในเครื่องนี้",
       buttons: [{ name: "กู้คืน", ...command(null, engine.restoreWords) }, { name: "ไม่ใช้", ...command(null, engine.discardWords) }], dismiss: null,
     });
   }

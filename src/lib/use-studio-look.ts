@@ -129,6 +129,11 @@ export function newEditorKnown(): boolean | null {
   return known === "1" && currentStudioLook() === "poster";
 }
 
+/** `newEditorKnown`, followed as it changes. */
+export function useNewEditorKnown(): boolean | null {
+  return useSyncExternalStore(subscribe, newEditorKnown, () => null);
+}
+
 export function rememberNewEditor(available: boolean) {
   if (browserStorage()?.getItem(NEW_EDITOR_KEY) === (available ? "1" : "0")) return;
   change(() => browserStorage()?.setItem(NEW_EDITOR_KEY, available ? "1" : "0"));

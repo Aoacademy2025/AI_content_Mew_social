@@ -1,6 +1,6 @@
 import { clampTailHoldMs } from "@/lib/tail-hold";
 import { lookField } from "@/lib/look";
-import { NO_PICTURES, picturesDiff, readPicturesPatch, type DraftPictures, type PicturesPatch } from "./pending-edit-view";
+import { NO_PICTURES, joinPatches, picturesDiff, readPicturesPatch, type DraftPictures, type PicturesPatch } from "./pending-edit-view";
 import type {
   V2Caption,
   V2CardLen,
@@ -31,6 +31,8 @@ export type SubtitleDraftScope = {
   accountId: string | null | undefined;
   projectId: string | null | undefined;
   jobId: string | null | undefined;
+  /** The place of what only the detailed editor can give back (`isForDetailedEditor`). */
+  detailed?: boolean;
 };
 
 export type SubtitleDraftOwner = {
@@ -54,7 +56,18 @@ export type UnsavedPictures = {
   unsavedPictures?: PicturesPatch;
   /** The words beside them were saved. */
   onlyPictures?: true;
+  /** Of what waits for the detailed editor: the person was told while there was no way to it, and need not be told again. */
+  told?: true;
 };
+
+/**
+ * Only the detailed editor can give this copy back. On another page its pictures would lose the promise that they cost no
+ * minute, and how one picture gives way to the next is not saved there at all. So it is kept in a place of its own: the
+ * other pages never offer, overwrite or clear it, they carry it along to a new video of the clip and say that it waits.
+ */
+export function isForDetailedEditor({ unsavedPictures }: UnsavedPictures): boolean {
+  return unsavedPictures?.freeOnly === true || unsavedPictures?.transition !== undefined;
+}
 
 export type StoredSubtitleDraft = Omit<SubtitleDraftState, "pictures"> & UnsavedPictures & {
   version: typeof SUBTITLE_DRAFT_VERSION;
@@ -120,8 +133,10 @@ export function subtitleDraftKey(scope: SubtitleDraftScope): string | null {
   const projectId = typeof scope.projectId === "string" ? scope.projectId.trim() : "";
   const jobId = typeof scope.jobId === "string" ? scope.jobId.trim() : "";
   if (!accountId || !projectId || !jobId) return null;
-  return `${SUBTITLE_DRAFT_STORAGE_PREFIX}${encodeURIComponent(accountId)}:${encodeURIComponent(projectId)}:${encodeURIComponent(jobId)}`;
+  return `${SUBTITLE_DRAFT_STORAGE_PREFIX}${encodeURIComponent(accountId)}:${encodeURIComponent(projectId)}:${encodeURIComponent(jobId)}${scope.detailed ? DETAILED : ""}`;
 }
+/** The parts of the key are encoded, so nothing else ends like this. A release from before it never looks there. */
+const DETAILED = ":detailed";
 
 export function cloneSubtitleDraftState(state: SubtitleDraftState): SubtitleDraftState {
   const overrides: V2CardOverrides = {};
@@ -369,6 +384,7 @@ export function parseStoredSubtitleDraft(
     tailHoldMs: clampTailHoldMs(value.tailHoldMs),
     ...(unsavedPictures ? { unsavedPictures } : {}),
     ...(value.onlyPictures === true ? { onlyPictures: true as const } : {}),
+    ...(value.told === true ? { told: true as const } : {}),
   };
 }
 
@@ -395,7 +411,7 @@ function olderSubtitleDraftKeys(storage: StorageLike, preserveKeys: ReadonlySet<
     const candidates: Array<{ key: string; savedAt: number }> = [];
     for (let i = 0; i < storage.length; i += 1) {
       const k = storage.key(i);
-      if (!k || preserveKeys.has(k) || !k.startsWith(SUBTITLE_DRAFT_STORAGE_PREFIX)) continue;
+      if (!k || preserveKeys.has(k) || !k.startsWith(SUBTITLE_DRAFT_STORAGE_PREFIX) || k.endsWith(DETAILED)) continue;
       let savedAt = 0;
       try {
         const raw = storage.getItem(k);
@@ -417,15 +433,22 @@ function olderSubtitleDraftKeys(storage: StorageLike, preserveKeys: ReadonlySet<
   }
 }
 
+/** What the copy holds decides its place, not `scope.detailed`. `alone`: whatever is in the other place is in it too, or
+ *  was answered for, so that goes. */
 export function writeSubtitleDraft(
   storage: StorageLike | null,
   scope: SubtitleDraftScope,
   state: Omit<SubtitleDraftState, "pictures"> & UnsavedPictures,
   now = Date.now(),
-  options?: { preserveKeys?: readonly string[] },
+  options?: { preserveKeys?: readonly string[]; alone?: boolean },
 ): boolean {
-  const key = subtitleDraftKey(scope);
+  const detailed = isForDetailedEditor(state);
+  const key = subtitleDraftKey({ ...scope, detailed });
   if (!storage || !key || typeof scope.jobId !== "string") return false;
+  const written = () => {
+    if (options?.alone) clearSubtitleDraft(storage, { ...scope, detailed: !detailed });
+    return true;
+  };
   const normalizedJobId = scope.jobId.trim();
   const payload = parseStoredSubtitleDraft(
     {
@@ -439,30 +462,32 @@ export function writeSubtitleDraft(
       tailHoldMs: clampTailHoldMs(state.tailHoldMs),
       ...(state.unsavedPictures ? { unsavedPictures: state.unsavedPictures } : {}),
       ...(state.onlyPictures ? { onlyPictures: true } : {}),
+      ...(state.told ? { told: true } : {}),
     },
     normalizedJobId,
   );
   if (!payload) return false;
   const serialized = JSON.stringify(payload);
   if (utf8ByteLength(serialized) > SUBTITLE_DRAFT_MAX_BYTES) {
-    if (!state.unsavedPictures) return false;
+    // Without its pictures it would be an ordinary copy, and might take the place of another one.
+    if (!state.unsavedPictures || (detailed && !options?.alone)) return false;
     // The words are never given up for the pictures.
     return writeSubtitleDraft(storage, scope, { ...state, unsavedPictures: undefined, onlyPictures: undefined }, now, options);
   }
   try {
     storage.setItem(key, serialized);
-    return true;
+    return written();
   } catch {
     // Best-effort quota recovery: evict corrupt/oldest subtitle drafts one by one (never touch
-    // unrelated app keys or explicitly preserved keys such as a re-key source) until the write
-    // fits. SecurityError / disabled storage returns false without throwing.
+    // unrelated app keys, what waits for the detailed editor, or explicitly preserved keys such
+    // as a re-key source) until the write fits. SecurityError / disabled storage returns false without throwing.
     const preserve = new Set<string>([key, ...(options?.preserveKeys ?? [])]);
     const evictable = olderSubtitleDraftKeys(storage, preserve);
     for (const oldKey of evictable) {
       try {
         storage.removeItem(oldKey);
         storage.setItem(key, serialized);
-        return true;
+        return written();
       } catch {
         // Keep evicting older subtitle drafts until space frees up or candidates run out.
       }
@@ -485,32 +510,47 @@ export function clearSubtitleDraft(
   }
 }
 
+/** Two copies become one. Where both say something the later one wins. */
+export function joinSubtitleDrafts(older: StoredSubtitleDraft, newer: StoredSubtitleDraft): StoredSubtitleDraft {
+  const { captions, overrides, cfg, cardLen, tailHoldMs } = newer.onlyPictures ? older : newer;
+  const unsavedPictures = joinPatches(older.unsavedPictures, newer.unsavedPictures);
+  return {
+    version: newer.version, jobId: newer.jobId, savedAt: newer.savedAt, captions, overrides, cfg, cardLen, tailHoldMs,
+    ...(unsavedPictures ? { unsavedPictures } : {}),
+    ...(older.onlyPictures && newer.onlyPictures ? { onlyPictures: true as const } : {}),
+  };
+}
+
 /**
  * Migrate a stored subtitle draft across a B-roll rerender job adoption (`fromJobId -> toJobId`).
  * Preserves the original draft if the destination write fails (e.g., quota exhausted), and avoids
  * overwriting a newer draft already saved at `toJobId`.
+ * `detailed`: what waits for the detailed editor. If something waits at `toJobId` too, both do.
  */
 export function rekeySubtitleDraft(
   storage: StorageLike | null,
   owner: SubtitleDraftOwner,
   fromJobId: string | null | undefined,
   toJobId: string | null | undefined,
+  detailed = false,
 ): StoredSubtitleDraft | null {
   const normalizedFrom = typeof fromJobId === "string" ? fromJobId.trim() : "";
   const normalizedTo = typeof toJobId === "string" ? toJobId.trim() : "";
   if (!storage || !normalizedFrom || !normalizedTo) return null;
 
   if (normalizedFrom === normalizedTo) {
-    return readSubtitleDraft(storage, { ...owner, jobId: normalizedTo });
+    return readSubtitleDraft(storage, { ...owner, jobId: normalizedTo, detailed });
   }
 
-  const fromScope: SubtitleDraftScope = { ...owner, jobId: normalizedFrom };
-  const toScope: SubtitleDraftScope = { ...owner, jobId: normalizedTo };
+  const fromScope: SubtitleDraftScope = { ...owner, jobId: normalizedFrom, detailed };
+  const toScope: SubtitleDraftScope = { ...owner, jobId: normalizedTo, detailed };
   const existingTarget = readSubtitleDraft(storage, toScope);
-  const source = readSubtitleDraft(storage, fromScope);
+  let source = readSubtitleDraft(storage, fromScope);
 
   if (!source) return existingTarget;
-  if (existingTarget && existingTarget.savedAt >= source.savedAt) {
+  if (existingTarget && detailed) {
+    source = existingTarget.savedAt >= source.savedAt ? joinSubtitleDrafts(source, existingTarget) : joinSubtitleDrafts(existingTarget, source);
+  } else if (existingTarget && existingTarget.savedAt >= source.savedAt) {
     clearSubtitleDraft(storage, fromScope);
     return existingTarget;
   }

@@ -356,6 +356,15 @@ export type ClipSession = {
   subtitleNote: string | null;
   /** This browser has newer subtitles than the server. Null: it has not. */
   restore: (typeof SUBTITLE_DRAFT_RESTORE_COPY & { restore: () => void; discard: () => void }) | null;
+  /** This browser has changes of the detailed editor that no server has. Only that editor can bring them back. Null: it has
+   *  none, or this is that editor (`restore` offers them there). */
+  detailedEdits: {
+    /** `keep` was pressed before. */
+    told: boolean;
+    /** They go on waiting, and need not be mentioned again. */
+    keep: () => void;
+    discard: () => void;
+  } | null;
   expiringGrant: NonNullable<MeData["expiringGrant"]> | null;
 
   rights: ClipRights;

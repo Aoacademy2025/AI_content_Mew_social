@@ -173,6 +173,7 @@ export function sampleSession(over: Partial<ClipSession> = {}, lines: Line[] = u
 
     subtitleNote: null,
     restore: null,
+    detailedEdits: null,
     expiringGrant: null,
 
     rights: {

@@ -763,6 +763,7 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
       ...(restorableSubtitleDraft.unsavedPictures ? PICTURES_DRAFT_RESTORE_COPY : SUBTITLE_DRAFT_RESTORE_COPY),
       restore: actions.restore, discard: actions.discard,
     } : null,
+    detailedEdits: ready ? editor.detailedEdits : null,
     expiringGrant,
 
     rights: {

@@ -20,6 +20,7 @@ import { clipHref, detailEditorHref } from "./clip-href";
 import type { ClipTool, EditPageProps } from "./clip-props";
 import { EditRows, FrameDots, VoiceNote, keepWriting, type RowActs } from "./edit-row";
 import { SaveSign } from "./edit-save-sign";
+import { useDetailedEdits } from "./use-detailed-edits";
 import { useOrderedPictures, usePicturesUnderWay } from "./use-row-picture";
 import "./edit.css";
 
@@ -516,7 +517,8 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
   useLayoutEffect(() => { settle.current = arrange; });
 
   const wasPresent = useRef(-1);
-  const hasNotes = session.restore !== null;
+  const waits = useDetailedEdits(session);
+  const hasNotes = session.restore !== null || waits !== null;
   useLayoutEffect(() => {
     // The first time and after a change of the page it stands there. From line to line it glides.
     const glides = wasPresent.current !== -1 && wasPresent.current !== present && !calm && !writing;
@@ -567,7 +569,7 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
 
   /** Phone: something new stands above the lines, so the list begins there. */
   const notes = [
-    session.restore, saidElsewhere || null, session.subtitleNote, session.expiringGrant, agentChanges, file.handedOver || null,
+    session.restore, waits, saidElsewhere || null, session.subtitleNote, session.expiringGrant, agentChanges, file.handedOver || null,
   ].filter((one) => one !== null).length;
   const hadNotes = useRef(startMs === null || hasNotes ? 0 : notes);
   useLayoutEffect(() => {
@@ -645,6 +647,17 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
                   <div>
                     <button type="button" className="pk-b2" onClick={session.restore.restore}>{session.restore.restoreLabel}</button>
                     <button type="button" className="pk-lk" onClick={session.restore.discard}>{session.restore.discardLabel}</button>
+                  </div>
+                </section>
+              )}
+              {waits && (
+                <section className="ed-back" aria-label={waits.title}>
+                  <p><b>{waits.title}</b>{waits.description}</p>
+                  <div>
+                    {waits.hasEditor
+                      ? <button type="button" className="pk-b2" onClick={() => void toDetails()}>{waits.openLabel}</button>
+                      : <button type="button" className="pk-b2" onClick={waits.keep}>{waits.keepLabel}</button>}
+                    <button type="button" className="pk-lk" onClick={waits.discard}>{waits.discardLabel}</button>
                   </div>
                 </section>
               )}

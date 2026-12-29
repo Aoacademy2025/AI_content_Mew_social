@@ -182,6 +182,14 @@ export type PicturesPatch = {
 };
 export const NO_PICTURES: DraftPictures = { windows: new Map(), overlays: null };
 
+/** The later one last: it wins where both say something. */
+export const joinPatches = (...patches: (PicturesPatch | null | undefined)[]): PicturesPatch | null => patches.reduce<PicturesPatch | null>(
+  (all, patch) => (all && patch ? {
+    ...all, ...patch, windows: [...all.windows, ...patch.windows], overlays: { ...all.overlays, ...patch.overlays },
+  } : all ?? patch ?? null),
+  null,
+);
+
 /** The same whatever the order of the fields. */
 function plain(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) => (item && typeof item === "object" && !Array.isArray(item)
