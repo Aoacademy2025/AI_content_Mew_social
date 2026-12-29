@@ -626,11 +626,12 @@ export function createTimelineEngine(first: DetailedClipSession) {
     });
   };
   /** Nothing of a deleted project is left to save, so nobody is asked about it either. */
-  const stayQuiet = (event: Event) => event.stopImmediatePropagation();
+  let isGone = false;
+  const quietWhenGone = (event: Event) => { if (isGone) event.stopImmediatePropagation(); };
   const deleted = (next: string | null) => {
     pause();
-    addEventListener("beforeunload", stayQuiet, { capture: true });
-    session.project.completeArchivedProject(session.projectId);
+    isGone = true;
+    session.gone();
     if (next) ways?.load(detailEditorHref(next));
     else ways?.go("/videos");
   };
@@ -738,11 +739,15 @@ export function createTimelineEngine(first: DetailedClipSession) {
       if (wasPlaying && !session.player.playing && film()?.ended && session.tailHoldMs > 0 && !desk.opening) stay();
       if (desk.kept.length && canTake()) queueMicrotask(giveKept);
     },
+    /** Before any part has effects: the browser runs what listens to `beforeunload` in the order it was added. */
+    come() {
+      addEventListener("beforeunload", quietWhenGone);
+    },
     goAway() {
       endOpening?.(false, false);
       clock.stop();
       pointer.end();
-      removeEventListener("beforeunload", stayQuiet, { capture: true });
+      removeEventListener("beforeunload", quietWhenGone);
     },
 
     undoReason: (): string | null => {

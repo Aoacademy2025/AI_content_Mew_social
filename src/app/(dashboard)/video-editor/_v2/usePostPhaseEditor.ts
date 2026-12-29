@@ -3710,7 +3710,8 @@ export function usePostPhaseEditor(
       // The burned music is the project's music from now on (it may have come from the agent's
       // pending draft, which this export clears without writing the project draft).
       // On a clip page other music may have been chosen since: that one stays.
-      if (!clip || tools.changedMusic === exportMusic) {
+      // On a clip page only what the project does not say yet: the same song set again waits for a save that never comes.
+      if (!clip || (tools.changedMusic === exportMusic && JSON.stringify(exportMusic) !== JSON.stringify(backgroundMusic))) {
         if (exportMusic) onBackgroundMusicChange(exportMusic);
       }
       if (headlineOverride === undefined && headlineHook === undefined && resolvedHeadlineHook.enabled) {

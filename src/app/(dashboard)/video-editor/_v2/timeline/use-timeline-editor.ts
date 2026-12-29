@@ -229,6 +229,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
     engine.arrive({ session: given, view: { ...view, reuse }, ways, brand: brand && { href: brandHref(brand), properties: brand } });
   });
   useLayoutEffect(() => { engine.settle(); });
+  useInsertionEffect(() => { engine.come(); }, [engine]);
   useEffect(() => () => engine.goAway(), [engine]);
   // Chosen while others go in: only this page knows of it, so the browser asks before it closes.
   const waits = desk.kept.length > 0;

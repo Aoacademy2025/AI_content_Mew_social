@@ -41,7 +41,8 @@ export function hands(page: Page) {
     });
     assert.equal(over, null, `nothing lies over "${what}"`);
     await one.click();
-    await land(page);
+    // Some presses load another page: then nothing is left here to wait for.
+    await land(page).catch((error: Error) => { if (!/context was destroyed|navigation/i.test(error.message)) throw error; });
   }
   async function type(what: string, words: string) {
     await (await find(what)).evaluate((it) => { it.scrollIntoView({ block: "center" }); it.focus(); });

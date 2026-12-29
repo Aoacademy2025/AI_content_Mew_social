@@ -13,6 +13,8 @@ import { PATIENCE_MS, land, openHarness, type Answerer, type OpenClip } from "./
 import { openStudio, type StudioClip, type StudioClipOptions } from "./clip-studio-server.ts";
 import type { DetailedClipSession } from "../src/app/(dashboard)/video-editor/_v2/clip-session-types.ts";
 import type { PostPhaseEditor } from "../src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor.ts";
+import type { useProjectMenu } from "../src/app/(dashboard)/video-editor/_v2/use-project-menu.ts";
+import type { useV2Project } from "../src/app/(dashboard)/video-editor/_v2/useV2Project.ts";
 import type { TimelineEditorModel, TimelineRowId } from "../src/app/(dashboard)/video-editor/_v2/timeline/types.ts";
 
 declare global {
@@ -21,7 +23,10 @@ declare global {
     model: TimelineEditorModel;
     clip: DetailedClipSession;
     /** The old editor at `/old-editor`: what its panels press. */
-    old: { editor: PostPhaseEditor; saving: string; project: Record<string, unknown> };
+    old: {
+      editor: PostPhaseEditor; saving: string; project: Record<string, unknown>;
+      whole: ReturnType<typeof useV2Project>; menu: ReturnType<typeof useProjectMenu>; openMenu: () => void;
+    };
     /** Every model the page has drawn, and where it went. */
     models: Set<TimelineEditorModel>;
     gone: string[];
@@ -43,6 +48,9 @@ import { useClipSession } from "./src/app/(dashboard)/video-editor/_v2/use-clip-
 import { usePostPhaseEditor } from "./src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor";
 import { AvatarAdjustOverlay } from "./src/app/(dashboard)/video-editor/_v2/AvatarAdjustOverlay";
 import { BrollWindowInspector } from "./src/app/(dashboard)/video-editor/_v2/BrollWindowInspector";
+import { OpeningReview } from "./src/app/(dashboard)/video-editor/_v2/OpeningReview";
+import { EditorProjectRecoveryDialog } from "./src/app/(dashboard)/video-editor/_v2/EditorProjectRecoveryDialog";
+import { useProjectMenu } from "./src/app/(dashboard)/video-editor/_v2/use-project-menu";
 import { SaveProjectLookPrompt } from "./src/app/(dashboard)/video-editor/_v2/SaveProjectLookPrompt";
 import { ClipGate } from "./src/components/clip/clip-gate";
 
@@ -100,16 +108,19 @@ const ClipPage = ({ projectId }) => {
 
 /** The old editor as a person gets it who comes from a clip page and has no new one ("detail=1" of page.tsx), without its
  *  panels but for those that ask the server themselves: the pictures of a window, the place of the presenter, the brand. */
-const OldFilm = ({ given, job, clipJob, saving }) => {
+const OldFilm = ({ given, job, clipJob, saving, project }) => {
   const editor = usePostPhaseEditor(job, "", { ...given, onExportJob: clipJob.submitExport, onAdoptJob: clipJob.adoptJob, onNewProject() {}, surface: "desktop", brollEditAvailable: true });
-  window.old = { editor, saving, project: given };
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menu = useProjectMenu({ activeProjectId: given.projectId, open: menuOpen });
+  window.old = { editor, saving, project: given, whole: project, menu, openMenu: () => setMenuOpen(true) };
   const { preview } = editor;
   return <>
     <video ref={editor.videoRef} src={editor.previewVideoUrl || undefined} muted playsInline preload="auto"
       onTimeUpdate={(event) => editor.setTimeMs(event.currentTarget.currentTime * 1000)} onPlay={() => editor.setPlaying(true)} onPause={() => editor.setPlaying(false)} />
     <SaveProjectLookPrompt projectId={given.projectId} videoJobId={job.jobId} brandLibraryAllowed={given.brandLibraryAllowed} />
     <div data-old-pictures><BrollWindowInspector ed={editor} videoJobId={job.jobId} fullBrollEditEnabled sceneRerollEnabled /></div>
-    {editor.adjustingAvatar && <div style={{ position: "relative", width: 270, height: 480 }}><AvatarAdjustOverlay
+    <div data-old-opening><OpeningReview ed={editor} /></div>
+    {editor.adjustingAvatar && <div data-old-presenter style={{ position: "relative", width: 270, height: 480 }}><AvatarAdjustOverlay
       avatarId={preview.avatarModel} avatarMode={preview.avatarMode} introSecs={preview.avatarIntroSecs ?? 5} tailSecs={preview.avatarTailSecs ?? 5}
       avatarVideoUrl={preview.avatarVideoUrl} tailAvatarUrl={preview.tailAvatarUrl ?? null} bgVideoUrl={editor.compositeBaseUrl}
       logoOverlay={editor.logoOverlay} logoAsset={editor.logo.asset} logoVisible={editor.layerVisibility.logo} jobId={job.jobId}
@@ -118,9 +129,12 @@ const OldFilm = ({ given, job, clipJob, saving }) => {
   </>;
 };
 const OldEditor = () => {
-  const { clipJob, draft, postPhaseProjectProps } = useClipSession({ savePictures: true });
+  const { project, clipJob, draft, postPhaseProjectProps } = useClipSession({ savePictures: true });
   const { job } = clipJob;
-  return <div data-clip-page="old"><Toaster />{job.phase === "done" && job.output?.preview ? <OldFilm given={postPhaseProjectProps} job={job} clipJob={clipJob} saving={draft.subtitleSaveStatus} /> : <i data-old={job.phase} />}</div>;
+  return <div data-clip-page="old"><Toaster />
+    <EditorProjectRecoveryDialog recovery={project.recovery} onRetryLoad={project.retryProjectBootstrap} onRetryConflictRefresh={project.retryConflictServerRefresh}
+      onChooseLocal={project.chooseLocalProjectDraft} onChooseServer={project.chooseServerProjectDraft} />
+    {job.phase === "done" && job.output?.preview ? <OldFilm given={postPhaseProjectProps} job={job} clipJob={clipJob} saving={draft.subtitleSaveStatus} project={project} /> : <i data-old={job.phase} />}</div>;
 };
 
 const onLeave = (leaving) => { window.left.push(leaving); };
@@ -161,7 +175,7 @@ export async function openTimelineStudio({ whole = false, ...options }: { charge
     page.waitForFunction(what as (...all: unknown[]) => boolean, { timeout }, given);
   const addressOf = (clip: StudioClip) => `/video-editor?projectId=${clip.id}&detail=1`;
   const ready = async (page: Page) => {
-    await until(page, () => window.clip?.status === "ready" && window.clip.player.videoRef.current!.readyState > 0).catch(async (error: Error) => {
+    await until(page, () => window.clip?.status === "ready" && (window.clip.player.videoRef.current?.readyState ?? 0) > 0).catch(async (error: Error) => {
       throw new Error(`${error.message}: ${await page.evaluate(() => `${window.clip?.status} ${document.body.innerHTML.slice(0, 1_500)}`)}`);
     });
     await land(page);

@@ -166,6 +166,8 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
           if (broken.has(userId)) throw new Error(broken.get(userId));
           const videoUrl = newRender(`out-${made += 1}.mp4`);
           const burn = body.subtitleOverlayConfig as Json | undefined;
+          // The file without music lies beside the other one: the job looks for it there.
+          if (burn?.dualTikTokExport === true) newRender(`out-${made}-tiktok-nobgm.mp4`);
           if (burn) burns.set(projectId, [...burns.get(projectId) ?? [], structuredClone(burn)]);
           if (render) {
             const request = new Request("https://example.test/api/videos/render", { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
