@@ -87,8 +87,8 @@ function savedLooks<Saved extends EditorStylePreset>(
 /** Whether the clip could not be saved. It stays so while it is tried again (after 3, 10 and then every 30 seconds): a banner
  *  that goes for the length of each try moves the page, and its button leaves the finger. Without the net it is not said. */
 function useSaveFailed(session: DetailedClipSession): boolean {
-  const { save, offline, status, puttingPicturesIn, restore, conflict } = session;
-  const others = offline || status !== "ready" || puttingPicturesIn || !!restore || !!conflict;
+  const { save, offline, status, puttingPicturesIn, restore, conflict, editor } = session;
+  const others = offline || status !== "ready" || puttingPicturesIn || (!!restore && editor.restores !== "nothing") || !!conflict;
   const [failed, setFailed] = useState(false);
   const next = others || save === "saved" ? false : save === "unsaved" || failed;
   if (next !== failed) setFailed(next);
