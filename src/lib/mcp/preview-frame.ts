@@ -32,6 +32,8 @@ import { renderPreviewStill, resolvePreviewServeUrl } from "@/lib/render/preview
 import { isCurrentLook } from "@/lib/look";
 import { motionCardsField } from "@/lib/motion-visible-copy";
 import { clientRenderConfig, plainColours } from "@/lib/render/client-config";
+import { pictureLayout, hasStructure } from "@/lib/broll-window-structure";
+import { mediaWindows } from "@/lib/external-media";
 import { retimeMotionWindows } from "@/lib/motion-insert-copy";
 import { matchMotionFrames } from "@/lib/motion-frames";
 import { readMotionFrames } from "@/lib/motion-frames.server";
@@ -317,7 +319,7 @@ export async function planStill(
         notes.push(`ช่วง B-roll #${edit.index} ยังแสดงภาพเดิม เพราะไฟล์ที่นำเข้ายังไม่พร้อม (${row?.status ?? "failed"}) — เช็คด้วย get_edit_state`);
       }
     }
-    const resolvable = new Set(reportableWindowEdits(root, draft.windowEdits, imports).map((edit) => edit.index));
+    const resolvable = new Set(reportableWindowEdits(root, draft.windowEdits, imports, base.preview.config).map((edit) => edit.index));
     if (resolvable.size > 0) {
       merged = mergedBgVideosForReport(root, base, draft.windowEdits, imports);
       // Same array back = the merge was refused (validation): nothing new to draw.
@@ -331,9 +333,10 @@ export async function planStill(
         burn = toBurnConfig(draft, { videoUrl: base.videoUrl, preview });
       }
       const spans = renderedWindowSpansMs(merged, shortFrames / RENDER_FPS, RENDER_FPS);
-      for (const index of resolvable) {
-        const span = spans.get(index);
-        if (span && atMs >= span.startMs && atMs < span.endMs) pendingWindowIndex = index;
+      const layout = draft.windowEdits.some(hasStructure) ? pictureLayout(mediaWindows(base.preview.config), draft.windowEdits) : null;
+      for (const [position, span] of spans) {
+        const index = Array.isArray(layout) ? layout[position]?.index : position;
+        if (index !== undefined && (layout || resolvable.has(index)) && span && atMs >= span.startMs && atMs < span.endMs) pendingWindowIndex = index;
       }
     }
   }

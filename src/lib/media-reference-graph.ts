@@ -85,7 +85,7 @@ export async function buildMediaReferenceGraph(
   const roots = mediaRootPaths(options.workspaceRoot);
   const mediaCatalog = new MediaCatalog();
   const errorKeys = new Set<string>();
-  let quarantinedMedia = new Map<MediaKey, { mtimeMs: number }>(options.inFlightQuarantinedMedia);
+  const quarantinedMedia = new Map<MediaKey, { mtimeMs: number }>(options.inFlightQuarantinedMedia);
 
   function addError(owner: Owner, field: string, code: string): void {
     const identity = `${owner.ownerKind}\0${owner.ownerId}\0${field}\0${code}`;
@@ -322,6 +322,7 @@ export async function buildMediaReferenceGraph(
     const input = parseJsonOwnerField(job.inputJson, reference, "inputJson");
     collectOwnerValue(input, reference, "inputJson");
   }
+  const activePictures = new Map(projects.filter(p => p.status !== "archived" && p.activeJobId).map(p => [p.activeJobId, p]));
   for (const job of videoJobs) {
     const waitingForProvider = job.status === "waiting_provider";
     const reference: MediaReference = {
@@ -359,6 +360,15 @@ export async function buildMediaReferenceGraph(
     const output = parseJsonOwnerField(job.outputJson, reference, "outputJson");
     const ownerKeys = new Set<MediaKey>();
     if (output && typeof output === "object" && !Array.isArray(output)) {
+      const project = activePictures.get(job.id);
+      const windows = (output as { preview?: { config?: { bgVideos?: unknown } } }).preview?.config?.bgVideos;
+      if (project && project.userId === job.userId && project.id === job.projectId && Array.isArray(windows)) {
+        // A split can leave just one reference to the original upload after a later replacement.
+        for (const window of windows) {
+          if (window?.originalIndex !== undefined) collectOwnerValue(window.src,
+            { ownerKind: "project-draft", ownerId: project.id, expiresAt: null, alwaysProtect: true }, "activeJobId");
+        }
+      }
       const finalVideoUrl = (output as Record<string, unknown>).videoUrl;
       for (const key of collectOwnerValue(
         finalVideoUrl,

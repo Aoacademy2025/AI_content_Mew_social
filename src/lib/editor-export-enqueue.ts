@@ -8,7 +8,7 @@ import {
   VIDEO_JOB_INFLIGHT_STATUSES,
 } from "@/lib/mcp/video-job";
 import { assertCurrentEditorExportSource } from "@/lib/editor-projects";
-import { validateBrollRerenderRequest } from "@/lib/broll-rerender";
+import { mergeWindowEdits, validateBrollRerenderRequest } from "@/lib/broll-rerender";
 import { UNKNOWN_WINDOW_FILE_MESSAGE, windowWithUnknownFile } from "@/lib/own-broll-files.server";
 import { createDurableExportWithStagedLogo } from "@/lib/logo-export.server";
 import {
@@ -487,19 +487,35 @@ export async function enqueueBrollRerender(input: {
   if (input.rootJobId && !(await rootBelongsToProject(user.id, input.rootJobId, srcJob.projectId))) {
     return refuse(404, "source_not_found", SOURCE_NOT_FOUND_MESSAGE);
   }
+  const structural = requestRes.windowEdits.some(e => e.splitFrom !== undefined || e.removed);
+  if (structural) {
+    const source = await prisma.videoJob.findFirst({ where: { id: sourceJobId, userId: user.id }, select: { outputJson: true } });
+    const config = parseVideoJobOutput(source?.outputJson ?? null)?.preview?.config as { bgVideos?: unknown[] } | undefined;
+    const merged = mergeWindowEdits(config?.bgVideos ?? [], requestRes.windowEdits);
+    if ("error" in merged) return refuse(400, "invalid_edits", merged.error);
+  }
   const importRefusal = await validateExternalWindowEdits(user.id, sourceJobId, requestRes.windowEdits);
   if (importRefusal) return { ok: false, status: 409, ...importRefusal };
   const unknownFile = await windowWithUnknownFile(user.id, sourceJobId, requestRes.windowEdits);
   if (unknownFile !== null) return { ...refuse(400, "invalid_window_media", UNKNOWN_WINDOW_FILE_MESSAGE), windowIndices: [unknownFile] };
   let webPendingEditRevision: number | undefined;
-  let mustBeFree = input.mustBeFree === true;
-  if (!input.rootJobId && srcJob.projectId) {
+  let mustBeFree = input.mustBeFree === true || (structural && !input.rootJobId);
+  if (structural && !srcJob.projectId && process.env.EDITOR_WINDOW_STRUCTURE === "0") return refuse(400, "invalid_edits");
+  if ((!input.rootJobId || structural) && srcJob.projectId) {
     await assertCurrentEditorExportSource(user.id, srcJob.projectId, sourceJobId);
     const project = await prisma.editorProject.findFirst({ where: { id: srcJob.projectId, userId: user.id }, select: { pendingEditJson: true, pendingEditRevision: true } });
     const pending = parsePendingEditDraft(project?.pendingEditJson ?? null);
+    if (structural || pending?.windowEdits.some(e => e.splitFrom !== undefined || e.removed)) {
+      const { addsStructure } = await import("@/lib/broll-window-structure");
+      const saved = pending?.baseJobId === sourceJobId ? pending.windowEdits : [];
+      // Older clients must never apply just the fields they understand over a waiting split.
+      if (addsStructure(requestRes.windowEdits, saved, false)) return refuse(409, "stale_revision", EDITOR_STALE_REVISION_MESSAGE);
+      if (process.env.EDITOR_WINDOW_STRUCTURE === "0" && addsStructure(saved, requestRes.windowEdits)) return refuse(400, "invalid_edits");
+    }
     if ((pending?.windowEdits.length || input.expectedPendingRevision !== undefined)
       && project?.pendingEditRevision !== input.expectedPendingRevision) return refuse(409, "stale_revision", EDITOR_STALE_REVISION_MESSAGE);
-    if (pending && input.expectedPendingRevision !== undefined) webPendingEditRevision = input.expectedPendingRevision;
+    if (structural) webPendingEditRevision = project?.pendingEditRevision;
+    else if (pending && input.expectedPendingRevision !== undefined) webPendingEditRevision = input.expectedPendingRevision;
     // Saved subtitles follow the project to the new base even when this page never loaded them
     // (the read failed, or they were saved on another device since it opened).
     else if (pending?.baseJobId === sourceJobId) webPendingEditRevision = project?.pendingEditRevision;

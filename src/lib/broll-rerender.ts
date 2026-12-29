@@ -9,7 +9,7 @@
 // Invariants enforced here (violating any = broken subtitle timing or a charge/SSRF hole):
 //  - timing edits may move only a shared boundary: the full timeline stays contiguous (apart
 //    from an unchanged legacy generated frame gap) and keeps
-//    its original outer bounds; windows are never reordered/added/dropped and captions stay fixed.
+//    its original outer bounds; surviving windows retain their order and captions stay fixed.
 //  - optional `src` is the ONLY place a client-named asset path enters the re-render, so it
 //    is whitelisted to a single flat `.mp4` under our own /api/renders or /api/stocks route
 //    (no traversal, no external host, no nested path). Visibility-only edits do not need src.
@@ -34,7 +34,21 @@ import {
   type MotionTemplateConfig,
 } from "./motion-broll-catalog";
 
+import { renderedWindowSpansMs } from "./broll-coverage";
+import { MAX_BROLL_WINDOW_EDITS, hasStructure, legacyFrameGap, pictureLayout, type PicturePosition } from "./broll-window-structure";
+export { MAX_BROLL_WINDOW_EDITS } from "./broll-window-structure";
+
+// The finished-clip renderer uses RENDER_FPS = 30. Coverage ends each window
+// at the first frame on or after its boundary (makeTargets in broll-coverage).
+// Carry the frames actually shown, including when a cut falls between frames.
+const renderFrame = (time: number) => Math.ceil(time * 30 - 1e-6);
+function playedSeconds(start: number, end: number): number {
+  return (renderFrame(end) - renderFrame(start)) / 30;
+}
+
 export type WindowEdit = {
+  splitFrom?: number;
+  removed?: true;
   index: number;
   /** Timeline seconds. Validated as one contiguous shared-boundary move during merge. */
   start?: number;
@@ -88,9 +102,6 @@ export async function resolveBrollExportSource(input: {
 // a bare `..secret.mp4` can't traverse without a `/`, and the route serves flat basenames.
 const SRC_RE = /^\/api\/(renders|stocks)\/[\w.-]+\.mp4$/;
 const IMAGE_JOB_ID_RE = /^[a-z0-9_-]{8,120}$/iu;
-// A 600s plan at the minimum 500ms cadence has at most 1200 windows;
-// five-second placeholder splitting adds at most 120. Keep draft and export bounds equal.
-export const MAX_BROLL_WINDOW_EDITS = 1500;
 const KEYWORD_MAX = 200;
 const MAX_CLIP_DURATION_SECONDS = 24 * 60 * 60;
 const TRANSITION_ERROR = "รูปแบบการเปลี่ยนฉาก b-roll ไม่ถูกต้อง";
@@ -112,10 +123,15 @@ export function validateWindowEdits(edits: unknown): WindowEdit[] | { error: str
   for (const raw of edits) {
     if (typeof raw !== "object" || raw === null) return { error: "รายการแก้ b-roll ไม่ถูกต้อง" };
     const {
-      index, src, keyword, clipDuration, enabled, start, end, replacementKind, imageJobId, stillImage, transition, fit, motionTemplate,
+      index, src, keyword, clipDuration, enabled, start, end, replacementKind, imageJobId, stillImage, transition, fit, motionTemplate, splitFrom, removed,
     } = raw as Record<string, unknown>;
-    if (typeof index !== "number" || !Number.isInteger(index) || index < 0) {
+    if (typeof index !== "number" || !Number.isSafeInteger(index) || index < 0) {
       return { error: "ตำแหน่งช่วง b-roll ไม่ถูกต้อง" };
+    }
+    if ((splitFrom !== undefined && (typeof splitFrom !== "number" || !Number.isSafeInteger(splitFrom) || splitFrom < 0 || start === undefined))
+      || (removed !== undefined && (removed !== true || splitFrom !== undefined || src !== undefined || enabled !== undefined || fit !== undefined || transition !== undefined))
+      || (byIndex.has(index) && (hasStructure(byIndex.get(index)!) || splitFrom !== undefined || removed !== undefined))) {
+      return { error: "รายการแยกหรือลบภาพไม่ถูกต้อง" };
     }
     const hasSrc = src !== undefined;
     const hasEnabled = enabled !== undefined;
@@ -123,7 +139,7 @@ export function validateWindowEdits(edits: unknown): WindowEdit[] | { error: str
     const hasEnd = end !== undefined;
     const hasTransition = transition !== undefined;
     const hasFit = fit !== undefined;
-    if (!hasSrc && !hasEnabled && !hasStart && !hasEnd && !hasTransition && !hasFit) {
+    if (!removed && !hasSrc && !hasEnabled && !hasStart && !hasEnd && !hasTransition && !hasFit) {
       return { error: "รายการแก้ b-roll ไม่มีการเปลี่ยนแปลง" };
     }
     if (hasTransition && !isBrollTransitionEdit(transition)) {
@@ -204,6 +220,8 @@ export function validateWindowEdits(edits: unknown): WindowEdit[] | { error: str
     const trimmedKeyword = typeof keyword === "string" ? keyword.trim().slice(0, KEYWORD_MAX) : "";
     const edit: WindowEdit = {
       index,
+      ...(typeof splitFrom === "number" ? { splitFrom } : {}),
+      ...(removed === true ? { removed } : {}),
       ...(typeof start === "number" ? { start } : {}),
       ...(typeof end === "number" ? { end } : {}),
       ...(typeof src === "string" ? { src } : {}),
@@ -295,14 +313,18 @@ export function firstPassVisualRejectionReasonForWindow(
 export function mergeWindowEdits(
   bgVideos: unknown[],
   edits: WindowEdit[],
-): { bgVideos: Record<string, unknown>[] } | { error: string } {
+  firstWindows?: Record<string, unknown>[],
+): { bgVideos: Record<string, unknown>[]; layout?: PicturePosition[] } | { error: string } {
   if (!Array.isArray(bgVideos) || bgVideos.length === 0) {
     return { error: "วิดีโอต้นฉบับไม่มีข้อมูล b-roll ที่แก้ไขได้" };
   }
-  // Bounds-check ALL edit indices before touching anything (atomic).
+  if (!Array.isArray(edits) || edits.length > MAX_BROLL_WINDOW_EDITS || edits.some(e => !e || typeof e !== "object")) return { error: "รายการแก้ b-roll ไม่ถูกต้อง" };
+  const layout = edits.some(hasStructure) ? pictureLayout(bgVideos, edits) : undefined;
+  if (layout && "error" in layout) return layout;
   for (const e of edits) {
-    if (e.index >= bgVideos.length) {
-      return { error: `ตำแหน่งช่วง b-roll เกินจำนวนที่มี (${bgVideos.length} ช่วง)` };
+    if (!Number.isSafeInteger(e.index) || e.index < 0 || (!layout && e.index >= bgVideos.length)
+      || (e.removed && (e.src !== undefined || e.enabled !== undefined || e.fit !== undefined || e.transition !== undefined))) {
+      return { error: "ตำแหน่งช่วง b-roll ไม่ถูกต้อง" };
     }
   }
   const byIndex = new Map(edits.map((e) => [e.index, e]));
@@ -310,9 +332,15 @@ export function mergeWindowEdits(
   // multiple consecutive windows, avoiding jarring 0.0s jump-cut loops on every window.
   const nextOffsetBySrc = new Map<string, number>();
 
+  // The renderer may already have started the next shot early to cover a
+  // short file. Keep that shot at the same frame after the short file goes.
+  const previousSpans = layout && edits.some(e => e.removed)
+    ? renderedWindowSpansMs(bgVideos, layout[layout.length - 1].end, 30) : undefined;
   const merged: Record<string, unknown>[] = [];
-  for (let i = 0; i < bgVideos.length; i++) {
-    const v = bgVideos[i];
+  for (let position = 0; position < (layout?.length ?? bgVideos.length); position++) {
+    const row = layout?.[position];
+    const i = row?.index ?? position;
+    const v = bgVideos[row?.baseIndex ?? i];
     if (typeof v !== "object" || v === null) {
       // A non-object entry can only be edited safely if it's not targeted; an edit targeting it
       // has nothing to spread onto → reject rather than fabricate a window.
@@ -322,9 +350,36 @@ export function mergeWindowEdits(
     }
     const base = { ...(v as Record<string, unknown>) };
     const e = byIndex.get(i);
+    if (row) {
+      // Only the picture that gained time or was split needs local playback.
+      // Leave unrelated clips on their original repair policy.
+      if (row.index !== row.baseIndex || layout![position + 1]?.baseIndex === row.baseIndex
+        || row.start < Number(base.start) || row.end > Number(base.end)) {
+        base.loopWindowEnd ??= Number(base.end);
+      }
+      if (row.baseIndex === layout![0].baseIndex && row.baseIndex > 0 && !base.timelineAligned) {
+        base.resumeAt ??= Number(base.start);
+      }
+      if (previousSpans && byIndex.get(row.baseIndex - 1)?.removed && !base.timelineAligned
+        && !base.clipOffset && base.brollEnabled !== false) {
+        const prior = previousSpans.get(row.baseIndex);
+        const start = renderFrame(Number(base.start));
+        if (prior && Math.round(prior.startMs * 30 / 1000) < start && Math.round(prior.endMs * 30 / 1000) > start) {
+          base.clipOffset = (start - Math.round(prior.startMs * 30 / 1000)) / 30;
+        }
+      }
+      Object.assign(base, { start: row.start, end: row.end, originalIndex: row.originalIndex });
+      if (row.index !== row.baseIndex) {
+        const left = layout![position - 1];
+        const from = typeof base.resumeAt === "number" && base.resumeAt <= row.start
+          ? Math.max(left.start, base.resumeAt) : left.start;
+        base.originalOffset = Number(base.originalOffset ?? 0) + playedSeconds(from, row.start);
+        base.clipOffset = base.timelineAligned ? row.start : Number(base.clipOffset ?? 0) + playedSeconds(from, row.start);
+      }
+    }
     if (!e) { merged.push(base); continue; }
-    if (typeof e.start === "number") base.start = e.start;
-    if (typeof e.end === "number") base.end = e.end;
+    if (!row && typeof e.start === "number") base.start = e.start;
+    if (!row && typeof e.end === "number") base.end = e.end;
     if (e.src) {
       // HERO-44: a window the customer was left to fill is hidden only because it had
       // nothing to show. Filling it makes it visible; a hidden window that already had
@@ -342,6 +397,7 @@ export function mergeWindowEdits(
       // 5 s clip in a window at 6 s to play from its 6th second, so coverage drops it and
       // silently puts the presenter back.
       delete base.timelineAligned;
+      delete base.resumeAt;
       delete base.stillImage;
       delete base.motionTemplate;
       // HERO-173: the shot count describes how the OLD clip was rendered.
@@ -385,6 +441,15 @@ export function mergeWindowEdits(
         base.clipOffset = 0;
       }
     }
+    // A restored right half starts at its own frame of the first film, even after
+    // an intervening replacement. Only a server record can supply the first offset.
+    const first = typeof base.originalIndex === "number" ? firstWindows?.[base.originalIndex] : undefined;
+    if (e.src && first?.src === e.src && !isMotionBrollUri(e.src)) {
+      base.clipOffset = first.timelineAligned ? base.start : Number(first.clipOffset ?? 0) + Number(base.originalOffset ?? 0);
+      if (first.timelineAligned) base.timelineAligned = true;
+    } else if (row && row.index !== row.baseIndex && e.src && merged[position - 1].src === e.src) {
+      base.clipOffset = Number(merged[position - 1].clipOffset ?? 0) + playedSeconds(layout![position - 1].start, row.start);
+    }
     if (typeof e.enabled === "boolean") {
       // Keep true explicitly as well: Upload Avatar defaults alternate by window, so an explicit
       // true is required to turn B-roll ON over a window that used to show the uploaded speaker.
@@ -397,6 +462,7 @@ export function mergeWindowEdits(
     merged.push(base);
   }
 
+  if (layout) return { bgVideos: merged, layout };
   const timingEdits = edits.filter((edit) => edit.start !== undefined || edit.end !== undefined);
   if (timingEdits.length > 0) {
     const sourceFirst = bgVideos[0] as Record<string, unknown> | null;
@@ -437,13 +503,8 @@ export function mergeWindowEdits(
           // never permit a client to introduce, shift, or resize a gap. Both
           // edges must lie on consecutive frame ticks, not an arbitrary offset.
           // New coverage fills this hole; the shared-boundary policy stays exact.
-          const previousFrame = previousEnd * 30;
-          const startFrame = start * 30;
           const unchangedLegacyFrameGap = previousEnd === sourcePrevious?.end
-            && start === sourceCurrent?.start
-            && Math.abs(previousFrame - Math.round(previousFrame)) < 1e-6
-            && Math.abs(startFrame - Math.round(startFrame)) < 1e-6
-            && Math.round(startFrame) - Math.round(previousFrame) === 1;
+            && start === sourceCurrent?.start && legacyFrameGap(previousEnd, start);
           if (!unchangedLegacyFrameGap) {
             return { error: "เส้นแบ่ง B-roll ต้องต่อเนื่องและห้ามซ้อนกัน" };
           }

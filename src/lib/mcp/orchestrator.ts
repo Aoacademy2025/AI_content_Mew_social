@@ -1,5 +1,5 @@
 import { clipDirection, directMotionWindows } from "@/lib/motion-direction";
-import { rebaseWebPendingMedia, StaleWebApplyError } from "@/lib/mcp/pending-edit-draft";
+import { firstCreateJob, rebaseWebPendingMedia, StaleWebApplyError } from "@/lib/mcp/pending-edit-draft";
 import { normalizeStoryOverlays, type StoryOverlayItem } from "@/lib/story-overlays";
 import { materializeSmoothSlowMoSegments } from "@/lib/story-director-analyzer.server";
 import type { StoryMomentCaption, StoryVoiceMode } from "@/lib/story-director-planner";
@@ -215,6 +215,8 @@ import { buildScriptedMotionWindows, keepAmountsWhole } from "@/lib/motion-windo
 import {
   buildCutawayBackgroundTimeline,
   cutawayPieceLimit,
+  cutawayTimelineSourceFromJob,
+  sceneRerollBeatTarget,
   effectiveManualCutawayPieceCount,
   isCutawayBrollSegment,
   manualCutawayWindowCount,
@@ -2017,8 +2019,26 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         await failJob(jobId, { code: "invalid_window_media", message: UNKNOWN_WINDOW_FILE_MESSAGE });
         return;
       }
-      const mergeRes = mergeWindowEdits(srcBgVideos, editsRes);
+      const structural = editsRes.some(e => e.removed || e.splitFrom !== undefined);
+      const restoring = editsRes.some(e => e.src) && srcBgVideos.some(w => w?.originalIndex !== undefined);
+      const first = src.projectId && (structural || restoring) ? await firstCreateJob(userId, src.projectId, src.id) : null;
+      const firstConfig = first?.preview?.config as { bgVideos?: Record<string, unknown>[] } | undefined;
+      const mergeRes = mergeWindowEdits(srcBgVideos, editsRes, firstConfig?.bgVideos);
       if ("error" in mergeRes) { await failJob(jobId, mergeRes.error); return; }
+
+      if (mergeRes.layout) {
+        // A later render may have no presenter ranges left. Keep the actual beat identity,
+        // including a presenter with no beat, before changing those ranges.
+        const source = first ? {
+          ...cutawayTimelineSourceFromJob({ inputJson: first.inputJson }),
+          cutawayPersonRanges: first.preview?.cutawayPersonRanges,
+        } : null;
+        const current = cutawayTimelineSourceFromJob(src);
+        mergeRes.layout.forEach(({ baseIndex, originalIndex }, i) => {
+          const beat = source ? sceneRerollBeatTarget(originalIndex, source) : sceneRerollBeatTarget(baseIndex, current);
+          mergeRes.bgVideos[i].originalBeat = beat.kind === "presenter" ? null : beat.visualBeatSequence;
+        });
+      }
 
       // New base config: source preview config with merged b-roll, no keyword popups (base render).
       // HERO-156: Clear inherited AutoMix pacing bounds on explicit user B-roll edits so
@@ -2083,7 +2103,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           const rrDecision = planCutawayRecomposite(
             mergeRes.bgVideos,
             rrBasePersonRanges,
-            srcBgVideos as CutawayBrollSegment[],
+            (mergeRes.layout?.map(row => srcBgVideos[row.baseIndex]) ?? srcBgVideos) as CutawayBrollSegment[],
           );
           rrCutawayPersonRanges = rrDecision.personRanges;
           if (rrDecision.skipComposite) {
@@ -2190,7 +2210,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           if (src.projectId && input.webPendingEditRevision !== undefined) {
             await rebaseWebPendingMedia(tx, { userId, projectId: src.projectId, sourceJobId: src.id,
               jobId: completedJob.id, revision: input.webPendingEditRevision,
-              indices: editsRes.map(e => e.index), transitionApplied: !!requestRes.brollTransition,
+              layout: mergeRes.layout, indices: editsRes.map(e => e.index), transitionApplied: !!requestRes.brollTransition,
               punchZoomApplied: typeof requestRes.punchZoom === "boolean" });
           }
         },
@@ -2220,13 +2240,13 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           .catch(() => null);
         await Promise.all(editsRes.map(async (edit) => {
           const reason: FirstPassVisualRejectionReason | null =
-            firstPassVisualRejectionReasonForWindow(srcBgVideos[edit.index], edit);
+            firstPassVisualRejectionReasonForWindow(srcBgVideos[edit.splitFrom ?? edit.index], edit);
           if (!reason) return;
           await recordFirstPassVisualRejection(userId, {
             actor: user,
             projectId: src.projectId!,
             videoJobId: src.id,
-            sceneIndex: edit.index,
+            sceneIndex: srcBgVideos[edit.splitFrom ?? edit.index]?.originalIndex ?? edit.splitFrom ?? edit.index,
             reason,
             projectVisualContextJson: src.projectVisualContextJson,
             cohort: rejectionCohort,

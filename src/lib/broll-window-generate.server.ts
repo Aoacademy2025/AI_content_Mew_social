@@ -1,4 +1,5 @@
 import "server-only";
+import { originalWindowIndex } from "@/lib/broll-window-structure";
 
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -44,7 +45,7 @@ import {
   cutawayTimelineSourceFromJob,
   sceneRerollBeatTarget,
 } from "@/lib/cutaway-plan";
-import { isPresenterHookWindow } from "@/lib/external-media";
+import { isPresenterHookWindow, mediaWindows } from "@/lib/external-media";
 import { ProjectLookError } from "@/lib/project-visual-context";
 import { parseVideoJobOutput } from "@/lib/mcp/video-job";
 import {
@@ -172,11 +173,15 @@ export async function generateMcpBrollWindowHeroClip(
       })
     : null;
   const cutawaySource = cutawayTimelineSourceFromJob(rootJob ?? sourceJob);
+  const original = cutawayTimelineSourceFromJob(sourceJob).originalBeats;
+  if (original) cutawaySource.originalBeats = original;
   const hookPreview = parseVideoJobOutput(rootJob?.outputJson ?? null)?.preview
     ?? parseVideoJobOutput(sourceJob.outputJson)?.preview;
   if (
     hookPreview
-    && isPresenterHookWindow(hookPreview, cutawaySource.cutawayLayout, input.sceneIndex)
+    && isPresenterHookWindow(hookPreview, cutawaySource.cutawayLayout, rootJob
+      ? originalWindowIndex(mediaWindows(parseVideoJobOutput(sourceJob.outputJson)?.preview?.config)[input.sceneIndex], input.sceneIndex)
+      : input.sceneIndex)
   ) {
     return {
       ok: false,

@@ -11,7 +11,13 @@ export const BROLL_SUPPORTED_FPS = [24, 30, 50, 60] as const;
 export const MAX_BROLL_DURATION_SEC = 600;
 export const MAX_BROLL_SEGMENTS = MAX_BROLL_DURATION_SEC * 60;
 
-export type BrollCoverageAsset = BrollVideo & { sourceIndex?: number };
+export type BrollCoverageAsset = BrollVideo & {
+  sourceIndex?: number;
+  /** Original end in seconds of a split or extended picture that repeats its own footage. */
+  loopWindowEnd?: number;
+  /** Resume this picture at its previous start after a leading deletion. */
+  resumeAt?: number;
+};
 export type BrollCoverageWindow = { startMs: number; endMs: number };
 export type BrollPacingWindowOptions = {
   /** Minimum target shot duration in seconds (default 2.5). */
@@ -572,6 +578,7 @@ function makeTargets(
         || (previous ? span.end - previous.start <= pacing.maxSec + EPSILON_SEC : false);
       const sameContinuousSource = pacingAllowsMerge
         && previous?.preferred?.src === span.src
+        && previous.preferred.loopWindowEnd === undefined && span.loopWindowEnd === undefined
         && previous.preferred.sourceIndex === span.sourceIndex
         && previous.preferred.brollEnabled === span.brollEnabled
         && previous.preferred.transition === span.transition
@@ -583,7 +590,12 @@ function makeTargets(
       if (sameContinuousSource) {
         previous.end = span.end;
       } else {
-        targets.push({ start, end: span.end, preferred: span });
+        const resume = Math.ceil(finiteOr(span.resumeAt, 0) / toleranceSec - EPSILON_SEC) * toleranceSec;
+        if (resume > start + EPSILON_SEC && resume < span.end - EPSILON_SEC && !span.timelineAligned) {
+          targets.push({ start, end: resume, preferred: span }, { start: resume, end: span.end, preferred: span });
+        } else {
+          targets.push({ start, end: span.end, preferred: span });
+        }
       }
       cursor = span.end;
     }
@@ -930,9 +942,15 @@ export function coverBrollTimeline(
       }
     }
 
-    // A still-derived motion clip can repeat safely. Keep its selected identity
-    // for the whole window; only ordinary finite footage uses the fallback pool.
-    const selectedImage = target.preferred?.stillImage === true ? target.preferred : undefined;
+    // A structural edit owns its playback offset. Loop short footage in its own
+    // interval so an extension cannot borrow the next picture and advance its
+    // start frame. Keep the original repair policy for legacy timelines.
+    const loopEnd = target.preferred?.loopWindowEnd;
+    const localPlayback = !pacing && typeof loopEnd === "number" && Number.isFinite(loopEnd);
+    const repeat = target.preferred?.stillImage === true || (localPlayback && !target.preferred?.timelineAligned)
+      ? target.preferred : undefined;
+    // Keep an old repair cut even when a deletion extends the window.
+    const repairEnd = localPlayback ? Math.ceil(loopEnd * safeFps - EPSILON_SEC) / safeFps : target.end;
     // EP5 #11 / U3: transition and fit belong to the WINDOW being filled, so every segment
     // on its span (borrowed fallback footage included) carries the window's own style and
     // never the style of the window the footage was borrowed from. Legacy: adds no keys.
@@ -949,12 +967,12 @@ export function coverBrollTimeline(
       const nextSrcForLoop = nextTargetForLoop?.preferred && !isProtectedBrollSegment(nextTargetForLoop.preferred)
         ? nextTargetForLoop.preferred.src
         : undefined;
-      const fallbackPick = !preferred && !selectedImage && pacing && !isProtectedTarget
+      const fallbackPick = !preferred && !repeat && pacing && !isProtectedTarget
         ? (pickPacedFallback(target.end - cursor, prevSrcForLoop, nextSrcForLoop)
           ?? pickPacedFallback(minPlayableSec, prevSrcForLoop, nextSrcForLoop))
         : undefined;
       const asset = preferred
-        ?? selectedImage
+        ?? repeat
         ?? (pacing && !isProtectedTarget
           ? (fallbackPick?.asset
             ?? pacingFallbackPool[poolCursor % Math.max(pacingFallbackPool.length, 1)])
@@ -967,7 +985,8 @@ export function coverBrollTimeline(
       preferred = undefined;
 
       const previousSegment = segments[segments.length - 1];
-      const continuesPreviousSource = isPreferredAttempt
+      const continuesPreviousSource = !localPlayback && isPreferredAttempt
+        && previousSegment?.loopWindowEnd === undefined
         && offset <= toleranceSec
         && previousSegment?.src === asset?.src
         && Math.abs(previousSegment.end - cursor) <= toleranceSec;
@@ -976,7 +995,7 @@ export function coverBrollTimeline(
           + (previousSegment.end - previousSegment.start);
         if (playableDuration(asset, continuedOffset, guardSec) >= minPlayableSec - EPSILON_SEC) {
           offset = continuedOffset;
-        } else if (!selectedImage) {
+        } else if (!repeat) {
           continue;
         }
       }
@@ -998,7 +1017,7 @@ export function coverBrollTimeline(
       );
       if (spanSec <= EPSILON_SEC) break;
 
-      const remainderSec = target.end - (cursor + spanSec);
+      const remainderSec = repairEnd <= target.end + EPSILON_SEC ? repairEnd - (cursor + spanSec) : 0;
       const minHoldForRepair = pacing && !isProtectedTarget
         ? Math.min(pacing.minSec, (target.end - cursor) / 2)
         : BROLL_MIN_REPAIR_HOLD_SEC;
@@ -1137,10 +1156,14 @@ export function coverProbedBrollTimeline(
     }
 
     const rawOffset = Math.max(0, finiteOr(entry.asset.clipOffset, 0));
+    // A split can fall after the first loop. The loop ends at the decoder
+    // guard, not the end of the file. Keep the resumed offset on the same clock.
+    const loop = Number.isFinite(entry.asset.loopWindowEnd) && !entry.asset.timelineAligned && !options?.pacingWindow;
+    const period = loop ? safeDurationSec - guardSec : safeDurationSec;
     usable.push({
       ...entry.asset,
       clipDuration: safeDurationSec,
-      clipOffset: rawOffset >= safeDurationSec ? rawOffset % safeDurationSec : rawOffset,
+      clipOffset: rawOffset >= period ? rawOffset % period : rawOffset,
     });
   }
 
@@ -1489,6 +1512,8 @@ export function renderedWindowSpansMs(
       start,
       end,
       sourceIndex: index,
+      ...(typeof v.loopWindowEnd === "number" ? { loopWindowEnd: v.loopWindowEnd } : {}),
+      ...(typeof v.resumeAt === "number" ? { resumeAt: v.resumeAt } : {}),
       clipOffset: typeof v.clipOffset === "number" ? v.clipOffset : 0,
       ...(typeof v.stillImage === "boolean" ? { stillImage: v.stillImage } : {}),
       ...(typeof v.timelineAligned === "boolean" ? { timelineAligned: v.timelineAligned } : {}),

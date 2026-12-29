@@ -183,6 +183,11 @@ export async function continueMcpRerenderChain(input: {
       state = loaded.state;
       break;
     }
+    // A structural render rebases inside the completion transaction, before the new
+    // numbers become visible. Never replay old numbers against a different base.
+    if (Array.isArray(rerenderInput.windowEdits) && rerenderInput.windowEdits.some(
+      e => e?.splitFrom !== undefined || e?.removed,
+    )) return { kind: "superseded" };
     const draft = {
       ...loaded.state.draft,
       baseJobId: rerender.id,

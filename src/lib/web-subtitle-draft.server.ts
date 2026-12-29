@@ -20,6 +20,7 @@ import {
   type AgentChanges,
   type PendingEditDraft,
 } from "@/lib/mcp/pending-edit-draft";
+import { addsStructure } from "@/lib/broll-window-structure";
 import { mergeSentWindows, parseSentWindows, type SentWindow } from "@/lib/pending-broll-media.server";
 import { normalizeBackgroundMusicEdit } from "@/lib/background-music";
 import { isBrollTransition, type BrollTransition } from "@/lib/broll-window-style";
@@ -82,7 +83,7 @@ export type SaveWebSubtitleDraftResult =
   // `agentChanges`: what is left of the agent's after this save, when `windows`, `brollTransition` or
   // `overlays` were sent over an agent's draft.
   | { ok: true; revision: number; webOnly: boolean; agentChanges?: AgentChanges }
-  | { ok: false; status: 400 | 404 | 409 | 413 | 503; error: SaveWebSubtitleDraftError };
+  | { ok: false; status: 400 | 404 | 409 | 413 | 503; error: SaveWebSubtitleDraftError; message?: string };
 
 function refuse(
   status: 400 | 404 | 409 | 413 | 503,
@@ -304,7 +305,10 @@ export async function saveWebSubtitleDraft(
     }
     if (stored && !live && !stored.webOnly) return refuse(409, "draft_elsewhere");
     if (live && !upToDate) return refuse(409, "stale_revision");
-    if (!merged.ok) return refuse(400, merged.error);
+    if (!merged.ok) return { ...merged, status: 400 };
+    if (process.env.EDITOR_WINDOW_STRUCTURE === "0" && addsStructure(start.windowEdits, next.windowEdits)) {
+      return refuse(503, "disabled");
+    }
 
     // Sound effects live twice: the web exports `subtitleConfig.sfxMode`, an agent's export the
     // draft's own `sfxMode` (absent = the render's). Follow the web only when it changed the
