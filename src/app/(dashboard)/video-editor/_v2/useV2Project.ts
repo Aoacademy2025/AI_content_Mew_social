@@ -596,8 +596,9 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
       && recoveryRef.current.status === "none",
     [],
   );
+  const takingBackRef = useRef(false);
   const canAcceptUserMutation = useCallback(
-    () => canRunProjectOperation(),
+    () => canRunProjectOperation() || takingBackRef.current,
     [canRunProjectOperation],
   );
   const [projectStatus, setProjectStatus] = useState<ProjectStatus>("draft");
@@ -1840,6 +1841,36 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
   }, [setRecoveryState, setSaveStatus]);
   stageExplicitUserDraftMutationRef.current = stageExplicitUserDraftMutation;
 
+  /** Two versions wait for an answer, and nothing can be changed. Only what a hand had moved and let go of goes back: `run`
+   *  puts it back with the setters above, and the version of this page is without it. False: not while an answer is on its way. */
+  const takeBackInConflict = useCallback((run: () => boolean): boolean => {
+    const conflict = recoveryRef.current;
+    const projectId = currentProjectIdRef.current;
+    const tracker = autosaveLineageRef.current;
+    if (conflict.status !== "conflict" || conflict.resolving || !projectId || tracker?.projectId !== projectId || !tracker.latestLocal) return false;
+    takingBackRef.current = true;
+    try {
+      if (!run()) return false;
+    } finally {
+      takingBackRef.current = false;
+    }
+    const latestLocal = createEditorProjectAutosaveCandidate({
+      projectId, revision: tracker.confirmed.revision, draft: canonicalizeDraftLogoOverlay(effectiveDraftRef.current),
+    });
+    const local = latestLocal && createRecoveryCandidate({
+      projectId, draft: latestLocal.draft, revision: conflict.local.revision, updatedAt: conflict.local.updatedAt, trusted: conflict.local.trusted,
+    });
+    if (!local) return false;
+    tracker.latestLocal = latestLocal;
+    latestDraftRef.current = latestLocal;
+    setRecoveryState({ ...conflict, local });
+    const journalWritten = writeEditorProjectRecoveryJournal(browserStorage(), {
+      version: 1, projectId, baseRevision: tracker.confirmed.revision, editedAt: new Date().toISOString(), draft: latestLocal.draft,
+    });
+    if (!journalWritten) clearEditorProjectRecoveryJournal(browserStorage(), projectId);
+    return true;
+  }, [setRecoveryState]);
+
   const createServerProject = useCallback(async (
     draft: V2Draft,
     options: { isCurrent?: () => boolean; signal?: AbortSignal } = {},
@@ -2794,8 +2825,15 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
       && latestDraftRef.current?.projectId === projectId
       ? latestDraftRef.current
       : null;
+    // Tried again, and nothing was changed since: word for word what went out before. Only so is it known again when
+    // the server had taken it and the answer was lost.
+    const sentBefore = keepsTrying && !hasUserMutation && latestDraftRef.current?.projectId === projectId
+      && [...tracker.issued.values()].some(({ fingerprint }) => fingerprint === latestDraftRef.current?.fingerprint)
+      ? latestDraftRef.current
+      : null;
     const draft = stagedLocal?.draft
       ?? trustedResumeDraftRef.current
+      ?? sentBefore?.draft
       ?? canonicalizeDraftLogoOverlay(buildDraft()) as V2Draft;
     const latestLocal = createEditorProjectAutosaveCandidate({
       projectId,
@@ -2931,7 +2969,10 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
             issued: tracker.issued,
             observed,
           });
-          if (decision.kind === "saved") {
+          // "Retry": what is there is a version of this page (its number and its words). When it says what this try
+          // says there is nothing left to write.
+          if (decision.kind === "saved"
+            || (keepsTrying && decision.kind === "retry" && decision.confirmed.fingerprint === currentAttempt.fingerprint)) {
             acknowledgeAutosaveCandidate(tracker, decision.confirmed);
             applyServerProjectMetadata(observedProject);
             return { kind: "saved" };
@@ -3119,7 +3160,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     brandContentPreflightId, setBrandContentPreflightId,
     projectStylePack, setProjectStylePack,
     saveStatus, retryProjectSave,
-    flushPendingProjectDraft, confirmedProjectRevision,
+    flushPendingProjectDraft, confirmedProjectRevision, takeBackInConflict,
     recovery, retryProjectBootstrap, chooseLocalProjectDraft, chooseServerProjectDraft, retryConflictServerRefresh,
     canRunProjectOperation, saveAccountVideoDefaults,
     acceptAuthoritativeProjectSnapshot,

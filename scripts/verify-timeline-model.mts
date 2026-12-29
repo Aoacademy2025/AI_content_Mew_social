@@ -239,6 +239,17 @@ check("a place that is not there does nothing: no fault, no step, nothing change
   assert.deepEqual(answers, [null, null, null, false, false, false, false]);
   assert.deepEqual(await seen(page), before);
   assert.deepEqual(await act(page, ({ history, selection }) => [history.undo.available, selection]), [false, null]);
+
+  // A card that is not there cannot be chosen: the one that is stays so, and so does the step of who types in it.
+  await choose(page, "captions", 1);
+  const chosen = await act(page, ({ selection, panel }) => ({ selection, tab: panel.tab }));
+  await act(page, (model) => { model.panel.open("music"); model.words.setText(1, "หมา"); });
+  await act(page, (model) => model.select({ row: "captions", id: "not-there" }));
+  await act(page, (model) => model.words.setText(1, "หมานอน"));
+  assert.deepEqual(await act(page, ({ selection, panel }) => ({ selection, tab: panel.tab })), { ...chosen, tab: "music" });
+  assert.equal(await steps(page, "undo"), 1);
+  await act(page, (model) => model.select(null));
+  assert.equal(await act(page, ({ selection }) => selection), null, "nothing can be chosen, on purpose");
   await close();
 });
 
@@ -259,7 +270,8 @@ check("the commands of a card: what they do, and why they cannot be pressed", as
   await choose(page, "captions", 2);
   assert.equal((await reasons(page))["caption-merge"], "นี่คือซับสุดท้าย");
   await act(page, ({ transport }) => transport.seek(4_500));
-  await command(page, "caption-split");
+  assert.equal((await reasons(page))["caption-split"], "ซับนี้มีคำเดียว แยกไม่ได้", "said before it is pressed");
+  await act(page, ({ chosen }) => chosen!.commands[0]!.run());
   assert.equal(await said(page), "ซับนี้มีคำเดียว แยกไม่ได้");
   assert.equal((await texts(page)).length, 3);
 

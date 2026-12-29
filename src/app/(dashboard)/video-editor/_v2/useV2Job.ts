@@ -126,6 +126,8 @@ export type SubmitExportInput = {
 
 export type SubmitResult = {
   ok: boolean;
+  /** Nothing was sent: the person has changed what the file is to be made of. */
+  stopped?: boolean;
   message?: string;
   warning?: string;
   code?: ProviderErrorCode | "render_receipt_changed";

@@ -318,7 +318,7 @@ const ignoreLayerVisibilityChange = (_next: LayerVisibilityChange) => {
 };
 
 export type UsePostPhaseEditorOptions = {
-  onExportJob: (input: SubmitExportInput) => Promise<Pick<SubmitResult, "ok" | "message" | "staleRevision" | "jobId" | "reused" | "status">>;
+  onExportJob: (input: SubmitExportInput) => Promise<Pick<SubmitResult, "ok" | "stopped" | "message" | "staleRevision" | "jobId" | "reused" | "status">>;
   /** Adopt the NEW job produced by a broll-rerender apply as the active job (jobId +
    *  localStorage resume key). Wired from useV2Job.adoptJob via PostPhase/PostPhaseMobile. */
   onAdoptJob: (next: { id: string; projectId?: string | null; contentPreflightId?: string | null; mediaState?: ProjectMediaState | null }) => void;
@@ -3440,6 +3440,7 @@ export function usePostPhaseEditor(
         ownExportRef.current = { baseJobId: exportSource.jobId, revision: carried };
       }
       if (!result.ok && clip) {
+        if (result.stopped) return refusal("pictures_stopped");
         return result.staleRevision ? refusal("stale_revision") : refusalOf(result.status ?? 500, { message: result.message });
       }
       if (!result.ok) {

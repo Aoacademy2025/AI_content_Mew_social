@@ -20,7 +20,7 @@ import type { ProjectStylePack } from "./project-style-pack";
 import type { SUBTITLE_DRAFT_RESTORE_COPY } from "./subtitle-draft-storage";
 import type { V2Caption, V2CardLen, V2CardOverrides, V2SubConfig } from "./subtitle-style";
 import type { LogoOverlayEditor } from "./useLogoOverlayEditor";
-import type { PostPhaseEditor, WindowEdit } from "./usePostPhaseEditor";
+import type { ClipWorkParts, PostPhaseEditor, WindowEdit } from "./usePostPhaseEditor";
 import type { useV2Project } from "./useV2Project";
 
 // ── Rows, pictures, words ──────────────────────────────────────────────────
@@ -422,6 +422,13 @@ export type DetailedClipSession = ClipSessionFromHook & {
    * or `conflict` waits for an answer.
    */
   change: (run: (editor: PostPhaseEditor) => unknown) => boolean;
+  /**
+   * What a hand had moved and let go of goes back. Also while `conflict` waits for an answer, where nothing else can be
+   * changed: the version of this page is without it then. False: it cannot now, and is to be asked for again.
+   */
+  takeBack: (parts: ClipWorkParts) => boolean;
+  /** A picture was chosen that the clip cannot take now. A press on its way makes no file without it (`pictures_stopped`). */
+  pictureWaits: () => void;
   /** Null: there is one version. */
   conflict: ClipConflict | null;
   /** Why no AI picture can be made for this clip, in the server's words. Null: it can, or nobody said why not. */

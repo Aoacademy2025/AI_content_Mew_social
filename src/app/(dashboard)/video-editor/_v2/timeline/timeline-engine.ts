@@ -195,7 +195,9 @@ export function createTimelineEngine(first: DetailedClipSession) {
     now,
     put: (back) => atOnce(() => session.change((editor) => editor.putWork(workOf(back)))),
     putSoon: (back) => {
-      if (session.change((editor) => editor.putWork(workOf(back)))) back.forEach((was, name) => onTheWay.set(name, was));
+      if (!session.takeBack(workOf(back))) return false;
+      back.forEach((was, name) => onTheWay.set(name, was));
+      return true;
     },
     tell: () => { if (arriving) untold = true; else set({}); },
   });
@@ -305,10 +307,12 @@ export function createTimelineEngine(first: DetailedClipSession) {
 
   // ── What is chosen ──
   const select = (selection: TimelineSelection | null) => {
+    const card = view && cardOf(view.rows, selection);
+    // A card that is not there: nothing happens. Null is what takes the choice away.
+    if (selection && !card) return;
     pointer.end();
     history.rest();
-    const card = view && cardOf(view.rows, selection);
-    set({ selection: card ? selection : null, ...(card && TAB_OF[selection!.row] ? { tab: TAB_OF[selection!.row] } : {}) });
+    set({ selection, ...(card && TAB_OF[selection!.row] ? { tab: TAB_OF[selection!.row] } : {}) });
     if (card && (clock.now() < card.startMs || clock.now() >= card.endMs)) seek(card.startMs ? card.startMs + 20 : 0);
   };
   type Wish = PanelWish extends infer One ? One extends { turn: number } ? Omit<One, "turn"> : never : never;
@@ -408,13 +412,13 @@ export function createTimelineEngine(first: DetailedClipSession) {
   const remember = (file: PictureFile) => {
     if (!desk.files.some(({ src }) => src === file.src)) set({ files: [...desk.files, file] });
   };
-  /** Gives it to the clip, or keeps it until the clip can take it. */
+  /** Gives it to the clip, or keeps it until the clip can take it: behind the ones that wait already, also when it is for
+   *  the same place. Each is a step of its own, and of what waits the last one shows (`withKept`). */
   const giveOrKeep = (places: KeptPictures["places"], give: () => unknown) => {
-    const others = desk.kept.filter((one) => !one.places.some(({ index }) => places.some((place) => place.index === index)));
-    if (others.length !== desk.kept.length) set({ kept: others });
-    if (canTake() && act(give)) return;
+    if (!desk.kept.length && canTake() && act(give)) return;
     pointer.end();
     set({ kept: [...desk.kept, { places, give, steps: history.steps() }], keptAgain: [] });
+    session.pictureWaits();
   };
   let giving = false;
   const giveKept = () => {
@@ -423,8 +427,10 @@ export function createTimelineEngine(first: DetailedClipSession) {
     try {
       for (const one of desk.kept) {
         if (!canTake()) return;
+        const { keptAgain } = desk;
         if (!one.places.every(({ index }) => session.windows.some((window) => window.index === index)) || act(one.give)) {
-          set({ kept: desk.kept.filter((other) => other !== one) });
+          // What was undone meanwhile can still be done again: this is no new change of the person.
+          set({ kept: desk.kept.filter((other) => other !== one), keptAgain });
         } else return;
       }
     } finally {
@@ -685,6 +691,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
     settle() {
       if (untold) { untold = false; set({}); }
       if (desk.selection && view && !cardOf(view.rows, desk.selection)) set({ selection: null });
+      history.giveBack();
       clock.bound();
       clock.follow(session.player);
       if (session.player.playing && !wasPlaying) {
@@ -720,7 +727,9 @@ export function createTimelineEngine(first: DetailedClipSession) {
       pointer.end();
       if (history.forth()) { history.redo(); return; }
       const next = desk.keptAgain.at(-1);
-      if (next) set({ keptAgain: desk.keptAgain.slice(0, -1), kept: [...desk.kept, { ...next, steps: history.steps() }] });
+      if (!next) return;
+      set({ keptAgain: desk.keptAgain.slice(0, -1), kept: [...desk.kept, { ...next, steps: history.steps() }] });
+      session.pictureWaits();
     },
 
     select,

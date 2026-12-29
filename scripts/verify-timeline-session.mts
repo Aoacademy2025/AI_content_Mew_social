@@ -111,6 +111,80 @@ check("a file is asked for before this window knows of the other one: it finds o
   await close();
 });
 
+/** A hand holds the headline somewhere else when the page finds out that another window has saved. */
+async function heldInConflict(answer?: (clip: StudioClip) => StudioClip["answer"]) {
+  const clip = await studio.clip(CLIP);
+  const opened = await visit(clip, { netErrors: true, ...(answer && { answer: answer(clip) }) });
+  const { page } = opened;
+  const place = (of = page) => act(of, ({ headline: { value } }) => value.topPercent);
+  const before = await place();
+  await elsewhere(clip, async (other) => {
+    await act(other, (model) => model.headline.set({ headline: "ของอีกหน้าต่าง", enabled: true, topPercent: 30 }));
+    await saved(other);
+  });
+  await act(page, (model) => { model.drag.start(); model.headline.set({ topPercent: 42 }); });
+  await until(page, () => window.model.conflict !== null);
+  assert.deepEqual([await place(), before === 42 || before === 30], [42, false]);
+  return { clip, before, place, ...opened };
+}
+const letGo = (page: Page) => act(page, ({ drag }) => drag.cancel());
+check("a hand lets go while two versions wait for an answer: its movement is gone from this one, here, on the server and after a reload", async () => {
+  const { clip, page, before, place, close } = await heldInConflict();
+  await letGo(page);
+  assert.equal(await place(), before);
+  // Also when the page is opened anew before the answer.
+  page.on("dialog", (dialog) => void dialog.accept().catch(() => {}));
+  await page.reload();
+  await until(page, () => window.model?.conflict != null);
+  await act(page, ({ conflict }) => conflict!.keepMine());
+  await until(page, () => window.model.conflict === null);
+  await ready(page);
+  await saved(page);
+  assert.deepEqual([await place(), await elsewhere(clip, place)], [before, before]);
+  await close();
+});
+check("the same, and \"mine\" is chosen: only what was there before the hand is saved, and no step is left of it", async () => {
+  const patched: unknown[] = [];
+  const { clip, page, before, place, close } = await heldInConflict((clip) => (request) => {
+    if (request.method === "PATCH") patched.push((request.body as { draft?: { headlineHook?: { topPercent?: number } } }).draft?.headlineHook?.topPercent);
+    return clip.answer(request);
+  });
+  await letGo(page);
+  patched.length = 0;
+  await act(page, ({ conflict }) => conflict!.keepMine());
+  await until(page, () => window.model.conflict === null);
+  await saved(page);
+  assert.deepEqual([await place(), await elsewhere(clip, place), await act(page, ({ history }) => history.undo.available)], [before, before, false]);
+  assert.equal(patched.length, 1);
+  assert.ok(patched[0] === undefined || patched[0] === before, `the movement was sent: ${patched[0]}`);
+  await close();
+});
+check("the same, and the answer is on its way already: it goes back as soon as it can; the newest version stays as the other window has it", async () => {
+  let hold: Promise<void> | null = null;
+  let go = () => {};
+  const mine = await heldInConflict((clip) => async (request) => {
+    if (request.method === "PATCH") await hold;
+    return clip.answer(request);
+  });
+  hold = new Promise((done) => { go = done; });
+  await act(mine.page, ({ conflict }) => void conflict!.keepMine());
+  await until(mine.page, () => window.model.conflict?.busy != null);
+  await letGo(mine.page);
+  go();
+  await until(mine.page, () => window.model.conflict === null);
+  await saved(mine.page);
+  assert.deepEqual([await mine.place(), await elsewhere(mine.clip, mine.place), await act(mine.page, ({ history }) => history.undo.available)], [mine.before, mine.before, false]);
+  await mine.close();
+
+  const theirs = await heldInConflict();
+  await letGo(theirs.page);
+  await act(theirs.page, ({ conflict }) => conflict!.takeNewest());
+  await until(theirs.page, () => window.model.conflict === null);
+  await saved(theirs.page);
+  assert.deepEqual([await theirs.place(), await elsewhere(theirs.clip, theirs.place), await act(theirs.page, ({ history }) => history.undo.available)], [30, 30, false]);
+  await theirs.close();
+});
+
 check("two versions are asked about already when the clip is opened, and the clip opens after the answer", async () => {
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip, { netErrors: true });
@@ -298,6 +372,49 @@ check("the server took it and its answer was lost: this page knows its own work 
   await close();
 });
 
+/** One headline is written, the server takes it, and neither its answer nor the look at what is there comes back. */
+async function lostAnswer() {
+  const clip = await studio.clip(CLIP);
+  const revision = async () => (await studio.prisma.editorProject.findUniqueOrThrow({ where: { id: clip.id } })).draftRevision;
+  let lost = false;
+  const { page, close } = await visit(clip, { netErrors: true, answer: async (request) => {
+    const answer = await clip.answer(request);
+    return lost && request.path === `/api/editor-projects/${clip.id}` ? "cut" : answer;
+  } });
+  const before = await revision();
+  lost = true;
+  await headline(page, "ถึงแล้วแต่ไม่รู้");
+  await until(page, () => window.clip.project.saveStatus === "error");
+  assert.equal(await revision(), before + 1, "it did get there");
+  const netIsBack = () => { lost = false; };
+  return { clip, page, close, revision, before, netIsBack };
+}
+check("the answer and the look at the server were both lost, and nothing was typed since: one edit stays one version", async () => {
+  const { clip, page, close, revision, before, netIsBack } = await lostAnswer();
+  netIsBack();
+  await saved(page);
+  // Longer than a save waits.
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 2_500)));
+  assert.deepEqual([await revision() - before, await act(page, ({ save, conflict }) => [save.state, conflict])], [1, ["saved", null]]);
+  // The page has the server's version as its own: the next edit goes on from there.
+  await headline(page, "เขียนต่อ");
+  await saved(page);
+  assert.equal(await act(page, ({ conflict }) => conflict), null);
+  assert.equal(await elsewhere(clip, (other) => act(other, (model) => model.headline.value.headline)), "เขียนต่อ");
+  await close();
+});
+check("both were lost, and another window wrote before this one tries again: the person is asked, and the other's is not written over", async () => {
+  const { clip, page, close, revision, before, netIsBack } = await lostAnswer();
+  await elsewhere(clip, async (other) => { await headline(other, "ของอีกหน้าต่าง"); await saved(other); });
+  const theirs = await revision();
+  assert.equal(theirs, before + 2);
+  netIsBack();
+  await until(page, () => window.model.conflict !== null);
+  assert.equal(await revision(), theirs);
+  assert.equal(await elsewhere(clip, (other) => act(other, (model) => model.headline.value.headline)), "ของอีกหน้าต่าง");
+  await close();
+});
+
 check("another window changed the project while there was no net: asked when the net is back, not before", async () => {
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip, { netErrors: true });
@@ -400,6 +517,84 @@ check("pictures go in for nothing: the job says so, settings rest, another choic
   await close();
 });
 
+/** One picture is on its way into the clip, on the way to a file, and stays there until `clip.go()`. */
+async function goingIn(options?: { netErrors?: boolean }) {
+  const clip = await studio.clip(CLIP);
+  const opened = await visit(clip, options);
+  const one = await stock(opened.page, clip, 0);
+  await saved(opened.page);
+  clip.rest();
+  await press(opened.page);
+  await until(opened.page, () => window.clip.puttingPicturesIn);
+  return { clip, one, ...opened };
+}
+const CHANGED = "มีการแก้คลิป เริ่มส่งออกใหม่ได้เลย";
+const waiting = async (clip: StudioClip) => (await clip.draft())!.windowEdits.map(({ index, src }) => [index, src]);
+check("a picture is chosen while others go in: those are in, no file is made, the choice stays, and the next press takes it along", async () => {
+  const { clip, page, one, close } = await goingIn();
+  const two = await stock(page, clip, 1, "tips");
+  clip.go();
+  await until(page, () => window.model.exporting.state.step !== "pictures");
+  await saved(page);
+  assert.deepEqual(await exporting(page), { step: "ask", note: CHANGED });
+  assert.deepEqual([(await clip.jobs("export")).length, clip.burns().length], [0, 0]);
+  assert.deepEqual([(await clip.windowsInClip())[0]!.src, await pictureAt(page, 1), await waiting(clip)], [one, two, [[1, two]]]);
+  await press(page);
+  await step(page, "ready");
+  assert.deepEqual([clip.burns().length, (await clip.windowsInClip())[1]!.src], [1, two]);
+  await close();
+});
+
+check("a picture is chosen while the last words before the file are saved: no file without it either", async () => {
+  const clip = await studio.clip(CLIP);
+  let hold: Promise<void> | null = null;
+  const { page, requests, close } = await visit(clip, { answer: async (request) => {
+    if (request.method === "PUT") await hold;
+    return clip.answer(request);
+  } });
+  let go = () => {};
+  hold = new Promise((done) => { go = done; });
+  await type(page, 0, "คำสุดท้าย");
+  await press(page);
+  await until(page, () => window.clip.save === "saving");
+  while (!requests.some(({ method }) => method === "PUT")) await page.evaluate(() => new Promise((done) => setTimeout(done, 20)));
+  const src = await stock(page, clip, 1);
+  assert.equal(await pictureAt(page, 1), src);
+  go();
+  await step(page, "ask");
+  await saved(page);
+  assert.deepEqual([await exporting(page), clip.burns().length, (await clip.jobs("export")).length, await waiting(clip)], [{ step: "ask", note: CHANGED }, 0, 0, [[1, src]]]);
+  await close();
+});
+
+check("pictures are chosen one over the other while others go in: each place keeps its own, and undo goes back choice by choice", async () => {
+  const { clip, page, close } = await goingIn();
+  const shown = async () => (await seen(page)).windows.slice(1, 3).map(({ src }) => src);
+  const first = await shown();
+  const again = (await pictureAt(page, 4))!;
+  const both = (src: string) => act(page, ({ picture }, file) => picture.change([1, 2].map((windowIndex) => ({ windowIndex, change: { src: file, stillImage: false, clipDuration: 3 } }))), src);
+  await both(again);
+  const other = await stock(page, clip, 1, "tips");
+  assert.deepEqual(await shown(), [other, again]);
+  await undo(page);
+  assert.deepEqual(await shown(), [again, again]);
+  await undo(page);
+  assert.deepEqual(await shown(), first);
+  await redo(page);
+  await redo(page);
+  assert.deepEqual(await shown(), [other, again]);
+  clip.go();
+  await until(page, () => !window.clip.puttingPicturesIn);
+  await saved(page);
+  assert.deepEqual([await shown(), await waiting(clip)], [[other, again], [[1, other], [2, again]]]);
+  await undo(page);
+  assert.deepEqual(await shown(), [again, again]);
+  await undo(page);
+  await saved(page);
+  assert.deepEqual([await shown(), await waiting(clip)], [first, []]);
+  await close();
+});
+
 check("the session of the clip pages does not ask for it: their jobs are as they were", async () => {
   const clip = await studio.clip(CLIP);
   const opened = await visit(clip, { open: false });
@@ -450,6 +645,27 @@ check("the hour is full: nothing is charged, the pictures stay chosen and saved,
   await press(page);
   await step(page, "ready");
   assert.equal(clip.burns().length, 1);
+  await close();
+});
+
+check("the hour is full and only the way from picture to picture was changed: said just the same, until that is taken back", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip, { netErrors: true });
+  for (let time = 0; time < RERENDER_SKIP_RATE_PER_HOUR; time += 1) tryConsumeRerenderRate(clip.userId);
+  await act(page, ({ picture }) => picture.transitionDefault.set("cut"));
+  await saved(page);
+  await page.evaluate(() => {
+    const seen: string[] = Object.assign(window, { boxes: [] as string[] }).boxes;
+    const look = () => { const { step } = window.model.exporting.state; if (seen.at(-1) !== step) seen.push(step); requestAnimationFrame(look); };
+    look();
+  });
+  await press(page);
+  await step(page, "pictures-later");
+  assert.deepEqual(await page.evaluate(() => (window as unknown as { boxes: string[] }).boxes), ["ask", "pictures", "pictures-later"], "it says all along what it does");
+  await act(page, ({ exporting: box }) => box.close());
+  assert.deepEqual([await noticeIds(page), (await clip.draft())!.brollTransition, (await clip.jobs("create")).length, clip.burns().length], [["pictures-later"], "cut", 1, 0]);
+  await undo(page);
+  assert.deepEqual([await noticeIds(page), (await exporting(page)).step], [[], "ask"]);
   await close();
 });
 

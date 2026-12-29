@@ -27,7 +27,7 @@ import { PICTURE_KEYS, webPendingWindowEdits } from "./pending-edit-view";
 import { PICTURES_DRAFT_RESTORE_COPY, SUBTITLE_DRAFT_RESTORE_COPY } from "./subtitle-draft-storage";
 import { enforceV2ExportCardLineBudget, restyleSubtitles, type V2Caption } from "./subtitle-style";
 import { usePendingEditDraft } from "./usePendingEditDraft";
-import { usePostPhaseEditor, type PostPhaseEditor, type WindowEdit } from "./usePostPhaseEditor";
+import { usePostPhaseEditor, type ClipWorkParts, type PostPhaseEditor, type WindowEdit } from "./usePostPhaseEditor";
 import { useV2Job } from "./useV2Job";
 import { useV2Project } from "./useV2Project";
 
@@ -156,6 +156,7 @@ const NO_NET = {
 
 const failed: ClipExportResult = { ok: false, code: "failed", message: null };
 const changedElsewhere: ClipExportResult = { ok: false, code: "stale_revision", message: null };
+const stopped: ClipExportResult = { ok: false, code: "pictures_stopped", message: null };
 const nothingToDo = () => {};
 
 type BaseWindow = { src?: unknown; start?: unknown; end?: unknown; keyword?: unknown; stillImage?: boolean; provider?: string; motionTemplate?: unknown };
@@ -282,6 +283,8 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
   const runRef = useRef<{ changes: number; result: Promise<ClipExportResult> } | null>(null);
   /** The running press follows its pictures with the file. "No longer" when the person changed something. */
   const thenFileRef = useRef<"as asked" | "no longer" | null>(null);
+  /** A picture was chosen that the running press does not have. */
+  const chosenSinceRef = useRef(false);
   const afterPicturesRef = useRef<(() => void) | null>(null);
   /** A press makes its file of the pictures that were there. One that comes meanwhile waits until its end. */
   const filingRef = useRef(false);
@@ -302,6 +305,8 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
   const editor = usePostPhaseEditor(job, p.mode === "script" ? p.script : "", {
     ...editorProps,
     onExportJob: async (input) => {
+      // The last moment before the file is asked for.
+      if (chosenSinceRef.current) return { ok: false, stopped: true };
       const revision = detailed ? p.confirmedProjectRevision() : null;
       const result = await clipJob.submitExport({ ...input, ...(revision === null ? {} : { expectedProjectRevision: revision }) });
       if (result.ok && result.jobId) {
@@ -481,12 +486,15 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
     /** Everything that is in the file goes through here. `false`: nothing was changed. */
     const changed = (run: (editor: PostPhaseEditor) => unknown): boolean => {
       if (latest.current.status !== "ready" || inConflict() || run(latest.current.editor) === false) return false;
-      changesRef.current += 1;
-      setChanges(changesRef.current);
-      if (latest.current.editor.thenMakeFile) makeNoFile();
+      count();
       return true;
     };
     const change = (run: (editor: PostPhaseEditor) => unknown) => { changed(run); };
+    const count = () => {
+      changesRef.current += 1;
+      setChanges(changesRef.current);
+      if (latest.current.editor.thenMakeFile) makeNoFile();
+    };
 
     /** The first picture of a window as a change, or null when the clip shows it by itself. */
     const firstPictureOf = (index: number, made: KnownFirst | undefined, waits: PendingWindowMedia | undefined): WindowEdit | "gone" | null => {
@@ -527,18 +535,20 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
       // A change that was found again after a reload may be on its way, with newer pictures behind it.
       for (let round = 0; picturesWait(); round += 1) {
         if (round === 3) return failed;
+        if (chosenSinceRef.current) return stopped;
         thenFileRef.current = "as asked";
         const refused = await latest.current.editor.putPicturesIn();
         await rendered();
         if (refused) return refused;
-        if (thenFileRef.current !== "as asked") return { ok: false, code: "pictures_stopped", message: null };
+        if (thenFileRef.current !== "as asked" || chosenSinceRef.current) return stopped;
         const unsaved = await projectNotSaved();
         if (unsaved) return unsaved;
       }
-      return await latest.current.editor.exportVideo(true) ?? failed;
+      return chosenSinceRef.current ? stopped : await latest.current.editor.exportVideo(true) ?? failed;
     };
     const press = async (): Promise<ClipExportResult> => {
       filingRef.current = true;
+      chosenSinceRef.current = false;
       try {
         let result = await make();
         await rendered();
@@ -557,6 +567,7 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
       } finally {
         filingRef.current = false;
         thenFileRef.current = null;
+        chosenSinceRef.current = false;
         if (latest.current.editor.thenMakeFile && !latest.current.editor.applyingWindows) latest.current.editor.setThenMakeFile(false);
         runRef.current = null;
       }
@@ -564,6 +575,19 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
 
     return {
       changed,
+      takeBack(parts: ClipWorkParts): boolean {
+        const putBack = () => latest.current.editor.putWork(parts);
+        if (!inConflict()) return changed(putBack);
+        if (latest.current.status !== "ready" || !latest.current.p.takeBackInConflict(putBack)) return false;
+        count();
+        return true;
+      },
+      pictureWaits() {
+        if (!runRef.current) return;
+        chosenSinceRef.current = true;
+        // A press after this is about something else than the one that runs.
+        count();
+      },
       keepMine: async () => {
         await latest.current.p.chooseLocalProjectDraft();
         await rendered();
@@ -760,5 +784,8 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
     exportNow: actions.exportNow,
   };
   if (!detailed) return session;
-  return { ...session, project: p, editor, change: actions.changed, conflict, aiPictureReason: job.sceneRerollCapability?.message ?? null };
+  return {
+    ...session, project: p, editor, change: actions.changed, takeBack: actions.takeBack, pictureWaits: actions.pictureWaits, conflict,
+    aiPictureReason: job.sceneRerollCapability?.message ?? null,
+  };
 }

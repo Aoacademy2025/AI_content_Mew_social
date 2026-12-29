@@ -18,6 +18,7 @@ function download(url: string, name: string) {
 }
 
 const FAILED = "ทำไฟล์ไม่ได้ ลองอีกครั้งนะ";
+const CHANGED: TimelineExportState = { step: "ask", note: "มีการแก้คลิป เริ่มส่งออกใหม่ได้เลย" };
 type Refused = Extract<ClipExportResult, { ok: false }>;
 
 function refusedState({ code, message, captionIndex }: Refused, { model, session }: TimelineExportInput): TimelineExportState {
@@ -29,7 +30,7 @@ function refusedState({ code, message, captionIndex }: Refused, { model, session
       return card ? { step: "empty-caption", cardId: card.id } : { step: "ask", note: null };
     }
     case "stale_revision": return { step: "ask", note: "คลิปนี้ถูกแก้จากที่อื่น ดูแล้วกดอีกครั้ง" };
-    case "pictures_stopped": return { step: "ask", note: "มีการแก้คลิป เริ่มส่งออกใหม่ได้เลย" };
+    case "pictures_stopped": return CHANGED;
     default: return { step: "failed", words: message ?? (session.offline ? "ไม่มีเน็ต ลองอีกครั้งเมื่อเน็ตกลับมา" : FAILED), plans: code === "forbidden" };
   }
 }
@@ -42,11 +43,13 @@ export const useTimelineExport: UseTimelineExport = (input) => {
   const [asking, setAsking] = useState(false);
   /** `changes`: what the person had changed by then. After another change it says nothing of the clip any more. */
   const [answer, setAnswer] = useState<{ given: { jobId: string } | TimelineExportState; changes: number } | null>(null);
-  const waits = session.windows.some(({ edit }) => edit);
+  // Also another way from picture to picture, and a picture the clip has not taken yet.
+  const waits = (session.editor?.pendingBrollEditCount ?? 0) > 0 || session.windows.some(({ edit }) => edit);
   const { latestFile, puttingPicturesIn, changes: changesNow, name, expiringGrant } = session;
   // A refusal is over when nothing waits any more, whichever way that came about, any other when something was changed.
-  // It does not come back when that is undone.
-  if (answer && "step" in answer.given && (answer.given.step === "pictures-later" ? !waits : answer.changes !== changesNow)) setAnswer(null);
+  // It does not come back when that is undone. That something was changed stays true.
+  if (answer && "step" in answer.given && answer.given !== CHANGED
+    && (answer.given.step === "pictures-later" ? !waits : answer.changes !== changesNow)) setAnswer(null);
 
   const state = useMemo((): TimelineExportState => {
     if (puttingPicturesIn) return { step: "pictures" };
@@ -60,7 +63,7 @@ export const useTimelineExport: UseTimelineExport = (input) => {
     if (latestFile.state === "failed" || !latestFile.videoUrl) {
       return { step: "failed", words: latestFile.message ?? FAILED, plans: latestFile.errorCode === "duration_exceeded" };
     }
-    if (changes !== changesNow) return { step: "ask", note: "มีการแก้คลิป เริ่มส่งออกใหม่ได้เลย" };
+    if (changes !== changesNow) return CHANGED;
     const { videoUrl } = latestFile;
     return {
       step: "ready", again: () => download(videoUrl, `${name || "clip"}.mp4`), tiktokSound: null, schedulePost: null,

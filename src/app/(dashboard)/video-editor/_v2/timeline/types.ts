@@ -47,7 +47,7 @@ import type {
 } from "../clip-session-types";
 import type { V2Caption, V2CardLen, V2CardOverrides, V2SubConfig } from "../subtitle-style";
 import type { LogoOverlayEditor } from "../useLogoOverlayEditor";
-import type { WindowEdit } from "../usePostPhaseEditor";
+import type { PostPhaseEditor, WindowEdit } from "../usePostPhaseEditor";
 
 // ── Small shared things ────────────────────────────────────────────────────
 
@@ -813,7 +813,10 @@ export type TimelineExportInput = {
     | "projectId" | "accountId" | "name" | "baseJobId" | "latestFile" | "changes" | "exportNow" | "thenMakeFile"
     | "setThenMakeFile" | "afterPicturesAreIn" | "puttingPicturesIn" | "windows" | "agentChanges" | "captions" | "expiringGrant"
     | "offline" | "saveNow"
-  >;
+  > & {
+    /** Pictures the clip has not taken, and another way from picture to picture: they go in before the file. */
+    editor?: Pick<PostPhaseEditor, "pendingBrollEditCount">;
+  };
   model: Omit<TimelineEditorModel, "exporting">;
   withoutMusicToo: Switch | null;
   /** "ทำไฟล์ให้เลย" was chosen when the clip was ordered. `done` puts the wish away: it counts once. */

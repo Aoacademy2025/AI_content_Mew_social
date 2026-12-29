@@ -61,19 +61,22 @@ export function changedParts(before: WorkPart, after: WorkPart): WorkPart {
 type Step = { was: WorkPart; same: string | null };
 
 /**
- * `now` is always the clip as it is at that moment. `put` puts parts into it and says whether it did; `putSoon` may be
- * called while the page is being drawn, and `now` has them at once all the same. `tell`: another thing can be undone or redone.
+ * `now` is always the clip as it is at that moment. `put` puts parts into it and says whether it did; `putSoon` too, and it
+ * may be called while the page is being drawn: `now` has them at once all the same. `tell`: another thing can be undone or redone.
  */
 export function createTimelineHistory({ now, put, putSoon, tell }: {
   now: () => WorkPart;
   put: (parts: WorkPart) => boolean;
-  putSoon: (parts: WorkPart) => void;
+  putSoon: (parts: WorkPart) => boolean;
   tell: () => void;
 }) {
+  type Hand = Map<PartName, { was: unknown; mine: unknown }>;
   let past: Step[] = [];
   let future: Step[] = [];
   /** What the hand that moves something has changed until now. Null: nothing is moved. */
-  let hand: Map<PartName, { was: unknown; mine: unknown }> | null = null;
+  let hand: Hand | null = null;
+  /** What it had moved and let go of, while the clip could not take it back. */
+  let owed: Hand | null = null;
   let typing: string | null = null;
 
   const push = (was: WorkPart, same: string | null = null) => {
@@ -93,13 +96,18 @@ export function createTimelineHistory({ now, put, putSoon, tell }: {
     push(was);
     tell();
   };
-  /** Takes back what the hand has done, and nothing else: another change of the same part stays. */
-  const letGo = () => {
+  /** Takes back what the hand has done, and nothing else: another change of the same part stays. False: not possible now. */
+  const takeBack = (from: Hand): boolean => {
     const parts = now();
-    const back: WorkPart = new Map([...(hand ?? [])]
+    const back: WorkPart = new Map([...from]
       .filter(([name, { mine }]) => samePart(name, mine, parts.get(name))).map(([name, { was }]) => [name, was]));
+    return ![...back].some(([name, was]) => !samePart(name, was, parts.get(name))) || putSoon(back);
+  };
+  const letGo = () => {
+    const from = hand;
     hand = null;
-    if ([...back].some(([name, was]) => !samePart(name, was, parts.get(name)))) putSoon(back);
+    // What an earlier hand still has to give back was there before this one took hold.
+    if (from && !takeBack(from)) owed = new Map([...from, ...(owed ?? [])]);
   };
   /** Without the steps that hold one of these parts, and without what stands on them. The nearest one is the last. */
   const without = (steps: Step[], broken: Iterable<PartName>): Step[] => {
@@ -157,6 +165,13 @@ export function createTimelineHistory({ now, put, putSoon, tell }: {
     },
     /** Another card or tool was touched: what is typed next is a step of its own. */
     rest: () => { typing = null; },
+    /** The clip was drawn anew: perhaps it can take back now what a hand has let go of. */
+    giveBack: () => {
+      const from = owed;
+      if (!from) return;
+      owed = null;
+      if (!takeBack(from)) owed = from;
+    },
     drag: {
       isOn: () => hand !== null,
       /** What a part was when the hand took hold. */
@@ -169,7 +184,7 @@ export function createTimelineHistory({ now, put, putSoon, tell }: {
     foreign: (names: Iterable<PartName>) => {
       const all = [...names];
       if (!all.length) return;
-      all.forEach((name) => hand?.delete(name));
+      all.forEach((name) => { hand?.delete(name); owed?.delete(name); });
       const [before, after] = [past.length, future.length];
       past = without(past, all);
       future = without(future, all);
@@ -180,7 +195,7 @@ export function createTimelineHistory({ now, put, putSoon, tell }: {
       const hasPicture = ({ was }: Step) => [...was.keys()].some(isPicturePart);
       past = past.slice(past.findLastIndex(hasPicture) + 1);
       future = future.slice(future.findLastIndex(hasPicture) + 1);
-      [...(hand?.keys() ?? [])].filter(isPicturePart).forEach((name) => hand?.delete(name));
+      for (const held of [hand, owed]) [...(held?.keys() ?? [])].filter(isPicturePart).forEach((name) => held?.delete(name));
       typing = null;
       tell();
     },
@@ -188,6 +203,7 @@ export function createTimelineHistory({ now, put, putSoon, tell }: {
       past = [];
       future = [];
       hand = null;
+      owed = null;
       typing = null;
       tell();
     },
