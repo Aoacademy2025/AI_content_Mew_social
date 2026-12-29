@@ -158,21 +158,16 @@ export type UseClipHistory = (session: ClipSession) => ClipHistory;
 /** กำลังบันทึก / บันทึกแล้ว / ยังไม่ได้บันทึก */
 export type SaveSignProps = { save: ClipSaveState };
 
-/** "เปลี่ยนภาพ" of one row that has a picture of its own. Searches when it is mounted, not before. */
+/** "เปลี่ยนภาพ" of one row that has a picture of its own. Searches when it is mounted, not before. What is chosen goes to
+ *  the clip through the page (`useGivePictures`), also when the picker is closed by then. */
 export type PicturePickerProps = {
   /** An attempt to make an AI picture is kept per account, project and window. */
   accountId: string | null;
   projectId: string;
-  /** `videoJobId` of the generate route. */
-  baseJobId: string;
   row: ClipRow;
   window: ClipWindow;
   search: ClipSession["pictureSearch"];
   rights: Pick<ClipRights, "ownFile" | "aiPicture">;
-  /** False: not now. It is given again when the clip can take it (`useGivePictures`). */
-  onChange: (choice: PictureChoice) => boolean;
-  /** After an AI picture was made: what the answer says is left. */
-  onAiPictureLeft: (left: Pick<AiPictureRight, "balance" | "allowanceLeft">) => void;
   onClose: () => void;
 };
 

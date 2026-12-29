@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
+import { clipOf, settleAiOrders } from "@/lib/ai-picture-orders";
 import { isStillBroll } from "@/lib/broll-playback";
 import { HERO_AI_IMAGE_CREDITS } from "@/lib/credit-costs";
 import { customerSentence } from "@/lib/customer-api-error";
@@ -492,6 +493,16 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
     settle();
     return settle;
   });
+
+  // An AI picture is paid for: its order ends only when the server has the picture, waiting for the clip or in it.
+  const { accountId } = p;
+  const onServer = savePictures ? pendingEdit?.draft ?? null : null;
+  useEffect(() => {
+    if (!ready || !savePictures) return;
+    const film = (previewConfig as { bgVideos?: { src?: unknown }[] } | null)?.bgVideos ?? [];
+    const held = new Set([...film.map(({ src }) => src), ...(onServer?.windowEdits ?? []).map(({ src }) => src)]);
+    settleAiOrders(clipOf(accountId, projectId), ({ src }) => held.has(src));
+  }, [accountId, onServer, previewConfig, projectId, ready, savePictures]);
 
   /** Reads project, job and draft again and shows the newest. Words that were not saved stay in this
    *  browser and are offered (`restore`). Of two versions of the project a clip page takes the newest; the detailed

@@ -40,7 +40,8 @@ export function EditClip({ projectId }: { projectId: string }) {
   const history = useClipHistory(session);
   const surface = useMedia("(max-width: 760px)") ? "edit_mobile" : "edit_desktop";
   const file = useClipFile({ session, surface });
-  useGivePictures();
+  const { accountId, baseJobId, setAiPictureLeft } = clip;
+  useGivePictures({ accountId, projectId, baseJobId, windows, setPicture: history.edits.setPicture, setAiPictureLeft });
   const startMs = startMsOf(useSearchParams().get("t"));
   const wentBack = () => { history.startAgain(); session.reload(); };
   return (

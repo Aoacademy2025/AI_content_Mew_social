@@ -59,7 +59,7 @@ export function PicturePicker(props: PicturePickerProps) {
   const field = useRef<HTMLInputElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const note = useRef<HTMLDivElement>(null);
-  const picture = useRowPicture(props, panel);
+  const picture = useRowPicture(props);
   const { pictures, noPictures, work, trouble, stop } = picture;
   const [asking, setAsking] = useState(false);
   /** The picture that has the one Tab stop, and the one that moves. */

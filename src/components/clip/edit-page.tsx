@@ -21,7 +21,7 @@ import type { ClipTool, EditPageProps } from "./clip-props";
 import { EditRows, FrameDots, VoiceNote, keepWriting, type RowActs } from "./edit-row";
 import { SaveSign } from "./edit-save-sign";
 import { useDetailedEdits } from "./use-detailed-edits";
-import { useOrderedPictures, usePicturesUnderWay } from "./use-row-picture";
+import { useLostPictures, useOrderedPictures, usePicturesUnderWay } from "./use-row-picture";
 import "./edit.css";
 
 const FRAME = cn("ve-no-padding pk ed", anuphan.variable, createFonts);
@@ -244,8 +244,9 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
   const opening = status === "loading" || !previewVideoUrl;
   /** Everything but the words waits: it is being opened, or its pictures are being put in. */
   const frozen = status !== "ready" || session.puttingPicturesIn;
-  const underWay = usePicturesUnderWay(session.accountId, projectId);
+  const underWay = usePicturesUnderWay(projectId);
   const ordered = useOrderedPictures(session.accountId, projectId, windows);
+  const lost = useLostPictures(projectId);
   /** A picture has come that is not in the clip yet, so it is not saved either. */
   const pictureWaits = windows.some(({ index }) => underWay.get(index)?.waits);
 
@@ -664,6 +665,15 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
               )}
               {saidElsewhere && <p className="ed-tip" role="alert"><b>คลิปนี้ถูกแก้จากที่อื่น</b> โหลดอันล่าสุดให้แล้ว</p>}
               {session.subtitleNote && <p className="ed-tip">{session.subtitleNote}</p>}
+              {lost.map(({ id, fits, putInto, drop }) => (
+                <section key={id} className="ed-back ed-lost" aria-label="ช่องเดิมของภาพไม่อยู่แล้ว">
+                  <p><b>ช่องเดิมของภาพไม่อยู่แล้ว</b>เก็บภาพไว้ให้แล้ว</p>
+                  <div>
+                    {window_ && mayChange && fits(window_.index) && <button type="button" className="pk-b2" onClick={() => putInto(window_.index)}>ใส่ในช่วงนี้</button>}
+                    <button type="button" className="pk-lk" onClick={drop}>ปิด</button>
+                  </div>
+                </section>
+              ))}
               {session.expiringGrant && <GrantStrip grant={session.expiringGrant} />}
               {agentChanges && draftRevision !== null && (
                 <AiChanges
@@ -680,10 +690,8 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
                   index: now.index, typing: writing, pictures: mayChange, voiceHref, field,
                   picker: choosing && window_ && baseJobId !== null ? (
                     <PicturePicker
-                      key={window_.index} accountId={session.accountId} projectId={projectId} baseJobId={baseJobId} row={now}
-                      window={window_} search={session.pictureSearch} rights={rights}
-                      onChange={(choice) => edits.setPicture(window_.index, choice)}
-                      onAiPictureLeft={session.setAiPictureLeft} onClose={close}
+                      key={window_.index} accountId={session.accountId} projectId={projectId} row={now}
+                      window={window_} search={session.pictureSearch} rights={rights} onClose={close}
                     />
                   ) : null,
                 } : null}

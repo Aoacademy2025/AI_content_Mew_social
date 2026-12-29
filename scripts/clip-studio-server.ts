@@ -406,6 +406,12 @@ export async function openStudio(meanwhile?: Promise<unknown>, { charges = false
         const done = await draftLib.updatePendingEditDraft(userId, root, (waiting) => { edit(waiting); return { ok: true, draft: waiting }; });
         if (!done.ok) throw new Error(`the agent's change was refused: ${done.code}`);
       },
+      /** The same draft after a save of the detailed editor in another browser. */
+      elsewhere: async (edit: (draft: PendingEditDraft) => void) => {
+        const waiting = JSON.parse((await row()).pendingEditJson!) as PendingEditDraft;
+        edit(waiting);
+        await prisma.editorProject.update({ where: { id: project.id }, data: { pendingEditJson: JSON.stringify(waiting), pendingEditRevision: { increment: 1 } } });
+      },
       stock: (tile: string) => newStock(`stock-${userId}-window-pexels-${hex(files += 1)}.mp4`, tile),
       /** The worker takes no job of this person until `go()`. */
       rest: () => { resting.add(userId); },
