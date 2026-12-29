@@ -44,17 +44,16 @@ export const useTimelineExport: UseTimelineExport = (input) => {
   const [answer, setAnswer] = useState<{ given: { jobId: string } | TimelineExportState; changes: number } | null>(null);
   const waits = session.windows.some(({ edit }) => edit);
   const { latestFile, puttingPicturesIn, changes: changesNow, name, expiringGrant } = session;
+  // A refusal is over when nothing waits any more, whichever way that came about, any other when something was changed.
+  // It does not come back when that is undone.
+  if (answer && "step" in answer.given && (answer.given.step === "pictures-later" ? !waits : answer.changes !== changesNow)) setAnswer(null);
 
   const state = useMemo((): TimelineExportState => {
     if (puttingPicturesIn) return { step: "pictures" };
     if (asking) return waits ? { step: "pictures" } : { step: "making", percent: null };
     if (!answer) return { step: "ask", note: null };
     const { given, changes } = answer;
-    if ("step" in given) {
-      // Over when nothing waits any more, whichever way that came about.
-      if (given.step === "pictures-later" ? !waits : changes !== changesNow) return { step: "ask", note: null };
-      return given;
-    }
+    if ("step" in given) return given;
     if (latestFile?.jobId !== given.jobId || latestFile.state === "making") {
       return { step: "making", percent: latestFile?.jobId === given.jobId ? latestFile.percent : null };
     }

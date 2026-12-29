@@ -9,7 +9,6 @@ import {
 } from "@/lib/mcp/video-job";
 import { assertCurrentEditorExportSource } from "@/lib/editor-projects";
 import { validateBrollRerenderRequest } from "@/lib/broll-rerender";
-import { assertMcpRenderFree, McpRenderNotFreeError, webRerenderNotFree } from "@/lib/mcp/render-free";
 import { UNKNOWN_WINDOW_FILE_MESSAGE, windowWithUnknownFile } from "@/lib/own-broll-files.server";
 import { createDurableExportWithStagedLogo } from "@/lib/logo-export.server";
 import {
@@ -493,6 +492,7 @@ export async function enqueueBrollRerender(input: {
   if (await inflightCapReached(user.id)) return refuse(429, "too_many_jobs", TOO_MANY_JOBS_MESSAGE);
 
   if (input.mustBeFree) {
+    const { assertMcpRenderFree, McpRenderNotFreeError, webRerenderNotFree } = await import("@/lib/mcp/render-free");
     const { videoUrl, preview } = parseVideoJobOutput(srcJob.outputJson) ?? {};
     try {
       await assertMcpRenderFree({ userId: user.id, baseVideoUrl: videoUrl, rerender: { sourceConfig: preview?.config as Record<string, unknown> | undefined } });

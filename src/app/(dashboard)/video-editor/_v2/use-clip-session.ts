@@ -135,6 +135,9 @@ const NO_CAPTIONS: V2Caption[] = [];
 const NO_OVERRIDES = {};
 const NO_WINDOWS: ClipWindow[] = [];
 const NO_SPANS: ClipSpan[] = [];
+/** As long as the words of the clip wait (`SUBTITLE_SAVE_RETRY_MS`). */
+const SAVE_AGAIN_MS = [3_000, 10_000, 30_000];
+
 /** Holds the saves while the draft is read again. */
 const READING = {};
 
@@ -245,7 +248,7 @@ function useFirstPictures(projectId: string, ready: boolean, opening: number): R
 }
 
 function useSessionOfClip({ projectId, savePictures = false, detailed = false }: ClipSessionOptions): ClipSessionFromHook | DetailedClipSession {
-  const p = useV2Project({ projectId });
+  const p = useV2Project({ projectId, saveAgainMs: detailed ? SAVE_AGAIN_MS : undefined });
   // Read together with the clip (`readDraft`), not by itself: the draft always fits the job on screen.
   const draft = usePendingEditDraft(p.projectId, null);
   const { reloadPendingEdit, subtitleSave } = draft;

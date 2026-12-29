@@ -528,8 +528,11 @@ const DEFAULT_PROJECT = EDITOR_DEFAULT_DRAFT;
 
 /** `projectId`: the project of this page, for a page that knows it. It counts like the id in the
  *  address: another project is never opened in its place. Read when the page mounts, so another
- *  id needs another mount. */
-export function useV2Project({ projectId: givenProjectId }: { projectId?: string } = {}) {
+ *  id needs another mount.
+ *  `saveAgainMs`: a save nobody answered (no net) is no question for the person. Work goes on, and it is
+ *  sent again by itself after these waits. Only another version that was really seen is a conflict. */
+export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { projectId?: string; saveAgainMs?: readonly number[] } = {}) {
+  const keepsTrying = saveAgainMs !== undefined;
   const [accountId, setAccountId] = useState<string | null>(null);
   // Keep the first client render byte-compatible with SSR. Local/server drafts are
   // applied after mount in ensureServerProject(); reading localStorage here causes
@@ -1378,6 +1381,23 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
   const retryProjectSave = useCallback(() => {
     if (canRunProjectOperation()) setSaveRevision((revision) => revision + 1);
   }, [canRunProjectOperation]);
+  const saveTriesRef = useRef(0);
+  useEffect(() => {
+    if (saveStatus === "saved") saveTriesRef.current = 0;
+    if (!saveAgainMs || saveStatus !== "error") return;
+    const again = () => {
+      saveTriesRef.current += 1;
+      retryProjectSave();
+    };
+    const timer = setTimeout(() => {
+      if (navigator.onLine) again();
+    }, saveAgainMs[Math.min(saveTriesRef.current, saveAgainMs.length - 1)]);
+    window.addEventListener("online", again);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("online", again);
+    };
+  }, [retryProjectSave, saveAgainMs, saveStatus]);
   const mountedRef = useRef(false);
   const currentProjectIdRef = useRef<string | null>(projectId);
   currentProjectIdRef.current = projectId;
@@ -2849,6 +2869,10 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
             return { kind: "saved" };
           }
           if (result.kind === "conflict") {
+            // An earlier try may have got there without an answer. Then the other version is this page's own.
+            if (keepsTrying && decideEditorProjectAutosaveObservation({
+              attempt: snapshot, confirmed: tracker.confirmed, issued: tracker.issued, observed: result.server,
+            }).kind !== "conflict") return { kind: "ambiguous" };
             materializeAutosaveConflict({
               tracker,
               generation,
@@ -2886,6 +2910,7 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
             || tracker.blocked
           ) return { kind: "blocked" };
           if (!observed || !observedProject) {
+            if (keepsTrying) return { kind: "blocked" };
             materializeAutosaveConflict({
               tracker,
               generation,
@@ -2945,6 +2970,7 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
             applyServerProjectMetadata(retryResult.project);
             return { kind: "saved" };
           }
+          if (keepsTrying && retryResult.kind !== "conflict") return { kind: "blocked" };
           materializeAutosaveConflict({
             tracker,
             generation,
@@ -2954,7 +2980,7 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
           return { kind: "blocked" };
         },
         onBlocked: () => {
-          if (!tracker.blocked) {
+          if (!tracker.blocked && !keepsTrying) {
             materializeAutosaveConflict({
               tracker,
               generation,
@@ -2992,7 +3018,7 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
     return () => { clearTimeout(t); };
   }, [mode, projectTitle, script, scriptTargetDurationSec, clipUrl, clipDurationSec, brollSource, voiceEngine, geminiVoiceName, geminiVoiceStyle, voiceId, omniVoiceId, musicTrack, musicTrackKind, bgmVolume, useAvatar, avatarId, avatarEngine,
       targetClipCount, avatarMode, avatarIntroSecs, avatarTailSecs, kieModel, autoMixProviders, mixPreset, brollRegionPreference, brollVisualStyle, logoOverlay, brandSubtitleDefault, layerVisibility, headlineHook, backgroundMusic, ttsSpeedState, tightenState, punchZoomState, clipUrlsState, clipNamesState, presenterFitState, templateIdState, sfxModeState, brollTransitionState, motionThemeIdState, motionMascotState, styleCommunityWindowOverridesState, storyDirectorBriefState, storyBgVideosState, storyOverlaysState, storyVoiceModeState, storyModelTierState, storyMomentCaptionsState, dualTikTokExportState, autoExportAfterPreviewState, projectId, projectReady,
-      acknowledgeAutosaveCandidate, materializeAutosaveConflict, ownsAutosaveLineage, setRecoveryState, saveRevision]);
+      acknowledgeAutosaveCandidate, keepsTrying, materializeAutosaveConflict, ownsAutosaveLineage, setRecoveryState, saveRevision]);
 
   // ข้อมูลอวตาร (ชื่อ + thumbnail) เมื่อมี avatarId — debounce กันยิง HeyGen ทุก keystroke
   useEffect(() => {

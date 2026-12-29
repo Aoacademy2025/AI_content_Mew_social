@@ -579,11 +579,14 @@ export function createTimelineEngine(first: DetailedClipSession) {
       },
     });
   };
+  /** A picture that waits for the clip is saved nowhere yet. */
+  const isSaved = () => session.save === "saved" && !desk.kept.length;
+  const saveNow = async () => await session.saveNow() && !desk.kept.length;
   /** Saves first. When that fails the person says whether to go all the same. */
   const leave = (go: () => void) => {
     pause();
-    if (session.save === "saved") return go();
-    void session.saveNow().then((saved) => {
+    if (isSaved()) return go();
+    void saveNow().then((saved) => {
       if (saved) return go();
       ask({ words: "ออกจากหน้านี้ไหม", more: "งานล่าสุดยังไม่ได้บันทึก", yes: { name: "ออกเลย", run: go }, no: "อยู่ต่อ" });
     });
@@ -746,7 +749,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
     wishDone: () => { if (desk.wish) set({ wish: null }); },
 
     setName: (name: string) => session.setName(name),
-    saveNow: () => session.saveNow(),
+    saveNow,
     setText: (index: number, text: string) => {
       const words = wordsNow();
       if (!words.captions[index] || words.captions[index].text === text) return;

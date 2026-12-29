@@ -215,6 +215,14 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
   });
   useLayoutEffect(() => { engine.settle(); });
   useEffect(() => () => engine.goAway(), [engine]);
+  // Chosen while others go in: only this page knows of it, so the browser asks before it closes.
+  const waits = desk.kept.length > 0;
+  useEffect(() => {
+    if (!waits) return;
+    const stay = (event: BeforeUnloadEvent) => { event.preventDefault(); };
+    addEventListener("beforeunload", stay);
+    return () => removeEventListener("beforeunload", stay);
+  }, [waits]);
   useEffect(() => { if (isReady && rights.music) void engine.songs(); }, [engine, isReady, rights.music]);
 
   const setting = window && ed.brollWindowStyle(window.index);
@@ -248,7 +256,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
     name: session.name,
     setName: engine.setName,
     uploaded,
-    save: { state: session.save, now: engine.saveNow },
+    save: { state: waits && session.save === "saved" ? "unsaved" : session.save, now: engine.saveNow },
     history: { undo: command(engine.undoReason(), engine.undo), redo: command(engine.redoReason(), engine.redo) },
 
     transport: {
