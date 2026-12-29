@@ -192,16 +192,19 @@ function Computer({ model, session, parts }: TimelineEditorProps) {
   ), [PanelRail, Panel, MiddleBar, Timeline, ExportBox, model, layout]);
   const sizes: Record<string, string> = {};
   // One side was dragged: the other one has the rest, and gives way down to its least. The clip never does.
-  const theRest = (side: "list" | "panel") => `minmax(${LIMITS[side].min}px, 1fr)`;
-  if (list.px !== null || panel.px !== null) {
-    sizes["--te-list"] = list.px === null ? theRest("list") : `${list.px}px`;
-    sizes["--te-side"] = panel.px === null ? theRest("panel") : `${panel.px}px`;
+  const theRest = ({ min, max }: typeof list) => `minmax(${min}px, ${max}px)`;
+  const resized = (wide && list.px !== null) || panel.px !== null;
+  if (resized) {
+    sizes["--te-list"] = list.px === null ? theRest(list) : `${list.px}px`;
+    sizes["--te-side"] = panel.px === null ? theRest(panel) : `${panel.px}px`;
   }
   if (timeline.px !== null) sizes["--te-line-h"] = `${timeline.px}px`;
   return (
     <div ref={grid} className="te-grid" data-wide={wide || undefined} style={sizes as CSSProperties}>
       {top}
-      <section className="te-clip" aria-label="คลิป"><ClipStage model={model} session={session} phone={false} /></section>
+      <section className="te-clip" aria-label="คลิป" style={resized ? { minWidth: CLIP_PX.width } : undefined}>
+        <ClipStage model={model} session={session} phone={false} />
+      </section>
       {rest}
     </div>
   );

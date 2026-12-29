@@ -168,6 +168,8 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
     const scroll = viewport.scrollLeft;
     const offset = viewport.getBoundingClientRect().left;
     const now = model.transport.clock.now();
+    const filmEnd = model.transport.durationMs - model.picture.tailHoldMs;
+    const wasHolding = model.transport.playing && now >= filmEnd && model.picture.tailHoldMs > 0;
     if (model.transport.playing) model.transport.pause();
     const item = event.target.closest<HTMLElement>("[data-card-id]");
     const row = item?.dataset.row as TimelineRowId;
@@ -242,6 +244,10 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
             if (item?.hasAttribute("data-band")) model.view.setZoom(revealZoom(axis, model.view.zoom, card));
           }
           else if (phone) seek(x);
+        }
+        // Scrubbing pauses the hold on pointer-down. Resume the film once the red line lands in it.
+        if (wasHolding && !cancel && !edit && (!item || (phone && moved)) && model.transport.clock.now() < filmEnd) {
+          model.transport.toggle();
         }
       },
     };

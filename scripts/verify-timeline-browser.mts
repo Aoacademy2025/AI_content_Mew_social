@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { type Page } from "puppeteer";
 import { contrast, land, shoot } from "./clip-browser-harness.mts";
 import { measureTimeline, openTimelineHarness, TIMELINE_SIZES } from "./timeline-browser-harness.mts";
+import { openTimelineStudio } from "./timeline-studio-harness.mts";
 import { openTimeline } from "./fixtures/timeline-editor";
 
 const { open, check, finish } = await openTimelineHarness({ parts: `
@@ -614,6 +615,49 @@ check("regression: picture drag keeps existing film cells while replacements dec
   await page.mouse.up();
   assert.equal((await calls("drag.cancel")).length, 1);
   assert.deepEqual(await calls("drag.change"), []);
+  await close();
+});
+check("rewinding from the last picture returns playback to the film", async () => {
+  const { studio, visit, act, until } = await openTimelineStudio({ whole: true });
+  const clip = await studio.clip({ lines: ["หนึ่ง", "สอง", "สาม"], durationMs: 6_000 });
+  const { page, close } = await visit(clip, { size: [1280, 720] });
+  await page.$eval(".te-stage-video", el => { (el as HTMLVideoElement).src = "/create/unboxing/small.mp4"; });
+  await until(page, () => window.clip.player.videoRef.current!.readyState >= 2);
+  await act(page, m => { m.picture.setTailHoldMs(3_000); m.view.setZoom(0); });
+  const results = [];
+  for (const action of ["keys", "ruler", "drag", "opening"]) {
+    await act(page, m => { m.transport.pause(); m.transport.seek(5_850); });
+    await act(page, m => m.transport.toggle());
+    await until(page, () => window.model.transport.clock.now() > 6_350 && window.clip.player.videoRef.current!.ended);
+    if (action === "keys") {
+      await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press("ArrowLeft");
+    } else if (action === "opening") {
+      await act(page, m => m.transport.opening.run());
+    } else {
+      const { x, y, width } = await box(page, mayScroll);
+      if (action === "drag") {
+        await page.mouse.move((await box(page, ".tr-line")).left, y + 10);
+        await page.mouse.down();
+        await page.mouse.move(x + width / 2, y + 10, { steps: 4 });
+        await page.mouse.up();
+      } else await page.mouse.click(x + width / 2, y + 10);
+    }
+    await until(page, () => !window.clip.player.videoRef.current!.seeking);
+    const sample = await page.evaluate(async () => {
+      const video = window.clip.player.videoRef.current!;
+      const from = video.currentTime;
+      await new Promise(resolve => setTimeout(resolve, 350));
+      return { from, to: video.currentTime, paused: video.paused, clock: window.model.transport.clock.now() };
+    });
+    if (sample.paused || sample.to < sample.from + .1 || sample.to > (action === "opening" ? 1.5 : 6)
+      || Math.abs(sample.clock - sample.to * 1000) > 250) results.push({ action, ...sample });
+    if (action === "opening") {
+      await until(page, () => !window.model.transport.opening.playing);
+      assert.ok(await act(page, m => !m.transport.playing && m.transport.clock.now() > 6_300));
+    }
+  }
+  assert.deepEqual(results, []);
   await close();
 });
 await finish();

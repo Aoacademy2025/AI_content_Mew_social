@@ -35,7 +35,7 @@ const View = ({ props }) => {
   </div>;
 };`,
 });
-const { studio, harness, check, until, visit, act, saved, choose, undo, redo, texts, addressOf } = await openTimelineStudio({ charges: true });
+const { studio, harness, check, until, visit, act, saved, choose, command, undo, redo, texts, addressOf } = await openTimelineStudio({ charges: true });
 const MUSIC = { ...CLIP, config: { bgmFile: "/music/calm.mp3", bgmVolume: 0.3 } };
 const AUTO = { ...CLIP, draft: { autoExportAfterPreview: true } };
 const file = ".te-file";
@@ -167,6 +167,59 @@ for (const size of TIMELINE_SIZES) check(`export layout and keyboard at ${size[0
   await close();
 });
 
+const PRESENTER = { ...CLIP, preview: {
+  avatarModel: "presenter-1", avatarMode: "bookend", avatarVideoUrl: "/create/tips/small.mp4",
+  compositeBaseUrl: "/create/doodle/small.mp4", avatarIntroSecs: 5, avatarTailSecs: 0,
+} };
+async function placePresenter(page: Page) {
+  await choose(page, "presenter", 0);
+  await command(page, "presenter-place");
+  await page.focus("[data-te-presenter-tool] input[type=range]");
+  await page.keyboard.press("ArrowRight");
+  await page.focus("[data-te-presenter-tool] button:last-child:not([title])");
+  await page.keyboard.press("Enter");
+  await until(page, () => !window.model.presenter?.open);
+}
+
+for (const size of [[1280, 720], [390, 844]] as const) check(`presenter placement retires the last file at ${size[0]}`, async () => {
+  const clip = await studio.clip(PRESENTER);
+  const { page, close } = await screen(clip, size, false, async request => {
+    const reply = await clip.answer(request);
+    if (request.path === "/api/heygen/composite" && reply) {
+      // Like the real composite route, mark its new URL as paid by the original render.
+      const { videoUrl } = reply.body as { videoUrl: string };
+      await studio.prisma.chargedClip.create({ data: { userId: clip.userId, outputUrl: videoUrl } });
+    }
+    return reply;
+  });
+  await act(page, m => m.words.setText(1, "ฝากไว้"));
+  await saved(page);
+  await open(page);
+  await page.click(main);
+  await step(page, "ready");
+  assert.match(await words(page), /ดาวน์โหลดอีกครั้ง/);
+  await page.keyboard.press("Escape");
+  await placePresenter(page);
+  await open(page);
+  assert.doesNotMatch(await words(page), /ดาวน์โหลดอีกครั้ง|ตั้งเวลาโพสต์/);
+  assert.equal(await act(page, m => m.exporting.state.step), "ask");
+  assert.deepEqual(await act(page, m => [m.history.undo.available, m.history.redo.available]), [false, false]);
+  await page.click(main);
+  await step(page, "ready");
+  const files = await downloads(page);
+  assert.equal(files.length, 2);
+  assert.notEqual(files[0][0], files[1][0]);
+  assert.equal((await clip.jobs("export")).length, 2);
+  assert.match((clip.burns()[1] as { videoUrl: string }).videoUrl, /placed-/);
+  await page.keyboard.press("Escape");
+  await act(page, m => m.words.setText(1, "หลังย้าย"));
+  await undo(page);
+  assert.equal((await texts(page))[1], "ฝากไว้");
+  assert.equal(await act(page, m => m.history.undo.available), false);
+  await charged(clip);
+  await close();
+});
+
 check("old editor switches to ExportedView", async () => {
   const clip = await studio.clip(CLIP);
   const { page, close } = await screen(clip, [1440, 900], true);
@@ -223,6 +276,7 @@ check("two exports keep the selected card, time and undo/redo history, even whil
   await redo(page);
   await redo(page);
   assert.deepEqual((await texts(page)).slice(0, 2), ["แมวตัวแรก", "แมวตัวถัดไป"]);
+  assert.equal(await act(page, m => m.exporting.state.step), "ready", "redo restores exactly what was exported");
   await charged(clip);
   await close();
 });
@@ -299,11 +353,12 @@ for (const from of ["handed", "asked", "asked unchanged"]) check("clip page with
     if (from === "asked unchanged") assert.ok(await clip.draft(), "the ordered draft still stands during rendering");
     clip.go();
     await until(page, () => window.model.exporting.handedOver);
-    if (from === "asked unchanged") await until(page, () => window.clip.draftRevision === null && window.model.exporting.state.step === "ready");
+    if (from === "asked unchanged") await until(page, () => window.clip.draftRevision === null);
   }
   await open(page);
-  if (from === "asked unchanged") assert.match(await words(page), /เริ่มดาวน์โหลดแล้ว/);
-  else {
+  // A pending request is handed over once, but without a receipt it cannot be offered again.
+  assert.equal(await act(page, m => m.exporting.state.step), "ask");
+  if (from !== "asked unchanged") {
     assert.equal((await texts(page))[0], "แก้จากหน้าคลิป");
     assert.match(await words(page), /เริ่มส่งออก/);
     assert.equal((await words(page)).includes("มีการแก้คลิป"), from === "asked");
@@ -316,6 +371,65 @@ for (const from of ["handed", "asked", "asked unchanged"]) check("clip page with
   await close();
 });
 
+for (const edit of ["headline", "logo", "music", "look", "placement", "captions", "name", "tail", "picture"]) {
+  check("receipt after another browser edits " + edit, async () => {
+    const clip = await studio.clip(edit === "placement" ? PRESENTER : CLIP);
+    const { page, again, close } = await visit(clip);
+    await observe(page);
+    await start(page);
+    await until(page, () => window.model.exporting.handedOver);
+    await saved(page);
+    await page.evaluate(() => window.__go("/away"));
+    const other = await visit(clip, { film: "desktop" });
+    if (edit === "placement") {
+      const before = await other.page.evaluate(() => window.clip.changes);
+      await placePresenter(other.page);
+      assert.equal(await other.page.evaluate(() => window.clip.changes), before + 1);
+    } else if (edit === "logo") {
+      await act(other.page, m => m.logo.file.upload(new File(["x"], "logo.png", { type: "image/png" })));
+      await until(other.page, () => !!window.model.logo.value);
+    } else await act(other.page, (m, what) => {
+      if (what === "headline") m.headline.set({ enabled: true, headline: "หัวข้อใหม่" });
+      if (what === "music") m.music.set({ track: "/music/calm.mp3", volume: .35 });
+      if (what === "look") m.subtitle.set({ fontSize: 77 });
+      if (what === "captions") m.words.setText(1, "แก้คำ");
+      if (what === "name") m.setName("ชื่อใหม่");
+      if (what === "tail") m.picture.setTailHoldMs(2000);
+      if (what === "picture") m.picture.transitionDefault.set("cut");
+    }, edit);
+    await saved(other.page);
+    const placed = edit === "placement" ? await other.page.evaluate(() => window.clip.editor.baseUrl) : null;
+    if (placed) assert.equal(JSON.parse((await clip.jobs("create"))[0].outputJson!).videoUrl, placed);
+    await other.close();
+    await page.evaluate(url => history.replaceState(null, "", url), addressOf(clip));
+    await again();
+    await until(page, () => window.clip.latestFile?.state === "ready");
+    await saved(page);
+    if (placed) assert.equal(await page.evaluate(() => window.clip.editor.baseUrl), placed, "reloading keeps the saved placement");
+    if (edit === "name") assert.equal(await act(page, m => m.name), "ชื่อใหม่");
+    if (edit === "headline") assert.equal(await act(page, m => m.headline.value.headline), "หัวข้อใหม่");
+    await act(page, m => { m.panel.open("subtitle"); m.view.setZoom(.7); });
+    await open(page);
+    const current = edit === "name";
+    assert.equal(await act(page, m => m.exporting.state.step), current ? "ready" : "ask", edit);
+    assert.equal((await words(page)).includes("ดาวน์โหลดอีกครั้ง"), current);
+    assert.equal((await words(page)).includes("ตั้งเวลาโพสต์"), current);
+    assert.equal((await downloads(page)).length, 1);
+    assert.equal((await clip.jobs("export")).length, 1);
+    if (edit === "headline") {
+      await page.click(main);
+      await step(page, "ready");
+      assert.equal((await clip.jobs("export")).length, 2);
+      const titles = clip.burns().map(burn => (burn as { headlineHook?: { headline: string } }).headlineHook?.headline);
+      assert.notEqual(titles[0], "หัวข้อใหม่");
+      assert.equal(titles[1], "หัวข้อใหม่");
+    }
+    assert.equal((await clip.jobs("broll-rerender")).length, 0);
+    await charged(clip);
+    await close();
+  });
+}
+
 check("a malformed, incomplete or unrelated receipt cannot reopen a handed file", async () => {
   const clip = await studio.clip(CLIP);
   const { page, again, close } = await visit(clip);
@@ -325,7 +439,7 @@ check("a malformed, incomplete or unrelated receipt cannot reopen a handed file"
   await saved(page);
   const [key, raw] = await page.evaluate(() => Object.entries(localStorage).find(([k]) => k.startsWith("timeline-order:"))!);
   const receipt = JSON.parse(raw);
-  for (const broken of ["{", { jobId: receipt.jobId }, { ...receipt, draft: "unknown" }, { ...receipt, jobId: "another" }]) {
+  for (const broken of ["{", { jobId: receipt.jobId }, { jobId: receipt.jobId, draft: null, changed: false }, { ...receipt, fingerprint: "unknown" }, { ...receipt, jobId: "another" }]) {
     await page.evaluate(([k, v]) => localStorage.setItem(k, v), [key, typeof broken === "string" ? broken : JSON.stringify(broken)]);
     await again();
     await open(page);

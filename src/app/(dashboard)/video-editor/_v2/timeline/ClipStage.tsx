@@ -10,6 +10,7 @@ import { StatCardPreview } from "../StatCardPreview";
 import type { V2Caption } from "../subtitle-style";
 import { V2CaptionOverlay } from "../V2CaptionOverlay";
 import type { ClipStageProps } from "./types";
+import { useModalDialog } from "./use-modal-dialog";
 import "./frame.css";
 
 /** The air around subtitle words in their box does not shrink with the clip: draw at this width and scale down. */
@@ -20,7 +21,10 @@ const noop = () => {};
 
 export function ClipStage({ model, session, phone }: ClipStageProps) {
   const previewDone = !phone ? (model.commandPreview.shown?.done ?? null) : null;
-  const locked = Boolean(previewDone);
+  const showPresenterTool = !previewDone && Boolean(model.presenter?.open && model.presenter.given);
+  const locked = Boolean(previewDone) || showPresenterTool;
+  const presenterRef = useRef<HTMLDivElement>(null);
+  useModalDialog({ open: phone && showPresenterTool, dialogRef: presenterRef, onEscape: model.presenter?.close });
 
   const effective = useMemo(() => {
     if (!previewDone) return session;
@@ -104,6 +108,18 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
     }
   }, [locked, model.drag]);
 
+  useEffect(() => {
+    const cancelSubtitle = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || subPointerIdRef.current === null) return;
+      event.preventDefault();
+      subPointerIdRef.current = null;
+      if (subDraggedRef.current) model.drag.cancel();
+      subDraggedRef.current = false;
+    };
+    window.addEventListener("keydown", cancelSubtitle, true);
+    return () => window.removeEventListener("keydown", cancelSubtitle, true);
+  }, [model.drag]);
+
   const handleVerticalPos = useCallback(
     (pos: number) => {
       if (locked) return;
@@ -127,8 +143,6 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
     },
     [model.drag, model.headline, locked],
   );
-
-  const showPresenterTool = !locked && Boolean(model.presenter?.open) && Boolean(model.presenter?.given);
 
   const screen = (
     <div ref={screenRef} className="te-stage-screen" data-phone={phone ? "true" : undefined}>
@@ -205,7 +219,7 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
       />
 
       {effective.status !== "file_only" && previewVideoUrl ? (
-        <div className="te-stage-layers" data-te-clip-layers="" aria-hidden="true">
+        <div className="te-stage-layers" data-te-clip-layers="" aria-hidden="true" inert={showPresenterTool}>
           <StagedBrollPreview
             config={player.previewConfig}
             transition={player.brollTransitionDefault}
@@ -293,9 +307,8 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
               subDraggedRef.current = false;
             }}
             onPointerMoveCapture={(event) => {
-              if (subPointerIdRef.current !== null && subPointerIdRef.current !== event.pointerId) {
-                event.stopPropagation();
-              }
+              // The overlay still holds pointer capture until release, even after Escape.
+              if (subPointerIdRef.current !== event.pointerId) event.stopPropagation();
             }}
             onPointerUpCapture={(event) => {
               if (subPointerIdRef.current !== event.pointerId) {
@@ -338,7 +351,15 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
       ) : null}
 
       {showPresenterTool && model.presenter?.given ? (
-        <div data-te-presenter-tool="" data-phone={phone ? "true" : undefined}>
+        <div
+          ref={presenterRef}
+          data-te-presenter-tool=""
+          data-phone={phone ? "true" : undefined}
+          role={phone ? "dialog" : "group"}
+          aria-modal={phone || undefined}
+          aria-label="ปรับตำแหน่งพิธีกร"
+          tabIndex={phone ? -1 : undefined}
+        >
           <AvatarAdjustOverlay
             {...model.presenter.given}
             silentToast
