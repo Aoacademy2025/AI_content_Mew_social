@@ -631,6 +631,12 @@ jobs:
           npm run verify:docs-and-updates
           npm run verify:pricing-northstar
 
+      - name: Verify picture splits, removals and camera movements
+        run: npm run verify:broll-window-structure && npm run verify:broll-movement
+
+      - name: Verify headline timing and voice loudness in exported files
+        run: npm run verify:headline-start && npm run verify:voice-loudness
+
       - name: Build
         run: npm run build
 
@@ -886,6 +892,26 @@ jobs:
       # Each line of the plan's inventory: done in the old editor and in the new one, and what is sent is compared.
       - name: Verify every tool of the old editor in the detailed editor, on a computer and a phone
         run: npm run verify:timeline-inventory
+
+      - name: Verify the new picture, headline and voice draft fields
+        run: npm run verify:timeline-round2-fields
+
+      - name: Install media tools for timeline previews and exports
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Verify picture, headline and voice commands and their history
+        run: npm run verify:timeline-round2-model
+
+      - name: Verify saving and applying picture, headline and voice edits
+        run: npm run verify:timeline-round2-session
+
+      - name: Verify picture movement and sound in the preview
+        run: npm run verify:timeline-round2-preview
+
+      - name: Verify round two controls with mouse, keys and touch
+        run: npm run verify:timeline-round2-controls
 
       - name: Verify the whole way through the detailed editor, from opening it to the second file
         run: npm run verify:timeline-flow
