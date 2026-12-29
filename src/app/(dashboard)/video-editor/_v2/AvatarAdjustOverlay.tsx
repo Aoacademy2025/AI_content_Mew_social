@@ -143,6 +143,7 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
 
   useEffect(() => {
     let alive = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- clear the previous presenter while its replacement loads
     setAvatarPreviewUrl(null);
     setAvatarPreviewState("loading");
     // Reset to the t=0 opacity so a stale value from the PREVIOUS clip can't flash before the
@@ -234,6 +235,21 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
   }
   function onBoxPointerUp() { dragRef.current = null; }
 
+  function onBoxKeyDown(event: React.KeyboardEvent) {
+    if (busy || event.altKey || event.metaKey || event.ctrlKey) return;
+    const dx = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+    const dy = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+    if (!dx && !dy) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const step = event.shiftKey ? 10 : 1;
+    setLayout((l) => ({
+      ...l,
+      offsetX: Math.max(-200, Math.min(200, l.offsetX + dx * step)),
+      offsetY: Math.max(-200, Math.min(200, l.offsetY + dy * step)),
+    }));
+  }
+
   async function apply() {
     if (busy) return;
     setBusy(true);
@@ -316,6 +332,10 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
           />
           <div className="absolute inset-0" style={{ background: "rgba(10,10,16,.35)" }} />
         <div
+          role="group"
+          tabIndex={busy ? -1 : 0}
+          aria-label="ตำแหน่งพิธีกร ใช้ปุ่มลูกศรเพื่อย้าย กด Shift ค้างเพื่อย้ายไกลขึ้น"
+          onKeyDown={onBoxKeyDown}
           onPointerDown={onBoxPointerDown}
           onPointerMove={onBoxPointerMove}
           onPointerUp={onBoxPointerUp}
@@ -383,6 +403,7 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
         <div className="flex items-center gap-3">
           <GroupLabel>ขนาด</GroupLabel>
           <input
+            aria-label="ขนาดพิธีกร"
             type="range" min={0.1} max={2.5} step={0.05} value={layout.scale}
             disabled={busy}
             onChange={(e) => setLayout((l) => ({ ...l, scale: Number(e.target.value) }))}

@@ -1083,6 +1083,14 @@ async function run() {
     for (const b of presInfo.btns) {
       assert.ok(b.h >= 43.5 && b.w >= 43.5 && b.right <= 391, `presenter button fits & >= 44px: ${JSON.stringify(b)}`);
     }
+    for (const reverse of [false, true]) {
+      if (reverse) await page.keyboard.down("Shift");
+      for (let i = 0; i < 7; i++) {
+        await page.keyboard.press("Tab");
+        assert.ok(await page.$("[data-te-presenter-tool] :focus"), "Tab stays inside the presenter tool");
+      }
+      if (reverse) await page.keyboard.up("Shift");
+    }
     await page.keyboard.press("Escape");
     await land(page);
     assert.equal(await page.$("[data-te-presenter-tool]"), null, "Escape closes presenter tool on phone");

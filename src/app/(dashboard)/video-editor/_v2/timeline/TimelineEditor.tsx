@@ -192,10 +192,10 @@ function Computer({ model, session, parts }: TimelineEditorProps) {
   ), [PanelRail, Panel, MiddleBar, Timeline, ExportBox, model, layout]);
   const sizes: Record<string, string> = {};
   // One side was dragged: the other one has the rest, and gives way down to its least. The clip never does.
-  const theRest = (side: "list" | "panel") => `minmax(${LIMITS[side].min}px, 1fr)`;
+  const theRest = ({ min, max }: typeof list) => `minmax(${min}px, ${max}px)`;
   if (list.px !== null || panel.px !== null) {
-    sizes["--te-list"] = list.px === null ? theRest("list") : `${list.px}px`;
-    sizes["--te-side"] = panel.px === null ? theRest("panel") : `${panel.px}px`;
+    sizes["--te-list"] = list.px === null ? theRest(list) : `${list.px}px`;
+    sizes["--te-side"] = panel.px === null ? theRest(panel) : `${panel.px}px`;
   }
   if (timeline.px !== null) sizes["--te-line-h"] = `${timeline.px}px`;
   return (
