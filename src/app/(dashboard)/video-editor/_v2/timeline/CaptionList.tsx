@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { cn } from "@/lib/utils";
 import { TeIcon } from "./icons";
 import {
@@ -10,6 +10,7 @@ import {
   type PictureCard,
   type TimelineClock,
 } from "./types";
+import { useModalDialog } from "./use-modal-dialog";
 import "./frame.css";
 
 function fmtTime(ms: number): string {
@@ -32,6 +33,28 @@ type CaptionGroup = {
   picture: PictureCard | null;
   cards: CaptionCard[];
 };
+
+type EdgeCaps = {
+  overflows: boolean;
+  up: number;
+  down: number;
+  topCutPx: number;
+  bottomH: number;
+  firstHiddenTop: number | null;
+  prevPageTop: number | null;
+};
+
+const NO_CAPS: EdgeCaps = {
+  overflows: false,
+  up: 0,
+  down: 0,
+  topCutPx: 0,
+  bottomH: 0,
+  firstHiddenTop: null,
+  prevPageTop: null,
+};
+
+const CAP_MIN_H = 40;
 
 const CaptionRowItem = memo(function CaptionRowItem({
   card,
@@ -129,18 +152,38 @@ const CaptionRowItem = memo(function CaptionRowItem({
 
 export function CaptionList({ model, layout }: CaptionListProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
+  const rowsBoxRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
+  const rowsInnerRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const dragRef = useRef<{ startX: number; startW: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [follow, setFollow] = useState(true);
+  const [caps, setCaps] = useState<EdgeCaps>(NO_CAPS);
   const autoScrollingRef = useRef(false);
+  const autoScrollFrameRef = useRef<number | null>(null);
+
+  const markAutoScroll = useCallback(() => {
+    autoScrollingRef.current = true;
+    if (autoScrollFrameRef.current !== null) cancelAnimationFrame(autoScrollFrameRef.current);
+    autoScrollFrameRef.current = requestAnimationFrame(() => {
+      autoScrollFrameRef.current = requestAnimationFrame(() => {
+        autoScrollingRef.current = false;
+        autoScrollFrameRef.current = null;
+      });
+    });
+  }, []);
+
+  useEffect(() => () => {
+    if (autoScrollFrameRef.current !== null) cancelAnimationFrame(autoScrollFrameRef.current);
+  }, []);
 
   const cards = model.rows.captions.cards;
   const pictures = model.rows.pictures.cards;
   const previewDone = model.commandPreview.shown?.done ?? null;
   const activeCaptionId = useActiveCaptionId(model.transport.clock, cards);
+  const playing = model.transport.playing;
 
   const previewMap = useMemo(() => {
     if (!previewDone) return null;
@@ -166,17 +209,171 @@ export function CaptionList({ model, layout }: CaptionListProps) {
     return result;
   }, [cards, pictures]);
 
+  const selectedCaptionId = previewDone
+    ? (previewDone.selection?.row === "captions" ? previewDone.selection.id : null)
+    : (model.selection?.row === "captions" ? model.selection.id : null);
+
+  const drawerOpen = Boolean(layout.list?.isOpen);
+
+  const closeDrawer = useCallback(() => {
+    layout.list?.setOpen(false);
+  }, [layout.list]);
+
+  useModalDialog({
+    open: drawerOpen,
+    dialogRef: drawerRef,
+    onEscape: closeDrawer,
+    fallbackFocus: () => toggleRef.current,
+  });
+
+  // Compute whole-line edge caps ("ก่อนหน้า N แผ่น" / "อีก N แผ่น") laid OVER the top & bottom
+  // of `.te-rows` without changing `.te-rows` height or ever covering a focused, selected/edited, or playing row.
+  const measureCaps = useCallback(() => {
+    const box = rowsBoxRef.current;
+    const rows = rowsRef.current;
+    if (!box || !rows) return;
+    const boxH = box.clientHeight;
+    if (boxH <= 0) return;
+
+    const scrollTop = rows.scrollTop;
+    const rowsRect = rows.getBoundingClientRect();
+    const activeEl = document.activeElement;
+    const rowEls = [...rows.querySelectorAll<HTMLElement>("[data-caption-id]")];
+    const metrics = rowEls.map((el) => {
+      const r = el.getBoundingClientRect();
+      const isSelected = el.dataset.selected === "true";
+      const isNow = el.classList.contains("te-rw-now") && playing;
+      const hasFocus = Boolean(activeEl && el.contains(activeEl));
+      return {
+        top: r.top - rowsRect.top + scrollTop - (isSelected ? 4 : 0),
+        bottom: r.bottom - rowsRect.top + scrollTop + (isSelected ? 8 : 0),
+        protected: isSelected || isNow || hasFocus,
+      };
+    });
+
+    if (metrics.length === 0) {
+      setCaps((prev) => (!prev.overflows && prev.up === 0 && prev.down === 0 ? prev : NO_CAPS));
+      return;
+    }
+
+    const firstTop = metrics[0].top;
+    const lastBottom = metrics[metrics.length - 1].bottom;
+    const overflows = lastBottom > boxH + 1;
+    if (!overflows) {
+      setCaps((prev) => (
+        !prev.overflows && prev.up === 0 && prev.down === 0 && prev.bottomH === 0 && prev.topCutPx === 0
+          ? prev
+          : NO_CAPS
+      ));
+      return;
+    }
+
+    // Top edge: paper-coloured cap laid OVER the top of `.te-rows`
+    const hasUp = scrollTop > firstTop + 2;
+    let topCapTotalH = 0;
+    let up = 0;
+    let prevTarget: number | null = null;
+    if (hasUp) {
+      const baseTopEnd = scrollTop + CAP_MIN_H;
+      const topBlocked = metrics.some((m) => m.protected && m.bottom > scrollTop + 1 && m.top < baseTopEnd - 1);
+      if (!topBlocked) {
+        let extra = 0;
+        const cutTop = metrics.find((m) => m.top < baseTopEnd - 1 && m.bottom > baseTopEnd + 1);
+        if (cutTop && !cutTop.protected) {
+          extra = Math.min(Math.ceil(cutTop.bottom - baseTopEnd), Math.max(0, boxH - CAP_MIN_H - CAP_MIN_H - 44));
+        }
+        const coverEnd = baseTopEnd + extra;
+        const extraBlocked = metrics.some((m) => m.protected && m.bottom > scrollTop + 1 && m.top < coverEnd - 1);
+        topCapTotalH = CAP_MIN_H + (extraBlocked ? 0 : extra);
+        const visibleTopEdge = scrollTop + topCapTotalH;
+        const prevRows = metrics.filter((m) => m.top < visibleTopEdge - 1);
+        up = prevRows.length;
+        if (up === 0) {
+          topCapTotalH = 0;
+        } else {
+          const pageSpan = Math.max(80, boxH - topCapTotalH - CAP_MIN_H - 40);
+          prevTarget = metrics.find((m) => m.top >= Math.max(0, visibleTopEdge - pageSpan))?.top ?? 0;
+        }
+      }
+    }
+    const visibleTop = scrollTop + topCapTotalH;
+
+    // Bottom edge: paper-coloured cap laid OVER the bottom of `.te-rows` reaching up to the top of the first cut row
+    const hasDown = lastBottom > scrollTop + boxH + 1;
+    let bottomH = 0;
+    if (hasDown) {
+      const maxRowsH = Math.max(0, boxH - CAP_MIN_H);
+      const limit = scrollTop + maxRowsH;
+      const firstCut = metrics.find((m) => m.bottom > limit + 1);
+      if (!firstCut) {
+        bottomH = CAP_MIN_H;
+      } else if (firstCut.top < limit - 1) {
+        if (firstCut.protected) {
+          const roomBelow = boxH - (firstCut.bottom - scrollTop);
+          bottomH = roomBelow >= CAP_MIN_H ? Math.floor(roomBelow) : 0;
+        } else if (firstCut.top > visibleTop + 40) {
+          bottomH = Math.ceil(boxH - (firstCut.top - scrollTop));
+        } else {
+          bottomH = CAP_MIN_H;
+        }
+      } else {
+        bottomH = CAP_MIN_H;
+      }
+    }
+
+    const visibleBottom = scrollTop + Math.max(0, boxH - bottomH);
+    const hiddenBelow = bottomH > 0 ? metrics.filter((m) => m.bottom > visibleBottom + 1) : [];
+    const down = hiddenBelow.length;
+    const firstHiddenTop = hiddenBelow[0] ? Math.max(0, Math.floor(hiddenBelow[0].top)) : null;
+
+    const next: EdgeCaps = {
+      overflows: true,
+      up,
+      down,
+      topCutPx: topCapTotalH,
+      bottomH: down > 0 ? bottomH : 0,
+      firstHiddenTop,
+      prevPageTop: prevTarget !== null ? Math.max(0, Math.floor(prevTarget)) : null,
+    };
+
+    setCaps((prev) => (
+      prev.overflows === next.overflows
+      && prev.up === next.up
+      && prev.down === next.down
+      && prev.topCutPx === next.topCutPx
+      && prev.bottomH === next.bottomH
+      && prev.firstHiddenTop === next.firstHiddenTop
+      && prev.prevPageTop === next.prevPageTop
+        ? prev
+        : next
+    ));
+  }, [playing]);
+
+  useLayoutEffect(() => {
+    const box = rowsBoxRef.current;
+    if (!box) return;
+    const run = () => measureCaps();
+    const frame = requestAnimationFrame(run);
+    const ro = new ResizeObserver(run);
+    ro.observe(box);
+    if (rowsInnerRef.current) ro.observe(rowsInnerRef.current);
+    return () => {
+      cancelAnimationFrame(frame);
+      ro.disconnect();
+    };
+  }, [measureCaps, cards.length, selectedCaptionId, activeCaptionId, previewDone, drawerOpen]);
+
   // Follow active caption while playing
   useEffect(() => {
-    if (!follow || !activeCaptionId || !model.transport.playing) return;
+    if (!follow || !activeCaptionId || !playing) return;
     const container = rowsRef.current;
     if (!container) return;
     const target = container.querySelector<HTMLElement>(`[data-caption-id="${CSS.escape(activeCaptionId)}"]`);
     if (!target) return;
-    autoScrollingRef.current = true;
+    markAutoScroll();
     target.scrollIntoView({ block: "nearest" });
-    requestAnimationFrame(() => { autoScrollingRef.current = false; });
-  }, [follow, activeCaptionId, model.transport.playing]);
+    requestAnimationFrame(measureCaps);
+  }, [follow, activeCaptionId, playing, measureCaps, markAutoScroll]);
 
   // Scroll selected caption into view when selection changes
   useEffect(() => {
@@ -185,26 +382,10 @@ export function CaptionList({ model, layout }: CaptionListProps) {
     if (!container) return;
     const target = container.querySelector<HTMLElement>(`[data-caption-id="${CSS.escape(model.selection.id)}"]`);
     if (!target) return;
-    autoScrollingRef.current = true;
+    markAutoScroll();
     target.scrollIntoView({ block: "nearest" });
-    requestAnimationFrame(() => { autoScrollingRef.current = false; });
-  }, [model.selection]);
-
-  // Close drawer on Escape when narrow (< 1280px)
-  useEffect(() => {
-    if (!layout.list?.isOpen) return;
-    drawerRef.current?.focus({ preventScroll: true });
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        layout.list?.setOpen(false);
-        requestAnimationFrame(() => toggleRef.current?.focus({ preventScroll: true }));
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [layout.list]);
+    requestAnimationFrame(measureCaps);
+  }, [model.selection, measureCaps, markAutoScroll]);
 
   const handleSelectCaption = (card: CaptionCard) => {
     model.transport.pause();
@@ -213,67 +394,117 @@ export function CaptionList({ model, layout }: CaptionListProps) {
   };
 
   const handleScroll = () => {
-    if (autoScrollingRef.current) return;
-    if (model.transport.playing && follow) setFollow(false);
+    if (!autoScrollingRef.current && playing && follow) setFollow(false);
+    measureCaps();
   };
 
-  const selectedCaptionId = previewDone
-    ? (previewDone.selection?.row === "captions" ? previewDone.selection.id : null)
-    : (model.selection?.row === "captions" ? model.selection.id : null);
+  const scrollUp = () => {
+    const rows = rowsRef.current;
+    if (!rows) return;
+    markAutoScroll();
+    rows.scrollTop = caps.prevPageTop ?? Math.max(0, rows.scrollTop - Math.max(80, rows.clientHeight - 40));
+    requestAnimationFrame(measureCaps);
+  };
+
+  const scrollDown = () => {
+    const rows = rowsRef.current;
+    if (!rows) return;
+    markAutoScroll();
+    rows.scrollTop = caps.firstHiddenTop ?? (rows.scrollTop + Math.max(80, rows.clientHeight - 40));
+    requestAnimationFrame(measureCaps);
+  };
 
   const listContent = (
     <>
-      <div ref={rowsRef} className="te-rows" onScroll={handleScroll}>
-        {groups.map((group) => {
-          const pic = group.picture;
-          const picSelected = !previewDone && model.selection?.row === "pictures" && model.selection.id === pic?.id;
-          const strip = pic?.strip ?? null;
-          return (
-            <div key={group.key} className="te-cap-group" data-bare={!pic ? "true" : undefined}>
-              {pic ? (
-                <button
-                  type="button"
-                  className="te-cap-thumb"
-                  aria-label={`ภาพที่ ${pic.number}`}
-                  data-selected={picSelected ? "true" : undefined}
-                  onClick={() => model.select({ row: "pictures", id: pic.id })}
-                >
-                  {strip ? (
-                    strip.still ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={strip.src} alt="" loading="lazy" />
-                    ) : (
-                      <video
-                        src={strip.startSec > 0 ? `${strip.src}#t=${strip.startSec}` : strip.src}
-                        muted
-                        playsInline
-                        preload="metadata"
-                        aria-hidden="true"
-                      />
-                    )
+      <div ref={rowsBoxRef} className="te-rows-box">
+        <div
+          ref={rowsRef}
+          className="te-rows"
+          data-overflow={caps.overflows ? "true" : undefined}
+          onScroll={handleScroll}
+          onFocusCapture={measureCaps}
+          onBlurCapture={measureCaps}
+        >
+          <div ref={rowsInnerRef}>
+            {groups.map((group) => {
+              const pic = group.picture;
+              const picSelected = !previewDone && model.selection?.row === "pictures" && model.selection.id === pic?.id;
+              const strip = pic?.strip ?? null;
+              return (
+                <div key={group.key} className="te-cap-group" data-bare={!pic ? "true" : undefined}>
+                  {pic ? (
+                    <button
+                      type="button"
+                      className="te-cap-thumb"
+                      aria-label={`ภาพที่ ${pic.number}`}
+                      data-selected={picSelected ? "true" : undefined}
+                      onClick={() => model.select({ row: "pictures", id: pic.id })}
+                    >
+                      {strip ? (
+                        strip.still ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={strip.src} alt="" loading="lazy" />
+                        ) : (
+                          <video
+                            src={strip.startSec > 0 ? `${strip.src}#t=${strip.startSec}` : strip.src}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            aria-hidden="true"
+                          />
+                        )
+                      ) : null}
+                    </button>
                   ) : null}
-                </button>
-              ) : null}
-              <div className="te-cap-col">
-                {group.cards.map((card) => (
-                  <CaptionRowItem
-                    key={card.id}
-                    card={card}
-                    afterCard={previewMap ? (previewMap.get(card.id) ?? null) : null}
-                    previewActive={previewDone !== null}
-                    isSelected={selectedCaptionId === card.id}
-                    isCurrent={activeCaptionId === card.id}
-                    hasOverride={Boolean(model.words.overrides[card.index])}
-                    onSelect={handleSelectCaption}
-                    onChangeText={model.words.setText}
-                  />
-                ))}
-              </div>
-            </div>
-          );
-        })}
+                  <div className="te-cap-col">
+                    {group.cards.map((card) => (
+                      <CaptionRowItem
+                        key={card.id}
+                        card={card}
+                        afterCard={previewMap ? (previewMap.get(card.id) ?? null) : null}
+                        previewActive={previewDone !== null}
+                        isSelected={selectedCaptionId === card.id}
+                        isCurrent={activeCaptionId === card.id}
+                        hasOverride={Boolean(model.words.overrides[card.index])}
+                        onSelect={handleSelectCaption}
+                        onChangeText={model.words.setText}
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {caps.up > 0 ? (
+          <div
+            className="te-mr te-mr-top"
+            data-te-cap-up={caps.up}
+            style={{ height: caps.topCutPx }}
+          >
+            <button type="button" className="te-mr-btn" onClick={scrollUp}>
+              <TeIcon name="dn" className="te-ud" />
+              <span>ก่อนหน้า {caps.up} แผ่น</span>
+            </button>
+          </div>
+        ) : null}
+
+        {caps.down > 0 ? (
+          <div
+            className="te-mr te-mr-bottom"
+            data-te-cap-down={caps.down}
+            style={{ height: caps.bottomH }}
+          >
+            <button type="button" className="te-mr-btn" onClick={scrollDown}>
+              <TeIcon name="dn" />
+              <span>อีก {caps.down} แผ่น</span>
+            </button>
+          </div>
+        ) : null}
       </div>
-      {!follow && model.transport.playing ? (
+
+      {!follow && playing ? (
         <div className="te-follow-bar">
           <button
             type="button"
@@ -309,7 +540,7 @@ export function CaptionList({ model, layout }: CaptionListProps) {
 
         {listToggle.isOpen ? (
           <>
-            <div className="te-backdrop" aria-hidden="true" onClick={() => listToggle.setOpen(false)} />
+            <div className="te-backdrop" aria-hidden="true" onClick={closeDrawer} />
             <div
               ref={drawerRef}
               role="dialog"
@@ -336,10 +567,7 @@ export function CaptionList({ model, layout }: CaptionListProps) {
                     type="button"
                     className="te-ib"
                     aria-label="ปิดรายการซับ"
-                    onClick={() => {
-                      listToggle.setOpen(false);
-                      requestAnimationFrame(() => toggleRef.current?.focus({ preventScroll: true }));
-                    }}
+                    onClick={closeDrawer}
                   >
                     <TeIcon name="x" />
                   </button>

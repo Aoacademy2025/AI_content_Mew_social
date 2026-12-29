@@ -199,6 +199,12 @@
 }
 .te-mo[aria-expanded="true"] .te-mo-dot { background: var(--pk-paper); box-shadow: none; }
 
+/* Raise TopBar / CaptionList stacking context above sibling grid areas when a modal dialog is open */
+.te-top:has(.te-mp),
+.te-list:has(.te-list-drawer) {
+  z-index: 60;
+}
+
 .te-backdrop {
   position: fixed; inset: 0; z-index: 60; background: rgba(11, 11, 11, 0.28);
 }
@@ -324,10 +330,38 @@
 .te-lh h2 { font-size: 22px; font-weight: 700; line-height: 1.35; white-space: nowrap; }
 .te-lh small { font-size: 16px; font-weight: 500; color: var(--te-quiet); margin-left: 4px; }
 
+.te-rows-box {
+  flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; position: relative;
+}
 .te-rows {
   flex: 1 1 0; min-height: 0; overflow-y: auto; overflow-x: hidden;
   padding: 6px 18px 14px 24px;
 }
+.te-rows[data-overflow="true"] {
+  padding-bottom: 88px;
+}
+.te-mr {
+  box-sizing: border-box; flex: none; height: 40px;
+  display: flex; align-items: flex-start;
+  background: var(--pk-paper); padding: 0 18px 0 24px;
+}
+.te-mr-top {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 4;
+  align-items: flex-end; box-shadow: inset 0 -1px 0 var(--te-rule);
+}
+.te-mr-bottom {
+  position: absolute; bottom: 0; left: 0; right: 0; z-index: 4;
+  align-items: flex-start; box-shadow: inset 0 1px 0 var(--te-rule);
+}
+.te-mr-btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  width: 100%; height: 40px; min-height: 40px; padding: 0 6px;
+  background: transparent; border: 0; border-radius: 3px;
+  color: var(--pk-ink); font-size: 16px; font-weight: 700;
+  text-align: left; cursor: pointer;
+}
+.te-mr-btn:hover { background: var(--pk-paper-shade); }
+.te-mr-btn .te-ic { width: 18px; height: 18px; }
 .te-cap-group {
   display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 0 18px; padding: 3px 0;
 }
@@ -338,7 +372,7 @@
 }
 
 .te-cap-thumb {
-  position: relative; align-self: stretch; min-width: 46px; min-height: 44px; margin: 2px 0;
+  position: relative; align-self: stretch; min-width: 46px; min-height: 44px; max-height: 116px; margin: 2px 0;
   padding: 0; border: 0; border-radius: 3px; overflow: hidden;
   background: var(--pk-paper-shade); cursor: pointer;
 }
@@ -502,13 +536,105 @@ button.te-rw:hover .te-rw-pen { color: var(--pk-ink); }
 .te-stage-layers {
   position: absolute; inset: 0; pointer-events: none;
 }
-.te-stage-sub-drag {
+.te-stage-head-drag {
   position: absolute; inset: 0; z-index: 20; pointer-events: none;
 }
+.te-stage-head-drag > * { pointer-events: auto; }
+.te-stage-head-drag[data-locked="true"] > * { pointer-events: none; }
+.te-stage-sub-drag {
+  position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+  z-index: 21; transform-origin: 0 0; pointer-events: none;
+}
 .te-stage-sub-drag > * { pointer-events: auto; }
+.te-stage-sub-drag[data-locked="true"] > * { pointer-events: none; }
 .te-stage-sub-guide {
   position: absolute; left: 8px; right: 8px; z-index: 19; pointer-events: none;
   border-top: 1px dashed rgba(255, 255, 255, 0.35);
+}
+
+/* Presenter adjustment tool: scoped strictly to the detailed editor so the old editor stays unchanged */
+.te [data-te-presenter-tool] > div {
+  border-radius: 2px !important;
+  background: var(--pk-ink) !important;
+}
+.te [data-te-presenter-tool] > div > div:first-child > div {
+  border-color: var(--te-rule) !important;
+  border-radius: 2px !important;
+}
+.te [data-te-presenter-tool] [style*="border: 1.5px dashed"] {
+  border-color: var(--pk-red) !important;
+  background: rgba(247, 236, 217, 0.14) !important;
+}
+.te [data-te-presenter-tool] [style*="border: 1.5px dashed"] span {
+  background: var(--pk-ink) !important;
+  color: var(--pk-paper) !important;
+  border: 1px solid var(--pk-paper);
+  font-size: 16px !important;
+  line-height: 1.3 !important;
+  padding: 4px 10px !important;
+  border-radius: 3px !important;
+}
+.te [data-te-presenter-tool] > div > div:last-child {
+  background: var(--pk-paper) !important;
+  border-top: 2px solid var(--pk-ink) !important;
+  color: var(--pk-ink) !important;
+  padding: 8px 10px !important;
+  gap: 8px !important;
+}
+.te [data-te-presenter-tool] > div > div:last-child > div:first-child {
+  gap: 6px !important;
+  flex-wrap: wrap;
+}
+.te [data-te-presenter-tool] > div > div:last-child > div:first-child > span,
+.te [data-te-presenter-tool] > div > div:last-child > div:first-child > div,
+.te [data-te-presenter-tool] > div > div:last-child > div:first-child > button {
+  color: var(--pk-ink) !important;
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  width: auto !important;
+  min-height: 40px;
+}
+.te [data-te-presenter-tool] input[type="range"] {
+  accent-color: var(--pk-ink) !important;
+  min-width: 72px;
+  height: 40px;
+}
+.te [data-te-presenter-tool] > div > div:last-child > div:last-child {
+  gap: 6px !important;
+}
+.te [data-te-presenter-tool] > div > div:last-child > div:last-child button {
+  min-height: 40px !important;
+  padding: 6px 10px !important;
+  border-radius: 3px !important;
+  font-size: 16px !important;
+  font-weight: 700 !important;
+  line-height: 1.3 !important;
+  white-space: nowrap !important;
+  box-shadow: none !important;
+}
+.te [data-te-presenter-tool] > div > div:last-child > div:last-child button:first-child {
+  background: #f0e2cb !important;
+  color: var(--pk-ink) !important;
+  border: 2px solid var(--pk-ink) !important;
+}
+.te [data-te-presenter-tool] > div > div:last-child > div:last-child button:last-child {
+  background: var(--pk-ink) !important;
+  color: var(--pk-paper) !important;
+  border: 2px solid var(--pk-ink) !important;
+}
+@container (max-width: 260px) {
+  .te [data-te-presenter-tool] > div > div:last-child {
+    padding: 6px 8px !important;
+    gap: 6px !important;
+  }
+  .te [data-te-presenter-tool] > div > div:last-child > div:last-child {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .te [data-te-presenter-tool] > div > div:last-child > div:last-child button {
+    width: 100%;
+    flex: none !important;
+  }
 }
 
 /* ── MiddleBar ────────────────────────────────────────────────────────────── */
