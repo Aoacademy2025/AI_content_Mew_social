@@ -180,36 +180,76 @@ export function floatMixInput(file: string): string[] {
   return ["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", file];
 }
 
-export async function voiceLoudnessArgs(edited: string, reference: string, signal?: AbortSignal): Promise<string[]> {
-  const deadline = AbortSignal.timeout(OVERALL_TIMEOUT_MS);
-  const measureSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+function voiceMeasureTimeout(edited: string): number {
+  try {
+    const seconds = fs.statSync(edited).size / (48_000 * 2 * 4);
+    // Two rounds on shared CPUs get 30s per minute of PCM, with a 90s floor and a 5min hard stop.
+    return Math.min(300_000, Math.max(90_000, seconds * 500));
+  } catch {
+    return OVERALL_TIMEOUT_MS;
+  }
+}
+
+function limitedVoiceArgs(gainDb = 0): string[] {
+  // Limit inter-sample peaks at 4x, with auto makeup off and 1.5 dB of headroom for AAC overshoot.
+  const limit = 10 ** ((LOUDNESS_TARGET_TP - 1.5) / 20);
+  const gain = gainDb ? `volume=${gainDb.toFixed(5)}dB:precision=float,` : "";
+  return ["-af", `${gain}aresample=192000,alimiter=limit=${limit}:level=false:latency=true,aresample=48000`];
+}
+
+export async function voiceLoudnessArgs(
+  edited: string, reference: string, signal?: AbortSignal, timeoutMs?: number,
+): Promise<string[]> {
+  signal?.throwIfAborted();
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), timeoutMs ?? voiceMeasureTimeout(edited));
+  const stop = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   async function measure(file: string, target = LOUDNESS_TARGET_I) {
-    const { stderr } = await execFileAsync(getFfmpegPath(), [
-      "-hide_banner", "-nostats", ...floatMixInput(file),
-      "-af", loudnormFilter(target),
-      "-f", "null", "-",
-    ], { signal: measureSignal });
-    const stats = parseLoudnormJson(stderr);
-    if (!stats) throw new Error("Unable to measure voice mix");
-    const level = stats.input_i === "-inf" ? -Infinity : Number(stats.input_i);
-    const peak = stats.input_tp === "-inf" ? -Infinity : Number(stats.input_tp);
-    if (!(level < Infinity && peak < Infinity)) throw new Error("Invalid voice loudness measurement");
-    return { level, peak, stats };
+    if (stop.aborted) return null;
+    try {
+      // execFile's signal rejects before close. Kill explicitly and wait for the child to be reaped.
+      const run = execFileAsync(getFfmpegPath(), [
+        "-hide_banner", "-nostats", ...floatMixInput(file),
+        "-af", loudnormFilter(target),
+        "-f", "null", "-",
+      ]);
+      const kill = () => run.child.kill("SIGKILL");
+      stop.addEventListener("abort", kill, { once: true });
+      const { stderr } = await run.finally(() => stop.removeEventListener("abort", kill));
+      const stats = parseLoudnormJson(stderr);
+      if (!stats) return null;
+      const level = stats.input_i === "-inf" ? -Infinity : Number(stats.input_i);
+      const peak = stats.input_tp === "-inf" ? -Infinity : Number(stats.input_tp);
+      if (!stats.input_i.trim() || !stats.input_tp.trim() || !(level < Infinity && peak < Infinity)) return null;
+      if (Number.isFinite(level) && (!Number.isFinite(peak) || [stats.input_lra, stats.input_thresh, stats.target_offset]
+        .some(value => !value.trim() || !Number.isFinite(Number(value))))) return null;
+      return { level, peak, stats };
+    } catch {
+      return null;
+    }
   }
 
-  const actual = await measure(edited);
-  if (actual.peak === -Infinity) return []; // Digital silence, including a muted voice without music.
-  // A very short signal may have a peak but no integrated reading.
-  if (actual.level === -Infinity) {
-    const headroom = LOUDNESS_TARGET_TP - actual.peak;
-    return headroom < 0 ? ["-af", `volume=${headroom.toFixed(5)}dB:precision=float`] : [];
-  }
-  const start = await measure(reference);
-  const delta = Number.isFinite(start.level) ? actual.level - start.level : 0;
-  const target = Math.min(-5, Math.max(-70, LOUDNESS_TARGET_I + delta));
+  try {
+    const [actual, start] = await Promise.all([measure(edited), measure(reference)]);
+    signal?.throwIfAborted();
+    if (!actual) return limitedVoiceArgs();
+    if (actual.peak === -Infinity) return []; // Digital silence, including a muted voice without music.
+    // A very short signal may have a peak but no integrated reading.
+    if (actual.level === -Infinity) {
+      const headroom = LOUDNESS_TARGET_TP - actual.peak;
+      return headroom < 0 ? ["-af", `volume=${headroom.toFixed(5)}dB:precision=float`] : [];
+    }
+    if (!start) return limitedVoiceArgs();
+    const delta = Number.isFinite(start.level) ? actual.level - start.level : 0;
+    const target = Math.min(-5, Math.max(-70, LOUDNESS_TARGET_I + delta));
 
-  // The input statistics are independent of the target, but target_offset
-  // must come from the first pass at the actual target for dynamic mode.
-  const { stats } = target === LOUDNESS_TARGET_I ? actual : await measure(edited, target);
-  return ["-af", loudnormFilter(target, stats)];
+    // The input statistics are independent of the target, but target_offset
+    // must come from the first pass at the actual target for dynamic mode.
+    const result = target === LOUDNESS_TARGET_I ? actual : await measure(edited, target);
+    signal?.throwIfAborted();
+    if (!result || !Number.isFinite(result.level)) return limitedVoiceArgs(target - actual.level);
+    return ["-af", loudnormFilter(target, result.stats)];
+  } finally {
+    clearTimeout(timer);
+  }
 }
