@@ -220,9 +220,11 @@ export async function letters(page: Page, skip = ""): Promise<string[]> {
 }
 
 /**
- * Every letter can be seen, or scrolled to: no box round it cuts it off, at a side or in its height. A strip that is
- * pushed sideways (`mayScroll`) may leave its cards at the edges, but a card may not cut its own words. Words that end in
- * "…" on purpose are marked with `data-te-dots`, on the box that draws the dots. Without the dots the mark counts nothing.
+ * Every letter can be seen, or scrolled to: no box round it cuts it off, at a side or in its height. A box that scrolls
+ * helps only as far as it really can, on that side, and only when the boxes round it show the place a letter is scrolled
+ * to. A strip that is pushed sideways (`mayScroll`) may leave its cards at the edges, but a card may not cut its own
+ * words. Words that end in "…" on purpose are marked with `data-te-dots`, on the box that draws the dots. Without the dots
+ * the mark counts nothing.
  */
 export const cutOff = (page: Page, skip = "", mayScroll = "") => page.evaluate(([not, strips, dots]) => {
   const { roots, texts } = window.__look;
@@ -236,7 +238,7 @@ export const cutOff = (page: Page, skip = "", mayScroll = "") => page.evaluate((
     const { left, top, width, height } = box.getBoundingClientRect();
     const { offsetWidth, offsetHeight, clientLeft, clientTop, clientWidth, clientHeight } = box as HTMLElement;
     const [x, y] = [width / offsetWidth || 1, height / offsetHeight || 1];
-    return { left: left + clientLeft * x, top: top + clientTop * y, right: left + (clientLeft + clientWidth) * x, bottom: top + (clientTop + clientHeight) * y };
+    return { x, y, left: left + clientLeft * x, top: top + clientTop * y, right: left + (clientLeft + clientWidth) * x, bottom: top + (clientTop + clientHeight) * y };
   };
   const range = document.createRange();
   /** The letters as they are drawn: a line is higher than what stands in it. */
@@ -249,21 +251,33 @@ export const cutOff = (page: Page, skip = "", mayScroll = "") => page.evaluate((
       const { left, right, top, height, width } = range.getBoundingClientRect();
       const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down, actualBoundingBoxAscent, actualBoundingBoxDescent } = pen.measureText(segment);
       const size = height / (up + down);
-      return width || height ? [{ left, right, top: top + (up - actualBoundingBoxAscent) * size, bottom: top + (up + actualBoundingBoxDescent) * size }] : [];
+      return width || height ? [{ left, right, top: top + (up - actualBoundingBoxAscent) * size, bottom: top + (up + actualBoundingBoxDescent) * size, across: STILL, down: STILL }] : [];
     });
+  };
+  /** How far scrolling can move a letter: from so much to the left (up) to so much to the right (down). */
+  type Way = readonly [least: number, most: number];
+  const STILL: Way = [0, 0];
+  /** With what this box can scroll itself, at `at` of `whole`. `backwards`: it begins at its end, as right to left does. */
+  const longer = ([least, most]: Way, overflow: string, at: number, whole: number, seen: number, scale: number, backwards = false): Way => {
+    const rest = /auto|scroll/.test(overflow) ? Math.max(0, whole - seen) : 0;
+    return [least + (backwards ? at : at - rest) * scale, most + (backwards ? at + rest : at) * scale];
+  };
+  /** From `start` to `end` between two edges, at the best place it can be moved to: what is over, and the way that is left. */
+  const between = (start: number, end: number, low: number, high: number, [least, most]: Way) => {
+    const way: Way = [Math.max(least, low - start), Math.min(most, high - end)];
+    const middle = (way[0] + way[1]) / 2;
+    return { before: low - start - most, after: end + least - high, way: way[0] > way[1] ? [middle, middle] as Way : way };
   };
   const wrong: string[] = [];
   for (const { text, parent, content } of texts(not)) {
     const strip = strips ? parent.closest(strips) : null;
-    let [across, down] = [true, true];
+    let across = true;
     let seen: ReturnType<typeof drawn> | null = null;
-    for (let box: Element | null = parent; box && roots()[0].contains(box) && (across || down); box = outside(box)) {
-      const { display, overflowX, overflowY, textOverflow, webkitLineClamp } = styleOf(box);
+    for (let box: Element | null = parent; box && roots()[0].contains(box); box = outside(box)) {
+      const { direction, display, overflowX, overflowY, textOverflow, webkitLineClamp } = styleOf(box);
       if (/^(inline|contents)$/.test(display)) continue;
       if (strip && box.contains(strip)) across = false;
-      if (/auto|scroll/.test(overflowX)) across = false;
-      if (/auto|scroll/.test(overflowY)) down = false;
-      const [atSides, inHeight] = [across && /hidden|clip/.test(overflowX), down && /hidden|clip/.test(overflowY)];
+      const [atSides, inHeight] = [across && overflowX !== "visible", overflowY !== "visible"];
       if (!atSides && !inHeight) continue;
       seen ??= drawn(text, parent);
       const edge = inner(box);
@@ -272,11 +286,25 @@ export const cutOff = (page: Page, skip = "", mayScroll = "") => page.evaluate((
         if (webkitLineClamp !== "none") seen = seen.filter(({ top }) => top < edge.bottom - 1);
         else if (textOverflow === "ellipsis") seen = seen.filter(({ left }) => left < edge.right - 1).map((one) => ({ ...one, right: Math.min(one.right, edge.right) }));
       }
-      const most = (over: (one: (typeof seen & object)[number]) => number) => Math.max(0, ...seen!.map(over));
-      const [side, px] = ([
-        ["left", atSides ? most(({ left }) => edge.left - left) : 0], ["right", atSides ? most(({ right }) => right - edge.right) : 0],
-        ["top", inHeight ? most(({ top }) => edge.top - top) : 0], ["bottom", inHeight ? most(({ bottom }) => bottom - edge.bottom) : 0],
-      ] as const).reduce((one, other) => other[1] > one[1] ? other : one);
+      const { scrollLeft, scrollWidth, clientWidth, scrollTop, scrollHeight, clientHeight } = box;
+      let [side, px] = ["", 0];
+      const over = (name: string, by: number) => { if (by > px) [side, px] = [name, by]; };
+      seen = seen.map((one) => {
+        let { across: sideways, down } = one;
+        if (atSides) {
+          const at = between(one.left, one.right, edge.left, edge.right, longer(sideways, overflowX, scrollLeft, scrollWidth, clientWidth, edge.x, direction === "rtl"));
+          over("left", at.before);
+          over("right", at.after);
+          sideways = at.way;
+        }
+        if (inHeight) {
+          const at = between(one.top, one.bottom, edge.top, edge.bottom, longer(down, overflowY, scrollTop, scrollHeight, clientHeight, edge.y));
+          over("top", at.before);
+          over("bottom", at.after);
+          down = at.way;
+        }
+        return { ...one, across: sideways, down };
+      });
       if (px <= 1) continue;
       wrong.push(`"${content}" is cut off at its ${side}: ${Math.round(px)}px, by <${box.tagName.toLowerCase()} class="${box.getAttribute("class") ?? ""}">`);
       break;
@@ -569,6 +597,20 @@ async function checkItself() {
       [`<p style="line-height:.5;overflow:hidden">ปี่ นี้ ญฐ</p>`, "top"],
       [`<p style="line-height:1.45;overflow:hidden">ปี่ นี้ ญฐ</p>`, null],
       [`<div style="width:90px;height:40px;overflow:auto"><p style="white-space:nowrap">${LONG}</p><p>${LONG}</p></div>`, null],
+      // It could scroll and has nothing to: what cuts is the box round it.
+      [`<div style="width:90px;overflow:hidden"><div style="width:max-content;overflow:auto"><p style="white-space:nowrap">${LONG}</p></div></div>`, "right"],
+      [`<div style="height:12px;overflow:hidden"><div style="overflow:auto"><p>${LONG}</p></div></div>`, "bottom"],
+      // It scrolls, but its own end lies outside the box round it.
+      [`<div style="width:90px;overflow:hidden"><div style="width:180px;overflow:auto"><p style="white-space:nowrap">${LONG}</p></div></div>`, "right"],
+      [`<div style="height:40px;overflow:hidden"><div style="width:90px;height:80px;overflow:auto"><p>${LONG}</p></div></div>`, "bottom"],
+      // All of it lies outside. Its words can be pushed towards the place that is seen, but not out of their own box.
+      [`<div style="width:90px;overflow:hidden"><div style="margin-left:100px;width:90px;overflow:auto"><div style="width:400px"><p style="width:80px">${LONG}</p></div></div></div>`, "right"],
+      [`<div style="width:90px;height:60px;overflow:hidden"><div style="height:100%;overflow:auto"><p style="white-space:nowrap">${LONG}</p><p>${LONG}</p></div></div>`, null],
+      // Down it scrolls. To the side it does not, and the box round it cuts there.
+      [`<div style="width:90px;overflow:hidden"><div style="width:240px;height:30px;overflow:auto"><p>${LONG}</p><p>${LONG}</p></div></div>`, "right"],
+      // Pushed out over the start, where nobody can scroll to.
+      [`<div style="width:90px;overflow:auto"><p style="white-space:nowrap;margin-left:-40px">${LONG}</p></div>`, "left"],
+      [`<div style="width:90px;overflow:auto;direction:rtl"><p style="white-space:nowrap">${LONG}</p></div>`, null],
       // Scrolls down only, and is cut at the side.
       [`<div style="width:90px;height:40px;overflow:hidden auto"><p style="white-space:nowrap">${LONG}</p></div>`, "right"],
       // Over the page, although it is written in a small box.
