@@ -142,6 +142,7 @@ function usePageKeys(model: TimelineEditorModel) {
       }
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === " ") {
+        if (at?.closest("[data-te-presenter-tool]")) return;
         if (at && at === reached && at.closest(PRESSED)) return;
         event.preventDefault();
         transport.toggle();
