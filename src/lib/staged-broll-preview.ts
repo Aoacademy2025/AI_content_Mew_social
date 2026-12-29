@@ -5,7 +5,7 @@ import { effectiveBrollTransition, movementClock } from "./broll-window-style";
 import { applyDissolveLeadIn } from "./cutaway-composite";
 import { planCutawayRecomposite, type CutawayRangeSec } from "./cutaway-plan";
 import { isMotionBrollUri, type MotionTemplateConfig } from "./motion-broll-catalog";
-import { clipEnding, pictureCutAfter } from "./motion-visible-copy";
+import { clipEnding, pictureCutAfter, presenterSpans } from "./motion-visible-copy";
 import { backgroundGradientCss } from "./render-background";
 
 export type StagedBrollSpan = {
@@ -18,9 +18,20 @@ export type StagedBrollSpan = {
 };
 
 type Edit = { src?: string; enabled?: boolean; motionTemplate?: MotionTemplateConfig; clipDuration?: number };
-export type StagedPresenter = { src: string; ranges: CutawayRangeSec[] };
+type BakedPresenter = NonNullable<Parameters<typeof presenterSpans>[0]> & { audioDurationMs?: number };
+export type StagedPresenter = { src: string; ranges: CutawayRangeSec[] } | { baked: BakedPresenter };
 type Film = Partial<ShortVideoConfig> & { fps?: number };
 const imageFile = /\.(png|jpe?g|webp)(?:[?#]|$)/i;
+
+function bakedSpans(preview: BakedPresenter, durationMs: number) {
+  const { avatarMode, avatarIntroSecs, avatarTailSecs } = preview;
+  // Even a small keyed presenter is part of the film. Old jobs may lack the times needed to uncover it safely.
+  if ((avatarMode !== "bookend" && avatarMode !== "bookend-both") || !(Number(avatarIntroSecs) > 0)
+    || (avatarMode === "bookend-both" && (!(Number(avatarTailSecs) > 0) || !(durationMs > 0)))) {
+    return [{ startMs: 0, endMs: Infinity }];
+  }
+  return presenterSpans({ avatarMode, avatarIntroSecs, avatarTailSecs }, durationMs);
+}
 
 function coverage(rows: BrollCoverageAsset[], duration: number, fps: number) {
   // Use the same repair and loop decisions as the worker, with the stored lengths in place of a disk probe.
@@ -70,7 +81,7 @@ function samePicture(a: Shot, b?: Shot) {
 
 export function stagedBrollPlan(
   config: unknown, spans: readonly StagedBrollSpan[], edits: ReadonlyMap<number, Edit>, transition: string,
-  presenter?: StagedPresenter,
+  person?: StagedPresenter,
 ) {
   const film = (config ?? {}) as Film;
   const base = Array.isArray(film.bgVideos) ? film.bgVideos : [];
@@ -78,6 +89,13 @@ export function stagedBrollPlan(
   if (!spans.length || (!structural && !edits.size && transition === effectiveBrollTransition(undefined, film.brollTransition))) return null;
   const fps = film.fps && film.fps > 0 ? film.fps : 30;
   const length = film.durationInFrames || Math.round(spans.at(-1)!.endMs * fps / 1000);
+  const presenter = person && "src" in person ? person : undefined;
+  const baked = person && "baked" in person ? bakedSpans(person.baked,
+    film.durationInFrames ? film.durationInFrames * 1000 / fps : person.baked.audioDurationMs ?? 0) : [];
+  const replacements = baked.length ? spans.flatMap(({ index, startMs, endMs }) => {
+    const edit = edits.get(index);
+    return edit?.src && edit.enabled !== false ? [{ startMs, endMs, src: edit.src, image: imageFile.test(edit.src), motionTemplate: edit.motionTemplate }] : [];
+  }) : [];
   const sources = spans.map(span => base[span.baseIndex ?? span.index]);
   const rows = spans.map((span, i): BrollVideo => {
     const edit = edits.get(span.index);
@@ -107,7 +125,7 @@ export function stagedBrollPlan(
   const ranges = presenter && planCutawayRecomposite(rows, presenter.ranges, sources).personRanges;
   const lead = transition === "cut" ? 0 : CROSSFADE_FRAMES / fps;
   return {
-    shots, fps, length, fade: after.fade, fadeFrom, presenter,
+    shots, fps, length, fade: after.fade, fadeFrom, presenter, baked, replacements,
     people: ranges ? applyDissolveLeadIn(ranges, lead) : [],
     background: film.backgroundColors?.length ? backgroundGradientCss(film.backgroundColors) : "black",
   };
@@ -116,7 +134,7 @@ export function stagedBrollPlan(
 type Plan = NonNullable<ReturnType<typeof stagedBrollPlan>>;
 export type StagedLayer = {
   key: string; src: string; offsetSec: number; durationSec: number; opacity: number; frame: number;
-  shot?: Shot; warm?: boolean;
+  shot?: Shot; warm?: boolean; replacement?: Plan["replacements"][number];
 };
 
 function layer(shot: Shot, frame: number, fps: number, opacity: number): StagedLayer {
@@ -135,6 +153,16 @@ export function stagedFrameAt(plan: Plan, timeMs: number, playing: boolean) {
   const frame = Math.min(length - 1, Math.max(0, Math.floor(timeMs * fps / 1000 + .001)));
   const second = frame / fps;
   const layers: StagedLayer[] = [];
+  if (plan.baked.some(span => timeMs >= span.startMs && timeMs < span.endMs)) {
+    // Preserve the existing editor's one exception: an explicit replacement plays from its own start.
+    const file = plan.replacements.find(span => timeMs >= span.startMs && timeMs < span.endMs);
+    if (file) layers.push({
+      key: Math.round(file.startMs * fps / 1000) + "-" + file.src, src: file.src, replacement: file,
+      offsetSec: (timeMs - file.startMs) / 1000, durationSec: Math.max(.2, (file.endMs - file.startMs) / 1000), opacity: 1,
+      frame: frame - Math.round(file.startMs * fps / 1000),
+    });
+    return { layers, draw: !!file, fade: 0 };
+  }
   const upcoming = people.find(range => second <= range.end);
   const person = upcoming && second >= upcoming.start;
   const uncover = presenter?.ranges.some(range => second >= range.start && second <= range.end);

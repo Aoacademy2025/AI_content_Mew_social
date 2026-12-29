@@ -38,4 +38,14 @@ for (const changed of [project, dissolve]) {
   for (const ms of [500, 3999, 4300, 7400]) assert.equal(stagedFrameAt(changed, ms, false).draw, false, "only a seam at " + ms);
   assert.equal(stagedFrameAt(changed, 7900, false).draw, true);
 }
+const unchanged = { bgVideos, brollTransition: "cut", durationInFrames: 240 };
+assert.equal(stagedBrollPlan(unchanged, spans, new Map(), "cut", { baked: { avatarMode: "full" } }), null);
+for (const baked of [{}, { avatarMode: "bookend" }, { avatarMode: "bookend-both", avatarIntroSecs: 2 }]) {
+  const safe = stagedBrollPlan(unchanged, windowsNow(bgVideos, off, spans), off, "cut", { baked })!;
+  assert.equal(stagedFrameAt(safe, 7000, false).draw, false, "unknown times protect the whole film");
+}
+const ends = stagedBrollPlan(unchanged, windowsNow(bgVideos, off, spans), off, "cut",
+  { baked: { avatarMode: "bookend-both", avatarIntroSecs: 1, avatarTailSecs: 2 } })!;
+assert.equal(stagedFrameAt(ends, 5999, false).draw, true);
+assert.equal(stagedFrameAt(ends, 6000, false).draw, false);
 console.log("staged b-roll preview ok");

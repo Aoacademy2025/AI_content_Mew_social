@@ -92,12 +92,13 @@ function Picture({ layer, playing, fps, config, card }: {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const backdrop = card?.motionBackdrop;
   const motionConfig = useMemo(() => {
+    if (layer.replacement?.motionTemplate) return layer.replacement.motionTemplate;
     if (card?.motionTemplate) return card.motionTemplate;
     if (shot?.motionTemplate) return shot.motionTemplate;
     if (!isMotionBrollUri(src)) return null;
     const tid = parseMotionTemplateIdFromUri(src);
     return tid ? normalizeMotionTemplateConfig({ templateId: tid }) : null;
-  }, [card, shot, src]);
+  }, [card, shot, src, layer.replacement]);
 
   const contain = shot?.fit === "contain";
   const held = !!shot?.clock;
@@ -131,7 +132,7 @@ function Picture({ layer, playing, fps, config, card }: {
   }, [contain, frame]);
 
   const progress = Math.max(0, Math.min(1, offsetSec / durationSec));
-  const startFrame = shot?.startFrame ?? 0;
+  const startFrame = shot?.startFrame ?? Math.round((layer.replacement?.startMs ?? 0) * fps / 1000);
   // The new base video is made the same way: a card leaves its words to the captions.
   const coveredByCaptions = useMemo(() => captionsSpeakForCard(
     motionConfig, captionTrackPopups((config as { captionTrack?: unknown } | null)?.captionTrack, fps),
@@ -161,7 +162,7 @@ function Picture({ layer, playing, fps, config, card }: {
           {contain && <canvas ref={bands} width={54} height={96} className={FILLS}
             style={{ filter: "brightness(.5) blur(9px)" }} />}
           <div data-movement={shot?.clock?.movement} className="absolute inset-0" style={camera ?? drift(layer)}>
-            {shot?.image ? (
+            {shot?.image || layer.replacement?.image ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={src} ref={image} alt="" onLoad={paintBands} data-staged-broll-preview="true" className={fit} />
             ) : (
