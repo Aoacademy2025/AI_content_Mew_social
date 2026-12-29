@@ -253,14 +253,85 @@ check("progress in the closed button and reopened box, reloading during a job an
   clip.go();
   await step(page, "ready");
   await until(page, () => window.model.exporting.handedOver);
+  assert.match(await words(page), /เริ่มดาวน์โหลดแล้ว/);
   assert.equal((await downloads(page)).length, 1);
   await again();
   await until(page, () => window.clip.latestFile?.state === "ready");
   await open(page);
   await land(page);
   assert.equal(await act(page, (m) => m.exporting.state.step), "ready");
+  assert.equal(await page.$eval(".te-file h2", (heading) => heading.textContent), "ไฟล์พร้อมแล้ว");
   assert.equal((await downloads(page)).length, 1);
   assert.equal(jobs(requests).length, 1);
+  await close();
+});
+
+for (const from of ["handed", "asked", "asked unchanged"]) check("clip page without a receipt: " + from, async () => {
+  const clip = await studio.clip(CLIP);
+  if (from === "asked unchanged") await clip.agent((draft) => { draft.captions[0].text = "คำก่อนส่งออก"; });
+  const { page, again, close } = await visit(clip, { open: false });
+  await observe(page);
+  const address = (to: string) => page.evaluate((url) => history.replaceState(null, "", url), to);
+  if (from !== "handed") clip.rest();
+  await address(`/clip/${clip.id}`);
+  await page.reload();
+  await page.waitForSelector('[data-file-state="ready"] .pk-go');
+  await page.click('[data-file-state="ready"] .pk-go');
+  await until(page, (state) => Object.entries(localStorage).some(([key, data]) =>
+    key.startsWith("studio-asked-files:") && JSON.parse(data)[0]?.state === state), from === "handed" ? "handed" : "asked");
+  assert.equal((await downloads(page)).length, from === "handed" ? 1 : 0);
+  // Edit through the ordinary clip session before entering the detailed editor.
+  if (from !== "asked unchanged") {
+    await address(addressOf(clip).replace("/video-editor?", "/clip-page?"));
+    await again();
+    await page.evaluate(() => {
+      const { captions, overrides } = window.clip;
+      window.clip.setWords({ captions: captions.with(0, { ...captions[0]!, text: "แก้จากหน้าคลิป" }), overrides });
+    });
+    await until(page, () => window.clip.save === "saved" && window.clip.draftRevision !== null);
+    assert.ok(await clip.draft());
+  }
+  assert.equal(await page.evaluate(() => Object.keys(localStorage).some((key) => key.startsWith("timeline-order:"))), false);
+  await address(addressOf(clip));
+  await again();
+  if (from !== "handed") {
+    await step(page, "making");
+    if (from === "asked unchanged") assert.ok(await clip.draft(), "the ordered draft still stands during rendering");
+    clip.go();
+    await until(page, () => window.model.exporting.handedOver);
+    if (from === "asked unchanged") await until(page, () => window.clip.draftRevision === null && window.model.exporting.state.step === "ready");
+  }
+  await open(page);
+  if (from === "asked unchanged") assert.match(await words(page), /เริ่มดาวน์โหลดแล้ว/);
+  else {
+    assert.equal((await texts(page))[0], "แก้จากหน้าคลิป");
+    assert.match(await words(page), /เริ่มส่งออก/);
+    assert.equal((await words(page)).includes("มีการแก้คลิป"), from === "asked");
+  }
+  assert.equal((await downloads(page)).length, 1);
+  await again();
+  await open(page);
+  assert.equal(await act(page, (m) => m.exporting.state.step), "ask");
+  assert.equal((await downloads(page)).length, 1);
+  await close();
+});
+
+check("a malformed, incomplete or unrelated receipt cannot reopen a handed file", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, again, close } = await visit(clip);
+  await observe(page);
+  await start(page);
+  await until(page, () => window.model.exporting.handedOver);
+  await saved(page);
+  const [key, raw] = await page.evaluate(() => Object.entries(localStorage).find(([k]) => k.startsWith("timeline-order:"))!);
+  const receipt = JSON.parse(raw);
+  for (const broken of ["{", { jobId: receipt.jobId }, { ...receipt, draft: "unknown" }, { ...receipt, jobId: "another" }]) {
+    await page.evaluate(([k, v]) => localStorage.setItem(k, v), [key, typeof broken === "string" ? broken : JSON.stringify(broken)]);
+    await again();
+    await open(page);
+    assert.deepEqual(await act(page, (m) => m.exporting.state), { step: "ask", note: null });
+    assert.equal((await downloads(page)).length, 1);
+  }
   await close();
 });
 

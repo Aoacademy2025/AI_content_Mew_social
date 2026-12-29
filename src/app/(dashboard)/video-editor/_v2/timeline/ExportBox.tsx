@@ -146,7 +146,7 @@ export function ExportBox({ model, phone }: ExportBoxProps) {
       onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
       <div className="te-file" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={title} tabIndex={-1} data-export={state.step}>
         <div className="te-file-heading">
-          <h2 id={title} aria-live="polite">{ready ? "เริ่มดาวน์โหลดแล้ว" : "ไฟล์ที่จะได้"}</h2>
+          <h2 id={title} aria-live="polite">{!ready ? "ไฟล์ที่จะได้" : handedOver ? "เริ่มดาวน์โหลดแล้ว" : "ไฟล์พร้อมแล้ว"}</h2>
           <button type="button" className="te-ib" aria-label="ปิด" onClick={close}><TeIcon name="x" /></button>
         </div>
         {ready ? <Ready model={model} state={state} /> : <Order model={model} phone={phone} />}

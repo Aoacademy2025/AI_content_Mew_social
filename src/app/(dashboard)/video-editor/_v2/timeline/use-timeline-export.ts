@@ -64,7 +64,7 @@ function refusedState({ code, message, captionIndex }: Refused, { model, session
   }
 }
 
-type Answer = { changes: number; given: TimelineExportState | { jobId: string; again: boolean; editedBeforeReload?: boolean } };
+type Answer = { changes: number; given: TimelineExportState | { jobId: string; again: boolean; editedBeforeReload?: boolean | null } };
 
 // The worker clears the ordered caption draft only on success. Its presence while rendering
 // does not distinguish that draft from later edits. Project autosaves can bump the project
@@ -84,12 +84,14 @@ function rememberOrder(s: Session, jobId: string, changed: boolean) {
   } catch { /* A live order still works without storage. */ }
 }
 
-function editedSince(s: Session, jobId: string) {
+/** Null means this editor has no reliable record of what went into the file. */
+function editedSince(s: Session, jobId: string): boolean | null {
   try {
     const saved = JSON.parse(localStorage.getItem(receiptKey(s)) ?? "null");
-    if (saved?.jobId !== jobId) return false;
-    return saved.changed === true || (s.draftRevision != null && saved.draft !== s.draftRevision);
-  } catch { return false; }
+    if (saved?.jobId !== jobId || typeof saved.changed !== "boolean"
+      || (saved.draft !== null && (!Number.isSafeInteger(saved.draft) || saved.draft < 0))) return null;
+    return saved.changed || (s.draftRevision !== null && saved.draft !== s.draftRevision);
+  } catch { return null; }
 }
 
 const picturesWait = ({ editor, windows }: TimelineExportInput["session"]) =>
@@ -187,10 +189,13 @@ export const useTimelineExport: UseTimelineExport = (input) => {
   // Follow an order from this visit or one the browser still has outstanding after a reload.
   const given = answer?.given;
   const order = given && "jobId" in given ? given : null;
-  const edited = order?.editedBeforeReload || answer?.changes !== changes;
+  // The clip page shares the file ledger but has no timeline receipt. Its draft can still
+  // be cleared when the session reads the finished job. Never create a receipt on its behalf.
+  const outside = order?.editedBeforeReload === null;
+  const edited = answer?.changes !== changes || (outside ? session.draftRevision !== null : order?.editedBeforeReload === true);
   useEffect(() => {
-    if (order && edited && order.jobId === latestFile?.jobId) rememberOrder(now.current.session, order.jobId, true);
-  }, [order, edited, latestFile?.jobId]);
+    if (order && !outside && edited && order.jobId === latestFile?.jobId) rememberOrder(now.current.session, order.jobId, true);
+  }, [order, outside, edited, latestFile?.jobId]);
   const delivered = useRef<Answer["given"] | null>(null);
   const recovered = useRef<string | null>(null);
   const follow = useEffectEvent(() => {
@@ -198,9 +203,12 @@ export const useTimelineExport: UseTimelineExport = (input) => {
     const { jobId, state } = latestFile;
     if (!order || order.jobId !== jobId) {
       if ((given && "step" in given) || recovered.current === jobId) return;
-      if (!askedFiles(userId).some((f) => f.projectId === projectId && f.jobId === jobId)) return;
+      const file = askedFiles(userId).find((f) => f.projectId === projectId && f.jobId === jobId);
+      if (!file) return;
+      const editedBeforeReload = editedSince(session, jobId);
+      if (file.state === "handed" && editedBeforeReload === null) return;
       recovered.current = jobId;
-      setAnswer({ given: { jobId, again: false, editedBeforeReload: editedSince(session, jobId) }, changes: 0 });
+      setAnswer({ given: { jobId, again: false, editedBeforeReload }, changes: 0 });
       return;
     }
     if (state !== "ready" || !resolveStudioHandoffVideoUrl(latestFile.videoUrl) || delivered.current === order) return;
