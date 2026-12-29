@@ -185,11 +185,18 @@ async function setFieldValue(page: Page, control: string, value: string) {
   await land(page);
 }
 
+/** Not Control+A: on macOS that key selects nothing. */
+async function selectAllInField(page: Page) {
+  await page.evaluate(() => (document.activeElement as HTMLInputElement | HTMLTextAreaElement).select());
+}
+
 async function openMoreSettings(page: Page) {
+  await land(page); // After a change of size the button is still on its way; a press on the old place opens nothing.
   const expanded = await page.$eval(".te-more-by", (el) => el.getAttribute("aria-expanded"));
   if (expanded !== "true") {
     await page.$eval(".te-more-by", (el) => (el as HTMLElement).scrollIntoView({ block: "center", behavior: "instant" }));
     await page.click(".te-more-by");
+    await page.waitForSelector('.te-more-by[aria-expanded="true"]', { timeout: 10_000 });
     await land(page);
   }
 }
@@ -714,9 +721,7 @@ async function main() {
     // Finding 1 reproduction: write "สอง" in line 2, focus line 1, Ctrl+A, Backspace, type "ใหม่"
     await setFieldValue(page, "head-line2", "สอง");
     await page.focus('[data-te-control="head-line1"]');
-    await page.keyboard.down("Control");
-    await page.keyboard.press("a");
-    await page.keyboard.up("Control");
+    await selectAllInField(page);
     await page.keyboard.press("Backspace");
     await land(page);
     // Real rules set enabled=false, yet field MUST remain mounted & focused!
@@ -729,9 +734,7 @@ async function main() {
     // Item 3 (Round 2): writing line 2 alone while line 1 is blank matches old editor under real rules
     // (stores subheadline in draft, keeps enabled=false, does not seed line 1 from script)
     await page.focus('[data-te-control="head-line1"]');
-    await page.keyboard.down("Control");
-    await page.keyboard.press("a");
-    await page.keyboard.up("Control");
+    await selectAllInField(page);
     await page.keyboard.press("Backspace");
     await setFieldValue(page, "head-line2", "บรรทัดเสริมอย่างเดียว");
     await land(page);
