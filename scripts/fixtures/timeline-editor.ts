@@ -1112,7 +1112,7 @@ export function openTimeline(name: TimelineSampleName, tell: () => void = nothin
         handedOver: desk.exporting.step === "ready", expiringGrant: null,
       },
       links: {
-        back: nothing, go: nothing, openProject: nothing, newProject: { ...CAN, run: nothing }, oldLook: nothing, saveAsBrand: { ...CAN, run: nothing },
+        back: nothing, go: nothing, openProject: nothing, deleted: nothing, newProject: { ...CAN, run: nothing }, oldLook: nothing, saveAsBrand: { ...CAN, run: nothing },
       },
     };
   };

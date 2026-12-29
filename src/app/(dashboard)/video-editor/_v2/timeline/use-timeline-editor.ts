@@ -364,7 +364,7 @@ export function useTimelineEditor({ session: given, ways }: { session: DetailedC
     },
 
     links: {
-      back: engine.back, go: engine.go, openProject: engine.openProject,
+      back: engine.back, go: engine.go, openProject: engine.openProject, deleted: engine.deleted,
       newProject: command(goingIn ? GOING_IN : null, engine.newProject), oldLook: engine.oldLook,
       saveAsBrand: brand && command(null, engine.saveAsBrand),
     },

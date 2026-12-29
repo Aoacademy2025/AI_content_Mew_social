@@ -12,11 +12,7 @@ import { clipStarted } from "@/lib/use-active-clips";
 import { resolveVideoDownloadFilename } from "@/lib/video-export-name";
 import type { ClipExportResult, ClipLatestFile } from "../clip-session-types";
 import { CAN } from "./timeline-commands";
-import { PICTURES_LATER, TIMELINE, type TimelineExport, type TimelineExportInput, type TimelineExportState, type TimelineNotice, type UseTimelineExport } from "./types";
-
-function surface() {
-  return window.innerWidth < TIMELINE.computerFromPx ? "mobile" : "desktop";
-}
+import { PICTURES_LATER, surface, type TimelineExport, type TimelineExportInput, type TimelineExportState, type TimelineNotice, type UseTimelineExport } from "./types";
 
 function download(file: ClipLatestFile, input: TimelineExportInput, kind: "clip" | "tiktok_sound") {
   const url = kind === "clip" ? file.videoUrl : file.tiktokSoundVideoUrl;

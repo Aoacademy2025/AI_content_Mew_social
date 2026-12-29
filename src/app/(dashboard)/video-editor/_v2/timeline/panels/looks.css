@@ -2,14 +2,14 @@
    Tokens come from `.pk` (kit) and `.te` (timeline.css). */
 
 .te-lk[data-panel] {
-  --lk-btn: #f0e2cb;
+  --lk-btn: var(--pk-paper-shade);
   --lk-btn-hover: #e8d5b6;
   container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  padding: 6px 0 18px;
+  padding: 6px 5px 18px;
   color: var(--pk-ink);
   font-size: 16px;
   font-weight: 500;
@@ -818,8 +818,8 @@
 /* ── Headline Desktop 2-Column Body ── */
 .te-lk-head-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 260px;
-  gap: 16px 20px;
+  grid-template-columns: minmax(0, 1fr) 232px;
+  gap: 16px 22px;
   align-items: start;
 }
 
@@ -828,40 +828,79 @@
 }
 
 .te-lk-head-body .te-lk-pos-row .te-lk-tile {
-  width: 78px;
+  width: 72px;
+}
+
+.te-lk-head-body .te-lk-tile-lbl {
+  white-space: nowrap;
+}
+
+.te-lk[data-panel]:not([data-phone="true"]) .te-lk-head-time .te-lk-sg {
+  flex-wrap: nowrap;
+}
+
+.te-lk[data-panel]:not([data-phone="true"]) .te-lk-head-time .te-lk-sg button {
+  padding-inline: 8px;
+}
+
+@media (max-width: 1400px) {
+  .te-lk-if-room { display: none; }
 }
 
 /* Compact desktop height (1024x768, 1280x720) so headline looks, "ไม่ใส่", and time buttons fit without scrolling */
 @media (max-height: 800px) {
-  .te-lk:not([data-phone="true"]) {
+  .te-lk[data-panel]:not([data-phone="true"]) {
     gap: 8px;
-    padding: 4px 0 12px;
+    padding: 4px 5px 12px;
   }
 
-  .te-lk:not([data-phone="true"]) .te-lk-grid3 {
+  .te-lk[data-panel]:not([data-phone="true"]) .te-lk-grid3 {
     gap: 8px 10px;
   }
 
-  .te-lk:not([data-phone="true"]) .te-lk-bx-head {
-    height: 58px;
+  .te-lk[data-panel]:not([data-phone="true"]) .te-lk-bx-head {
+    height: 54px;
   }
 
-  .te-lk:not([data-phone="true"]) .te-lk-tile-lbl {
+  .te-lk[data-panel]:not([data-phone="true"]) .te-lk-tile-lbl {
     margin-top: 4px;
   }
 
-  .te-lk:not([data-phone="true"]) .te-lk-head-body .te-lk-pos-row .te-lk-tile {
-    width: 66px;
+  .te-lk[data-panel]:not([data-phone="true"]) .te-lk-head-body .te-lk-pos-row .te-lk-tile {
+    width: 52px;
   }
 
-  .te-lk:not([data-phone="true"]) .te-lk-plate {
+  /* No room under the size: the time stands beside the heading, as designed for low screens */
+  .te-lk[data-panel="headline"]:not([data-phone="true"]) {
+    position: relative;
+  }
+
+  .te-lk[data-panel]:not([data-phone="true"]) .te-lk-head-body {
+    grid-template-columns: minmax(0, 1fr) 176px;
+    gap: 16px 18px;
+  }
+
+  .te-lk[data-panel]:not([data-phone="true"]) .te-lk-head-time {
+    position: absolute;
+    inset: 4px 5px auto auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .te-lk[data-panel]:not([data-phone="true"]) .te-lk-head-time h3 {
+    color: var(--te-quiet);
+    font-weight: 500;
+  }
+
+  .te-lk[data-panel]:not([data-phone="true"]) .te-lk-plate {
     padding: 4px 10px;
     margin-bottom: 2px;
   }
 }
 
-@container (max-width: 560px) {
-  .te-lk-head-body {
+@container (max-width: 430px) {
+  .te-lk[data-panel] .te-lk-head-body {
     grid-template-columns: minmax(0, 1fr);
   }
 }

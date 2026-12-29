@@ -920,12 +920,12 @@ async function main() {
     await checkMeasuresAtSizes(page, "panel-head-more", [[1440, 900], [360, 640]]);
     await close();
 
-    // Clip > 20s ("tenMinutes") shows "20 วินาทีแรก"
+    // Clip > 20s ("tenMinutes") shows "20 วิแรก"
     const longClip = await open("tenMinutes", {
       size: [1440, 900],
       desk: { tab: "headline", toolOpen: true },
     });
-    assert.equal(await longClip.page.$eval('[data-te-control="head-time-long"]', (el) => el.textContent?.trim()), "20 วินาทีแรก");
+    assert.equal(await longClip.page.$eval('[data-te-control="head-time-long"]', (el) => el.textContent?.trim()), "20 วิแรก");
     await clickControl(longClip.page, "head-time-long");
     assert.deepEqual((await longClip.calls("headline.set")).at(-1), ["headline.set", { durationMs: 20_000, timeChosen: true }]);
     await longClip.close();

@@ -2,6 +2,8 @@
  * The page of the detailed editor on the real session, routes, worker and draft of `clip-studio-server.ts`, for the
  * checks of its model (`verify-timeline-model.mts`, `verify-timeline-session.mts`). The parts of the page are not in it:
  * a probe stands in their places and hands the model to the check, so what is pressed there is what a part would press.
+ * With `whole` they are all there, and the check presses what a person presses (`verify-timeline-inventory.mts`,
+ * `verify-timeline-flow.mts`).
  *
  * CLIP_ONLY=<words>: see `clip-browser-harness.mts`. CLIP_PATIENCE=<ms>: a check that cannot pass says so sooner.
  */
@@ -72,7 +74,20 @@ const Stage = (given) => {
     ? <div style={{ width: 270, height: 480 }}><ClipStage {...given} phone={FILMS[film]} /></div>
     : <Film session={given.session} />;
 };
-Object.assign(PARTS, { TopBar: Probe, ClipStage: Stage, Notices: ({ model }) => { window.model = model; return <i data-notices={model.conflict ? "conflict" : ""} />; } });
+const Nothing = () => null;
+const real = { ...PARTS };
+/** The part itself, seen by the check as well. */
+const seen = (Part) => (given) => {
+  window.model = given.model;
+  if (given.session) window.clip = given.session;
+  return <Part {...given} />;
+};
+if (WHOLE) Object.assign(PARTS, { TopBar: seen(real.TopBar), ClipStage: seen(real.ClipStage), Notices: seen(real.Notices), PhoneEditor: seen(real.PhoneEditor) });
+else {
+  for (const name of Object.keys(PARTS)) if (name !== "panels") PARTS[name] = Nothing;
+  for (const tab of Object.keys(PARTS.panels)) PARTS.panels[tab] = Nothing;
+  Object.assign(PARTS, { TopBar: Probe, ClipStage: Stage, Notices: ({ model }) => { window.model = model; return <i data-notices={model.conflict ? "conflict" : ""} />; } });
+}
 
 /** The session as the clip pages open it. */
 const ClipPage = ({ projectId }) => {
@@ -119,9 +134,9 @@ export const useRouter = () => router;`,
 export type Visit = OpenClip & { again: () => Promise<void> };
 const timeout = Number(process.env.CLIP_PATIENCE) || PATIENCE_MS;
 
-/** `charges`: see `openStudio`. */
-export async function openTimelineStudio(options: { charges?: boolean } = {}) {
-  const opening = openHarness({ frame: true, view, stubs });
+/** `charges`: see `openStudio`. `whole`: the page as a person gets it, with every part. */
+export async function openTimelineStudio({ whole = false, ...options }: { charges?: boolean; whole?: boolean } = {}) {
+  const opening = openHarness({ frame: true, view: `const WHOLE = ${whole};\n${view}`, stubs });
   const studio = await openStudio(opening, options);
   const harness = await opening;
 
@@ -134,7 +149,7 @@ export async function openTimelineStudio(options: { charges?: boolean } = {}) {
     });
     await land(page);
   };
-  async function visit(clip: StudioClip, { answer, open = true, film, ...options }: { answer?: Answerer; netErrors?: boolean; open?: boolean; film?: "desktop" | "phone"; beside?: Page } = {}): Promise<Visit> {
+  async function visit(clip: StudioClip, { answer, open = true, film, ...options }: { answer?: Answerer; netErrors?: boolean; open?: boolean; film?: "desktop" | "phone"; beside?: Page; size?: readonly [number, number]; moving?: boolean } = {}): Promise<Visit> {
     const opened = await harness.open("ready", { answer: answer ?? clip.answer, size: [1440, 900], ...options });
     const { page } = opened;
     await studio.serveMedia(page);
