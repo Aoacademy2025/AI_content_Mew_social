@@ -3,6 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { TeIcon } from "./icons";
 import { press, type NoticesProps } from "./types";
+import { useModalDialog } from "./use-modal-dialog";
 import "./frame.css";
 
 function formatConflictTime(iso: string | null): string {
@@ -59,26 +60,19 @@ export function Notices({ model, phone }: NoticesProps) {
     return () => window.clearTimeout(timer);
   }, [model.said]);
 
-  // Esc dismisses `question` as `no` (unless busy). Conflict cannot be dismissed with Esc.
-  useEffect(() => {
-    const q = model.question;
-    if (!q || model.conflict) return;
-    questionRef.current?.focus({ preventScroll: true });
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !q.busy) {
-        event.preventDefault();
-        event.stopPropagation();
-        q.no.run();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [model.question, model.conflict]);
+  // Trap focus inside conflict (no Escape) or question (Escape = no) and restore on close
+  useModalDialog({
+    open: Boolean(model.conflict),
+    dialogRef: conflictRef,
+  });
 
-  useEffect(() => {
-    if (!model.conflict) return;
-    conflictRef.current?.focus({ preventScroll: true });
-  }, [model.conflict]);
+  useModalDialog({
+    open: Boolean(model.question && !model.conflict),
+    dialogRef: questionRef,
+    onEscape: () => {
+      if (model.question && !model.question.busy) model.question.no.run();
+    },
+  });
 
   const toggleListen = () => {
     const el = audioRef.current;

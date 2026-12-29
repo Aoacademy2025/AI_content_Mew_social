@@ -18,6 +18,7 @@ export function TopBar({ model, menu }: TopBarProps) {
   const [draftName, setDraftName] = useState<string | null>(null);
   const [me, setMe] = useState<MeData | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const cancelledRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -28,6 +29,11 @@ export function TopBar({ model, menu }: TopBarProps) {
   }, []);
 
   const commitName = () => {
+    if (cancelledRef.current) {
+      cancelledRef.current = false;
+      setDraftName(null);
+      return;
+    }
     const raw = draftName;
     setDraftName(null);
     if (raw === null) return;
@@ -63,8 +69,10 @@ export function TopBar({ model, menu }: TopBarProps) {
           maxLength={80}
           spellCheck={false}
           value={draftName ?? model.name}
-          onFocus={() => setDraftName(model.name)}
-          onChange={(event) => setDraftName(event.target.value)}
+          onChange={(event) => {
+            cancelledRef.current = false;
+            setDraftName(event.target.value);
+          }}
           onBlur={commitName}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
@@ -72,6 +80,7 @@ export function TopBar({ model, menu }: TopBarProps) {
               nameRef.current?.blur();
             } else if (event.key === "Escape") {
               event.preventDefault();
+              cancelledRef.current = true;
               setDraftName(null);
               nameRef.current?.blur();
             }
