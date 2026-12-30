@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync, type ChildProcess } from "node:child_process";
 import { channel } from "node:diagnostics_channel";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { floatMixInput, LOUDNESS_TARGET_TP, voiceLoudnessArgs } from "../src/lib/render/loudness-normalize";
 import { media, withMovie } from "./timeline-render-fixture";
@@ -58,6 +59,19 @@ withMovie(async ({ dir, url, render }) => {
     assert(peak <= LOUDNESS_TARGET_TP && Math.abs(change - 6.02) < 0.4, JSON.stringify({ fault, peak, change }));
     console.log("PASS", fault, peak, "dBTP,", change.toFixed(2), "dB edit");
   }
+
+  // The limiter looks ahead: a click must stay where it was, and no sound may be lost at the end.
+  const click = new Float32Array(48_000 * 2);
+  click.fill(0.5, 24_000 * 2, 24_001 * 2);
+  const clicked = join(dir, "click.f32"), limited = join(dir, "limited.f32");
+  writeFileSync(clicked, Buffer.from(click.buffer));
+  media(...floatMixInput(clicked), ...await voiceLoudnessArgs(clicked, clicked, undefined, 1), "-f", "f32le", limited);
+  reaped();
+  const heard = new Float32Array(new Uint8Array(readFileSync(limited)).buffer);
+  let loudest = 0;
+  heard.forEach((value, at) => { if (Math.abs(value) > Math.abs(heard[loudest])) loudest = at; });
+  assert.deepEqual([heard.length, Math.floor(loudest / 2)], [click.length, 24_000]);
+  console.log("PASS the limiter keeps the sound in its place");
 
   // No readable report on the target pass. Retain the gain from the first two readings.
   onMeasure = child => {

@@ -194,7 +194,11 @@ function limitedVoiceArgs(gainDb = 0): string[] {
   // Limit inter-sample peaks at 4x, with auto makeup off and 1.5 dB of headroom for AAC overshoot.
   const limit = 10 ** ((LOUDNESS_TARGET_TP - 1.5) / 20);
   const gain = gainDb ? `volume=${gainDb.toFixed(5)}dB:precision=float,` : "";
-  return ["-af", `${gain}aresample=192000,alimiter=limit=${limit}:level=false:latency=true,aresample=48000`];
+  // The limiter looks 5 ms ahead, so its sound comes 959 samples late. Its own `latency` option, which takes that out,
+  // is not in ffmpeg 4.4 of the production server: a file made with it would fail there.
+  const late = 959;
+  return ["-af", `${gain}aresample=192000,apad=pad_len=${late},alimiter=limit=${limit}:attack=5:level=false,`
+    + `atrim=start_sample=${late},asetpts=PTS-STARTPTS,aresample=48000`];
 }
 
 export async function voiceLoudnessArgs(

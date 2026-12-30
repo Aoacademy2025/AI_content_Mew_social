@@ -802,6 +802,46 @@ jobs:
         run: npm run verify:clip-timing-browser
 
   # The detailed editor (`STUDIO_NEW_EDITOR`), in two jobs beside each other for the same reason as "Clip pages".
+  # Production runs Ubuntu 22.04 with ffmpeg 4.4.2, the other jobs 6.1. An option only the newer one has fails there first.
+  production-ffmpeg:
+    name: Export with the ffmpeg of production
+    runs-on: ubuntu-22.04
+    env:
+      DATABASE_URL: "file:./ci.db"
+      NEXT_DISABLE_ESLINT: "1"
+      CI: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Install the ffmpeg of production
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version | sed -n '1p'
+          ffmpeg -version | grep -q '^ffmpeg version 4\.4\.'
+
+      - name: Verify edited voice fallback, cancellation and progress
+        run: npm run verify:voice-loudness-fallback
+
+      - name: Verify headline timing and voice loudness in exported files
+        run: npm run verify:headline-start && npm run verify:voice-loudness
+
+      - name: Verify picture splits, removals and camera movements
+        run: npm run verify:broll-window-structure && npm run verify:broll-movement
+
   timeline-parts:
     name: Timeline editor, parts
     # Pinned like "Build".
