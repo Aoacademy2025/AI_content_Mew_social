@@ -629,6 +629,9 @@ jobs:
 
       - name: Verify Notification index (SEARCH not SCAN)
         run: npm run verify:notification-index
+
+      - name: Verify EditorProject covering index for findLastClip
+        run: npm run verify:editor-project-index
       - name: Verify the story-film worker poll opens no transaction when idle
         run: npm run verify:story-film-lease-poll
 

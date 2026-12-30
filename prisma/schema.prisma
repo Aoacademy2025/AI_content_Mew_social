@@ -564,6 +564,9 @@ model EditorProject {
 
   @@index([userId, updatedAt])
   @@index([userId, status, updatedAt])
+  // Covering index for `findLastClip` (`WHERE userId = ? AND status IN (...) ORDER BY createdAt DESC LIMIT 20` selecting `id`):
+  // trailing `id` lets SQLite choose COVERING INDEX without `ANALYZE` and skip reading `draftJson` overflow pages.
+  @@index([userId, status, createdAt, id])
   @@index([activeJobId])
   @@index([activeExportJobId])
   @@index([latestVideoId])
