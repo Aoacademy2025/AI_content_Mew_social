@@ -62,8 +62,10 @@ const press = async (page: Page, selector: string, key = false) => {
 };
 const last = async (h: OpenTimeline, path: string, ...values: unknown[]) =>
   assert.deepEqual((await h.calls(path)).at(-1), [path, ...values]);
+/** Waits: the words can hang on an answer that comes after the press has been drawn. */
 const text = async (page: Page, words: string) => {
-  assert.ok(await page.evaluate((words) => document.body.innerText.includes(words), words), words);
+  await page.waitForFunction((words) => document.body.innerText.includes(words), { timeout: 2200 }, words)
+    .catch(() => assert.fail(words));
 };
 
 for (const size of sizes) {
