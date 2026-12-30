@@ -34,7 +34,7 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import type { Video } from "@prisma/client";
-import type { Page } from "puppeteer";
+import type { HTTPRequest, Page } from "puppeteer";
 import type { TimelineEditorModel, TimelineLayout, TimelineLeaving } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
 import { commandPointer, hasMusic, PICTURES_LATER, press, TIMELINE } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
 import { LOOK_AVAILABLE_KEY } from "../src/lib/studio-look";
@@ -1284,6 +1284,37 @@ const View = ({ model, session, props }) => {
     before?: (page: Page) => Promise<unknown>;
   };
   /** A new page load at the editor's address, or, without `load`, a change of page inside the app. */
+  const running = new WeakMap<Page, Set<HTTPRequest>>();
+  /**
+   * What the document on the screen still waits for. "?resume=" goes on to another address while its first document
+   * loads, and the browser never says how the letters of that one ended: `page.waitForNetworkIdle` waits for them for ever.
+   */
+  function underWay(page: Page) {
+    const live = new Set<HTTPRequest>();
+    let next: HTTPRequest | null = null;
+    page.on("request", (request) => live.add(request));
+    page.on("requestfinished", (request) => live.delete(request));
+    page.on("requestfailed", (request) => live.delete(request));
+    page.on("response", (response) => {
+      const request = response.request();
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) next = request;
+    });
+    page.on("framenavigated", (frame) => {
+      if (frame !== page.mainFrame() || !next) return;
+      for (const request of live) if (request !== next) live.delete(request);
+      next = null;
+    });
+    return live;
+  }
+  /** For 700 ms no more than `unanswered` requests were under way. */
+  async function quiet(page: Page, unanswered: number) {
+    const live = running.get(page)!;
+    const end = Date.now() + 20_000;
+    for (let since = Date.now(); Date.now() - since < 700; await wait(20)) {
+      if (live.size > unanswered) since = Date.now();
+      assert.ok(Date.now() < end, `still under way after 20 s: ${[...live].map((request) => request.url()).join(", ")}`);
+    }
+  }
   async function visit(clip: Clip, { account = true, known = "1", look, search = `?projectId=${clip.id}&detail=1`, changed, instead, before }: Visit = {}, load = true) {
     let settled = false;
     const opened = await open("ready", {
@@ -1302,6 +1333,7 @@ const View = ({ model, session, props }) => {
       },
     });
     const { page, requests } = opened;
+    running.set(page, underWay(page));
     await studio.serveMedia(page);
     await page.evaluate((key, value) => { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); }, NEW_EDITOR_KEY, known);
     // The harness gives every new document the new look, before this.
@@ -1319,7 +1351,7 @@ const View = ({ model, session, props }) => {
     await page.waitForFunction((count) => window.__mounted?.length >= count, { timeout: 40_000 }, wanted.length).catch(() => {});
     assert.deepEqual(await mounted(page), wanted);
     if (wanted.at(-1) === "new") await page.waitForSelector("[data-timeline-editor]", { timeout: 20_000 });
-    await page.waitForNetworkIdle({ idleTime: 700, timeout: 20_000, concurrency: unanswered });
+    await quiet(page, unanswered);
     assert.deepEqual(await mounted(page), wanted);
     assert.equal(await page.evaluate(() => document.documentElement.hasAttribute("data-editor-held")), false, "the page is shown");
     // The shell for `detail=1` was always drawn anew, because of its sign in the top bar. Nothing else may be.

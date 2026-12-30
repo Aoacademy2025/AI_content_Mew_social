@@ -354,6 +354,8 @@ jobs:
         run: npm run verify:first-clip-convert
       - name: Verify deploy maintenance window
         run: npm run verify:deploy-maintenance
+      - name: Verify that a deploy ships only what was really tested
+        run: npm run verify:deploy-ci-gate
       - name: Verify gallery touch actions (#328)
         run: npm run verify:gallery-touch
       - name: Verify Gallery project rename

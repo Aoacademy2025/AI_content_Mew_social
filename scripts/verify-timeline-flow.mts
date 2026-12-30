@@ -485,6 +485,8 @@ check("Paid AI without a row: another scene at identical times, export, reload a
     localStorage.setItem(key, JSON.stringify(order));
     return order.made.imageJobId;
   });
+  // The project is still on its way after the export. Reloaded before its answer, the page asks about two versions.
+  await saved(page);
   await again();
   await until(page, (words) => document.querySelector(".te-notice-words")?.textContent === words, NO_PLACE);
   await all.choose(page, "pictures", 1);

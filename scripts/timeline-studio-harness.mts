@@ -177,7 +177,7 @@ export async function openTimelineStudio({ whole = false, ...options }: { charge
   const addressOf = (clip: StudioClip) => `/video-editor?projectId=${clip.id}&detail=1`;
   const ready = async (page: Page) => {
     await until(page, () => window.clip?.status === "ready" && (window.clip.player.videoRef.current?.readyState ?? 0) > 0).catch(async (error: Error) => {
-      throw new Error(`${error.message}: ${await page.evaluate(() => `${window.clip?.status} ${document.body.innerHTML.slice(0, 1_500)}`)}`);
+      throw new Error(`${error.message}: ${await page.evaluate(() => `${window.clip?.status} ${document.body.innerText.slice(0, 1_500)}`)}`);
     });
     await land(page);
   };
