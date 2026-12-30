@@ -332,7 +332,9 @@ export function createTimelineEngine(first: DetailedClipSession) {
     pointer.end();
     history.rest();
     set({ selection, ...(card && TAB_OF[selection!.row] ? { tab: TAB_OF[selection!.row] } : {}) });
-    if (card && (clock.now() < card.startMs || clock.now() >= card.endMs)) seek(card.startMs ? card.startMs + 20 : 0);
+    if (card && (clock.now() < card.startMs || clock.now() >= card.endMs)) {
+      seek(!card.startMs ? 0 : selection!.row === "pictures" ? seenAt(card) : card.startMs + 20);
+    }
   };
   type Wish = PanelWish extends infer One ? One extends { turn: number } ? Omit<One, "turn"> : never : never;
   const wish = (next: Wish) => {
@@ -522,6 +524,15 @@ export function createTimelineEngine(first: DetailedClipSession) {
       ...(chosenPlace ? { selection: next ? { row: "pictures", id: pictureId(next) } : null } : {}),
     };
   };
+  /** Where a picture is seen alone: until then the one before it still fades out. */
+  const seenAt = ({ startMs, endMs }: { startMs: number; endMs: number }) => startMs + Math.min(300, Math.floor((endMs - startMs) / 2));
+  /** Somebody who chooses a picture wants to see it. The film is sent there by the clock, never on its own: a film
+   *  moved past the clock leaves the red line where it was. */
+  const showPicture = (window: { startMs: number; endMs: number }) => {
+    if (!canTake()) return;
+    pause();
+    clock.seek(seenAt(window));
+  };
   const choose = (at: number | PicturePlace, choice: PictureChoice, order?: AiPictureOrder): boolean => {
     const place = typeof at === "number" ? placeAt(at) : at;
     const still = choice.kind === "ai" || (choice.kind === "upload" && choice.stillImage);
@@ -547,11 +558,13 @@ export function createTimelineEngine(first: DetailedClipSession) {
       const picture = made.state === "there" ? made.picture : window.picture;
       giveOrKeep([{ at: place, picture, keyword: null, edit: { original: true, ...(picture && { src: picture.src, stillImage: picture.still }) } }],
         () => session.setPicture(place.index!, choice));
+      showPicture(window);
       return true;
     }
     if (!file) { say(CANNOT_USE); return false; }
     if (choice.kind !== "ai") remember({ ...file, ...(still ? {} : { clipDuration: choice.clipDuration }) });
     giveOrKeep([{ at: place, picture: file.picture, keyword: file.keyword, edit: choice, order }], () => session.setPicture(place.index!, choice));
+    showPicture(window);
     return true;
   };
   type Change = { windowIndex: number; change: WindowEdit };
@@ -612,7 +625,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
       if (!window.enabled) edit.enabled = true;
       return session.change((editor) => editor.replaceWindowEdits([{ index, edit: Object.keys(edit).length ? edit : null }]));
     });
-    if (canTake()) clock.seek(window.startMs + 50);
+    showPicture(window);
     return true;
   };
   // ── Logo ──
@@ -706,7 +719,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
     history.rest();
     set({ selection: { row: "pictures", id: pictureId(window) }, tab: "picture" });
     const now = clock.now();
-    if (now < window.startMs || now >= window.endMs) clock.seek(now < window.startMs ? window.startMs + (window.startMs ? 20 : 0) : window.endMs - 20);
+    if (now < window.startMs || now >= window.endMs) clock.seek(now < window.startMs ? seenAt(window) : window.endMs - 20);
   };
   const longer = (ms: number) => {
     if (!view || refused(settingsOff())) return;

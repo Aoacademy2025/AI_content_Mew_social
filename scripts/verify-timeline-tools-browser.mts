@@ -264,6 +264,19 @@ for (const size of sizes) {
     await h.change({ desk: { playing: true, wish: { tab: "music", part: "songs", turn: 1 } } });
     await last(h, "panel.done");
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), "ไม่ใส่เพลง");
+    if (size[0] < 1024) {
+      // The real library: many begin alike, so on a phone the whole name must be read.
+      const cut = await page.$eval(".te-pick-song b", (name) => {
+        const was = name.textContent;
+        const cut = ["Pop-Funk-Happy-Groovy", "Pop-Corporate-Happy", "Jazz-Ambient-Cinematic-Dramatic", "Lofi-RnB-Laid Back-Peaceful-Jazz"].filter((title) => {
+          name.textContent = title;
+          return name.scrollHeight > name.clientHeight + 1;
+        });
+        name.textContent = was;
+        return cut;
+      });
+      assert.deepEqual(cut, [], "song names that are cut");
+    }
     const playing = () => page.evaluate(() => document.body.dataset.playing);
     await press(page, label("ลองฟัง แสงแรก"));
     await last(h, "transport.pause");

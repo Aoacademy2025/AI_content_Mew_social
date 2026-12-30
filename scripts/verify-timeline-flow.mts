@@ -783,6 +783,33 @@ for (const [device, size] of [["computer", COMPUTER], ["phone", PHONE]] as const
 
 // ── 5. A slow line ─────────────────────────────────────────────────────────
 
+check("A chosen picture is what the film shows, and the red line is there too, also after playing and stopping elsewhere", async () => {
+  const clip = await studio.clip(OWN);
+  const opened = await visit(clip, { size: COMPUTER });
+  const { page } = opened;
+  await watched(page, "chosen picture", async () => {
+    const stands = () => page.evaluate(() => { const film = window.clip.player.videoRef.current!; return { film: Math.round(film.currentTime * 1_000), clock: Math.round(window.model.transport.clock.now()), player: Math.round(window.clip.player.timeMs), seeking: film.seeking, paused: film.paused }; });
+    const place = await page.evaluate(() => { const { startMs, endMs } = window.clip.windows[1]; return { startMs, endMs }; });
+    // The stop comes at another moment between two times the film says, so it is tried more than once.
+    const files = Array.from({ length: 8 }, (_, turn) => clip.stock(turn % 2 ? "news" : "compare"));
+    for (const [turn, src] of files.entries()) {
+      await act(page, (m, at) => { m.transport.seek(at); m.transport.toggle(); }, place.endMs + 1_000);
+      await page.waitForFunction((to) => window.model.transport.clock.now() > to, { timeout: 15_000 }, place.endMs + 1_400 + turn * 37);
+      await act(page, (m) => m.transport.pause());
+      if (turn < 7) await act(page, (m, one) => m.picture.choose(1, { kind: "stock", src: one, keyword: "news", clipDuration: 7 }), src);
+      else await act(page, (m) => m.picture.choose(1, { kind: "original" }));
+      await new Promise((next) => setTimeout(next, 700));
+      const is = await stands();
+      const words = `turn ${turn + 1}: ${JSON.stringify(is)}`;
+      assert.ok(is.paused && !is.seeking, words);
+      assert.ok(Math.abs(is.clock - is.film) < 60 && Math.abs(is.player - is.film) < 60, "the line stands there too, " + words);
+      // Past the eight frames in which the picture before it still fades out.
+      assert.ok(is.film >= place.startMs + 267 && is.film < place.endMs, "the film stands where the chosen picture is seen alone, " + words);
+    }
+  });
+  await opened.close();
+});
+
 check("A slow line: no jump of the red line is lost, and the clock follows the film again after each", async () => {
   const clip = await studio.clip(OWN);
   const opened = await visit(clip, { size: COMPUTER });
