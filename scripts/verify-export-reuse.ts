@@ -92,7 +92,17 @@ async function main() {
     // The connection pool's own ping, sent whenever it likes.
     if (event.query !== "SELECT 1") sql.push(event.query);
   });
-  (globalThis as unknown as { prisma: unknown }).prisma = logged;
+  /** How far a job is gets written without anybody waiting for it: on a slow machine after the job is done. */
+  const writing = new Set<Promise<unknown>>();
+  (globalThis as unknown as { prisma: unknown }).prisma = logged.$extends({
+    query: { videoJob: { update({ args, query }) {
+      const write = query(args);
+      writing.add(write);
+      const written = () => { writing.delete(write); };
+      write.then(written, written);
+      return write;
+    } } },
+  });
   let marks = 0;
   /** Waits for the events of all queries so far: they come after the answers, on a busy machine a good while after. */
   async function allLogged(): Promise<void> {
@@ -250,6 +260,7 @@ async function main() {
     };
     await prisma.videoJob.update({ where: { id: jobId }, data: { status: "processing", startedAt: new Date() } });
     await runOrchestrator(jobId, userId, { caller: caller as never, sleep: async () => {}, refundOneClip: async () => {} } as never);
+    while (writing.size) await Promise.allSettled([...writing]);
     const done = await prisma.videoJob.findUniqueOrThrow({ where: { id: jobId } });
     if (done.status !== "done") throw new Error(`fixture export ended ${done.status}: ${done.errorMessage ?? ""}`);
     return done;

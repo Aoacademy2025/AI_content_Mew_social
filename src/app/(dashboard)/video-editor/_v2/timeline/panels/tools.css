@@ -193,7 +193,7 @@
 .te-pick-song { flex: 1; padding-left: 8px; }
 .te-pick-song b { padding-top: 4px; margin-bottom: 4px; width: 34%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; white-space: normal; overflow-wrap: anywhere; overflow: hidden; }
 /* Songs of one kind begin alike: on a phone the name needs the room more than the picture of the beat. */
-.te-tools[data-phone] .te-pick-song b { width: 62%; padding-block: 3px; margin-bottom: 0; line-height: 1.25; -webkit-line-clamp: 2; }
+.te-tools[data-phone] .te-pick-song b { width: 62%; padding-top: 3px; margin-bottom: 0; line-height: 1.45; -webkit-line-clamp: 2; }
 .te-rhythm { flex: 1; min-width: 0; height: 26px; fill: #938570; }
 .te-pick-song span { width: max(15%, 66px); color: var(--te-quiet); }
 .te-song[data-current] .te-rhythm { fill: var(--pk-ink); }

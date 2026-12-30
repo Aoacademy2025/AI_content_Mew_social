@@ -948,12 +948,17 @@ row("Picture: one source for many places, two that change places, also a motion 
 
 // ── Presenter, layers, sound, first seconds ────────────────────────────────
 
+/** The tool learns from the server where the presenter stands. A size set before that answer keeps the place it had then. */
+const seated = async (page: Page, open: () => Promise<unknown>) => {
+  await Promise.all([page.waitForResponse((one) => one.url().endsWith("/api/heygen/preview-bg")).then((one) => one.text()), open()]);
+  await land(page);
+};
 row("Presenter: position and size", {
   // The place is kept with the presenter and the job, not in the draft: what was asked of the server is compared.
   keepsClip: true,
   clip: { ...FULL, preview: { avatarModel: "presenter-1", avatarMode: "bookend", avatarVideoUrl: "/create/tips/small.mp4", compositeBaseUrl: "/create/doodle/small.mp4", avatarIntroSecs: 5, avatarTailSecs: 0 } },
   old: async (old) => {
-    await old.do((editor) => editor.setAdjustingAvatar(true));
+    await seated(old.page, () => old.do((editor) => editor.setAdjustingAvatar(true)));
     await old.hands.keys("[data-old-presenter] input[type=range]", "Home", "ArrowRight", "ArrowRight");
     await old.hands.tap("บันทึกตำแหน่งนี้");
     await until(old.page, () => !window.old.editor.adjustingAvatar);
@@ -963,7 +968,7 @@ row("Presenter: position and size", {
     // The small timeline of a phone has no row for the presenter.
     if (now.phone) await now.tap(".te-ph-rows-btn");
     await now.tap('.tr-card[data-card-id="presenter-0"]');
-    await now.command("presenter-place");
+    await seated(now.page, () => now.command("presenter-place"));
     await now.keys("[data-te-presenter-tool] input[type=range]", "Home", "ArrowRight", "ArrowRight");
     // The word that there is no picture to place by lies over the button for a moment, as in the old editor.
     await until(now.page, () => !document.querySelector("[data-sonner-toast]"));
