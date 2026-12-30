@@ -51,6 +51,7 @@ import {
 } from "@/lib/video-hero-image.server";
 import { refundSettledVideoImageJob } from "@/lib/video-image-batch-settlement";
 import { recordFirstPassVisualRejection } from "@/lib/first-pass-visual-acceptance.server";
+import { englishPictureWords, orderedPictureWords, PictureWordsError } from "@/lib/picture-words.server";
 
 // POST /api/videos/broll-window/generate — regenerate one existing B-roll
 // window through the same RunPod-only Hero AI Image product used by new videos.
@@ -178,6 +179,35 @@ export async function POST(req: Request) {
     );
   }
   const visualBeatSequence = beatTarget.visualBeatSequence;
+  // Replay is resolved before every mutable admission gate. A response lost at
+  // the daily-cap boundary or after COGS telemetry becomes stale must still
+  // recover the exact paid/allowance image instead of minting a second request.
+  const findOrder = () => prisma.aiGenerationJob.findFirst({
+    where: { userId: user.id, idempotencyKey: input.idempotencyKey },
+  });
+  let existingImageJob = await findOrder();
+  let customPrompt = input.prompt;
+  if (customPrompt && !existingImageJob) {
+    let refusal: PictureWordsError | null = null;
+    try {
+      customPrompt = await englishPictureWords({
+        userId: user.id, words: customPrompt, orderKey: input.idempotencyKey,
+      });
+    } catch (error) {
+      if (!(error instanceof PictureWordsError)) throw error;
+      refusal = error;
+    }
+    // That took a while: the same request may have come twice, and the other one may be taken in by now.
+    existingImageJob = await findOrder();
+    if (refusal && !existingImageJob) {
+      return NextResponse.json(
+        { error: refusal.code, retryable: refusal.code === "picture_words_failed", message: refusal.message },
+        { status: refusal.status },
+      );
+    }
+  }
+  // An order goes on with the very words it was taken in with.
+  if (customPrompt && existingImageJob) customPrompt = orderedPictureWords(existingImageJob.inputJson) ?? input.prompt;
   let brandVisualPrompt;
   try {
     brandVisualPrompt = await resolveProjectVisualPromptForVideoScene({
@@ -185,7 +215,7 @@ export async function POST(req: Request) {
       videoJobId: input.videoJobId,
       sceneIndex: visualBeatSequence,
       treatmentPresetId: input.treatment,
-      customPrompt: input.prompt,
+      customPrompt,
     });
   } catch (error) {
     const unavailable = sceneRerollUnavailablePayload(error);
@@ -203,12 +233,6 @@ export async function POST(req: Request) {
       { status: 409 },
     );
   }
-  // Replay is resolved before every mutable admission gate. A response lost at
-  // the daily-cap boundary or after COGS telemetry becomes stale must still
-  // recover the exact paid/allowance image instead of minting a second request.
-  const existingImageJob = await prisma.aiGenerationJob.findFirst({
-    where: { userId: user.id, idempotencyKey: input.idempotencyKey },
-  });
 
   let acceptance = null;
   if (!existingImageJob) {
@@ -318,6 +342,7 @@ export async function POST(req: Request) {
           sceneIndex: input.sceneIndex,
           sceneTitle: `B-roll scene ${input.sceneIndex + 1}`,
           brandVisualPrompt,
+          ...(customPrompt ? { pictureWords: customPrompt } : {}),
           deferVisualBeatLink: true,
           ...(acceptance ? { brandVisualAcceptance: acceptance } : {}),
           productSurface: "scene_reroll",

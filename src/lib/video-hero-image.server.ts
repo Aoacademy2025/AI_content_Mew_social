@@ -174,6 +174,9 @@ export type HeroImageGenerationInput = {
     identityKey?: string;
     lookIdentityKey?: string;
   };
+  /** The person's own description, in English, as it went into `brandVisualPrompt`. Kept with the order,
+   * so that the same order asked for again is the same picture (`orderedPictureWords`). */
+  pictureWords?: string;
   /** Scene Reroll must not replace the reusable Visual Beat until its Ken
    * Burns derivative is deliverable and the creator deliberately applies it.
    * The broll-rerender worker links the candidate after successful Apply. */
@@ -369,6 +372,7 @@ async function prepareHeroImageReservation(input: HeroImageGenerationInput) {
       sceneIndex: input.sceneIndex,
       providerPromptHash,
       providerSeed,
+      ...(input.pictureWords ? { pictureWords: input.pictureWords } : {}),
       interfaceExpected: input.interfaceExpected === true,
       brandVisualSource: projectVisual?.source ?? null,
       visualFormatId: projectVisual?.compiled.visualFormatId ?? null,

@@ -16,7 +16,8 @@
 //  L) a paid AI picture belongs to the clip and the window, whichever of its renders it was made for;
 //  M) what the page hears about an order of an AI picture: open, given back, or never taken in;
 //     and what an agent hears;
-//  N) a free picture change takes only files that are known to be the person's own.
+//  N) a free picture change takes only files that are known to be the person's own;
+//  O) (inside M) words in Thai reach the picture in English, or nothing is ordered.
 //
 // Real routes, real agent tools, real worker code; stubbed: the Clerk session and the render itself.
 // No picture is ever ordered from a provider.
@@ -1312,7 +1313,10 @@ async function main() {
     type End = "nothing reserved" | "still open" | "given back" | "no file from it";
     let end: End = "still open";
     let noAnswer = false;
+    /** What the provider would have been asked for, last. */
+    let askedFor = "";
     const generate = async (input: Parameters<typeof hero.generateHeroImageForVideo>[0]) => {
+      askedFor = input.brandVisualPrompt?.compiled.positive ?? "";
       if (end === "nothing reserved") throw new Error("database is locked");
       const job = await hero.reserveHeroImageForVideo(input);
       if (end === "given back") await failAndRefundAiJob("trial", job.id, "PROVIDER_FAILED", "stopped", true);
@@ -1320,7 +1324,23 @@ async function main() {
       const done = await completeImageJob({ userId: "trial", jobId: job.id, outputUrl: "/api/renders/not-there.webp" });
       return { ...done!, jobId: job.id, outputUrl: done!.outputUrl! };
     };
+    // The real step in front of every order; only the language model behind it is ours.
+    const pictureWords = fromSrc("lib/picture-words.server") as typeof import("../src/lib/picture-words.server");
+    let answers: Array<string | Error> = [];
+    const questions: string[] = [];
+    let whileAsked: (() => Promise<void>) | null = null;
+    const wordsStub = () => ({
+      englishPictureWords: (input: Parameters<typeof pictureWords.englishPictureWords>[0]) =>
+        pictureWords.englishPictureWords(input, async (_key, question) => {
+          questions.push(question);
+          await whileAsked?.();
+          const answer = answers.shift() ?? new Error("the model was asked once more than expected");
+          if (answer instanceof Error) throw answer;
+          return answer;
+        }),
+    });
     const orderRoute = loadRoute("src/app/api/videos/broll-window/generate/route.ts", {
+      "@/lib/picture-words.server": wordsStub,
       "@/lib/video-hero-image.server": () => ({ generateHeroImageForVideo: async (input: never) => {
         try { return await generate(input); } finally { noAnswer = lookupFails; }
       } }),
@@ -1331,13 +1351,13 @@ async function main() {
     });
     let lookupFails = false;
     const requestId = (seed: number) => `00000000-0000-4000-8000-${String(seed).padStart(12, "0")}`;
-    async function order(seed: number, how: End, options: { lookupFails?: boolean } = {}) {
+    async function order(seed: number, how: End, options: { lookupFails?: boolean; prompt?: string } = {}) {
       end = how;
       lookupFails = options.lookupFails === true;
       actorId = "trial";
       const response = await orderRoute.POST(new Request("https://example.test/api/videos/broll-window/generate", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId: requestId(seed), videoJobId: source.id, sceneIndex: 1, durationSec: 2 }),
+        body: JSON.stringify({ requestId: requestId(seed), videoJobId: source.id, sceneIndex: 1, durationSec: 2, prompt: options.prompt }),
       }), { params: Promise.resolve({ id: "" }) }).finally(() => { actorId = "owner"; noAnswer = false; });
       return { status: response.status, body: await response.json() as Json };
     }
@@ -1398,6 +1418,7 @@ async function main() {
       let known: InstanceType<typeof hero.HeroImageGenerationError> | null = null;
       const settlement = fromSrc("lib/video-image-batch-settlement") as typeof import("../src/lib/video-image-batch-settlement");
       const agentOrders = loadRoute("src/lib/broll-window-generate.server.ts", {
+        "@/lib/picture-words.server": wordsStub,
         "@/lib/video-hero-image.server": () => ({
           describeHeroImageOffer: () => ({ available: true, providerRoute: "runpod-z-image-turbo", providerEndpoint: null }),
           generateHeroImageForBrollWindow: async (input: never) => {
@@ -1416,13 +1437,14 @@ async function main() {
       }) as unknown as Pick<typeof import("../src/lib/broll-window-generate.server"), "generateMcpBrollWindowHeroClip">;
       const trial = await prisma.user.findUniqueOrThrow({ where: { id: "trial" } });
       const newest = () => prisma.aiGenerationJob.findFirst({ where: { userId: "trial" }, orderBy: { createdAt: "desc" }, select: { id: true, chargeState: true } });
-      async function agentOrder(how: End, options: { lookupFails?: boolean; refundFails?: boolean } = {}) {
+      async function agentOrder(how: End, options: { lookupFails?: boolean; refundFails?: boolean; prompt?: string; said?: string; from?: string } = {}) {
         end = how;
         lookupFails = options.lookupFails === true;
         refundFails = options.refundFails === true;
         const known = (await newest())?.id;
         const body = await agentOrders.generateMcpBrollWindowHeroClip({
-          user: trial, sourceVideoJobId: source.id, sceneIndex: 1, durationSec: 2, fallbackSceneText: "coffee",
+          user: trial, sourceVideoJobId: options.from ?? source.id, sceneIndex: 1, durationSec: 2,
+          fallbackSceneText: options.said ?? "coffee", prompt: options.prompt,
         }).finally(() => { noAnswer = false; refundFails = false; }) as unknown as Json;
         const row = await newest();
         return { body, order: row?.id === known ? null : row?.chargeState };
@@ -1449,11 +1471,105 @@ async function main() {
           reply.body.code === "provider_poll_failed" && reply.order === state && mayOrderAgain(reply) === (state === "refunded"), reply);
       }
       check("agent: cannot be looked up: the same", failedOrder(agentUnsure) && !mayOrderAgain(agentUnsure) && !saysBack(agentUnsure), agentUnsure);
+
+      // O) The words of the person. Thai ones were dropped whole, and a picture of nothing in particular was paid for.
+      await prisma.conversionTrialAiImageAllowance.updateMany({ where: { userId: "trial" }, data: { usedImages: 0 } });
+      Object.assign(process.env, { MANAGED_GEMINI: "1", GEMINI_SERVER_KEY: "not-a-key" });
+      const THAI = "กาแฟดริปในแก้วเซรามิกบนโต๊ะไม้ แสงเช้าจากหน้าต่าง";
+      const ENGLISH = "Drip coffee in a ceramic cup on a wooden table, morning light from a window";
+      const NOTHING = "one coherent subject acting in a clear setting";
+      const json = (picture: string) => JSON.stringify({ picture });
+      const callsUsed = async () => (await prisma.user.findUniqueOrThrow({ where: { id: "trial" } })).aiTextCallsUsed;
+      const ask = (next: Array<string | Error>) => { answers = next; questions.length = 0; askedFor = ""; };
+
+      ask([json(ENGLISH)]);
+      const callsBefore = await callsUsed();
+      await order(20, "still open", { prompt: THAI });
+      check("Thai words reach the picture in English", askedFor.includes(ENGLISH) && !askedFor.includes(NOTHING) && !/[\u0E00-\u0E7F]/.test(askedFor), askedFor);
+      check("the model got the person's words, once, and the call is counted",
+        questions.length === 1 && questions[0].includes(THAI) && await callsUsed() === callsBefore + 1, questions);
+
+      ask([]);
+      await order(21, "still open", { prompt: "a red bicycle against a white wall" });
+      check("English words go as they are, no model is asked", askedFor.includes("a red bicycle against a white wall") && questions.length === 0, askedFor);
+
+      ask([json("ร้านกาแฟ on a street"), json(ENGLISH)]);
+      await order(22, "still open", { prompt: THAI });
+      check("an answer that still holds Thai is asked for again", questions.length === 2 && askedFor.includes(ENGLISH), askedFor);
+
+      const refused = async (name: string, seed: number, prompt: string, next: Array<string | Error>, status: number, error: string) => {
+        const freeBefore = await left();
+        ask(next);
+        const reply = await order(seed, "still open", { prompt });
+        check(`${name}: refused in Thai, nothing is ordered or taken`, reply.status === status && reply.body.error === error
+          && reply.body.retrySameRequest === undefined && /ยังไม่ได้หักเครดิต/.test(String(reply.body.message))
+          && askedFor === "" && (await orders(seed)).length === 0 && await left() === freeBefore, reply);
+      };
+      await refused("the model is down", 23, THAI, [new Error("down")], 503, "picture_words_failed");
+      await refused("two answers that are none", 24, THAI, ["sorry", json(" ")], 503, "picture_words_failed");
+      await refused("only words a picture never gets", 25, "โลโก้", [json("logo")], 400, "picture_words_unusable");
+      await refused("only marks", 26, "!!! 123", [], 400, "picture_words_unusable");
+      const used = await callsUsed();
+      await prisma.user.update({ where: { id: "trial" }, data: { aiTextCallsUsed: 1_000_000 } });
+      await refused("the AI calls of the month are used up", 27, THAI, [], 429, "picture_words_quota");
+
+      // An order that is taken in goes on with its own words, whatever the model would say now.
+      ask([]);
+      const resumed = await order(20, "still open", { prompt: THAI });
+      check("an open order goes on with the words it was taken in with, no model is asked", resumed.body.retrySameRequest === true
+        && askedFor.includes(ENGLISH) && questions.length === 0 && (await orders(20)).length === 1, resumed);
+      await prisma.user.update({ where: { id: "trial" }, data: { aiTextCallsUsed: used } });
+      await order(20, "no file from it", { prompt: THAI });
+      const over = await order(20, "no file from it", { prompt: THAI });
+      check("an order that has ended is read again without the model", over.body.error === "reroll_derivative_failed" && questions.length === 0, over);
+
+      // The same request twice at once, as after a reload.
+      ask([json(ENGLISH)]);
+      const both = await Promise.all([order(29, "still open", { prompt: THAI }), order(29, "still open", { prompt: THAI })]);
+      check("sent twice at once: one translation, one order, both keep it", questions.length === 1 && (await orders(29)).length === 1
+        && both.every((reply) => reply.body.retrySameRequest === true), both);
+      ask([new Error("down")]);
+      const neither = await Promise.all([order(30, "still open", { prompt: THAI }), order(30, "still open", { prompt: THAI })]);
+      check("sent twice at once while the model is down: both are refused, nothing is ordered", questions.length === 1 && askedFor === ""
+        && (await orders(30)).length === 0 && neither.every((reply) => reply.body.error === "picture_words_failed"), neither);
+      // Another process took the order in while this one was still asking the model.
+      ask([new Error("down")]);
+      whileAsked = async () => { await hero.reserveHeroImageForVideo({
+        userId: "trial", plan: "PRO", prompt: "x", videoJobId: source.id, sceneIndex: 1, deferVisualBeatLink: true, productSurface: "scene_reroll",
+        idempotencyKey: `broll-window:${source.id}:scene:1:request:${requestId(31)}`, pictureWords: ENGLISH,
+      }); };
+      const taken = await order(31, "still open", { prompt: THAI }).finally(() => { whileAsked = null; });
+      check("taken in elsewhere while this one failed: kept, with the words of the order", taken.body.retrySameRequest === true
+        && askedFor.includes(ENGLISH) && (await orders(31)).length === 1, taken);
+
+      delete process.env.MANAGED_GEMINI;
+      await refused("no key of one's own", 28, THAI, [], 409, "picture_words_key_required");
+      process.env.MANAGED_GEMINI = "1";
+
+      // The same for an agent, with its words or with what is said in the window.
+      ask([json(ENGLISH)]);
+      await agentOrder("still open", { prompt: THAI });
+      check("agent: Thai words reach the picture in English", askedFor.includes(ENGLISH) && questions.length === 1, askedFor);
+      ask([new Error("down")]);
+      const agentRefused = await agentOrder("still open", { prompt: THAI });
+      check("agent: the model is down: nothing is ordered", agentRefused.body.ok === false && agentRefused.body.code === "picture_words_failed"
+        && agentRefused.order === null && askedFor === "", agentRefused);
+      const plain = await prisma.videoJob.create({ data: {
+        userId: "trial", projectId: project.id, type: "create", status: "done",
+        inputJson: JSON.stringify({ mode: "script" }), outputJson: previewOutput("/api/renders/plain.mp4"),
+      } });
+      ask([json(ENGLISH)]);
+      await agentOrder("still open", { from: plain.id, said: "เช้านี้ลองชงกาแฟเองที่บ้านดูนะคะ" });
+      check("agent: a clip without a picture plan: what is said in the window reaches the picture in English",
+        askedFor.includes(ENGLISH) && !askedFor.includes(NOTHING) && questions[0]?.includes("ชงกาแฟเองที่บ้าน"), askedFor);
+      ask([]);
+      await agentOrder("still open");
+      check("agent: without words the picture plan of the clip is used, no model is asked", askedFor.includes("barista") && questions.length === 0, askedFor);
       check("no provider was asked", wentOut === 0, wentOut);
     } finally {
       console.error = quiet;
       globalThis.fetch = fetch;
-      for (const key of Object.keys(settings)) delete process.env[key];
+      for (const key of [...Object.keys(settings), "MANAGED_GEMINI", "GEMINI_SERVER_KEY"]) delete process.env[key];
     }
   });
 
