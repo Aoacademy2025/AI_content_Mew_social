@@ -625,14 +625,17 @@ for (const edit of ["none", "words", "headline"]) check("reload with ordered edi
   await land(page);
   assert.equal((await downloads(page)).length, 1);
   assert.equal(jobs(requests).length, 1);
-  assert.equal(await act(page, (m) => m.exporting.state.step), edit === "none" ? "ready" : "ask");
+  // Whether the file is still this clip is worked out a moment after the page has both.
+  if (edit === "none") await step(page, "ready");
+  else assert.equal(await act(page, (m) => m.exporting.state.step), "ask");
   if (edit === "words") assert.equal((await texts(page))[1], "คำที่แก้ทีหลัง");
   await open(page);
   if (edit !== "none") assert.match(await words(page), /มีการแก้คลิป เริ่มส่งออกใหม่ได้เลย/);
   await again();
   await until(page, () => window.clip.latestFile?.state === "ready");
   await land(page);
-  assert.equal(await act(page, (m) => m.exporting.state.step), edit === "none" ? "ready" : "ask");
+  if (edit === "none") await step(page, "ready");
+  else assert.equal(await act(page, (m) => m.exporting.state.step), "ask");
   assert.equal((await downloads(page)).length, 1);
   await close();
 });
