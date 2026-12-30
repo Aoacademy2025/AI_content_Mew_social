@@ -46,6 +46,7 @@ import {
   sceneRerollBeatTarget,
 } from "@/lib/cutaway-plan";
 import { isPresenterHookWindow, mediaWindows } from "@/lib/external-media";
+import { englishPictureWords, PictureWordsError } from "@/lib/picture-words.server";
 import { ProjectLookError } from "@/lib/project-visual-context";
 import { parseVideoJobOutput } from "@/lib/mcp/video-job";
 import {
@@ -101,6 +102,23 @@ async function copyOwnedHeroImage(outputUrl: string, imagePath: string): Promise
   const sourcePath = path.join(process.cwd(), "public", "renders", filename);
   if (!fs.existsSync(sourcePath)) throw new Error("persisted Hero image is missing");
   fs.copyFileSync(sourcePath, imagePath);
+}
+
+async function wordsForPicture(
+  userId: string,
+  words: string,
+): Promise<{ ok: true; words: string } | Extract<McpBrollWindowHeroResult, { ok: false }>> {
+  try {
+    return { ok: true, words: await englishPictureWords({ userId, words }) };
+  } catch (error) {
+    if (!(error instanceof PictureWordsError)) throw error;
+    return {
+      ok: false,
+      code: error.code,
+      message: error.message,
+      next: "เรียก replace_broll_window อีกครั้งโดยส่ง prompt เป็นภาษาอังกฤษที่บอกสิ่งที่เห็นในภาพ หรือส่ง url / uploadId แทน",
+    };
+  }
 }
 
 export async function generateMcpBrollWindowHeroClip(
@@ -192,6 +210,13 @@ export async function generateMcpBrollWindowHeroClip(
   }
   const beatTarget = sceneRerollBeatTarget(input.sceneIndex, cutawaySource);
 
+  let customPrompt = input.prompt?.trim();
+  if (customPrompt) {
+    const words = await wordsForPicture(user.id, customPrompt);
+    if (!words.ok) return words;
+    customPrompt = words.words;
+  }
+
   let brandVisualPrompt: {
     source: "project-look" | "brand-revision" | "suggested";
     compiled: ReturnType<typeof compileBrandVisualPrompt>;
@@ -215,7 +240,7 @@ export async function generateMcpBrollWindowHeroClip(
         videoJobId: sourceJob.id,
         sceneIndex: beatTarget.visualBeatSequence,
         treatmentPresetId: input.treatment,
-        customPrompt: input.prompt,
+        customPrompt,
       });
     } catch (error) {
       if (!(error instanceof ProjectLookError && error.code === "PREFLIGHT_INCOMPLETE")) {
@@ -252,8 +277,14 @@ export async function generateMcpBrollWindowHeroClip(
       ? createCatalogTreatmentPin(input.treatment, "creator")
       : parsedVisualContext?.treatmentPin
         ?? createCatalogTreatmentPin("practical-documentary", "adaptive");
+    // Without a description the picture is made from what is said in this window, which is Thai in most clips.
+    if (!customPrompt && input.fallbackSceneText.trim()) {
+      const words = await wordsForPicture(user.id, input.fallbackSceneText);
+      if (!words.ok) return words;
+      customPrompt = words.words;
+    }
     const beat = visualBeatFromCustomPrompt(
-      input.prompt?.trim() || input.fallbackSceneText || `B-roll scene ${input.sceneIndex + 1}`,
+      customPrompt || `B-roll scene ${input.sceneIndex + 1}`,
       input.sceneIndex === 0 ? "hook" : "explain",
     );
     const compiled = compileBrandVisualPrompt({
@@ -292,7 +323,7 @@ export async function generateMcpBrollWindowHeroClip(
     generated = await generateHeroImageForBrollWindow({
       userId: user.id,
       plan: user.plan,
-      prompt: input.prompt?.trim() || `Scene reroll ${input.sceneIndex + 1}`,
+      prompt: customPrompt || `Scene reroll ${input.sceneIndex + 1}`,
       idempotencyKey,
       videoJobId: sourceJob.id,
       sceneIndex: input.sceneIndex,

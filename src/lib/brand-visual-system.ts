@@ -167,6 +167,12 @@ export type SceneSafetyBoundary = "none" | "medical-illustration" | "real-person
 
 export const MAX_HERO_BROLL_CUSTOM_PROMPT_LENGTH = 500;
 
+/** False when nothing of the words is left for the picture: only marks, or only words the renderer owns. */
+export function customPromptReachesPicture(customPrompt: string): boolean {
+  return v3PositiveArtDirectionValue(customPrompt, MAX_HERO_BROLL_CUSTOM_PROMPT_LENGTH) !== "";
+}
+
+/** The words must be English by now (`englishPictureWords`): any other writing is dropped here. */
 export function visualBeatFromCustomPrompt(
   customPrompt: string,
   phase: VisualBeatPhase = "explain",
