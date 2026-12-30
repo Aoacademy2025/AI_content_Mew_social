@@ -836,11 +836,22 @@ jobs:
       - name: Verify edited voice fallback, cancellation and progress
         run: npm run verify:voice-loudness-fallback
 
-      - name: Verify headline timing and voice loudness in exported files
-        run: npm run verify:headline-start && npm run verify:voice-loudness
+      # Each part answers for itself: one failure does not hide the next.
+      - name: Verify headline timing in exported files
+        if: ${{ !cancelled() }}
+        run: npm run verify:headline-start
 
-      - name: Verify picture splits, removals and camera movements
-        run: npm run verify:broll-window-structure && npm run verify:broll-movement
+      - name: Verify voice loudness in exported files
+        if: ${{ !cancelled() }}
+        run: npm run verify:voice-loudness
+
+      - name: Verify picture splits and removals
+        if: ${{ !cancelled() }}
+        run: npm run verify:broll-window-structure
+
+      - name: Verify camera movements
+        if: ${{ !cancelled() }}
+        run: npm run verify:broll-movement
 
   timeline-parts:
     name: Timeline editor, parts

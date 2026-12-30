@@ -243,7 +243,8 @@ async function audio() {
     for (const file of [hot.video, hot.companion]) {
       const { level, peak } = measure(file);
       console.log("Peak-limited", level, peak);
-      assert(peak <= -1 && peak > -2.5);
+      // A 22 ms burst far above the rest of the sound. ffmpeg 6.1 leaves its peak at -1.7 dB, 4.4 of production at -2.6 dB.
+      assert(peak <= -1 && peak > -3);
     }
   });
 }
