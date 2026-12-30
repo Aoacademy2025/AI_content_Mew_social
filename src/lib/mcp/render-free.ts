@@ -19,8 +19,10 @@ import {
  *    enqueued carries `inputJson.mcpMustBeFree = true`, and the render route FAILS such a job
  *    instead of charging it whenever neither free path applied at render time.
  *
- * The web's detailed editor asks for the same with `mustBeFree` on its B-roll re-render. Its job carries the flag
- * without `mcpRootJobId`, and it gets codes and words of its own (`webRerenderNotFree`).
+ * Every web B-roll re-render is held to the same rule: `POST /api/videos/jobs` passes
+ * `mustBeFree: true`, and `videoJobMustBeFree` also treats any `mode: "broll-rerender"` job
+ * (including ones already queued before deploy without `mcpMustBeFree`) as must-be-free. Without
+ * `mcpRootJobId` it gets codes and words of its own (`webRerenderNotFree`).
  */
 export const MCP_EXPORT_NOT_FREE_CODE = "export_not_free";
 
@@ -94,9 +96,11 @@ export const webRerenderNotFree = (hourIsFull: boolean): { code: string; message
   : { code: RERENDER_NOT_FREE_CODE, message: RERENDER_NOT_FREE_MESSAGE };
 
 /**
- * Does this (owner-scoped) VideoJob carry the must-be-free flag, and from whom? Read only when the render
- * route is about to CHARGE a service-actor render. Errors propagate: the route's outer catch
- * then fails the request before any reservation, which is the no-charge direction.
+ * Must this (owner-scoped) VideoJob never be charged, and from whom? Read only when the render
+ * route is about to CHARGE a service-actor render. Matches explicit `mcpMustBeFree: true` as well
+ * as any `mode: "broll-rerender"` job (covering pre-deploy queued web re-renders). Errors
+ * propagate: the route's outer catch then fails the request before any reservation, which is the
+ * no-charge direction.
  */
 export async function videoJobMustBeFree(userId: string, videoJobId: string): Promise<false | "agent" | "web"> {
   const job = await prisma.videoJob.findFirst({
@@ -106,7 +110,7 @@ export async function videoJobMustBeFree(userId: string, videoJobId: string): Pr
   if (!job) return false;
   try {
     const input = JSON.parse(job.inputJson) as Record<string, unknown> | null;
-    if (input?.mcpMustBeFree !== true) return false;
+    if (input?.mcpMustBeFree !== true && input?.mode !== "broll-rerender") return false;
     return input.mcpRootJobId ? "agent" : "web";
   } catch {
     return false;

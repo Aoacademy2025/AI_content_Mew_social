@@ -259,7 +259,7 @@ const refusal = (code: ClipExportCode, message?: unknown): ClipRefusal => ({ ok:
 const refusalOf = (status: number, message: unknown): ClipRefusal => (
   status === 0 ? refusal("offline") : refusal(status === 429 ? "too_many_jobs" : status === 403 ? "forbidden" : "failed", message)
 );
-/** Only to a request that must be free: the free ones of this hour are used up. */
+/** The free picture re-renders of this hour are used up. */
 const comesLater = (code: unknown) => code === FREE_RERENDERS_USED_CODE;
 
 /** What only an AI agent puts into a draft. */
@@ -2045,8 +2045,8 @@ export function usePostPhaseEditor(
       flushSubtitleDraftNow(operation.sourceJobId);
       // A submit that may have reached the server is asked again word for word.
       const submitted = operation.expectedPendingRevision !== undefined && operation.expectedPendingRevision !== "unsent";
-      // From another page, one where it may cost a minute. Here it goes out only as one that may not, so it is first
-      // asked whether the other one has arrived.
+      // From another page whose body omits `mustBeFree`: here the POST carries `mustBeFree: true`
+      // (a different request fingerprint), so ask first whether the other submit already arrived.
       if (clip?.detailed && operation.expectedPendingRevision === "unsent") updateOperation({ ...operation, mustBeFree: true });
       const asksFirst = Boolean(clip?.detailed) && !operation.mustBeFree;
       if (!operation.jobId && !submitted) {
@@ -2139,7 +2139,7 @@ export function usePostPhaseEditor(
           if (clip && !staleRevision && res.status >= 400 && res.status < 500) {
             return letGo(comesLater(d?.error) ? refusal("pictures_later", d) : refusalOf(res.status, d));
           }
-          // Chosen in the detailed editor: refused rather than charged, here as well.
+          // Picture re-renders never charge: over-budget or ineligible clips are refused here.
           const notFree = res.status === 409 && (comesLater(d?.error) || d?.error === RERENDER_NOT_FREE_CODE);
           if ([400, 403, 404, 422].includes(res.status) || staleRevision || notFree) {
             if (!letOrderGo(operation)) {

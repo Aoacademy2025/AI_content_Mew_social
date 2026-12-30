@@ -478,9 +478,9 @@ export async function enqueueBrollRerender(input: {
   mcpExportAfter?: { appliedDraftWindowEdits: unknown[] };
   expectedPendingRevision?: number;
   /**
-   * The web's detailed editor: refuse rather than charge. Asked here, before a job is made, and once more by the render
-   * route, because the free budget may be used up in between. The same goes, whoever asks, for changes the draft
-   * holds as chosen there (`FreeOnlyChanges`).
+   * Refuse rather than charge: asked here, before a job is made, and once more by the render
+   * route, because the free budget may be used up in between. Every web `broll-rerender` from
+   * `POST /api/videos/jobs` passes `true`; the MCP path (`rootJobId`) pre-checks with its own words.
    */
   mustBeFree?: boolean;
 }): Promise<EditorEnqueueResult> {

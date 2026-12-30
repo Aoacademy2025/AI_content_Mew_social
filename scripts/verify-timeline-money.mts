@@ -195,15 +195,15 @@ check("what a person reads on the clip's own page: why there is no file, and tha
   await close();
 });
 
-check("another picture in that place, chosen on the clip page, is that page's own: today's price", async () => {
+check("another picture in that place, chosen on the clip page, is refused without a charge when the hour is full", async () => {
   const { clip } = await refusedClip();
   const { page, requests, close } = await clipPage(clip);
   const src = await setPicture(page, clip, 1, "tips");
-  assert.equal((await askForFile(page)).ok, true);
-  await file(page);
-  assert.equal((await clip.windowsInClip())[1]!.src, src);
+  const told = await askForFile(page);
+  assert.deepEqual(told.ok ? null : [told.code, told.message], ["pictures_later", PICTURES_LATER]);
   assert.ok(orders(requests).every((order) => !("mustBeFree" in order)));
-  assert.deepEqual(await spent(clip), { minutesUsed: 1, usageCount: 0, pictureJobs: 1, fileJobs: 1, files: 1 });
+  assert.deepEqual(await spent(clip), NOTHING);
+  assert.equal((await clip.draft())!.windowEdits[0]!.src, src);
   await close();
 });
 
@@ -218,15 +218,22 @@ check("the picture is taken away on the clip page: the file needs no such job, a
   await close();
 });
 
-check("for whoever has no new editor the eleventh picture is what it was: it goes in, for a minute", async () => {
+check("for whoever has no new editor the eleventh picture is refused without a charge, and stays chosen", async () => {
   const clip = await studio.clip(CLIP);
   fullHour(clip);
-  const { page, close } = await clipPage(clip);
-  await setPicture(page, clip, 1);
+  const { page, requests, close } = await clipPage(clip);
+  const src = await setPicture(page, clip, 1);
   assert.ok(!JSON.stringify(await clip.draft()).includes("freeOnly"));
+  const told = await askForFile(page);
+  assert.deepEqual(told.ok ? null : [told.code, told.message], ["pictures_later", PICTURES_LATER]);
+  assert.ok(orders(requests).every((order) => !("mustBeFree" in order)));
+  assert.deepEqual(await spent(clip), NOTHING);
+  assert.equal((await clip.draft())!.windowEdits[0]!.src, src);
+  anHourLater(clip);
   assert.equal((await askForFile(page)).ok, true);
   await file(page);
-  assert.deepEqual(await spent(clip), { minutesUsed: 1, usageCount: 0, pictureJobs: 1, fileJobs: 1, files: 1 });
+  assert.equal((await clip.windowsInClip())[1]!.src, src);
+  assert.deepEqual(await spent(clip), { ...NOTHING, pictureJobs: 1, fileJobs: 1, files: 1 });
   await close();
 });
 
@@ -243,7 +250,102 @@ check("the old editor hears the same: said once in words, the picture stays, and
   await close();
 });
 
-check("an hour later it goes in from the clip page, for nothing, and what is chosen there next is today's again", async () => {
+check("the old editor on its own: eleventh picture is refused at submit and when the hour fills up in between, keeping the picked picture and showing the words", async () => {
+  const clip = await studio.clip(CLIP);
+  const src = clip.stock("news");
+  fullHour(clip);
+  const { page, requests, close } = await oldEditor(clip);
+  await page.evaluate((file) => window.old.editor.setWindowEdit(1, { src: file, keyword: "ข่าว", clipDuration: 7, enabled: true }), src);
+  await until(page, () => window.old.editor.pendingBrollEditCount === 1);
+  await page.evaluate(() => void window.old.editor.applyWindowEdits());
+  await until(page, (words) => document.body.innerText.includes(words), PICTURES_LATER);
+  await until(page, () => window.old.editor.applyingWindows === null);
+  assert.ok(orders(requests).length === 1 && orders(requests).every((order) => !("mustBeFree" in order)));
+  assert.deepEqual(await spent(clip), NOTHING);
+  assert.equal(await page.evaluate(() => window.old.editor.windowEdits.get(1)?.src), src);
+  await close();
+
+  const late = await studio.clip(CLIP);
+  const lateSrc = late.stock("tips");
+  const opened = await oldEditor(late);
+  await opened.page.evaluate((file) => window.old.editor.setWindowEdit(1, { src: file, keyword: "ข่าว", clipDuration: 7, enabled: true }), lateSrc);
+  await until(opened.page, () => window.old.editor.pendingBrollEditCount === 1);
+  late.rest();
+  await opened.page.evaluate(() => void window.old.editor.applyWindowEdits());
+  await until(opened.page, () => window.old.editor.applyingWindows !== null);
+  for (const end = Date.now() + 20_000; (await late.jobs("create")).length < 2;) {
+    assert.ok(Date.now() < end, "the picture job was queued");
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  fullHour(late);
+  late.go();
+  await until(opened.page, (words) => document.body.innerText.includes(words), PICTURES_LATER);
+  await until(opened.page, () => window.old.editor.applyingWindows === null);
+  assert.ok(orders(opened.requests).every((order) => !("mustBeFree" in order)));
+  assert.deepEqual(await spent(late), { ...NOTHING, pictureJobs: 1 });
+  assert.equal(await opened.page.evaluate(() => window.old.editor.windowEdits.get(1)?.src), lateSrc);
+  await opened.close();
+});
+
+check("the clip edit page on its own: eleventh picture is refused at submit and when the hour fills up in between, keeping the picked picture and showing the words", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, requests, close } = await visit(clip, { open: false, netErrors: true });
+  await page.evaluate((to) => window.__go(to), `/clip/${clip.id}/edit`);
+  await page.waitForSelector("[data-clip-page=edit][data-clip-state=ready]", { timeout: 20_000 });
+  await land(page);
+  const click = async (selector: string) => {
+    await page.waitForSelector(selector, { timeout: 20_000 });
+    await page.click(selector);
+    await land(page);
+  };
+  await click('[data-row="1"] .ed-hit');
+  await click("[data-swap]");
+  await page.waitForSelector(".pic-tile[aria-label='stock news']", { timeout: 20_000 });
+  await click(".pic-tile[aria-label='stock news']");
+  await until(page, () => document.querySelector("[data-save]")?.getAttribute("data-save") === "saved");
+  const picked = (await clip.draft())!.windowEdits[0]!.src;
+  const rowPic = () => page.$eval('[data-row="1"] .ed-pic :is(video, img)', (el) => el.getAttribute("src")?.replace(/#.*/, "") ?? null);
+  assert.equal(await rowPic(), picked);
+  assert.ok(!JSON.stringify(await clip.draft()).includes("freeOnly"));
+
+  // Budget already full: refused on POST, no job, no minutes, picture stays, message shown.
+  fullHour(clip);
+  await click(".ed-file .pk-go");
+  await until(page, () => document.querySelector("[data-file-state]")?.getAttribute("data-file-state") === "refused");
+  assert.ok((await page.$eval(".ed-file", (el) => el.textContent ?? "")).includes(PICTURES_LATER));
+  assert.equal(await page.$eval(".ed-file .pk-go", (el) => el.textContent?.trim()), "ลองอีกครั้ง");
+  assert.ok(orders(requests).length === 1 && orders(requests).every((order) => !("mustBeFree" in order)));
+  assert.deepEqual(await spent(clip), NOTHING);
+  assert.equal(await rowPic(), picked);
+  assert.equal((await clip.draft())!.windowEdits[0]!.src, picked);
+
+  // Budget runs out between POST and render: job fails with the code, no minutes, picture stays, message shown.
+  anHourLater(clip);
+  clip.rest();
+  await click(".ed-file .pk-go");
+  await until(page, () => document.querySelector("[data-file-state]")?.getAttribute("data-file-state") === "pictures");
+  for (const end = Date.now() + 20_000; (await clip.jobs("create")).length < 2;) {
+    assert.ok(Date.now() < end, "the picture job was queued");
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  fullHour(clip);
+  clip.go();
+  await until(page, () => document.querySelector("[data-file-state]")?.getAttribute("data-file-state") === "refused");
+  assert.ok((await page.$eval(".ed-file", (el) => el.textContent ?? "")).includes(PICTURES_LATER));
+  assert.deepEqual(await spent(clip), { ...NOTHING, pictureJobs: 1 });
+  assert.equal(await rowPic(), picked);
+  assert.equal((await clip.draft())!.windowEdits[0]!.src, picked);
+
+  // An hour later, retrying puts the picture in and makes the file for free.
+  anHourLater(clip);
+  await click(".ed-file .pk-go");
+  await until(page, () => document.querySelector("[data-file-state]")?.getAttribute("data-file-state") === "started");
+  assert.equal((await clip.windowsInClip())[1]!.src, picked);
+  assert.deepEqual(await spent(clip), { ...NOTHING, pictureJobs: 2, fileJobs: 1, files: 1 });
+  await close();
+});
+
+check("an hour later it goes in from the clip page, for nothing, and another one after a full hour is refused for nothing too", async () => {
   const { clip, src } = await refusedClip();
   anHourLater(clip);
   const { page, close } = await clipPage(clip);
@@ -252,10 +354,11 @@ check("an hour later it goes in from the clip page, for nothing, and what is cho
   assert.equal((await clip.windowsInClip())[1]!.src, src);
   assert.deepEqual(await spent(clip), { ...NOTHING, pictureJobs: 1, fileJobs: 1, files: 1 });
   fullHour(clip);
-  await setPicture(page, clip, 1, "tips");
-  assert.equal((await askForFile(page)).ok, true);
-  await until(page, () => window.clip.latestFile?.state === "ready" && window.clip.windows.every(({ edit }) => edit === null));
-  assert.equal((await spent(clip)).minutesUsed, 1);
+  const next = await setPicture(page, clip, 1, "tips");
+  const told = await askForFile(page);
+  assert.deepEqual(told.ok ? null : [told.code, told.message], ["pictures_later", PICTURES_LATER]);
+  assert.deepEqual(await spent(clip), { ...NOTHING, pictureJobs: 1, fileJobs: 1, files: 1 });
+  assert.equal((await clip.draft())!.windowEdits[0]!.src, next);
   await close();
 });
 
@@ -357,7 +460,7 @@ check("A with a picture and words beside it: all of it waits together, and all o
   await close();
 });
 
-check("B: a picture could not be saved, and on the clip page another one is chosen in its place before a save works: that one is the clip page's, at today's price", async () => {
+check("B: a picture could not be saved, and on the clip page another one is chosen in its place before a save works: refused while the hour is full, goes in for nothing an hour later", async () => {
   const clip = await studio.clip(CLIP);
   fullHour(clip);
   let first = "";
@@ -370,13 +473,19 @@ check("B: a picture could not be saved, and on the clip page another one is chos
   saves(true);
   await theClipPageSaves(page);
   const asked = requests.length;
-  assert.deepEqual(await askForFile(page).then((told) => told.ok || told.code), true);
+  const told = await askForFile(page);
+  assert.deepEqual(told.ok ? null : [told.code, told.message], ["pictures_later", PICTURES_LATER]);
+  assert.ok(orders(requests.slice(asked)).every((order) => !("mustBeFree" in order)));
+  assert.deepEqual(await spent(clip), NOTHING);
+  anHourLater(clip);
+  assert.deepEqual(await askForFile(page).then((answer) => answer.ok || answer.code), true);
   await file(page);
   assert.equal((await clip.windowsInClip())[1]!.src, second);
   assert.ok(orders(requests.slice(asked)).every((order) => !("mustBeFree" in order)));
-  const paid = { minutesUsed: 1, usageCount: 0, pictureJobs: 1, fileJobs: 1, files: 1 };
-  assert.deepEqual(await spent(clip), paid);
+  const free = { ...NOTHING, pictureJobs: 1, fileJobs: 1, files: 1 };
+  assert.deepEqual(await spent(clip), free);
   // The first one still waits, for the new video of the clip as well, and still costs nothing.
+  fullHour(clip);
   await detail();
   await offered(page);
   assert.equal(await act(page, ({ picture }) => picture.windows[1]!.picture!.src), second, "the newer work is on screen");
@@ -385,11 +494,11 @@ check("B: a picture could not be saved, and on the clip page another one is chos
   assert.equal((await clip.draft())!.windowEdits[0]!.src, first);
   await press(page);
   await step(page, "pictures-later");
-  assert.deepEqual(await spent(clip), paid);
+  assert.deepEqual(await spent(clip), free);
   await close();
 });
 
-check("B with a transition that waits: a picture of the clip page elsewhere in the clip is that page's own too", async () => {
+check("B with a transition that waits: a picture of the clip page elsewhere in the clip is refused while the hour is full, and goes in for nothing an hour later", async () => {
   const clip = await studio.clip(CLIP);
   fullHour(clip);
   const { page, onClipPage, saves, close } = await unsavedInDetail(clip, cut);
@@ -398,9 +507,14 @@ check("B with a transition that waits: a picture of the clip page elsewhere in t
   saves(true);
   await setPicture(page, clip, 2);
   assert.ok(!JSON.stringify(await clip.draft()).includes("freeOnly"));
+  const told = await askForFile(page);
+  assert.deepEqual(told.ok ? null : [told.code, told.message], ["pictures_later", PICTURES_LATER]);
+  assert.deepEqual(await spent(clip), NOTHING);
+  assert.deepEqual(await kept(page), ["detailed"]);
+  anHourLater(clip);
   assert.equal((await askForFile(page)).ok, true);
   await file(page);
-  assert.deepEqual(await spent(clip), { minutesUsed: 1, usageCount: 0, pictureJobs: 1, fileJobs: 1, files: 1 });
+  assert.deepEqual(await spent(clip), { ...NOTHING, pictureJobs: 1, fileJobs: 1, files: 1 });
   assert.deepEqual(await kept(page), ["detailed"]);
   await close();
 });

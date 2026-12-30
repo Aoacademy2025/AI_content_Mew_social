@@ -1,8 +1,8 @@
 /**
- * Putting new pictures in is free ten times an hour, and the detailed editor never spends a minute on it: its job says
- * `mustBeFree`, and the server refuses instead of charging, both when it is asked and when it comes to the render. What
- * was chosen there keeps that promise in the draft, whatever page asks later. And its file is made of the version of the
- * project it shows.
+ * Putting new pictures in is free ten times an hour, and no web picture change (`mode: "broll-rerender"`) through
+ * POST /api/videos/jobs ever spends a minute or credit, with or without `mustBeFree`. The server refuses instead of
+ * charging, both when it is asked and when it comes to the render (including pre-deploy queued jobs without
+ * `mcpMustBeFree`). And a detailed-editor file is made of the version of the project it shows.
  * The REAL jobs route, worker, draft and render route on a throwaway database; only the film itself is not made.
  *
  * Run: node --conditions=react-server --import tsx scripts/verify-free-pictures.ts
@@ -12,8 +12,8 @@ import { subtitleSaveBody } from "../src/app/(dashboard)/video-editor/_v2/subtit
 import { DEFAULT_V2_SUB } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
 import { PICTURES_LATER } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
 import {
-  FREE_RERENDERS_USED_CODE, FREE_RERENDERS_USED_MESSAGE, RERENDER_NOT_FREE_CODE, RERENDER_SKIP_RATE_PER_HOUR, RERENDER_SKIP_WINDOW_MS,
-  rerenderSkipBudgetAvailable, tryConsumeRerenderRate,
+  FREE_RERENDERS_USED_CODE, FREE_RERENDERS_USED_MESSAGE, RERENDER_NOT_FREE_CODE, RERENDER_NOT_FREE_MESSAGE,
+  RERENDER_SKIP_RATE_PER_HOUR, RERENDER_SKIP_WINDOW_MS, rerenderSkipBudgetAvailable, tryConsumeRerenderRate,
 } from "../src/lib/rerender-skip-budget";
 import { openStudio, type StudioClip } from "./clip-studio-server";
 
@@ -115,22 +115,53 @@ async function main() {
     assert.equal((await clip.draft())!.windowEdits[0]!.src, eleventh.edit.src);
     assert.notEqual((await clip.windowsInClip())[0]!.src, eleventh.edit.src);
   });
-  await check("only exactly `true` asks for it: anything else is the request of today", async () => {
+  await check("without mustBeFree or with a non-true flag when the hour is full: refused 409, no job, no reservation", async () => {
     const other = await newClip();
-    for (let slot = 0; slot < RERENDER_SKIP_RATE_PER_HOUR; slot += 1) tryConsumeRerenderRate(other.userId);
-    assert.equal((await ask(other, await choose(other), { mustBeFree: "true" })).status, 200);
+    const start = await spent(other);
+    const wish = await choose(other);
+    fullHour(other);
+    const there = await rows(other);
+    for (const more of [{}, { mustBeFree: false }, { mustBeFree: "true" }] as Record<string, unknown>[]) {
+      const { status, body } = await ask(other, wish, more);
+      assert.equal(status, 409, JSON.stringify({ more, body }));
+      assert.equal(body.error, FREE_RERENDERS_USED_CODE);
+      assert.equal(body.message, PICTURES_LATER);
+    }
+    assert.deepEqual(await rows(other), there);
+    assert.deepEqual(await spent(other), start);
+    assert.equal((await other.draft())!.windowEdits[0]!.src, wish.edit.src);
   });
 
-  await check("the same request without the field is the old one: a minute is taken and the picture goes in", async () => {
+  await check("the same eleventh request without the field is refused too, nothing taken, picture stays", async () => {
+    const there = await rows(clip);
     const { status, body } = await ask(clip, eleventh, {});
-    assert.equal(status, 200, JSON.stringify(body));
-    assert.equal(JSON.parse((await prisma.videoJob.findUniqueOrThrow({ where: { id: body.jobId! } })).inputJson).mcpMustBeFree, undefined);
-    const end = await ended(clip, body.jobId!);
-    assert.equal(end.status, "done", `${end.errorCode} ${end.errorMessage}`);
-    const now = await spent(clip);
-    assert.equal(now.minutesUsed, before.minutesUsed + 1);
-    assert.equal(now.reserved, before.reserved + 1);
-    assert.equal((await clip.windowsInClip())[0]!.src, eleventh.edit.src);
+    assert.equal(status, 409, JSON.stringify(body));
+    assert.equal(body.error, FREE_RERENDERS_USED_CODE);
+    assert.equal(body.message, PICTURES_LATER);
+    assert.deepEqual(await rows(clip), there);
+    assert.deepEqual(await spent(clip), before);
+    assert.equal((await clip.draft())!.windowEdits[0]!.src, eleventh.edit.src);
+    assert.notEqual((await clip.windowsInClip())[0]!.src, eleventh.edit.src);
+  });
+
+  await check("ten times in an hour without mustBeFree work and are free; the eleventh is refused", async () => {
+    const plain = await newClip();
+    const start = await spent(plain);
+    for (let time = 1; time <= RERENDER_SKIP_RATE_PER_HOUR; time += 1) {
+      const wish = await choose(plain);
+      const { status, body } = await ask(plain, wish, {});
+      assert.equal(status, 200, `${time}: ${JSON.stringify(body)}`);
+      assert.equal(JSON.parse((await prisma.videoJob.findUniqueOrThrow({ where: { id: body.jobId! } })).inputJson).mcpMustBeFree, true);
+      const end = await ended(plain, body.jobId!);
+      assert.equal(end.status, "done", `${time}: ${end.errorCode} ${end.errorMessage}`);
+      assert.equal((await plain.windowsInClip())[0]!.src, wish.edit.src);
+    }
+    assert.deepEqual(await spent(plain), start);
+    const extra = await choose(plain);
+    const there = await rows(plain);
+    const refused = await ask(plain, extra, {});
+    assert.deepEqual([refused.status, refused.body.error, refused.body.message], [409, FREE_RERENDERS_USED_CODE, PICTURES_LATER]);
+    assert.deepEqual([await rows(plain), await spent(plain)], [there, start]);
   });
 
   const late = await newClip();
@@ -151,6 +182,84 @@ async function main() {
     assert.deepEqual(await rows(late), there);
     assert.deepEqual(await spent(late), untouched);
     assert.equal((await late.draft())!.windowEdits[0]!.src, lateWish.edit.src);
+  });
+
+  await check("without mustBeFree, the hour fills up between asking and rendering: fails with the same code, no charge", async () => {
+    const latePlain = await newClip();
+    const start = await spent(latePlain);
+    latePlain.rest();
+    const wish = await choose(latePlain);
+    const { status, body } = await ask(latePlain, wish, {});
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal(JSON.parse((await prisma.videoJob.findUniqueOrThrow({ where: { id: body.jobId! } })).inputJson).mcpMustBeFree, true);
+    fullHour(latePlain);
+    const there = await rows(latePlain);
+    latePlain.go();
+    const end = await ended(latePlain, body.jobId!);
+    assert.equal(end.status, "failed");
+    assert.equal(end.errorCode, FREE_RERENDERS_USED_CODE);
+    assert.equal(end.errorMessage, FREE_RERENDERS_USED_MESSAGE);
+    assert.deepEqual(await rows(latePlain), there);
+    assert.deepEqual(await spent(latePlain), start);
+    assert.equal((await latePlain.draft())!.windowEdits[0]!.src, wish.edit.src);
+  });
+
+  await check("a pre-deploy queued broll-rerender without mcpMustBeFree also fails without charging", async () => {
+    const queuedFull = await newClip();
+    const startFull = await spent(queuedFull);
+    const wishFull = await choose(queuedFull);
+    fullHour(queuedFull);
+    const preDeployFull = await prisma.videoJob.create({
+      data: {
+        userId: queuedFull.userId,
+        projectId: queuedFull.id,
+        type: "create",
+        status: "queued",
+        idempotencyKey: `pre-deploy-full-${Math.random()}`,
+        inputJson: JSON.stringify({
+          mode: "broll-rerender",
+          previewMode: true,
+          sourceJobId: wishFull.base,
+          windowEdits: [wishFull.edit],
+          webPendingEditRevision: wishFull.revision,
+        }),
+      },
+    });
+    const thereFull = await rows(queuedFull);
+    const endFull = await ended(queuedFull, preDeployFull.id);
+    assert.equal(endFull.status, "failed");
+    assert.equal(endFull.errorCode, FREE_RERENDERS_USED_CODE);
+    assert.equal(endFull.errorMessage, FREE_RERENDERS_USED_MESSAGE);
+    assert.deepEqual(await rows(queuedFull), thereFull);
+    assert.deepEqual(await spent(queuedFull), startFull);
+
+    const queuedUnpaid = await newClip();
+    await prisma.chargedClip.deleteMany({ where: { userId: queuedUnpaid.userId } });
+    const startUnpaid = await spent(queuedUnpaid);
+    const wishUnpaid = await choose(queuedUnpaid);
+    const preDeployUnpaid = await prisma.videoJob.create({
+      data: {
+        userId: queuedUnpaid.userId,
+        projectId: queuedUnpaid.id,
+        type: "create",
+        status: "queued",
+        idempotencyKey: `pre-deploy-unpaid-${Math.random()}`,
+        inputJson: JSON.stringify({
+          mode: "broll-rerender",
+          previewMode: true,
+          sourceJobId: wishUnpaid.base,
+          windowEdits: [wishUnpaid.edit],
+          webPendingEditRevision: wishUnpaid.revision,
+        }),
+      },
+    });
+    const thereUnpaid = await rows(queuedUnpaid);
+    const endUnpaid = await ended(queuedUnpaid, preDeployUnpaid.id);
+    assert.equal(endUnpaid.status, "failed");
+    assert.equal(endUnpaid.errorCode, RERENDER_NOT_FREE_CODE);
+    assert.equal(endUnpaid.errorMessage, RERENDER_NOT_FREE_MESSAGE);
+    assert.deepEqual(await rows(queuedUnpaid), thereUnpaid);
+    assert.deepEqual(await spent(queuedUnpaid), startUnpaid);
   });
 
   await check("an hour later the same picture goes in for free", async () => {
@@ -174,17 +283,32 @@ async function main() {
     const second = await ask(again, wish, { mustBeFree: true }, "sent-twice");
     assert.equal(second.status, 200, JSON.stringify(second.body));
     assert.equal(second.body.jobId, first.body.jobId);
-    // The field is a part of the request: without it the same key is another request, not a way round the refusal.
+    // The field is a part of the request: without it the same key is another request (idempotency_conflict).
     assert.equal((await ask(again, wish, {}, "sent-twice")).status, 409);
+
+    const againPlain = await newClip();
+    const plainWish = await choose(againPlain);
+    const plainFirst = await ask(againPlain, plainWish, {}, "sent-twice-plain");
+    assert.equal(plainFirst.status, 200, JSON.stringify(plainFirst.body));
+    fullHour(againPlain);
+    const plainSecond = await ask(againPlain, plainWish, {}, "sent-twice-plain");
+    assert.equal(plainSecond.status, 200, JSON.stringify(plainSecond.body));
+    assert.equal(plainSecond.body.jobId, plainFirst.body.jobId);
   });
 
   await check("a clip whose own film was never paid for has no free pictures: refused, and not called a full hour", async () => {
     const unpaid = await newClip();
     await prisma.chargedClip.deleteMany({ where: { userId: unpaid.userId } });
     const there = await spent(unpaid);
-    const { status, body } = await ask(unpaid, await choose(unpaid));
+    const wish = await choose(unpaid);
+    const { status, body } = await ask(unpaid, wish);
     assert.equal(status, 409);
     assert.equal(body.error, RERENDER_NOT_FREE_CODE);
+    assert.equal(body.message, RERENDER_NOT_FREE_MESSAGE);
+    const plain = await ask(unpaid, wish, {});
+    assert.equal(plain.status, 409);
+    assert.equal(plain.body.error, RERENDER_NOT_FREE_CODE);
+    assert.equal(plain.body.message, RERENDER_NOT_FREE_MESSAGE);
     assert.deepEqual(await spent(unpaid), there);
   });
 
@@ -241,10 +365,7 @@ async function main() {
     await refusedForNothing(replaced, start);
     await choose(replaced);
     assert.equal(await promised(replaced), null);
-    const { status, body } = await askAll(replaced);
-    assert.equal(status, 200, JSON.stringify(body));
-    assert.equal((await ended(replaced, body.jobId!)).status, "done");
-    assert.equal((await spent(replaced)).minutesUsed, start.minutesUsed + 1, "today's price of today's page");
+    await refusedForNothing(replaced, start);
 
     const agents = await newClip();
     await choose(agents, { freeOnly: true });

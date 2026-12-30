@@ -582,20 +582,19 @@ export const PICTURES_LATER = "ใส่ภาพใหม่ครบ 10 คร
  *
  * What is free: to choose, reuse, move, set and save pictures costs no credits and no minutes. (An AI picture is paid for
  * when it is made.) They go into the clip before a file is made (`exporting.start`), all that wait in one job. The server
- * gives a person 10 such jobs an hour for nothing, all clips, today's editor and AI agents counted together
- * (`src/lib/rerender-skip-budget.ts`), and takes minutes for the next one. THIS editor never spends a minute on it: the
- * eleventh is refused, nothing is charged, and the pictures stay chosen and saved. `PICTURES_LATER` says so, and it can
- * be tried again later. A clip without waiting pictures needs no such job: its file can be made all the same.
+ * gives a person 10 such jobs an hour for nothing, all clips, every web editor and AI agents counted together
+ * (`src/lib/rerender-skip-budget.ts`). No web picture change (`POST /api/videos/jobs` with `mode: "broll-rerender"`) ever
+ * spends a minute or credit: the eleventh is refused, nothing is charged, and the pictures stay chosen and saved.
+ * `PICTURES_LATER` says so, and it can be tried again later. A clip without waiting pictures needs no such job: its file
+ * can be made all the same.
  *
- * For task 3, because the server cannot do that yet:
- * - `POST /api/videos/jobs` with `mode: "broll-rerender"` takes one more, optional field, which only the detailed editor
- *   sends. With it the job is marked as those of agents are (`mcpMustBeFree`, read by `videoJobMustBeFree`), so it is
- *   refused before anything is reserved. Better still is to ask before a job is made. Without it nothing changes.
- * - The refusal has a code of its own, so that the page can tell it from a job that failed (`pictures_failed`).
- *   `PICTURES_LATER` is only for the full hour. A job that is not free for another reason is a failure with other words.
- * - Test over the real routes: ten jobs in an hour go in and the eleventh is refused. After it minutes, credits and usage
- *   are what they were, and the draft still has its pictures. An hour later the same pictures go in. The same eleventh
- *   job without the field is charged as today.
+ * Server contract:
+ * - Every `POST /api/videos/jobs` with `mode: "broll-rerender"` is must-be-free on the server (`mcpMustBeFree`, read by
+ *   `videoJobMustBeFree`), so it is refused before a job is made when known, and by `/api/videos/render` if the budget
+ *   runs out in between.
+ * - The refusal has a code of its own (`free_rerenders_used`), so that the page can tell it from a job that failed
+ *   (`pictures_failed`). `PICTURES_LATER` is only for the full hour. A job that is not free for another reason gets
+ *   `rerender_not_free` with other words.
  */
 /**
  * One place of the clip, whatever number it has by now: halves get other numbers when one of them goes and when the
