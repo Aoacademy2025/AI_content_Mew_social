@@ -1584,17 +1584,99 @@ const View = ({ model, session, props }) => {
   for (const [why, answers] of [
     ["has no project", resumed(null)],
     ["is not there", ({ path }) => path === "/api/videos/video-b" ? { status: 404, body: { error: "Video not found" } } : null],
-    ["is not answered for", ({ path }) => path === "/api/videos/video-b" ? "never" : null],
   ] as [string, Answerer][]) {
-    check(`?resume= of a video that ${why}: the shell as today, and what it opens is not handed over`, async () => {
-      const other = await newClip();
-      const { page, close } = await visit(other, { search: "?resume=video-b", instead: answers, before: remember(other) });
-      await inShell(page);
+    for (const [mode, account, known] of [["switch open", true, "1"], ["switch closed", false, "0"]] as const) {
+      check(`?resume= of a video that ${why} (${mode}): plain not found, never opens another clip, link back to clips`, async () => {
+        const other = await newClip();
+        const { page, requests, close } = await visit(other, {
+          account, known, search: "?resume=video-b", instead: answers, before: remember(other),
+        });
+        await stood(page, ["old"]);
+        await page.waitForSelector("[role=alertdialog] ::-p-text(ไม่พบคลิปนี้)", { timeout: 10_000 });
+        assert.equal(await page.$$eval("video", (all) => all.length), 0, "no remembered video is opened");
+        assert.deepEqual(requests.filter(({ path }) => path.includes(other.id)), [], "nobody asked for the remembered clip");
+        assert.equal(await page.evaluate((key) => localStorage.getItem(key), REMEMBERED), other.id, "stored clip unchanged");
+        assert.equal(await address(page), "/video-editor?resume=video-b");
+        assert.equal(await page.$("[role=alertdialog] button ::-p-text(ลองใหม่)"), null, "plain not found has no retry");
+        const back = await page.waitForSelector('[role=alertdialog] a[href="/videos"]');
+        await back!.click();
+        await page.waitForFunction(() => location.pathname === "/videos", { timeout: 5_000 });
+        await close();
+      });
+    }
+  }
+  for (const [mode, account, known] of [["switch closed", false, "0"], ["switch open", true, "1"]] as const) {
+    check(`?resume= when the server is silent (${mode}): load-error, never opens another clip, retry opens it once the server answers`, async () => {
+      const [other, clip] = [await newClip(), await newClip()];
+      let silent = true;
+      const answers = resumed(clip.id, clip);
+      const { page, requests, close } = await visit(other, {
+        account, known, search: "?resume=video-b", before: remember(other),
+        instead: (request) => silent && request.path === "/api/videos/video-b" ? "never" : answers(request),
+      });
+      await page.waitForSelector("[role=alertdialog] ::-p-text(โหลดโปรเจกต์ไม่สำเร็จ)", { timeout: 20_000 });
       await stood(page, ["old"]);
+      assert.equal(await page.$$eval("video", (all) => all.length), 0, "no remembered video is opened");
+      assert.deepEqual(requests.filter(({ path }) => path.includes(other.id)), [], "nobody asked for the remembered clip");
+      assert.equal(await page.evaluate((key) => localStorage.getItem(key), REMEMBERED), other.id, "stored clip unchanged");
       assert.equal(await address(page), "/video-editor?resume=video-b");
+      assert.ok(await page.$('[role=alertdialog] a[href="/videos"]'), "can get back to clips even while down");
+      const retry = await page.waitForSelector("[role=alertdialog] button ::-p-text(ลองใหม่)");
+      silent = false;
+      await retry!.click();
+      if (account) {
+        await stood(page, ["old", "new"]);
+        assert.equal(await address(page), detail(clip));
+      } else {
+        await inShell(page);
+        await stood(page, ["old"]);
+        assert.equal(await address(page), `/video-editor?projectId=${clip.id}`);
+      }
+      assert.deepEqual(requests.filter(({ path }) => path.includes(other.id)), [], "still never asked for the remembered clip");
       await close();
     });
   }
+  for (const [lookLabel, pref] of [["new look", null], ["old look", "classic"]] as const) {
+    for (const load of [true, false]) {
+      check(`?resume= with switch closed, ${lookLabel}, by ${load ? "a page load" : "a change of page"}, with another clip remembered: opens the clip and names its project`, async () => {
+        const [other, clip] = [await newClip(), await newClip()];
+        const { page, requests, close } = await visit(other, {
+          account: false, known: "0", search: "?resume=video-b", instead: resumed(clip.id, clip),
+          before: (page) => page.evaluate((values) => { for (const [key, value] of values) if (value) localStorage.setItem(key, value); }, [
+            ["studio-look-preference", pref], [REMEMBERED, other.id],
+          ] as const),
+        }, load);
+        await inShell(page);
+        await stood(page, ["old"]);
+        assert.equal(await address(page), `/video-editor?projectId=${clip.id}`);
+        assert.deepEqual(requests.filter(({ path }) => path.includes(other.id)), [], "nobody asked for the remembered clip");
+        requests.length = 0;
+        await page.reload();
+        if (pref === "classic") {
+          await inShell(page);
+          await stood(page, ["old"]);
+          assert.equal(await address(page), `/video-editor?projectId=${clip.id}`);
+        } else {
+          await page.waitForFunction((id) => location.pathname === `/clip/${id}`, { timeout: 10_000 }, clip.id);
+        }
+        assert.deepEqual(requests.filter(({ path }) => path.includes(other.id)), [], "reload still opens the same clip");
+        await close();
+      });
+    }
+  }
+  check("?projectId= and ?resume= together: explicit projectId wins", async () => {
+    const [other, clip] = [await newClip(), await newClip()];
+    const { page, requests, close } = await visit(clip, {
+      account: false, known: "0", search: `?projectId=${clip.id}&resume=video-b`, instead: resumed(other.id, other),
+      before: (page) => page.evaluate((values) => { for (const [key, value] of values) localStorage.setItem(key, value); }, [
+        ["studio-look-preference", "classic"], [REMEMBERED, other.id],
+      ] as const),
+    });
+    await inShell(page);
+    await stood(page, ["old"]);
+    assert.deepEqual(requests.filter(({ path }) => path === "/api/videos/video-b"), [], "never resolves ?resume= when ?projectId= is present");
+    await close();
+  });
 
   // A clip leaves the shell only when what was changed there is on the server.
   for (const hangs of [false, true]) for (const hasRoom of [true, false]) {
@@ -1726,19 +1808,20 @@ const View = ({ model, session, props }) => {
     ["the switch is closed", "0", null], ["the old look, whatever the switch says", "1", "classic"], ["the switch is closed, at ?resume=", "0", null, "?resume=video-b"],
   ] as const) {
     check(`${name}: the shell as before, the same requests as without the entry, also when its clip is done`, async () => {
-      const clip = await newClip();
+      const [other, clip] = [await newClip(), await newClip()];
       const asked: string[][] = [];
       for (const without of ["", "yes"]) {
         const { page, requests, close } = await visit(clip, {
-          known, account: false, search,
+          known, account: false, search, instead: search ? resumed(clip.id, clip) : undefined,
           before: (page) => page.evaluate((values) => { for (const [key, value] of values) if (value) localStorage.setItem(key, value); }, [
-            ["studio-look-preference", look], ["without-entry", without], [REMEMBERED, search ? clip.id : null],
+            ["studio-look-preference", look], ["without-entry", without], [REMEMBERED, search ? other.id : null],
           ] as const),
         });
         await stood(page, ["old"]);
         await page.waitForFunction(() => document.querySelectorAll("video").length > 0, { timeout: 20_000 });
         assert.deepEqual(await mounted(page), ["old"]);
-        assert.equal(await address(page), `/video-editor${search ?? `?projectId=${clip.id}&detail=1`}`);
+        assert.equal(await address(page), `/video-editor?projectId=${clip.id}${search ? "" : "&detail=1"}`);
+        if (search) assert.deepEqual(requests.filter(({ path }) => path.includes(other.id)), [], "never asks for the remembered clip");
         asked.push(requests.map(({ method, path }) => `${method} ${path}`).sort());
         await close();
       }

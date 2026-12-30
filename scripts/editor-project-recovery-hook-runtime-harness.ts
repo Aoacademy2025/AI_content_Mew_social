@@ -437,10 +437,13 @@ type ProjectHook = {
   } | undefined): void;
   saveStatus: "idle" | "saving" | "saved" | "error";
   retryProjectSave(): void;
+  retryProjectBootstrap(): void;
   flushPendingProjectDraft(): Promise<boolean>;
   resetProject(): Promise<string | null>;
   recovery: {
     status: string;
+    message?: string;
+    notFound?: true;
     local?: { draft: JsonRecord; revision: number | null };
     server?: { draft: JsonRecord; revision: number | null };
     resolving?: false | "local" | "server" | "refresh";
@@ -509,9 +512,30 @@ function createHarness(options: HarnessOptions = {}) {
   const fetchMock = new FetchMock(options.server);
   const queue = new QueueMock(clock);
   const events = new EventTarget();
+  const initialSearch = options.search ?? "";
+  const locationMock = {
+    pathname: "/video-editor",
+    search: initialSearch,
+    hash: "",
+    href: `https://studio.invalid/video-editor${initialSearch}`,
+  };
+  const historyMock = {
+    state: null as unknown,
+    replaceState(state: unknown, _title: string, url?: string | URL | null) {
+      historyMock.state = state;
+      if (url !== undefined && url !== null) {
+        const next = new URL(String(url), "https://studio.invalid");
+        locationMock.pathname = next.pathname;
+        locationMock.search = next.search;
+        locationMock.hash = next.hash;
+        locationMock.href = next.href;
+      }
+    },
+  };
   const windowMock = {
     localStorage: storage,
-    location: { search: options.search ?? "" },
+    location: locationMock,
+    history: historyMock,
     addEventListener: events.addEventListener.bind(events),
     removeEventListener: events.removeEventListener.bind(events),
     dispatchEvent: events.dispatchEvent.bind(events),
@@ -3217,9 +3241,256 @@ async function finishedClipCountsAsOpened(): Promise<void> {
   assert.equal(left.storage.getItem("studio-opened-clips"), '["clip-1"]', "but this browser knows that the clip was seen");
 }
 
+async function resumeOpensVideoProjectIgnoringRemembered(): Promise<void> {
+  const storage = new MemoryStorage();
+  storage.setItem("editor-v2-project-id", "other-project");
+  storage.setItem("editor-v2-project", JSON.stringify({ script: "other local draft" }));
+  const server = new SharedEditorServer();
+  server.setProject("other-project", 3, { script: "other server draft" });
+  server.setProject("clip-b", 2, { script: "clip b draft" });
+  const harness = createHarness({
+    search: "?resume=video-b",
+    storage,
+    server,
+    fetchMe: Promise.resolve({ id: "account-a", role: "USER", plan: "PRO" }),
+  });
+  harness.fetchMock.enqueue("GET", "/api/videos/video-b", response(200, {
+    id: "video-b",
+    projectId: "clip-b",
+    status: "PROCESSING",
+  }));
+  harness.runner.mount();
+  await settle(harness.runner);
+  assert.deepEqual({
+    projectId: harness.runner.current.projectId,
+    ready: harness.runner.current.projectReady,
+    initialization: harness.runner.current.projectInitialization,
+    recovery: harness.runner.current.recovery.status,
+    script: harness.runner.current.script,
+    search: harness.windowMock.location.search,
+  }, {
+    projectId: "clip-b",
+    ready: true,
+    initialization: "ready",
+    recovery: "none",
+    script: "clip b draft",
+    search: "?projectId=clip-b",
+  }, "?resume= opens the video's project, ignores the remembered clip, and updates the address");
+  assert.equal(
+    harness.fetchMock.calls.some((call) => call.url.includes("other-project")),
+    false,
+    "?resume= never asks for the remembered project",
+  );
+  harness.runner.unmount();
+}
+
+async function resumeExplicitProjectIdWins(): Promise<void> {
+  const server = new SharedEditorServer();
+  server.setProject("clip-a", 1, { script: "explicit clip a" });
+  server.setProject("clip-b", 1, { script: "video clip b" });
+  const harness = createHarness({
+    search: "?projectId=clip-a&resume=video-b",
+    server,
+  });
+  harness.runner.mount();
+  await settle(harness.runner);
+  assert.equal(harness.runner.current.projectId, "clip-a");
+  assert.equal(harness.runner.current.script, "explicit clip a");
+  assert.equal(
+    harness.fetchMock.calls.some((call) => call.url.startsWith("/api/videos/")),
+    false,
+    "explicit projectId wins without calling GET /api/videos/[id]",
+  );
+  assert.equal(harness.windowMock.location.search, "?projectId=clip-a&resume=video-b");
+  harness.runner.unmount();
+}
+
+async function resumeMissingOrUnlinkedVideoFailsClosed(): Promise<void> {
+  const scenarios: Array<[string, string, ResponseLike]> = [
+    ["video without project", "video-no-proj", response(200, { id: "video-no-proj", projectId: null })],
+    ["missing or foreign video", "video-missing", response(404, { error: "Video not found" })],
+    ["video whose project is gone", "video-gone-proj", response(200, { id: "video-gone-proj", projectId: "missing-proj" })],
+  ];
+  for (const [label, videoId, videoResponse] of scenarios) {
+    const storage = new MemoryStorage();
+    storage.setItem("editor-v2-project-id", "other-project");
+    storage.setItem("editor-v2-project", JSON.stringify({ script: "keep my local draft" }));
+    const server = new SharedEditorServer();
+    server.setProject("other-project", 4, { script: "other clip" });
+    const harness = createHarness({
+      search: `?resume=${videoId}`,
+      storage,
+      server,
+      fetchMe: Promise.resolve({ id: "account-a", role: "USER", plan: "PRO" }),
+    });
+    harness.fetchMock.enqueue("GET", `/api/videos/${videoId}`, videoResponse);
+    harness.runner.mount();
+    await settle(harness.runner);
+    assert.deepEqual({
+      ready: harness.runner.current.projectReady,
+      initialization: harness.runner.current.projectInitialization,
+      recovery: harness.runner.current.recovery.status,
+      notFound: harness.runner.current.recovery.notFound,
+      storedId: storage.getItem("editor-v2-project-id"),
+      storedScoped: storage.getItem("editor-v2-project-id:account-a"),
+      storedDraft: storage.getItem("editor-v2-project"),
+      search: harness.windowMock.location.search,
+      posts: postBodies(harness.fetchMock).length,
+      askedOther: harness.fetchMock.calls.some((call) => call.url.includes("other-project")),
+      listedProjects: harness.fetchMock.calls.some((call) => call.url === "/api/editor-projects" && call.method === "GET"),
+    }, {
+      ready: false,
+      initialization: "error",
+      recovery: "load-error",
+      notFound: true,
+      storedId: "other-project",
+      storedScoped: null,
+      storedDraft: JSON.stringify({ script: "keep my local draft" }),
+      search: `?resume=${videoId}`,
+      posts: 0,
+      askedOther: false,
+      listedProjects: false,
+    }, `${label}: fail closed as notFound without opening another clip or touching storage`);
+    harness.runner.unmount();
+  }
+}
+
+async function resumeServerSilentTimesOutAndRetries(): Promise<void> {
+  const storage = new MemoryStorage();
+  storage.setItem("editor-v2-project-id", "other-project");
+  const server = new SharedEditorServer();
+  server.setProject("other-project", 1, { script: "other clip" });
+  server.setProject("clip-slow", 2, { script: "recovered clip" });
+  const silent = deferred<ResponseLike>();
+  const harness = createHarness({
+    search: "?resume=video-slow",
+    storage,
+    server,
+  });
+  harness.fetchMock.enqueue("GET", "/api/videos/video-slow", silent.promise);
+  harness.runner.mount();
+  await settle(harness.runner);
+  const firstVideoCall = harness.fetchMock.calls.find((call) => call.url === "/api/videos/video-slow");
+  assert.ok(firstVideoCall?.init.signal, "resume video fetch carries an AbortSignal");
+  assert.equal(harness.runner.current.recovery.status, "loading");
+
+  harness.clock.advance(8_000);
+  await settle(harness.runner);
+  assert.equal(firstVideoCall.init.signal?.aborted, true, "silent resume fetch aborts at the time limit");
+  assert.deepEqual({
+    ready: harness.runner.current.projectReady,
+    initialization: harness.runner.current.projectInitialization,
+    recovery: harness.runner.current.recovery.status,
+    notFound: harness.runner.current.recovery.notFound,
+    storedId: storage.getItem("editor-v2-project-id"),
+    search: harness.windowMock.location.search,
+    askedOther: harness.fetchMock.calls.some((call) => call.url.includes("other-project")),
+  }, {
+    ready: false,
+    initialization: "error",
+    recovery: "load-error",
+    notFound: undefined,
+    storedId: "other-project",
+    search: "?resume=video-slow",
+    askedOther: false,
+  }, "silent server shows retryable load-error without opening another clip or touching storage");
+
+  harness.fetchMock.enqueue("GET", "/api/videos/video-slow", response(200, {
+    id: "video-slow",
+    projectId: "clip-slow",
+    status: "PROCESSING",
+  }));
+  harness.runner.current.retryProjectBootstrap();
+  harness.runner.flush();
+  await settle(harness.runner);
+  assert.equal(
+    harness.fetchMock.calls.filter((call) => call.url === "/api/videos/video-slow").length,
+    2,
+    "Retry asks GET /api/videos/[id] again",
+  );
+  assert.deepEqual({
+    projectId: harness.runner.current.projectId,
+    ready: harness.runner.current.projectReady,
+    recovery: harness.runner.current.recovery.status,
+    script: harness.runner.current.script,
+    search: harness.windowMock.location.search,
+  }, {
+    projectId: "clip-slow",
+    ready: true,
+    recovery: "none",
+    script: "recovered clip",
+    search: "?projectId=clip-slow",
+  }, "Retry opens the right clip and updates the address");
+  harness.runner.unmount();
+}
+
+async function resumeStrictModeAndUnmountRespectAbortGuards(): Promise<void> {
+  const storage = new MemoryStorage();
+  storage.setItem("editor-v2-project-id", "other-project");
+  const server = new SharedEditorServer();
+  server.setProject("other-project", 1, { script: "other clip" });
+  server.setProject("clip-strict", 3, { script: "strict mode clip" });
+  const firstLookup = deferred<ResponseLike>();
+  const harness = createHarness({
+    search: "?resume=video-strict",
+    storage,
+    server,
+  });
+  harness.fetchMock.enqueue("GET", "/api/videos/video-strict", firstLookup.promise);
+  harness.fetchMock.enqueue("GET", "/api/videos/video-strict", response(200, {
+    id: "video-strict",
+    projectId: "clip-strict",
+    status: "PROCESSING",
+  }));
+  harness.runner.mount(true);
+  await settle(harness.runner);
+  const videoCalls = harness.fetchMock.calls.filter((call) => call.url === "/api/videos/video-strict");
+  assert.equal(videoCalls.length, 2, "StrictMode runs lookup once per mount");
+  assert.equal(videoCalls[0].init.signal?.aborted, true, "StrictMode cleanup aborts the first lookup");
+  firstLookup.resolve(response(200, { id: "video-strict", projectId: "other-project" }));
+  await settle(harness.runner);
+  assert.deepEqual({
+    projectId: harness.runner.current.projectId,
+    ready: harness.runner.current.projectReady,
+    recovery: harness.runner.current.recovery.status,
+    script: harness.runner.current.script,
+    search: harness.windowMock.location.search,
+  }, {
+    projectId: "clip-strict",
+    ready: true,
+    recovery: "none",
+    script: "strict mode clip",
+    search: "?projectId=clip-strict",
+  }, "StrictMode second mount owns bootstrap and ignores the aborted first mount");
+  harness.runner.unmount();
+
+  const unmountLookup = deferred<ResponseLike>();
+  const unmountStorage = new MemoryStorage();
+  unmountStorage.setItem("editor-v2-project-id", "other-project");
+  const unmounted = createHarness({
+    search: "?resume=video-unmount",
+    storage: unmountStorage,
+    server,
+  });
+  unmounted.fetchMock.enqueue("GET", "/api/videos/video-unmount", unmountLookup.promise);
+  unmounted.runner.mount();
+  await settle(unmounted.runner);
+  const call = unmounted.fetchMock.calls.find((item) => item.url === "/api/videos/video-unmount");
+  unmounted.runner.unmount();
+  assert.equal(call?.init.signal?.aborted, true, "unmount aborts an in-flight resume video lookup");
+  unmountLookup.resolve(response(200, { id: "video-unmount", projectId: "clip-strict" }));
+  await settle(unmounted.runner);
+  assert.equal(unmountStorage.getItem("editor-v2-project-id"), "other-project", "unmounted lookup cannot touch storage");
+}
+
 export async function verifyRuntimeHookContract(): Promise<void> {
   activeCompiledHook = compileHook(hookSource);
   const cases: Array<[string, () => Promise<void>]> = [
+    ["resume-opens-video-project-ignoring-remembered", resumeOpensVideoProjectIgnoringRemembered],
+    ["resume-explicit-projectId-wins", resumeExplicitProjectIdWins],
+    ["resume-missing-or-unlinked-video-fails-closed", resumeMissingOrUnlinkedVideoFailsClosed],
+    ["resume-server-silent-times-out-and-retries", resumeServerSilentTimesOutAndRetries],
+    ["resume-strict-mode-and-unmount-respect-abort-guards", resumeStrictModeAndUnmountRespectAbortGuards],
     ["narration-target-edit-reload-reset", narrationTargetSurvivesEditingAndReload],
     ["created-via-survives-editing-and-drops-invalid", createdViaSurvivesEditingAndDropsInvalidValues],
     ["reset-project-clears-created-via", resetProjectClearsCreatedVia],

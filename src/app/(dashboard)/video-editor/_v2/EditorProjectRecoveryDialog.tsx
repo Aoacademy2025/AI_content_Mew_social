@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import Link from "next/link";
 import { Cloud, HardDrive, Loader2 } from "lucide-react";
 import {
   AlertDialog,
@@ -40,6 +41,7 @@ export function EditorProjectRecoveryDialog(props: {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusLifecycleRef = useRef<ReturnType<typeof createEditorRecoveryFocusLifecycle> | null>(null);
   const blocking = recovery.status !== "none";
+  const isNotFound = recovery.status === "load-error" && recovery.notFound === true;
   const isConflict = recovery.status === "conflict";
   const isResolving = isConflict && recovery.resolving !== false;
   const areChoicesDisabled = isResolving || (isConflict && recovery.requiresServerRefresh);
@@ -79,12 +81,16 @@ export function EditorProjectRecoveryDialog(props: {
   const title = recovery.status === "loading"
     ? "กำลังโหลดโปรเจกต์"
     : recovery.status === "load-error"
-      ? "โหลดโปรเจกต์ไม่สำเร็จ"
+      ? isNotFound
+        ? "ไม่พบคลิปนี้"
+        : "โหลดโปรเจกต์ไม่สำเร็จ"
       : "พบข้อมูลโปรเจกต์ 2 เวอร์ชัน";
   const description = recovery.status === "loading"
     ? "กำลังตรวจสอบข้อมูลล่าสุดบนระบบก่อนเปิดให้แก้ไข"
     : recovery.status === "load-error"
-      ? "ยังไม่สามารถเปิดข้อมูลโปรเจกต์ได้ โปรดลองเชื่อมต่อใหม่อีกครั้ง"
+      ? isNotFound
+        ? "คลิปนี้อาจถูกลบไปแล้วหรือไม่มีอยู่ในบัญชีนี้"
+        : "ยังไม่สามารถเปิดข้อมูลโปรเจกต์ได้ โปรดลองเชื่อมต่อใหม่อีกครั้ง"
       : "โปรเจกต์นี้มีการแก้ไขในเครื่องที่ยังไม่ตรงกับข้อมูลบนระบบ กรุณาเลือกเวอร์ชันที่ต้องการใช้";
 
   return (
@@ -145,34 +151,50 @@ export function EditorProjectRecoveryDialog(props: {
             </div>
           ) : recovery.status === "load-error" ? (
             <>
-              <div
-                role="alert"
-                className="mt-6 rounded-[10px] border px-4 py-3 text-sm leading-6"
-                style={{
-                  borderColor: "rgba(248,113,113,.35)",
-                  background: "rgba(248,113,113,.07)",
-                  color: color.danger,
-                  fontFamily: font.body,
-                }}
-              >
-                {recovery.message}
-              </div>
-              <AlertDialogFooter className="mt-6 flex-col sm:justify-start sm:space-x-0">
-                <AlertDialogAction
-                  onClick={(event) => {
-                    event.preventDefault();
-                    onRetryLoad();
-                  }}
-                  className="min-h-11 w-full border bg-white/[.055] px-5 text-sm hover:bg-white/[.09] focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none sm:w-auto"
+              {!isNotFound || recovery.message !== title ? (
+                <div
+                  role="alert"
+                  className="mt-6 rounded-[10px] border px-4 py-3 text-sm leading-6"
                   style={{
-                    borderColor: color.cardBorder,
-                    color: color.text,
-                    fontFamily: font.heading,
-                    boxShadow: "none",
+                    borderColor: "rgba(248,113,113,.35)",
+                    background: "rgba(248,113,113,.07)",
+                    color: color.danger,
+                    fontFamily: font.body,
                   }}
                 >
-                  ลองใหม่
-                </AlertDialogAction>
+                  {recovery.message}
+                </div>
+              ) : null}
+              <AlertDialogFooter className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-start sm:space-x-0">
+                {!isNotFound ? (
+                  <AlertDialogAction
+                    onClick={(event) => {
+                      event.preventDefault();
+                      onRetryLoad();
+                    }}
+                    className="min-h-11 w-full border bg-white/[.055] px-5 text-sm hover:bg-white/[.09] focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none sm:w-auto"
+                    style={{
+                      borderColor: color.cardBorder,
+                      color: color.text,
+                      fontFamily: font.heading,
+                      boxShadow: "none",
+                    }}
+                  >
+                    ลองใหม่
+                  </AlertDialogAction>
+                ) : null}
+                <Link
+                  href="/videos"
+                  className="inline-flex min-h-11 w-full items-center justify-center rounded-md border px-5 text-sm font-medium transition-colors hover:bg-white/[.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 sm:w-auto"
+                  style={{
+                    borderColor: color.cardBorder,
+                    background: isNotFound ? "rgba(255,255,255,.055)" : "transparent",
+                    color: isNotFound ? color.text : color.textSecondary,
+                    fontFamily: font.heading,
+                  }}
+                >
+                  ไปที่คลิปของฉัน
+                </Link>
               </AlertDialogFooter>
             </>
           ) : recovery.status === "conflict" ? (

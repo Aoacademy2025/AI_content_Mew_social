@@ -98,6 +98,59 @@ const PROJECT_ACCOUNT_KEY = "editor-v2-project-account";
 /** HERO-16: backoff for a failed `/api/user/me`. Bounded on purpose — the point
  *  is to survive one dropped request, not to hammer a database under load. */
 const ME_RETRY_DELAYS_MS = [1_500, 5_000, 15_000];
+/** Maximum time the shell waits for `GET /api/videos/<id>` when resolving `?resume=`. */
+const RESUME_VIDEO_TIMEOUT_MS = 8_000;
+
+export type VideoProjectLookup =
+  | { status: "found"; projectId: string }
+  | { status: "not_found" }
+  | { status: "error" };
+
+/** Resolves a `?resume=<videoId>` address to its owner's project id. Shared by `EditorEntry` and `useV2Project`. */
+export async function readVideoProject(
+  videoId: string,
+  signal: AbortSignal,
+  timeoutMs?: number,
+): Promise<VideoProjectLookup> {
+  const attempt = new AbortController();
+  const abortAttempt = () => attempt.abort();
+  if (signal.aborted) attempt.abort();
+  else signal.addEventListener("abort", abortAttempt, { once: true });
+  const timer = timeoutMs && timeoutMs > 0 ? setTimeout(abortAttempt, timeoutMs) : undefined;
+  try {
+    const response = await authenticatedFetch(
+      `/api/videos/${encodeURIComponent(videoId)}`,
+      { cache: "no-store", signal: attempt.signal },
+    );
+    if (response.status === 404) return { status: "not_found" };
+    if (!response.ok) return { status: "error" };
+    const video = await response.json().catch(() => null) as { projectId?: unknown } | null;
+    if (!video || typeof video !== "object") return { status: "error" };
+    const projectId = typeof video.projectId === "string" ? video.projectId.trim() : "";
+    return projectId ? { status: "found", projectId } : { status: "not_found" };
+  } catch {
+    return { status: "error" };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    signal.removeEventListener("abort", abortAttempt);
+  }
+}
+
+function replaceResumeWithProjectId(projectId: string): void {
+  try {
+    if (typeof window === "undefined" || !window.history?.replaceState || !window.location?.href) return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("resume") || url.searchParams.has("projectId")) return;
+    url.searchParams.delete("resume");
+    url.searchParams.set("projectId", projectId);
+    const query = url.searchParams.toString();
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${url.pathname}${query ? `?${query}` : ""}${url.hash}`,
+    );
+  } catch {}
+}
 
 function scopedProjectIdKey(accountId: string | null): string {
   return accountId ? `${PROJECT_ID_KEY}:${accountId}` : PROJECT_ID_KEY;
@@ -2092,7 +2145,8 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
       const storedLocalDraft = loadDraft();
       const searchParams = new URLSearchParams(window.location.search);
       const urlProjectId = givenProjectId || searchParams.get("projectId");
-      if (searchParams.get("empty") === "1" && !urlProjectId) {
+      const resumeVideoId = !urlProjectId ? searchParams.get("resume")?.trim() || null : null;
+      if (searchParams.get("empty") === "1" && !urlProjectId && !resumeVideoId) {
         accountDraftDefaultsAllowedRef.current = false;
         trustedResumeDraftRef.current = null;
         setProjectId(null);
@@ -2118,7 +2172,36 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
           ?? storage?.getItem(PROJECT_ID_KEY)
           ?? null;
       } catch {}
-      let existingProjectId = urlProjectId || storedProjectId;
+
+      let explicitProjectId = urlProjectId;
+      let resumedFromVideo = false;
+      if (resumeVideoId) {
+        accountDraftDefaultsAllowedRef.current = false;
+        trustedResumeDraftRef.current = null;
+        setRecoveryState({ status: "loading" });
+        setProjectId(null);
+        setProjectReady(false);
+        setSaveStatus("idle");
+        const lookup = await readVideoProject(resumeVideoId, controller.signal, RESUME_VIDEO_TIMEOUT_MS);
+        if (!isCurrentBootstrap()) return;
+        if (lookup.status !== "found") {
+          setProjectReady(false);
+          setProjectInitialization("error");
+          setSaveStatus("error");
+          setRecoveryState({
+            status: "load-error",
+            message: lookup.status === "not_found"
+              ? "ไม่พบคลิปนี้"
+              : "โหลดโปรเจกต์ไม่สำเร็จ กรุณาลองใหม่",
+            ...(lookup.status === "not_found" ? { notFound: true as const } : {}),
+          });
+          return;
+        }
+        explicitProjectId = lookup.projectId;
+        resumedFromVideo = true;
+      }
+
+      let existingProjectId = explicitProjectId || storedProjectId;
 
       if (existingProjectId) {
         accountDraftDefaultsAllowedRef.current = false;
@@ -2139,9 +2222,9 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
         if (!isCurrentBootstrap()) return;
         // A 404 from an implicit browser pointer is stale local state, not a broken
         // account. Clear only that pointer, then recover to the most recent active
-        // project. Explicit URL links remain fail-closed and 5xx/network errors retain
-        // the pointer so Retry targets the same project.
-        if (response?.status === 404 && !urlProjectId && storedProjectId === existingProjectId) {
+        // project. Explicit URL links (including ?resume=) remain fail-closed and
+        // 5xx/network errors retain the pointer so Retry targets the same project.
+        if (response?.status === 404 && !explicitProjectId && storedProjectId === existingProjectId) {
           const staleProjectId = existingProjectId;
           let listResponse: Response | null = null;
           try {
@@ -2302,6 +2385,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
           if (alreadySaved) clearEditorProjectRecoveryJournal(storage, resolvedProjectId);
           else clearProjectRecoveryData(resolvedProjectId);
           lastPersistedUserMutationTokenRef.current = userDraftMutationTokenRef.current;
+          if (resumedFromVideo) replaceResumeWithProjectId(resolvedProjectId);
           setRecoveryState({ status: "none" });
           setProjectReady(true);
           setProjectInitialization("ready");
@@ -2331,6 +2415,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
           });
           applyDraft(localCandidate.draft as V2Draft);
           lastPersistedUserMutationTokenRef.current = userDraftMutationTokenRef.current;
+          if (resumedFromVideo) replaceResumeWithProjectId(resolvedProjectId);
           setRecoveryState({ status: "none" });
           setProjectReady(true);
           setProjectInitialization("ready");
@@ -2356,6 +2441,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
             setRecoveryState({ status: "load-error", message: "ข้อมูลกู้คืนไม่สมบูรณ์ กรุณาลองใหม่" });
             return;
           }
+          if (resumedFromVideo) replaceResumeWithProjectId(resolvedProjectId);
           setRecoveryState({
             status: "conflict",
             local: localCandidate,

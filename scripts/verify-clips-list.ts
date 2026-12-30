@@ -1,5 +1,6 @@
 /** What "คลิปของฉัน" makes of the videos, projects and jobs the server names: one card per clip, in the right state. */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { DEFAULT_EDITOR_PROJECT_TITLE } from "../src/lib/editor-project-title";
 import { clipCards, clipLength, fileName, goingSoon, lastDay, shownCards, type ClipCard, type ListedProject, type ListedVideo } from "../src/components/clips/clip-list";
 
@@ -112,6 +113,19 @@ check("only a clip with a file is said to go soon, the first one by name", () =>
 check("the length and the name of the file", () => {
   assert.deepEqual([0, NaN, Infinity, .3, 6.2, 61, 600].map(clipLength), [null, null, null, "0:01", "0:06", "1:01", "10:00"]);
   assert.match(fileName(clipCards([video("a", { project: { id: "p", title: "กาแฟ" } })], [], NONE)[0]), /กาแฟ.*\.mp4$/);
+});
+
+check("an unfinished video links to its project when known, and falls back to ?resume= only without one", () => {
+  const cards = clipCards([
+    video("a", { status: "PROCESSING", project: { id: "pa", title: "กำลังทำ" } }),
+    video("b", { status: "PENDING", project: null }),
+  ], [], NONE);
+  assert.deepEqual(brief(cards), [
+    ["v-a", "making", "/video-editor?projectId=pa"],
+    ["v-b", "making", "/video-editor?resume=b"],
+  ]);
+  const classic = readFileSync("src/components/clips/classic-videos.tsx", "utf8");
+  assert.doesNotMatch(classic, /href=\{`\/video-editor\?resume=\$\{video\.id\}`\}/, "classic gallery does not hardcode ?resume= when projectId is known");
 });
 
 console.log(`\nPASS: ${passed} checks`);
