@@ -389,6 +389,49 @@ check("two exports keep the selected card, time and undo/redo history, even whil
   await close();
 });
 
+// An agent looked at the clip and gave it no headline. A clip nobody decided anything about gets one by itself.
+const NO_HEADLINE: [string, (clip: StudioClip) => Promise<void>, boolean][] = [
+  ["an agent's words", (clip) => clip.agent((draft) => { draft.captions[0].text = "คำของเอเจนต์"; }), false],
+  ["an agent's picture", (clip) => {
+    const src = clip.stock("news");
+    return clip.agent((draft) => { draft.windowEdits = [{ index: 3, src, keyword: "news", clipDuration: 7, replacementKind: "stock" }]; });
+  }, false],
+  ["nothing decided yet", async () => {}, true],
+];
+for (const place of ["detailed", "clip"] as const) for (const [name, edit, wanted] of NO_HEADLINE) check(`headline over two exports in one visit, ${place}: ${name}`, async () => {
+  const clip = await studio.clip(CLIP);
+  await edit(clip);
+  const { page, close } = await visit(clip, { open: false });
+  await observe(page);
+  if (place === "clip") {
+    await page.evaluate((to) => window.__go(to), addressOf(clip).replace("/video-editor?", "/clip-page?"));
+    await until(page, () => !!document.querySelector("[data-clip-page=clip]") && window.clip?.status === "ready");
+  } else await until(page, () => window.clip?.status === "ready");
+  // Every state the page is drawn in, also one that stands for a moment only.
+  await page.evaluate(() => {
+    let session = window.clip;
+    const seen = new Set<boolean>([session.headline.enabled]);
+    Object.assign(window, { headlines: seen });
+    Object.defineProperty(window, "clip", { configurable: true, get: () => session, set: (next) => { session = next; if (next.status === "ready") seen.add(next.headline.enabled); } });
+  });
+  const inFile = () => /"headline":/.test(JSON.stringify(clip.burns().at(-1)));
+  for (const [index, words] of ["คำแรกของฉัน", "คำที่สองของฉัน"].entries()) {
+    await page.evaluate((given) => {
+      const { captions, overrides, setWords } = window.clip;
+      setWords({ captions: captions.map((card, at) => (at === given.index ? { ...card, text: given.words } : card)), overrides });
+    }, { index, words });
+    await until(page, (given) => window.clip.captions[given.index].text === given.words, { index, words });
+    const result = await page.evaluate(() => window.clip.exportNow({ picturesConfirmed: true }));
+    assert.equal(result.ok, true, JSON.stringify(result));
+    await until(page, (jobId) => window.clip.latestFile?.state === "ready" && window.clip.latestFile.jobId === jobId, (result as { jobId: string }).jobId);
+    await land(page);
+    assert.equal(clip.burns().length, index + 1);
+    assert.equal(inFile(), wanted, `file ${index + 1}`);
+  }
+  assert.deepEqual(await page.evaluate(() => [...(window as unknown as { headlines: Set<boolean> }).headlines]), [wanted], "it never came or went");
+  await close();
+});
+
 check("progress in the closed button and reopened box, reloading during a job and after the download", async () => {
   const clip = await studio.clip(CLIP);
   clip.rest();
