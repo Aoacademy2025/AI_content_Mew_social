@@ -130,6 +130,7 @@ function editorPropsOf(p: ReturnType<typeof useV2Project>, draft: ClipDraft, job
     onReloadPendingEdit: reloadPendingEdit,
     subtitleSave,
     ...(savePictures || draft.pendingEditUnread ? { savePictures, pendingEditUnread: draft.pendingEditUnread } : {}),
+    ...(p.serverDraftVersion > 0 ? { projectServerVersion: p.serverDraftVersion } : {}),
   };
 }
 
@@ -859,6 +860,7 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
     },
     music: { value: editor.backgroundMusic.value, changed: editor.backgroundMusic.changed, baseHasMusic: editor.backgroundMusic.baseHasMusic },
     setMusic: actions.setMusic,
+    voiceVolume: editor.voiceVolume.value,
 
     save,
     offline,

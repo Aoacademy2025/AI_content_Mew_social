@@ -62,9 +62,11 @@ const broken = (over: Partial<ClipLatestFile> = {}) => file({ state: "failed", v
 type Shareable = "yes" | "no" | "does not load";
 
 async function main() {
-  const { createClipFileMachine } = await import("../src/components/clip/use-clip-file");
+  const { clipFileFingerprint, createClipFileMachine } = await import("../src/components/clip/use-clip-file");
   const { browserCanShare, fetchForSharing, shareFile } = await import("../src/components/clip/share-clip");
   const { ClipFileStatus } = await import("../src/components/clip/clip-file-status");
+  /** Receipt of an unchanged sample clip, as an earlier visit on the clip page stores it. */
+  const receipt = (over: Partial<ClipSession> = {}) => clipFileFingerprint(sampleSession({ projectId: PROJECT, accountId: "person-1", ...over }));
 
   /** One open page of the clip. `export` answers `exportNow`, by default when `answer` is called. */
   function openPage(over: Partial<ClipSession> = {}, { surface = "finished_desktop", canShare = "no", ...known }: { surface?: ClipFileSurface; canShare?: Shareable; accountId?: string } = {}) {
@@ -228,15 +230,149 @@ async function main() {
       assert.deepEqual([page.state(), page.now().handedOver, page.given.length], ["ready", true, 1]);
     }],
     ["the draft of an earlier visit: its pictures are not in the file that was handed over", () => {
-      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT });
+      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT, fingerprint: receipt() });
       const { windows } = CLIP_SAMPLES.pictureWaits().session;
       const page = openPage({ latestFile: file(), windows });
-      assert.deepEqual([page.state(), page.now().handedOver, page.given.length], ["ready", true, 1]);
+      assert.deepEqual([page.state(), page.now().handedOver, page.given.length], ["ready", false, 0]);
+    }],
+    ["after a reload, a file from older words, look, headline, logo, music, voice, transition, layers or pictures is never handed over or called started", async () => {
+      const base = sampleSession();
+      const variants: [string, Partial<ClipSession>][] = [
+        ["words", { shown: { ...base.shown, captions: base.shown.captions.map((c, i) => i === 0 ? { ...c, text: "คำที่แก้แล้ว" } : c) } }],
+        ["cardLen", { cardLen: "2" }],
+        ["tailHoldMs", { tailHoldMs: 500 }],
+        ["look", { look: { ...base.look, fontSize: 96 } }],
+        ["layers", { player: { ...base.player, layerVisibility: { ...base.player.layerVisibility, subtitles: false } } }],
+        ["headline", { headline: { ...base.headline, headline: "พาดหัวใหม่" } }],
+        ["headline disabled", { headline: { ...base.headline, enabled: false } }],
+        ["logo", { logo: { enabled: true, assetId: "logo-new", position: "top-left", sizePct: 16, opacity: 1 } }],
+        ["music", { music: { ...base.music, value: { track: "/music/other.mp3", volume: 0.3, ducking: true }, changed: true } }],
+        ["non-library music muted", { music: { value: { track: null, volume: 0.12, ducking: false }, changed: true, baseHasMusic: true } }],
+        ["voiceVolume", { voiceVolume: 1.5 }],
+        ["transition", { player: { ...base.player, brollTransitionDefault: "dissolve" } }],
+        ["waiting picture", { windows: CLIP_SAMPLES.pictureWaits().session.windows }],
+        ["new base picture", { baseJobId: "base-2", player: { ...base.player, previewVideoUrl: "/renders/base-2.mp4" } }],
+      ];
+      for (const [kind, edited] of variants) {
+        storage = new Storage();
+        const first = openPage(kind === "non-library music muted"
+          ? { music: { value: { track: null, volume: 0.12, ducking: false }, changed: false, baseHasMusic: true } }
+          : kind === "voiceVolume" ? { voiceVolume: 1 } : {});
+        first.press();
+        await first.answer(OK("file-1"));
+        first.close();
+
+        // Reload while the older file is still making, then it finishes: never shown as making/started or handed over.
+        const whileMaking = openPage({ ...edited, latestFile: making({ jobId: "file-1", percent: 45 }) });
+        assert.deepEqual([whileMaking.state(), whileMaking.now().handedOver, whileMaking.given], ["ready", false, []], `${kind}: making`);
+        whileMaking.change({ latestFile: file({ jobId: "file-1" }) });
+        assert.deepEqual([whileMaking.state(), whileMaking.now().handedOver, whileMaking.given], ["ready", false, []], `${kind}: finished while open`);
+        whileMaking.close();
+
+        // Reload after the older file already finished while closed: ordinary button, never handed over.
+        const afterDone = openPage({ ...edited, latestFile: file({ jobId: "file-1" }) });
+        assert.deepEqual([afterDone.state(), afterDone.now().handedOver, afterDone.given], ["ready", false, []], `${kind}: already done`);
+        // One press makes the file of the present clip.
+        afterDone.press();
+        assert.equal(afterDone.state(), kind === "waiting picture" ? "pictures" : "making", `${kind}: press starts new file`);
+        if (kind === "waiting picture") afterDone.change({ windows: base.windows, baseJobId: "base-2" });
+        await afterDone.answer(OK("file-2"));
+        afterDone.change({ latestFile: file({ jobId: "file-2", videoId: "video-2", videoUrl: "/renders/two.mp4" }) });
+        assert.deepEqual([afterDone.state(), afterDone.given.length], ["started", 1], `${kind}: new file handed over`);
+        afterDone.close();
+      }
+    }],
+    ["an order without a receipt or with a corrupted receipt is not auto-handed, and one press gives the file", async () => {
+      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT });
+      const page = openPage({ latestFile: file() });
+      assert.deepEqual([page.state(), page.now().handedOver, page.given], ["ready", false, []], "no unverified auto-handover");
+      page.press();
+      await page.answer(OK("file-1", true));
+      assert.deepEqual([page.state(), page.given.length, page.exports()], ["started", 1, 1], "one press reuses and gives the file");
+      page.close();
+
+      // A malformed receipt in browser storage is also ignored safely.
+      storage = new Storage();
+      storage.setItem(`studio-asked-files:${ACCOUNT}`, JSON.stringify([
+        { jobId: "file-1", projectId: PROJECT, state: "asked", at: Date.now(), fingerprint: "corrupt" },
+      ]));
+      const corrupt = openPage({ latestFile: file() });
+      assert.deepEqual([corrupt.state(), corrupt.given], ["ready", []]);
+      corrupt.press();
+      await corrupt.answer(OK("file-1", true));
+      assert.deepEqual([corrupt.state(), corrupt.given.length], ["started", 1]);
+      corrupt.close();
+    }],
+    ["edits arriving during exportNow are never signed into the receipt", async () => {
+      const base = sampleSession();
+      const editedWords = { ...base.shown, captions: base.shown.captions.map((c, i) => i === 0 ? { ...c, text: "แก้ระหว่างกด" } : c) };
+      const page = openPage();
+      page.press();
+      page.change({ changes: 1, shown: editedWords });
+      await page.answer(OK("file-1"));
+      assert.equal(askedFiles(ACCOUNT)[0]?.fingerprint, undefined, "must not sign post-press edits");
+      page.close();
+      const reloaded = openPage({ shown: editedWords, latestFile: file({ jobId: "file-1" }) });
+      assert.deepEqual([reloaded.state(), reloaded.given], ["ready", []]);
+      reloaded.close();
+    }],
+    ["rename, playback time and async first-picture metadata never break a matching receipt", async () => {
+      const base = sampleSession({ projectId: PROJECT, accountId: "person-1" });
+      const first = openPage();
+      first.press();
+      await first.answer(OK("file-1"));
+      first.close();
+
+      // Reloaded with a new clip name, different playhead time, and async `first` picture info, plus late Clerk sign-in.
+      const renamed = openPage({
+        name: "ชื่อใหม่หลังรีโหลด",
+        player: { ...base.player, timeMs: 7_500 },
+        windows: base.windows.map((w, i) => i === 0 ? { ...w, first: { state: "gone" } } : w),
+        latestFile: file({ jobId: "file-1" }),
+      }, LATE);
+      assert.deepEqual([renamed.state(), renamed.given], ["ready", []], "waits for Clerk");
+      renamed.signedIn();
+      assert.deepEqual([renamed.state(), renamed.given], ["started", ["/renders/one.mp4 as ชื่อใหม่หลังรีโหลด.mp4"]], "hands over once under the new name");
+      // An external edit loaded into this visit (changes still 0) retires "started" back to "ready".
+      renamed.change({ headline: { ...base.headline, headline: "เอเจนต์แก้พาดหัว" } });
+      assert.equal(renamed.state(), "ready");
+      renamed.close();
+    }],
+    ["a tool gets its value a moment after the clip is there: the file is still handed over, but not once the person changed something", async () => {
+      const logo: ClipSession["logo"] = { enabled: true, assetId: "logo-1", position: "top-left", sizePct: 16, opacity: 1 };
+      const first = openPage({ logo });
+      first.press();
+      await first.answer(OK("file-1"));
+      first.close();
+      const kept = [...storage.kept];
+      const late = openPage({ logo: undefined, latestFile: file({ jobId: "file-1" }) });
+      assert.deepEqual([late.state(), late.given], ["ready", []]);
+      late.change({ logo });
+      assert.deepEqual([late.state(), late.given.length], ["started", 1]);
+      late.close();
+      storage = new Storage();
+      for (const [key, value] of kept) storage.setItem(key, value);
+      const edited = openPage({ logo: undefined, latestFile: file({ jobId: "file-1" }) });
+      edited.change({ logo, changes: 1 });
+      assert.deepEqual([edited.state(), edited.given], ["ready", []], "nothing comes by itself in the middle of the work");
+      edited.close();
+    }],
+    ["pressed before Clerk resolves, then Clerk resolves before latestFile arrives: reload still resumes making", async () => {
+      const first = openPage({}, LATE);
+      first.press();
+      await first.answer(OK("file-1"));
+      first.signedIn();
+      first.close();
+      const reloaded = openPage({ latestFile: making({ jobId: "file-1", percent: 33 }) });
+      assert.deepEqual([reloaded.state(), reloaded.now().percent], ["making", 33]);
+      reloaded.change({ latestFile: file({ jobId: "file-1" }) });
+      assert.deepEqual([reloaded.state(), reloaded.given.length], ["started", 1]);
+      reloaded.close();
     }],
 
     // ── Reload, two tabs, the net ──────────────────────────────────────────
     ["reload while it is made: goes on without a press, and hands it over once", () => {
-      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT });
+      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT, fingerprint: receipt() });
       const page = openPage({ status: "loading", latestFile: null }, LATE);
       assert.equal(page.state(), "none");
       page.change({ status: "ready", latestFile: making({ percent: 70 }) });
@@ -251,7 +387,7 @@ async function main() {
     }],
     ["pressed before it is known who is here: handed over once, and not again when it is known or after a reload", async () => {
       // Asked for on an earlier visit, so the browser has it as "on its way".
-      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT });
+      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT, fingerprint: receipt() });
       const page = openPage({ latestFile: file() }, LATE);
       page.press();
       await page.answer(OK("file-1", true));
@@ -270,7 +406,7 @@ async function main() {
       assert.deepEqual(askedFiles(ACCOUNT).map(({ jobId, state }) => [jobId, state]), [["file-1", "asked"]]);
     }],
     ["it gets known between the press and its answer: one file", async () => {
-      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT });
+      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT, fingerprint: receipt() });
       const page = openPage({ latestFile: file() }, LATE);
       page.press();
       page.signedIn();
@@ -280,11 +416,11 @@ async function main() {
       assert.deepEqual([page.state(), page.given.length], ["started", 1]);
     }],
     ["opened later: a file that got ready meanwhile is handed over, one that failed says so", () => {
-      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT });
+      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT, fingerprint: receipt() });
       const page = openPage({ latestFile: file() });
       assert.deepEqual([page.state(), page.given.length], ["started", 1]);
       storage = new Storage();
-      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT });
+      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT, fingerprint: receipt() });
       assert.equal(openPage({ latestFile: broken() }).state(), "failed");
     }],
     ["the page was left between press and answer: the file is remembered and not pushed on another page", async () => {

@@ -13,7 +13,7 @@ import {
   applyPicturesPatch, draftAdditions, draftPictures, joinPatches, mergePictures, patchIsEmpty, picturesDiff, refreshPendingWindowMedia, savedPictures,
   structureAndMovement, webPendingWindowEdits, NO_PICTURES, type DraftPictures, type PicturesPatch,
 } from "./pending-edit-view";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast as sonnerToast, type ExternalToast } from "sonner";
 import {
   DEFAULT_V2_SUB, subtitleFontOption, buildV2BurnConfig, resolveSmartDefaultV2Sub, restyleSubtitles,
@@ -393,6 +393,8 @@ export type UsePostPhaseEditorOptions = {
   savePictures?: boolean;
   /** With a failed read, `pendingEdit: null` means the draft is unknown. */
   pendingEditUnread?: boolean;
+  /** Ordinary editor: increments when the creator chooses the server's project draft in a conflict. */
+  projectServerVersion?: number;
 };
 
 function computeInitialSubtitleState(input: {
@@ -492,6 +494,7 @@ export function usePostPhaseEditor(
     clip,
     savePictures = false,
     pendingEditUnread = false,
+    projectServerVersion = 0,
   } = options;
   const toast = clip ? NO_TOAST : sonnerToast;
   const opening = clip?.opening ?? 0;
@@ -2707,6 +2710,23 @@ export function usePostPhaseEditor(
       setWindowHistory({ undo: 0, redo: 0 });
     }
   }
+
+  // Ordinary editor: when the creator chooses the server's project draft in a conflict,
+  // let go of local project-tool overrides so the page follows the server's project props.
+  const acceptedServerVersionRef = useRef(projectServerVersion);
+  useLayoutEffect(() => {
+    if (clip || projectServerVersion === acceptedServerVersionRef.current) return;
+    acceptedServerVersionRef.current = projectServerVersion;
+    const serverOverlays = savePictures && overAgentDraft ? subtitleBaselineRef.current.pictures?.overlays : null;
+    setHeadlineOverrideState(serverOverlays ? serverOverlays.headlineHook ?? undefined : agentDraft?.headlineHook);
+    setMusicOverrideState(serverOverlays ? serverOverlays.backgroundMusic ?? undefined : agentDraft?.backgroundMusic);
+    setVoiceOverrideState(serverOverlays ? serverOverlays.voiceVolume ?? undefined : agentDraft?.voiceVolume);
+    setLogoOverride(serverOverlays ? serverOverlays.logoOverlay ?? null : undefined);
+    setActiveTemplateId(initialActiveTemplateId);
+    titleTimeRef.current = null;
+    ownToolsRef.current.clear();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs only when the creator accepts a server project version
+  }, [projectServerVersion]);
 
   // T8 (ADR 0064, G21): apply a (re)loaded draft once per distinct revision. This covers BOTH
   // the normal case — `pendingEdit` arrives asynchronously after this hook's first render, so the

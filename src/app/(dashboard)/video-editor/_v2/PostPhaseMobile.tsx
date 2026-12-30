@@ -132,6 +132,7 @@ export function PostPhaseMobile({
   subtitleSave,
   savePictures,
   pendingEditUnread,
+  projectServerVersion,
   autoExportOnReady,
   onAutoExportTriggered,
 }: {
@@ -181,6 +182,7 @@ export function PostPhaseMobile({
   /** Both only for who comes from a clip's page in the new look: see `usePostPhaseEditor`. */
   savePictures?: boolean;
   pendingEditUnread?: boolean;
+  projectServerVersion?: number;
   autoExportOnReady?: boolean;
   onAutoExportTriggered?: () => void;
 }) {
@@ -217,6 +219,7 @@ export function PostPhaseMobile({
     subtitleSave,
     savePictures,
     pendingEditUnread,
+    projectServerVersion,
     autoExportOnReady,
     onAutoExportTriggered,
   });

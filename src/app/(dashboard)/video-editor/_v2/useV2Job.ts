@@ -261,6 +261,7 @@ export function useV2Job(p: V2Project, clip?: {
   /** Reads the draft of the edit. The clip opens with it, not a moment before. Never changes, never throws. */
   readDraft: () => Promise<unknown>;
 }) {
+  const { noteActiveJobId } = p;
   const forClip = clip !== undefined;
   const readDraft = clip?.readDraft;
   const [job, setJob] = useState<V2JobState>(IDLE);
@@ -292,6 +293,9 @@ export function useV2Job(p: V2Project, clip?: {
     if (d.type !== "export" && d.output?.preview) {
       lastPreviewJobIdRef.current = d.id;
     }
+    if (d.type !== "export" && d.projectId) {
+      noteActiveJobId?.(d.id, d.projectId);
+    }
     const ownedAttempt = submitAttemptRef.current;
     if (ownedAttempt && responseMatchesAttempt(d, ownedAttempt, true)) {
       submitAttemptRef.current = null;
@@ -314,7 +318,7 @@ export function useV2Job(p: V2Project, clip?: {
     } else {
       setJob({ phase: "rendering", jobId: d.id, jobType: d.type ?? null, projectId: d.projectId ?? null, contentPreflightId: d.contentPreflightId ?? null, sceneRerollCapability: d.sceneRerollCapability ?? null, currentStep: d.currentStep, progress: d.progress ?? 0, queuePosition: d.queuePosition ?? null, errorMessage: null, errorCode: null, errorProvider: null, output: null, mediaState: null });
     }
-  }, [stopPolling]);
+  }, [noteActiveJobId, stopPolling]);
 
   const pollOnce = useCallback(async (
     jobId: string,
@@ -546,6 +550,7 @@ export function useV2Job(p: V2Project, clip?: {
           return { ok: false, message: "ยังยืนยันตัวตนของงานที่สร้างไม่ได้ กรุณาลองคำขอเดิมอีกครั้ง" };
         }
         retryAmbiguous = false;
+        p.noteActiveJobId?.(d.jobId, attempt.projectId);
         try { browserStorage()?.setItem(storageKey(attempt.projectId), d.jobId); } catch {}
         setJob({ phase: "rendering", jobId: d.jobId, jobType: "create", projectId: attempt.projectId, currentStep: null, progress: 0, queuePosition: null, errorMessage: null, errorCode: null, errorProvider: null, output: null, mediaState: null });
         startPolling(d.jobId);
@@ -733,6 +738,7 @@ export function useV2Job(p: V2Project, clip?: {
     openedRef.current?.jobs.add(next.id);
     jobIdRef.current = next.id;
     lastPreviewJobIdRef.current = next.id;
+    noteActiveJobId?.(next.id, next.projectId ?? p.projectId);
     try { browserStorage()?.setItem(storageKey(next.projectId ?? p.projectId), next.id); } catch {}
     setJob((j) => ({
       ...j,
@@ -742,7 +748,7 @@ export function useV2Job(p: V2Project, clip?: {
       contentPreflightId: next.contentPreflightId ?? j.contentPreflightId ?? null,
       ...(forClip && next.mediaState ? { mediaState: next.mediaState } : {}),
     }));
-  }, [forClip, p.projectId, stopPolling]);
+  }, [forClip, noteActiveJobId, p.projectId, stopPolling]);
 
   const resumeJob = useCallback((jobId: string) => {
     if (!jobId) return;
@@ -869,6 +875,7 @@ export function useV2Job(p: V2Project, clip?: {
         jobIdRef.current = base?.id ?? null;
         if (base) {
           openedRef.current?.jobs.add(base.id);
+          noteActiveJobId?.(base.id, base.projectId ?? p.projectId);
           try { browserStorage()?.setItem(storageKey(p.projectId), base.id); } catch {}
         }
         // What was exported from this base is how the clip was left. After that only the draft is newer.
@@ -897,7 +904,7 @@ export function useV2Job(p: V2Project, clip?: {
         throw error;
       }
     });
-  }, [follow, followFile, p.projectId, readDraft, readJob, settleOpening]);
+  }, [follow, followFile, noteActiveJobId, p.projectId, readDraft, readJob, settleOpening]);
 
   useEffect(() => {
     if (!forClip) return;

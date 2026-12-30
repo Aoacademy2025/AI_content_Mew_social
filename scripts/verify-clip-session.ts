@@ -55,6 +55,8 @@ type Seed = {
    *  with pictures in them, as if the server broke on one. "answers": they arrive, but nobody hears of it.
    *  "off": saving is switched off. */
   failSaves?: boolean | "no net" | "pictures" | "answers" | "off";
+  /** Saves of the project itself (`PATCH /api/editor-projects/:id`) fail while this stands. */
+  failProjectSaves?: boolean;
   /** What the server says to a save with pictures in it, for as long as this stands. */
   refusesPictures?: { status: number; body: Json } | null;
   /** The files of these first pictures are gone. */
@@ -2623,6 +2625,303 @@ const CLIP_PAGE: ClipPageCheck[] = [
   },
 ];
 
+type EditorTitleCheck = {
+  name: string;
+  seed: Seed;
+  run: (page: Page) => Promise<void>;
+};
+
+const TITLE_INPUT = 'input[aria-label="ชื่อโปรเจกต์"]';
+const advance = (page: Page, ms: number) => page.evaluate((time) => window.__clip.advance(time), ms);
+const projectPatches = (page: Page) => page.evaluate(() => window.__clip.traffic.flatMap((entry) => (
+  "method" in entry && entry.method === "PATCH" && entry.path === "/api/editor-projects/clip"
+    ? [entry.body as Json]
+    : []
+)));
+const subtitlePuts = (page: Page) => page.evaluate(() => window.__clip.traffic.flatMap((entry) => (
+  "method" in entry && entry.method === "PUT" && entry.path === "/api/editor-projects/clip/subtitle-draft"
+    ? [entry.body as Json]
+    : []
+)));
+const topbarText = (page: Page) => page.$eval("[data-editor-topbar]", (node) => node.textContent ?? "");
+const recoveryJournal = (page: Page) => page.evaluate(() => localStorage.getItem("editor-v2-recovery:clip"));
+async function retryButtonBox(page: Page) {
+  const box = await page.evaluate(() => {
+    const btn = [...document.querySelectorAll<HTMLButtonElement>("[data-editor-topbar] button")]
+      .find((item) => item.textContent?.trim() === "ลองใหม่");
+    if (!btn) return null;
+    const rect = btn.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, width: rect.width, height: rect.height };
+  });
+  assert.ok(box && box.width > 0 && box.height > 0, 'visible "ลองใหม่" button in topbar');
+  return box;
+}
+async function typeTitle(page: Page, text: string) {
+  const input = await page.waitForSelector(TITLE_INPUT);
+  assert.ok(input, "project title input exists");
+  await input.click();
+  assert.equal(
+    await page.evaluate((sel) => document.activeElement === document.querySelector(sel), TITLE_INPUT),
+    true,
+    "cursor focuses project name",
+  );
+  await page.$eval(TITLE_INPUT, (node) => (node as HTMLInputElement).select());
+  await page.keyboard.press("Backspace");
+  if (text) await page.keyboard.type(text);
+  assert.equal(await page.$eval(TITLE_INPUT, (node) => (node as HTMLInputElement).value), text);
+  assert.equal(await page.evaluate((sel) => document.activeElement === document.querySelector(sel), TITLE_INPUT), true, "cursor stays in project name");
+}
+async function pressRetryFromTitle(page: Page, via: "mouse" | "touch" | "enter" | "space") {
+  assert.equal(await page.evaluate((sel) => document.activeElement === document.querySelector(sel), TITLE_INPUT), true, "cursor starts in project name");
+  await page.evaluate(() => {
+    const btn = [...document.querySelectorAll<HTMLButtonElement>("[data-editor-topbar] button")]
+      .find((item) => item.textContent?.trim() === "ลองใหม่");
+    const host = window as unknown as { __retryClickCount?: number; __retryBtn?: HTMLButtonElement | null };
+    host.__retryClickCount = 0;
+    host.__retryBtn = btn ?? null;
+    btn?.addEventListener("click", () => { host.__retryClickCount = (host.__retryClickCount ?? 0) + 1; });
+  });
+  let stillMountedAfterDown = true;
+  if (via === "mouse") {
+    const { x, y } = await retryButtonBox(page);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await advance(page, 20);
+    stillMountedAfterDown = await page.evaluate(() => {
+      const host = window as unknown as { __retryBtn?: HTMLButtonElement | null };
+      return Boolean(host.__retryBtn?.isConnected);
+    });
+    await page.mouse.up();
+  } else if (via === "touch") {
+    const { x, y } = await retryButtonBox(page);
+    await page.touchscreen.touchStart(x, y);
+    await advance(page, 20);
+    stillMountedAfterDown = await page.evaluate(() => {
+      const host = window as unknown as { __retryBtn?: HTMLButtonElement | null };
+      return Boolean(host.__retryBtn?.isConnected);
+    });
+    await page.touchscreen.touchEnd();
+  } else {
+    await page.keyboard.press("Tab");
+    await advance(page, 20);
+    stillMountedAfterDown = await page.evaluate(() => {
+      const host = window as unknown as { __retryBtn?: HTMLButtonElement | null };
+      return Boolean(host.__retryBtn?.isConnected);
+    });
+    const focused = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? "");
+    assert.equal(focused, "ลองใหม่", `Tab from project name reaches "ลองใหม่" (${via})`);
+    await page.keyboard.press(via === "enter" ? "Enter" : "Space");
+  }
+  await advance(page, 20);
+  const clicks = await page.evaluate(() => (window as unknown as { __retryClickCount?: number }).__retryClickCount ?? 0);
+  return { stillMountedAfterDown, clicks };
+}
+
+const EDITOR_TITLE_CHECKS: EditorTitleCheck[] = [
+  ...(["mouse", "touch", "enter", "space"] as const).map((via): EditorTitleCheck => ({
+    name: `editor title retry (${via}): cursor in project name sends newest draft and ends saved`,
+    seed: plainSeed({ failProjectSaves: true }),
+    async run(page) {
+      await advance(page, 4_000);
+      await typeTitle(page, "กาแฟร้อน");
+      await advance(page, 1_500);
+      assert.equal((await projectPatches(page)).length, 1, "first autosave PATCH ran");
+      assert.match(await topbarText(page), /ยังไม่ได้บันทึก.*ลองใหม่/, "error status with retry button shown");
+
+      await page.evaluate(() => { window.__clip.server.failProjectSaves = false; });
+      const pressResult = await pressRetryFromTitle(page, via);
+      assert.equal(pressResult.stillMountedAfterDown, true, `${via}: retry button stays mounted`);
+      assert.equal(pressResult.clicks, 1, `${via}: click arrives on retry button`);
+      await advance(page, 2_000);
+
+      const patches = await projectPatches(page);
+      assert.equal(patches.length, 2, `${via}: exactly one retry PATCH sent`);
+      assert.equal(patches[1]?.title, "กาแฟร้อน", `${via}: PATCH title is newest typed name`);
+      assert.equal((patches[1]?.draft as Json | undefined)?.projectTitle, "กาแฟร้อน", `${via}: PATCH draft carries newest typed name`);
+      assert.match(await topbarText(page), /บันทึกแล้ว/, `${via}: status ends at saved`);
+      assert.equal(await recoveryJournal(page), null, `${via}: recovery journal cleared once saved`);
+    },
+  })),
+  ...(["mouse", "touch", "enter", "space"] as const).map((via): EditorTitleCheck => ({
+    name: `editor title retry (${via}, trailing space): button keeps click, trims and saves once`,
+    seed: plainSeed({ failProjectSaves: true }),
+    async run(page) {
+      await advance(page, 4_000);
+      await typeTitle(page, "กาแฟร้อน ");
+      await advance(page, 1_500);
+      assert.equal((await projectPatches(page)).length, 1, "first autosave PATCH ran");
+      assert.match(await topbarText(page), /ยังไม่ได้บันทึก.*ลองใหม่/, "error status shown");
+
+      await page.evaluate(() => { window.__clip.server.failProjectSaves = false; });
+      const pressResult = await pressRetryFromTitle(page, via);
+      assert.equal(pressResult.stillMountedAfterDown, true, `${via} (trailing space): retry button stays mounted`);
+      assert.equal(pressResult.clicks, 1, `${via} (trailing space): click arrives on retry button`);
+      await advance(page, 2_000);
+
+      const patches = await projectPatches(page);
+      assert.equal(patches.length, 2, `${via} (trailing space): exactly one retry PATCH sent`);
+      assert.equal(await page.$eval(TITLE_INPUT, (node) => (node as HTMLInputElement).value), "กาแฟร้อน");
+      assert.equal(patches[1]?.title, "กาแฟร้อน");
+      assert.equal((patches[1]?.draft as Json | undefined)?.projectTitle, "กาแฟร้อน");
+      assert.match(await topbarText(page), /บันทึกแล้ว/);
+      assert.equal(await recoveryJournal(page), null);
+    },
+  })),
+  {
+    name: "editor title retry (mouse, empty): button keeps click, normalizes to New Project and saves once",
+    seed: plainSeed({ failProjectSaves: true }),
+    async run(page) {
+      await advance(page, 4_000);
+      await typeTitle(page, "");
+      await advance(page, 1_500);
+      assert.equal((await projectPatches(page)).length, 1, "first autosave PATCH ran");
+      assert.match(await topbarText(page), /ยังไม่ได้บันทึก.*ลองใหม่/, "error status shown");
+
+      await page.evaluate(() => { window.__clip.server.failProjectSaves = false; });
+      const pressResult = await pressRetryFromTitle(page, "mouse");
+      assert.equal(pressResult.stillMountedAfterDown, true, "empty: retry button stays mounted");
+      assert.equal(pressResult.clicks, 1, "empty: click arrives on retry button");
+      await advance(page, 2_000);
+
+      const patches = await projectPatches(page);
+      assert.equal(patches.length, 2, "exactly one retry PATCH sent");
+      assert.equal(await page.$eval(TITLE_INPUT, (node) => (node as HTMLInputElement).value), "New Project");
+      assert.equal(patches[1]?.title, "New Project");
+      assert.equal((patches[1]?.draft as Json | undefined)?.projectTitle, "New Project");
+      assert.match(await topbarText(page), /บันทึกแล้ว/);
+    },
+  },
+  {
+    name: "editor title blur: leaving unchanged name makes no save or state change; empty and spaces normalize",
+    seed: plainSeed(),
+    async run(page) {
+      await advance(page, 4_000);
+      assert.match(await topbarText(page), /บันทึกอัตโนมัติ/);
+
+      // Focus and blur without changing anything while idle
+      await page.click(TITLE_INPUT);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await advance(page, 2_500);
+      assert.equal((await projectPatches(page)).length, 0, "no PATCH when leaving unchanged title while idle");
+      assert.match(await topbarText(page), /บันทึกอัตโนมัติ/, "status stays idle");
+      assert.equal(await recoveryJournal(page), null, "no recovery journal written");
+
+      // Save one real edit, then focus and blur without changing anything while saved
+      await typeTitle(page, "ชาเขียว");
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await advance(page, 2_000);
+      assert.equal((await projectPatches(page)).length, 1);
+      assert.match(await topbarText(page), /บันทึกแล้ว/);
+
+      await page.click(TITLE_INPUT);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await advance(page, 2_500);
+      assert.equal((await projectPatches(page)).length, 1, "no extra PATCH when leaving unchanged title while saved");
+      assert.match(await topbarText(page), /บันทึกแล้ว/, "status stays saved");
+      assert.equal(await recoveryJournal(page), null);
+
+      // Empty (spaces only) becomes "New Project" on blur
+      await typeTitle(page, "   ");
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await advance(page, 2_000);
+      assert.equal(await page.$eval(TITLE_INPUT, (node) => (node as HTMLInputElement).value), "New Project");
+      assert.equal((await projectPatches(page)).at(-1)?.title, "New Project");
+      assert.match(await topbarText(page), /บันทึกแล้ว/);
+
+      // Outer spaces are trimmed on blur
+      await typeTitle(page, "  ชาเย็น  ");
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await advance(page, 2_000);
+      assert.equal(await page.$eval(TITLE_INPUT, (node) => (node as HTMLInputElement).value), "ชาเย็น");
+      assert.equal((await projectPatches(page)).at(-1)?.title, "ชาเย็น");
+      assert.match(await topbarText(page), /บันทึกแล้ว/);
+    },
+  },
+  {
+    name: "editor title retry: subtitle save beside project name retries cleanly when cursor is in project name",
+    seed: plainSeed({ failSaves: true }),
+    async run(page) {
+      await advance(page, 4_000);
+      await say(1, "พักน้ำสักครู่")(page);
+      await advance(page, 1_500);
+      assert.equal((await subtitlePuts(page)).length, 1, "subtitle save attempted and failed");
+      assert.match(await topbarText(page), /ยังไม่ได้บันทึก.*ลองใหม่/);
+
+      await page.click(TITLE_INPUT);
+      await page.evaluate(() => { window.__clip.server.failSaves = false; });
+      const pressResult = await pressRetryFromTitle(page, "mouse");
+      assert.equal(pressResult.clicks, 1, "subtitle-only retry click arrives");
+      await advance(page, 2_500);
+
+      assert.equal((await projectPatches(page)).length, 0, "no spurious project PATCH for unchanged title");
+      assert.equal((await subtitlePuts(page)).length, 2, "subtitle save retried once");
+      assert.match(await topbarText(page), /บันทึกแล้ว/, "topbar ends at saved instead of stuck saving");
+    },
+  },
+  {
+    name: "editor title retry: both project and subtitle saves failed with cursor in project name",
+    seed: plainSeed({ failSaves: true, failProjectSaves: true }),
+    async run(page) {
+      await advance(page, 4_000);
+      await say(1, "พักน้ำสักครู่")(page);
+      await typeTitle(page, "กาแฟร้อน");
+      await advance(page, 1_500);
+      assert.equal((await projectPatches(page)).length, 1);
+      assert.equal((await subtitlePuts(page)).length, 1);
+      assert.match(await topbarText(page), /ยังไม่ได้บันทึก.*ลองใหม่/);
+
+      await page.evaluate(() => {
+        window.__clip.server.failSaves = false;
+        window.__clip.server.failProjectSaves = false;
+      });
+      const pressResult = await pressRetryFromTitle(page, "mouse");
+      assert.equal(pressResult.clicks, 1, "combined retry click arrives");
+      await advance(page, 2_500);
+
+      const patches = await projectPatches(page);
+      assert.equal(patches.length, 2, "project retried once");
+      assert.equal(patches[1]?.title, "กาแฟร้อน");
+      assert.equal((await subtitlePuts(page)).length, 2, "subtitles retried once");
+      assert.match(await topbarText(page), /บันทึกแล้ว/);
+    },
+  },
+  {
+    name: "editor title retry (Tab away): leaving retry button without pressing still trims trailing space",
+    seed: plainSeed({ failProjectSaves: true }),
+    async run(page) {
+      await advance(page, 4_000);
+      await typeTitle(page, "กาแฟร้อน ");
+      await advance(page, 1_500);
+      assert.equal((await projectPatches(page)).length, 1);
+      assert.match(await topbarText(page), /ยังไม่ได้บันทึก.*ลองใหม่/);
+
+      await page.evaluate(() => { window.__clip.server.failProjectSaves = false; });
+      await page.keyboard.press("Tab");
+      await advance(page, 20);
+      assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim() ?? ""), "ลองใหม่");
+      // Shift+Tab back into the input must not trim while editing.
+      await page.keyboard.down("Shift");
+      await page.keyboard.press("Tab");
+      await page.keyboard.up("Shift");
+      await advance(page, 20);
+      assert.equal(await page.$eval(TITLE_INPUT, (node) => (node as HTMLInputElement).value), "กาแฟร้อน ");
+      assert.match(await topbarText(page), /ยังไม่ได้บันทึก.*ลองใหม่/);
+
+      // Tab to retry button, then Tab past it without pressing: trims and saves once.
+      await page.keyboard.press("Tab");
+      await advance(page, 20);
+      await page.keyboard.press("Tab");
+      await advance(page, 2_000);
+
+      const patches = await projectPatches(page);
+      assert.equal(patches.length, 2, "trim on leaving retry button sends one PATCH");
+      assert.equal(await page.$eval(TITLE_INPUT, (node) => (node as HTMLInputElement).value), "กาแฟร้อน");
+      assert.equal(patches[1]?.title, "กาแฟร้อน");
+      assert.match(await topbarText(page), /บันทึกแล้ว/);
+    },
+  },
+];
+
 // ── The page: our clock, our ids, our server ─────────────────────────────────────────────────────────────────────
 
 /** Runs in the page before any script of it. */
@@ -2862,6 +3161,7 @@ function pretend(seed: Seed, firstStep: string) {
       if (part === "/pending-edit" && method === "GET") return [200, { revision: open.revision, firstPictures: firstPictures() }];
       if (method === "GET") return [200, { project: shown(open) }];
       if (method === "PATCH") {
+        if (server.failProjectSaves) return [500, { error: "unknown" }];
         if (body.draft) Object.assign(open, { draft: body.draft, draftRevision: body.draftRevision });
         // As on the server: the answer to a save does not speak of the draft of the edit.
         return [200, { project: { ...shown(open), pendingEdit: undefined } }];
@@ -3088,6 +3388,19 @@ async function open(browser: Browser, address: string, seed: Seed, firstStep: st
   return { context, page, errors };
 }
 
+async function checkEditorTitle(browser: Browser, origin: string, { seed, run }: EditorTitleCheck) {
+  const { context, page, errors } = await open(browser, `${origin}/video-editor?projectId=clip`, seed, "open");
+  try {
+    // This harness omits Tailwind CSS, so PostPhase's uncontained position:absolute clips otherwise cover the topbar.
+    await page.addStyleTag({ content: "[data-editor-topbar] { position: relative; z-index: 9999; }" });
+    await run(page);
+    const { problems } = await page.evaluate(() => ({ problems: window.__clip.problems }));
+    assert.deepEqual([...problems, ...errors], [], "the page ran into problems");
+  } finally {
+    await context.close();
+  }
+}
+
 async function checkClipPage(browser: Browser, origin: string, { seed, run, savePictures }: ClipPageCheck) {
   const { context, page, errors } = await open(browser, `${origin}/clip-page${savePictures ? "?save-pictures" : ""}#clip`, seed, "open");
   try {
@@ -3196,10 +3509,12 @@ async function main() {
     const clipPages = CLIP_PAGE.flatMap((check) => (check.savePictures === undefined ? [false, true] : [check.savePictures]).map((savePictures) => (
       { ...check, savePictures, name: `clip page${savePictures ? " that saves pictures" : ""}, ${check.name}` }
     ))).filter(({ name }) => !only || name.includes(only));
-    const [played, given, pages] = await Promise.all([
+    const editorTitleChecks = EDITOR_TITLE_CHECKS.filter(({ name }) => !only || name.includes(only));
+    const [played, given, pages, titleChecks] = await Promise.all([
       Promise.allSettled(only ? [] : SCENARIOS.map((scenario) => inPlace(() => play(browser, origin, scenario)))),
       Promise.allSettled(only ? [] : GIVEN.map((page) => checkGiven(browser, origin, page))),
       Promise.allSettled(clipPages.map((page) => inPlace(() => checkClipPage(browser, origin, page)))),
+      Promise.allSettled(editorTitleChecks.map((check) => inPlace(() => checkEditorTitle(browser, origin, check)))),
     ]);
     const say = (error: unknown) => { failed += 1; console.error(`FAILED: ${error instanceof Error ? error.message : String(error)}`); };
     const recordings: Record<string, Entry[]> = {};
@@ -3224,6 +3539,11 @@ async function main() {
     });
     pages.forEach((result, index) => {
       const { name } = clipPages[index]!;
+      if (result.status === "rejected") say(new Error(`${name}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`));
+      else console.log(`ok: ${name}`);
+    });
+    titleChecks.forEach((result, index) => {
+      const { name } = editorTitleChecks[index]!;
       if (result.status === "rejected") say(new Error(`${name}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`));
       else console.log(`ok: ${name}`);
     });

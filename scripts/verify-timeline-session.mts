@@ -10,7 +10,7 @@ import type { Page } from "puppeteer";
 import { RERENDER_SKIP_RATE_PER_HOUR, tryConsumeRerenderRate } from "../src/lib/rerender-skip-budget";
 import { PICTURES_LATER } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
 import type { StudioClip } from "./clip-studio-server.ts";
-import { CLIP, openTimelineStudio } from "./timeline-studio-harness.mts";
+import { CLIP, LINES, openTimelineStudio } from "./timeline-studio-harness.mts";
 
 const { studio, harness, check, until, addressOf, ready, visit, saved, seen, elsewhere, act, undo, redo, steps, texts, ids, noticeIds, choose } = await openTimelineStudio();
 
@@ -529,6 +529,371 @@ check("lost acknowledgement on reopening: keep asking for a different draft or a
   }
 });
 
+/** Reloads a page that may still have an unsaved-work prompt open. */
+async function reloadNow(page: Page) {
+  const accept = (dialog: { accept: () => Promise<void> }) => void dialog.accept().catch(() => {});
+  page.on("dialog", accept);
+  try { await page.reload(); }
+  finally { page.off("dialog", accept); }
+}
+
+const isProjectDraftPatch = (clipId: string, request: { method: string; path: string; body: unknown }) =>
+  request.method === "PATCH" && request.path === "/api/editor-projects/" + clipId
+  && JSON.stringify(request.body) !== JSON.stringify({ touchLastOpened: true });
+
+for (const surface of ["video-editor", "old-editor", "clip-page"] as const) {
+  check(`reload around first export with new pictures (${surface}): after PATCH committed, before 1.5s answer`, async () => {
+    const clip = await studio.clip(CLIP);
+    const key = "editor-v2-recovery:" + clip.id;
+    const row = () => studio.prisma.editorProject.findUniqueOrThrow({ where: { id: clip.id } });
+    const before = (await row()).draftRevision;
+    let delayPatch = true;
+    const answer = async (request: Parameters<StudioClip["answer"]>[0]) => {
+      const reply = await clip.answer(request);
+      if (delayPatch && isProjectDraftPatch(clip.id, request)) {
+        await new Promise((done) => setTimeout(done, 1_500));
+      }
+      return reply;
+    };
+    const opened = await harness.open("ready", { answer, netErrors: true, size: [1440, 900] });
+    const { page, close, requests } = opened;
+    await studio.serveMedia(page);
+    await page.evaluate((to) => window.__go(to), addressOf(clip).replace("/video-editor?", `/${surface}?`));
+    if (surface === "old-editor") await until(page, () => window.old?.editor.videoRef.current != null);
+    else await ready(page);
+
+    let newPic: string;
+    if (surface === "old-editor") {
+      newPic = clip.stock("news");
+      await page.evaluate((src) => { window.old.editor.setWindowEdit(1, { src, kind: "stock", keyword: "ข่าว", clipDuration: 7 }); }, newPic);
+      await until(page, () => window.old.editor.pendingBrollEditCount === 1);
+      await page.evaluate(() => void window.old.editor.exportVideo(true));
+    } else if (surface === "clip-page") {
+      newPic = clip.stock("news");
+      await page.evaluate((src) => window.clip.setPicture(1, { kind: "stock", src, keyword: "ข่าว", clipDuration: 7 }), newPic);
+      await until(page, () => window.clip.save === "saved" && window.clip.windows[1]!.edit !== null);
+      await page.evaluate(() => void window.clip.exportNow({ picturesConfirmed: true }));
+    } else {
+      newPic = await stock(page, clip, 1);
+      await saved(page);
+      await press(page);
+    }
+
+    // Wait until the new film is active and the post-export PATCH committed on the server,
+    // while its 1.5s delayed answer has NOT returned to the browser yet.
+    for (const end = Date.now() + 20_000; ;) {
+      const current = await row();
+      if (current.activeJobId && current.activeJobId !== clip.root.id && current.draftRevision > before) break;
+      assert.ok(Date.now() < end, "new film and post-export PATCH committed");
+      await new Promise((done) => setTimeout(done, 40));
+    }
+    const committed = await row();
+    assert.ok(committed.activeJobId && committed.activeJobId !== clip.root.id, "export produced a new film job");
+    assert.equal(committed.draftRevision, before + 1);
+    assert.ok(await page.evaluate((name) => localStorage.getItem(name) !== null, key), "journal still present before delayed PATCH answer");
+
+    delayPatch = false;
+    const beforeReloadPatches = requests.filter((r) => isProjectDraftPatch(clip.id, r)).length;
+    await reloadNow(page);
+    if (surface === "old-editor") {
+      await until(page, () => document.querySelector('[data-old="done"], [data-old="rendering"]') !== null || window.old?.editor.videoRef.current != null || document.body.innerText.includes("ใช้ฉบับในเครื่อง"));
+      assert.equal(await page.evaluate(() => document.body.innerText.includes("ใช้ฉบับในเครื่อง")), false, "no false 2-versions dialog");
+    } else if (surface === "clip-page") {
+      await until(page, () => window.clip?.status === "ready" || (window.clip?.status === "loading" && window.clip?.save === "unsaved"));
+      assert.equal(await page.evaluate(() => window.clip?.status), "ready", "clip-page opens cleanly without stuck conflict");
+      await ready(page);
+      assert.equal(await page.evaluate(() => window.clip.windows[1]!.picture?.src ?? null), newPic, "new picture is in the film");
+    } else {
+      await until(page, () => window.clip?.status === "ready" || window.model?.conflict != null);
+      assert.equal(await page.evaluate(() => window.model?.conflict ?? null), null, "no false 2-versions conflict");
+      await ready(page);
+      assert.equal(await pictureAt(page, 1), newPic, "new picture is in the film");
+    }
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
+    assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), null, "recovery journal cleared");
+    assert.equal((await row()).draftRevision, committed.draftRevision, "no redundant revision bump");
+    assert.equal(requests.filter((r) => isProjectDraftPatch(clip.id, r)).length, beforeReloadPatches, "no redundant PATCH after reload");
+    const savedHeadline = JSON.parse((await row()).draftJson!).headlineHook?.headline;
+    assert.ok(typeof savedHeadline === "string" && savedHeadline.length > 0, "headline saved on server");
+    await close();
+  });
+}
+
+for (const moment of ["before PATCH sent", "while PATCH in flight before commit", "while pictures finish before poll", "after PATCH answered"] as const) {
+  check(`reload around first export with new pictures (one tab): ${moment}`, async () => {
+    const clip = await studio.clip(CLIP);
+    const key = "editor-v2-recovery:" + clip.id;
+    const row = () => studio.prisma.editorProject.findUniqueOrThrow({ where: { id: clip.id } });
+    const before = (await row()).draftRevision;
+    let holdBeforeCommit = moment === "while PATCH in flight before commit";
+    let delayAfterCommit = moment === "while pictures finish before poll";
+    let holdJobDone = moment === "while pictures finish before poll";
+    let sawHeldPatch = false;
+    let sawReloadGet = false;
+    const releasePatch = Promise.withResolvers<void>();
+    const releaseDone = Promise.withResolvers<void>();
+
+    const { page, close } = await visit(clip, {
+      netErrors: true,
+      answer: async (request) => {
+        if (holdBeforeCommit && isProjectDraftPatch(clip.id, request)) {
+          sawHeldPatch = true;
+          await releasePatch.promise;
+          return clip.answer(request);
+        }
+        if (sawHeldPatch && request.method === "GET" && request.path === "/api/editor-projects/" + clip.id) {
+          const reply = await clip.answer(request);
+          sawReloadGet = true;
+          return reply;
+        }
+        if (holdJobDone && request.method === "GET" && request.path.startsWith("/api/videos/jobs/") && !request.path.endsWith("/" + clip.root.id)) {
+          await releaseDone.promise;
+          return clip.answer(request);
+        }
+        const reply = await clip.answer(request);
+        if (delayAfterCommit && isProjectDraftPatch(clip.id, request)) {
+          await new Promise((done) => setTimeout(done, 1_500));
+        }
+        return reply;
+      },
+    });
+
+    const newPic = await stock(page, clip, 1);
+    await saved(page);
+
+    if (moment === "while pictures finish before poll") {
+      clip.rest();
+      await press(page);
+      await until(page, () => window.clip.puttingPicturesIn);
+      // User edits headline while pictures are still going in (journal gets old baseJobId).
+      await headline(page, "แก้ตอนภาพกำลังเข้า");
+      // Let the worker finish broll-rerender on the server while job poll is held (onAdoptJob never runs)
+      // and wait until both the new activeJobId and the PATCH are committed on the server.
+      clip.go();
+      for (const end = Date.now() + 20_000; ;) {
+        const current = await row();
+        if (current.activeJobId && current.activeJobId !== clip.root.id && current.draftRevision > before) break;
+        assert.ok(Date.now() < end, "new film and headline PATCH committed while client still unaware");
+        await new Promise((done) => setTimeout(done, 40));
+      }
+      holdJobDone = false;
+      delayAfterCommit = false;
+      releaseDone.resolve();
+      await reloadNow(page);
+      await until(page, () => window.clip?.status === "ready" || window.model?.conflict != null);
+      assert.equal(await page.evaluate(() => window.model?.conflict ?? null), null, "no false 2-versions conflict");
+      await ready(page);
+      await saved(page);
+      assert.equal(await act(page, ({ headline: { value } }) => value.headline), "แก้ตอนภาพกำลังเข้า");
+      assert.equal(await pictureAt(page, 1), newPic);
+      assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), null);
+      await close();
+      return;
+    }
+
+    await press(page);
+    if (moment === "before PATCH sent") {
+      // Wait until the new film is adopted and export has staged the headline journal, BEFORE the 1s debounce sends PATCH.
+      await until(page, (name) => localStorage.getItem(name) !== null, key);
+      assert.equal((await row()).draftRevision, before, "PATCH has not committed yet");
+      await reloadNow(page);
+      await ready(page);
+      await saved(page);
+      assert.equal(await act(page, ({ conflict }) => conflict), null);
+      assert.equal((await row()).draftRevision, before + 1);
+      assert.equal(await pictureAt(page, 1), newPic);
+      assert.ok(JSON.parse((await row()).draftJson!).headlineHook?.headline);
+    } else if (moment === "while PATCH in flight before commit") {
+      for (const end = Date.now() + 20_000; !sawHeldPatch;) {
+        assert.ok(Date.now() < end, "PATCH dispatched");
+        await new Promise((done) => setTimeout(done, 40));
+      }
+      assert.equal((await row()).draftRevision, before, "PATCH has not committed yet");
+      const reloading = reloadNow(page);
+      // Wait for the reloaded page's GET to observe the pre-PATCH revision (resume-local),
+      // then let the earlier PATCH commit before the reloaded page's resume-local PATCH runs.
+      for (const end = Date.now() + 15_000; !sawReloadGet;) {
+        assert.ok(Date.now() < end, "reloaded page GET completed");
+        await new Promise((done) => setTimeout(done, 25));
+      }
+      holdBeforeCommit = false;
+      releasePatch.resolve();
+      await reloading;
+      await ready(page);
+      await saved(page);
+      assert.equal(await act(page, ({ conflict }) => conflict), null);
+      assert.equal((await row()).draftRevision, before + 1);
+      assert.equal(await pictureAt(page, 1), newPic);
+      assert.ok(JSON.parse((await row()).draftJson!).headlineHook?.headline);
+    } else {
+      await step(page, "ready");
+      await saved(page);
+      assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), null);
+      await reloadNow(page);
+      await ready(page);
+      assert.equal(await act(page, ({ conflict }) => conflict), null);
+      assert.equal(await pictureAt(page, 1), newPic);
+      assert.ok(JSON.parse((await row()).draftJson!).headlineHook?.headline);
+    }
+    await close();
+  });
+}
+
+check("reload while PATCH in flight before commit on old-editor and clip-page: resume-local reconciles without 2-versions dialog", async () => {
+  for (const surface of ["old-editor", "clip-page"] as const) {
+    const clip = await studio.clip(CLIP);
+    const key = "editor-v2-recovery:" + clip.id;
+    const row = () => studio.prisma.editorProject.findUniqueOrThrow({ where: { id: clip.id } });
+    const before = (await row()).draftRevision;
+    let sawHeldPatch = false;
+    let patchCount = 0;
+    // The first save lands just before the one of the reloaded page: all it has read by then is the version before.
+    const secondPatch = Promise.withResolvers<void>();
+    const firstCommitted = Promise.withResolvers<void>();
+    const opened = await harness.open("ready", {
+      netErrors: true,
+      size: [1440, 900],
+      answer: async (request) => {
+        if (isProjectDraftPatch(clip.id, request)) {
+          patchCount += 1;
+          if (patchCount === 1) {
+            sawHeldPatch = true;
+            await secondPatch.promise;
+            const reply = await clip.answer(request);
+            firstCommitted.resolve();
+            return reply;
+          }
+          secondPatch.resolve();
+          await firstCommitted.promise;
+        }
+        return clip.answer(request);
+      },
+    });
+    const { page, close } = opened;
+    await studio.serveMedia(page);
+    await page.evaluate((to) => window.__go(to), addressOf(clip).replace("/video-editor?", `/${surface}?`));
+    if (surface === "old-editor") await until(page, () => window.old?.editor.videoRef.current != null);
+    else await ready(page);
+
+    if (surface === "old-editor") await page.evaluate(() => void window.old.editor.exportVideo(true));
+    else await page.evaluate(() => void window.clip.exportNow({ picturesConfirmed: true }));
+
+    for (const end = Date.now() + 20_000; !sawHeldPatch;) {
+      assert.ok(Date.now() < end, `${surface}: first-export PATCH dispatched`);
+      await new Promise((done) => setTimeout(done, 40));
+    }
+    await reloadNow(page);
+    // Wait until the reloaded page's resume-local PATCH (#2) hits the server (409) and settles.
+    for (const end = Date.now() + 15_000; patchCount < 2;) {
+      assert.ok(Date.now() < end, `${surface}: resume-local PATCH sent`);
+      await new Promise((done) => setTimeout(done, 40));
+    }
+    if (surface === "old-editor") {
+      await until(page, (name) => localStorage.getItem(name) === null || document.body.innerText.includes("ใช้ฉบับในเครื่อง"), key);
+      assert.equal(await page.evaluate(() => document.body.innerText.includes("ใช้ฉบับในเครื่อง")), false, `${surface}: no false 2-versions dialog`);
+    } else {
+      await until(page, (name) => localStorage.getItem(name) === null || window.clip?.save === "unsaved", key);
+      assert.equal(await page.evaluate(() => window.clip?.save), "saved", `${surface}: reconciled cleanly without conflict`);
+    }
+    assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), null, `${surface}: recovery journal cleared`);
+    assert.equal((await row()).draftRevision, before + 1);
+    await close();
+  }
+});
+
+check("first export of a brand-new clip in old-editor (activeJobId started null in this tab) with 1.5s delayed PATCH: no false 2-versions dialog", async () => {
+  const clip = await studio.clip({ ...CLIP, as: "none" });
+  const key = "editor-v2-recovery:" + clip.id;
+  const row = () => studio.prisma.editorProject.findUniqueOrThrow({ where: { id: clip.id } });
+  const before = (await row()).draftRevision;
+  let delayPatch = true;
+  const opened = await harness.open("ready", {
+    netErrors: true,
+    size: [1440, 900],
+    answer: async (request) => {
+      const reply = await clip.answer(request);
+      if (delayPatch && isProjectDraftPatch(clip.id, request)) {
+        await new Promise((done) => setTimeout(done, 1_500));
+      }
+      return reply;
+    },
+  });
+  const { page, close } = opened;
+  await studio.serveMedia(page);
+  // Mirror creating a new clip in the same tab: project initially had activeJobId: null when opened,
+  // while useV2Job picked up the newly created job (stored under editor-v2-job:<projectId>).
+  await page.evaluate((projectId, jobId, to) => {
+    localStorage.setItem(`editor-v2-job:${projectId}`, jobId);
+    window.__go(to);
+  }, clip.id, clip.root.id, addressOf(clip).replace("/video-editor?", "/old-editor?"));
+  await until(page, () => window.old?.editor.videoRef.current != null);
+  // Server already points EditorProject.activeJobId to the finished create job.
+  await studio.prisma.editorProject.update({ where: { id: clip.id }, data: { activeJobId: clip.root.id, status: "post" } });
+
+  await page.evaluate(() => void window.old.editor.exportVideo(true));
+  for (const end = Date.now() + 20_000; ;) {
+    if ((await row()).draftRevision > before) break;
+    assert.ok(Date.now() < end, "first-export PATCH committed");
+    await new Promise((done) => setTimeout(done, 40));
+  }
+  assert.ok(await page.evaluate((name) => localStorage.getItem(name) !== null, key), "journal present before delayed PATCH answer");
+  delayPatch = false;
+  await reloadNow(page);
+  await until(page, () => document.querySelector('[data-old="done"], [data-old="rendering"]') !== null || window.old?.editor.videoRef.current != null || document.body.innerText.includes("ใช้ฉบับในเครื่อง"));
+  assert.equal(await page.evaluate(() => document.body.innerText.includes("ใช้ฉบับในเครื่อง")), false, "no false 2-versions dialog");
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 1_000)));
+  assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), null, "recovery journal cleared");
+  await close();
+});
+
+check("lost acknowledgement after a new film: keep asking when the film is unrelated, agent-made, external, or the draft differs", async () => {
+  const { clip, before, revision, key, journal, reopen } = await interruptedSave();
+  async function stillAsks(copy = journal) {
+    const { page, close } = await reopen("old-editor", copy);
+    await until(page, () => document.body.innerText.includes("ใช้ฉบับในเครื่อง"));
+    assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), JSON.stringify(copy));
+    await close();
+  }
+  // 1. A regenerated create job (not a broll-rerender of journal.baseJobId) is active: must keep asking.
+  const regenerated = await studio.prisma.videoJob.create({
+    data: {
+      userId: clip.userId, projectId: clip.id, type: "create", status: "done", finishedAt: new Date(),
+      inputJson: JSON.stringify({ mode: "script", previewMode: true, script: "สคริปต์ใหม่" }),
+      outputJson: clip.root.outputJson,
+    },
+  });
+  await studio.prisma.editorProject.update({ where: { id: clip.id }, data: { activeJobId: regenerated.id } });
+  await stillAsks();
+
+  // 2. An MCP agent broll-rerender (carries mcpRootJobId) is active: must keep asking.
+  const mcpRerender = await studio.prisma.videoJob.create({
+    data: {
+      userId: clip.userId, projectId: clip.id, type: "create", status: "done", finishedAt: new Date(),
+      inputJson: JSON.stringify({ mode: "broll-rerender", previewMode: true, sourceJobId: clip.root.id, mcpRootJobId: clip.root.id, windowEdits: [] }),
+      outputJson: clip.root.outputJson,
+    },
+  });
+  await studio.prisma.editorProject.update({ where: { id: clip.id }, data: { activeJobId: mcpRerender.id } });
+  await stillAsks();
+
+  // 3. A legitimate web broll-rerender is active, but draft/title/logo/base/external differs: must keep asking.
+  const webRerender = await studio.prisma.videoJob.create({
+    data: {
+      userId: clip.userId, projectId: clip.id, type: "create", status: "done", finishedAt: new Date(),
+      inputJson: JSON.stringify({ mode: "broll-rerender", previewMode: true, sourceJobId: clip.root.id, windowEdits: [] }),
+      outputJson: clip.root.outputJson,
+    },
+  });
+  await studio.prisma.editorProject.update({ where: { id: clip.id }, data: { activeJobId: webRerender.id } });
+  await stillAsks({ ...journal, draft: { ...journal.draft, script: "ต่างกัน" } });
+  await stillAsks({ ...journal, draft: { ...journal.draft, brollSource: "external" } });
+  await stillAsks({ ...journal, draft: { ...journal.draft, logoOverlay: { invalid: true } } });
+  await stillAsks({ ...journal, draft: { ...journal.draft, projectTitle: "ชื่ออื่น" } });
+  await stillAsks({ ...journal, baseJobId: "another-job" });
+  await stillAsks({ ...journal, baseJobId: undefined });
+  assert.equal(await revision(), before + 1);
+});
+
 check("the answer and the look at the server were both lost, and nothing was typed since: one edit stays one version", async () => {
   const { clip, page, close, revision, before, netIsBack } = await lostAnswer();
   netIsBack();
@@ -860,6 +1225,410 @@ check("a film that does not load is asked for once more before the clip is given
   await page.evaluate(() => window.clip.player.onVideoError());
   await until(page, () => window.left.length > 0);
   assert.equal(await page.evaluate(() => (window.left[0] as { why: string }).why), "gone");
+  await close();
+});
+
+// ── Ordinary editor: two versions of the project ───────────────────────────
+
+async function openOldEditor(
+  clip: StudioClip,
+  options: { savePictures?: boolean; netErrors?: boolean; waitReady?: boolean; seed?: { key: string; value: unknown } } = {},
+) {
+  const { savePictures = false, netErrors = true, waitReady = true, seed } = options;
+  const opened = await harness.open("ready", { answer: clip.answer, size: [1440, 900], netErrors });
+  const { page } = opened;
+  await studio.serveMedia(page);
+  const url = `${addressOf(clip).replace("/video-editor?", "/old-editor?")}${savePictures ? "" : "&savePictures=0"}`;
+  await page.evaluate((to, stored) => {
+    if (stored) localStorage.setItem(stored.key, JSON.stringify(stored.value));
+    window.__go(to);
+  }, url, seed ?? null);
+  if (waitReady) await until(page, () => window.old?.editor?.videoRef.current != null && window.old.editor.videoRef.current.readyState > 0);
+  return opened;
+}
+
+async function createLogo(clip: StudioClip): Promise<string> {
+  const res = await clip.answer({ method: "POST", path: "/api/user/brand-assets", query: "", body: null });
+  assert.equal(res?.status, 201, `brand asset upload failed: ${JSON.stringify(res)}`);
+  return ((res.body as { asset: { id: string } }).asset).id;
+}
+
+async function tapRecoveryButton(page: Page, label: "ใช้ฉบับบนระบบ" | "ใช้ฉบับในเครื่อง" | "ตรวจสอบเวอร์ชันล่าสุดอีกครั้ง") {
+  await until(page, (wanted) => {
+    const dialog = document.querySelector('[role="alertdialog"]');
+    if (!dialog || !dialog.textContent?.includes("พบข้อมูลโปรเจกต์ 2 เวอร์ชัน")) return false;
+    const button = [...dialog.querySelectorAll("button")].find((node) => node.textContent?.includes(wanted) && !node.disabled);
+    return Boolean(button);
+  }, label);
+  const clicked = await page.evaluate((wanted) => {
+    const dialog = document.querySelector('[role="alertdialog"]');
+    const button = dialog && [...dialog.querySelectorAll("button")].find((node) => node.textContent?.includes(wanted));
+    if (!(button instanceof HTMLButtonElement)) return false;
+    button.click();
+    return true;
+  }, label);
+  assert.equal(clicked, true, `could not press "${label}" in EditorProjectRecoveryDialog`);
+}
+
+const projectDraftSaves = (requests: { method: string; path: string; body: unknown }[], clipId: string) =>
+  requests.filter((r) => r.method === "PATCH" && r.path === `/api/editor-projects/${clipId}`
+    && JSON.stringify(r.body) !== JSON.stringify({ touchLastOpened: true }));
+
+async function serverUpdateDraft(clip: StudioClip, patch: Record<string, unknown>) {
+  const row = await clip.row();
+  const current = JSON.parse(row.draftJson ?? "{}") as Record<string, unknown>;
+  const next = { ...current };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+  }
+  await studio.prisma.editorProject.update({
+    where: { id: clip.id },
+    data: { draftJson: JSON.stringify(next), draftRevision: { increment: 1 } },
+  });
+  return (await clip.row()).draftRevision;
+}
+
+check("ordinary editor \"ใช้ฉบับบนระบบ\" replaces headline (words, look, place, time, on/off, no headline) with no auto-save and next edit saves on top", async () => {
+  for (const savePictures of [false, true]) {
+    const initialTitle = {
+      enabled: true, headline: "พาดหัวเดิม", subheadline: "รองเดิม", preset: "viral",
+      topPercent: 22, startMs: 0, durationMs: 3000, timeChosen: true,
+    };
+    const clip = await studio.clip({ ...CLIP, draft: { headlineHook: initialTitle } });
+    const { page, requests, close } = await openOldEditor(clip, { savePictures });
+    const serverHeadline = {
+      enabled: true, headline: "พาดหัวบนระบบ", subheadline: "รองบนระบบ", preset: "clean",
+      topPercent: 34, startMs: 2000, durationMs: 3500, timeChosen: true, wholeClip: false, fontFamily: "Prompt",
+    };
+    const serverRev = await serverUpdateDraft(clip, { headlineHook: serverHeadline });
+
+    await page.evaluate(() => {
+      window.old.editor.setHeadlineHook({
+        enabled: true, headline: "พาดหัวในเครื่อง", subheadline: "รองในเครื่อง",
+        preset: "banner", topPercent: 18, wholeClip: true,
+      });
+    });
+    await tapRecoveryButton(page, "ใช้ฉบับบนระบบ");
+    const patchesBefore = projectDraftSaves(requests, clip.id).length;
+    await until(page, () => window.old.whole.recovery.status === "none");
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
+
+    const shown = await page.evaluate(() => {
+      const h = window.old.editor.headlineHook;
+      return {
+        enabled: h.enabled, headline: h.headline, subheadline: h.subheadline ?? "",
+        preset: h.preset, topPercent: h.topPercent, startMs: h.startMs ?? 0,
+        durationMs: h.durationMs, wholeClip: Boolean(h.wholeClip), fontFamily: h.fontFamily ?? null,
+      };
+    });
+    assert.deepEqual(shown, {
+      enabled: true, headline: "พาดหัวบนระบบ", subheadline: "รองบนระบบ", preset: "clean",
+      topPercent: 34, startMs: 2000, durationMs: 3500, wholeClip: false, fontFamily: "Prompt",
+    }, `savePictures=${savePictures}: headline did not match server`);
+    assert.equal(projectDraftSaves(requests, clip.id).length, patchesBefore, `savePictures=${savePictures}: unexpected project auto-save`);
+    assert.equal((await clip.row()).draftRevision, serverRev, `savePictures=${savePictures}: server revision moved by itself`);
+
+    // Next real edit saves cleanly on top of the server version.
+    await page.evaluate(() => window.old.editor.setHeadlineHook({ subheadline: "แก้เพิ่มจากระบบ" }));
+    await until(page, () => window.old.whole.saveStatus === "saved");
+    const savedDraft = JSON.parse((await clip.row()).draftJson!) as { headlineHook: Record<string, unknown> };
+    assert.deepEqual([
+      savedDraft.headlineHook.headline,
+      savedDraft.headlineHook.subheadline,
+      savedDraft.headlineHook.preset,
+      savedDraft.headlineHook.topPercent,
+      savedDraft.headlineHook.startMs,
+      savedDraft.headlineHook.durationMs,
+      Boolean(savedDraft.headlineHook.wholeClip),
+    ], ["พาดหัวบนระบบ", "แก้เพิ่มจากระบบ", "clean", 34, 2000, 3500, false], `savePictures=${savePictures}: next edit overwrote server headline`);
+    await close();
+  }
+
+  // Server has headline OFF ({ enabled: false }) and server has NO headline (field omitted).
+  for (const serverValue of [{ enabled: false, headline: "" }, undefined] as const) {
+    // 6 s clip (< 8 s smart-default threshold) so omitted headlineHook genuinely means no headline (enabled: false).
+    const clip = await studio.clip({
+      lines: LINES.slice(0, 2),
+      durationMs: 6_000,
+      draft: { headlineHook: { enabled: true, headline: "เดิม" } },
+    });
+    const { page, requests, close } = await openOldEditor(clip, { savePictures: false });
+    const serverRev = await serverUpdateDraft(clip, { headlineHook: serverValue });
+    await page.evaluate(() => window.old.editor.setHeadlineHook({ enabled: true, headline: "เปิดเองในเครื่อง" }));
+    await tapRecoveryButton(page, "ใช้ฉบับบนระบบ");
+    const patchesBefore = projectDraftSaves(requests, clip.id).length;
+    await until(page, () => window.old.whole.recovery.status === "none");
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
+
+    assert.equal(await page.evaluate(() => window.old.editor.headlineHook.enabled), false, `serverValue=${JSON.stringify(serverValue)}: headline stayed on`);
+    assert.equal(projectDraftSaves(requests, clip.id).length, patchesBefore, "no auto-save when taking off/no headline");
+    assert.equal((await clip.row()).draftRevision, serverRev);
+
+    // Next real edit (voice volume) must not resurrect the refused headline.
+    await page.evaluate(() => window.old.editor.setVoiceVolume(0.8));
+    await until(page, () => window.old.whole.saveStatus === "saved");
+    const saved = JSON.parse((await clip.row()).draftJson!) as { headlineHook?: { enabled?: boolean; headline?: string }; voiceVolume?: number };
+    assert.equal(saved.voiceVolume, 0.8);
+    assert.notEqual(saved.headlineHook?.headline, "เปิดเองในเครื่อง");
+    assert.notEqual(saved.headlineHook?.enabled, true);
+    await close();
+  }
+});
+
+check("ordinary editor \"ใช้ฉบับบนระบบ\" takes server headline, logo, music, voice and template while keeping local words, staged picture and its undo", async () => {
+  for (const savePictures of [false, true]) {
+    const clip = await studio.clip({
+      ...CLIP,
+      draft: {
+        headlineHook: { enabled: true, headline: "เริ่มต้น" },
+        templateId: "finance-clear",
+      },
+    });
+    const serverLogoId = await createLogo(clip);
+    const localLogoId = await createLogo(clip);
+    const localStock = clip.stock("tips");
+
+    const { page, requests, close } = await openOldEditor(clip, { savePictures });
+    const serverRev = await serverUpdateDraft(clip, {
+      headlineHook: { enabled: true, headline: "ของบนระบบ", preset: "news", topPercent: 26, wholeClip: false },
+      logoOverlay: { enabled: true, assetId: serverLogoId, position: "bottom-left", sizePct: 22, opacity: 0.8 },
+      backgroundMusic: { track: "/music/other.mp3", volume: 0.35, ducking: false },
+      voiceVolume: 0.7,
+      templateId: "news-fast",
+    });
+
+    await page.evaluate(() => { window.old.editor.applyVideoTemplate("thai-ghost"); });
+    await until(page, () => window.old.editor.activeTemplateId === "thai-ghost");
+    await page.evaluate((logoId, stockSrc) => {
+      const ed = window.old.editor;
+      ed.setHeadlineHook({ enabled: true, headline: "ของหน้าต่างนี้", preset: "banner", topPercent: 18, wholeClip: true });
+      ed.setLogoOverlay({ enabled: true, assetId: logoId, position: "top-right", sizePct: 14, opacity: 0.5 });
+      ed.setBackgroundMusic({ track: "/music/calm.mp3", volume: 0.65, ducking: true });
+      ed.setVoiceVolume(0.4);
+      ed.setWindowEdit(1, { src: stockSrc, kind: "stock", keyword: "tips", clipDuration: 7, transition: "cut" });
+    }, localLogoId, localStock);
+    await until(page, () => window.old.editor.headlineHook.headline === "ของหน้าต่างนี้");
+    await page.evaluate(() => {
+      const ed = window.old.editor;
+      ed.handleCaptionsChange(ed.captions.map((c, i) => (i === 0 ? { ...c, text: "คำซับของหน้าต่างนี้" } : c)), true);
+    });
+
+    await tapRecoveryButton(page, "ใช้ฉบับบนระบบ");
+    const patchesBefore = projectDraftSaves(requests, clip.id).length;
+    await until(page, () => window.old.whole.recovery.status === "none");
+    await until(page, (wantedLogoId) => window.old.editor.logo.asset?.id === wantedLogoId && window.old.saving === "saved", serverLogoId);
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
+
+    const state = await page.evaluate(() => {
+      const ed = window.old.editor;
+      return {
+        headline: ed.headlineHook.headline,
+        headlineWholeClip: Boolean(ed.headlineHook.wholeClip),
+        logoId: ed.logoOverlay?.assetId ?? null,
+        logoPos: ed.logoOverlay?.position ?? null,
+        logoAssetId: ed.logo.asset?.id ?? null,
+        music: ed.backgroundMusic.value,
+        voice: ed.voiceVolume.value,
+        templateId: ed.activeTemplateId,
+        caption0: ed.captions[0]!.text,
+        windowEditSrc: ed.windowEdits.get(1)?.src ?? null,
+        windowEditTransition: ed.windowEdits.get(1)?.transition ?? null,
+        canUndoWindowEdits: ed.canUndoWindowEdits,
+        restorable: ed.restorableSubtitleDraft,
+      };
+    });
+    assert.deepEqual(state, {
+      headline: "ของบนระบบ",
+      headlineWholeClip: false,
+      logoId: serverLogoId,
+      logoPos: "bottom-left",
+      logoAssetId: serverLogoId,
+      music: { track: "/music/other.mp3", volume: 0.35, ducking: false },
+      voice: 0.7,
+      templateId: "news-fast",
+      caption0: "คำซับของหน้าต่างนี้",
+      windowEditSrc: localStock,
+      windowEditTransition: "cut",
+      canUndoWindowEdits: true,
+      restorable: null,
+    }, `savePictures=${savePictures}: project tools or kept pending edits mismatched`);
+    assert.equal(projectDraftSaves(requests, clip.id).length, patchesBefore, `savePictures=${savePictures}: unexpected project auto-save`);
+    assert.equal((await clip.row()).draftRevision, serverRev);
+
+    // Words typed here (and with savePictures, the staged picture too) are saved on the pending-edit record.
+    const pendingDraft = await clip.draft();
+    assert.equal(pendingDraft?.captions[0]?.text, "คำซับของหน้าต่างนี้", `savePictures=${savePictures}: local words were not saved`);
+    if (savePictures) {
+      assert.deepEqual(pendingDraft?.windowEdits.map(({ index, src }) => [index, src]), [[1, localStock]]);
+    }
+
+    // Undo of the staged picture still works and does not touch server's project fields.
+    await page.evaluate(() => window.old.editor.undoWindowEdits());
+    assert.deepEqual(await page.evaluate(() => [
+      window.old.editor.windowEdits.size,
+      window.old.editor.headlineHook.headline,
+      window.old.editor.activeTemplateId,
+      window.old.editor.captions[0]!.text,
+    ]), [0, "ของบนระบบ", "news-fast", "คำซับของหน้าต่างนี้"]);
+
+    // Next real project edit saves cleanly on top of the server version.
+    await page.evaluate(() => window.old.editor.setVoiceVolume(0.95));
+    await until(page, () => window.old.whole.saveStatus === "saved");
+    const saved = JSON.parse((await clip.row()).draftJson!) as Record<string, unknown>;
+    assert.deepEqual([
+      (saved.headlineHook as { headline?: string })?.headline,
+      (saved.logoOverlay as { assetId?: string })?.assetId,
+      (saved.backgroundMusic as { track?: string })?.track,
+      saved.templateId,
+      saved.voiceVolume,
+    ], ["ของบนระบบ", serverLogoId, "/music/other.mp3", "news-fast", 0.95]);
+    await close();
+  }
+
+  // Server removed the logo: logoOverlay and logo.asset both clear cleanly.
+  const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: true, headline: "เริ่มต้น" } } });
+  const localLogoId = await createLogo(clip);
+  const { page, requests, close } = await openOldEditor(clip, { savePictures: false });
+  await serverUpdateDraft(clip, { headlineHook: { enabled: true, headline: "บนระบบ" }, logoOverlay: undefined });
+  await page.evaluate((logoId) => {
+    window.old.editor.setHeadlineHook({ enabled: true, headline: "ในเครื่อง" });
+    window.old.editor.setLogoOverlay({ enabled: true, assetId: logoId, position: "top-right", sizePct: 16, opacity: 0.7 });
+  }, localLogoId);
+  await tapRecoveryButton(page, "ใช้ฉบับบนระบบ");
+  const patchesBefore = projectDraftSaves(requests, clip.id).length;
+  await until(page, () => window.old.whole.recovery.status === "none");
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
+  assert.deepEqual(await page.evaluate(() => ({
+    headline: window.old.editor.headlineHook.headline,
+    logoOverlay: window.old.editor.logoOverlay ?? null,
+    logoAsset: window.old.editor.logo.asset,
+  })), { headline: "บนระบบ", logoOverlay: null, logoAsset: null });
+  assert.equal(projectDraftSaves(requests, clip.id).length, patchesBefore);
+  await close();
+});
+
+check("ordinary editor conflict on opening page: \"ใช้ฉบับบนระบบ\" and \"ใช้ฉบับในเครื่อง\" both work cleanly", async () => {
+  const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: true, headline: "เริ่มต้น" } } });
+  const first = await openOldEditor(clip, { savePictures: false });
+  await first.page.setOfflineMode(true);
+  await first.page.evaluate(() => { window.old.editor.applyVideoTemplate("thai-ghost"); });
+  await until(first.page, () => window.old.editor.activeTemplateId === "thai-ghost");
+  await first.page.evaluate(() => {
+    window.old.editor.setHeadlineHook({ enabled: true, headline: "ฉบับในเครื่องตอนปิด" });
+    window.old.editor.setBackgroundMusic({ track: "/music/calm.mp3", volume: 0.5 });
+    window.old.editor.setVoiceVolume(0.45);
+  });
+  await until(first.page, () => window.old.whole.saveStatus === "error");
+  const key = `editor-v2-recovery:${clip.id}`;
+  const journal = await first.page.evaluate((name) => JSON.parse(localStorage.getItem(name)!), key);
+  await first.close();
+
+  const serverRev = await serverUpdateDraft(clip, {
+    headlineHook: { enabled: true, headline: "ฉบับบนระบบตอนเปิด" },
+    backgroundMusic: { track: "/music/other.mp3", volume: 0.3, ducking: false },
+    voiceVolume: 0.75,
+    templateId: "news-fast",
+  });
+
+  // 1) Reopen -> choose server.
+  const onServer = await openOldEditor(clip, { savePictures: false, waitReady: false, seed: { key, value: journal } });
+  await tapRecoveryButton(onServer.page, "ใช้ฉบับบนระบบ");
+  await until(onServer.page, () => window.old?.editor?.videoRef.current != null && window.old.editor.videoRef.current.readyState > 0);
+  await onServer.page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
+  assert.deepEqual(await onServer.page.evaluate(() => [
+    window.old.editor.headlineHook.headline,
+    window.old.editor.backgroundMusic.value.track,
+    window.old.editor.voiceVolume.value,
+    window.old.editor.activeTemplateId,
+  ]), ["ฉบับบนระบบตอนเปิด", "/music/other.mp3", 0.75, "news-fast"]);
+  assert.equal(projectDraftSaves(onServer.requests, clip.id).length, 0, "no auto-save after choosing server on open");
+  assert.equal((await clip.row()).draftRevision, serverRev);
+  await onServer.close();
+
+  // 2) Reopen with same conflict -> choose local.
+  const onLocal = await openOldEditor(clip, { savePictures: false, waitReady: false, seed: { key, value: journal } });
+  await tapRecoveryButton(onLocal.page, "ใช้ฉบับในเครื่อง");
+  await until(onLocal.page, () => window.old?.editor?.videoRef.current != null && window.old.whole.saveStatus === "saved");
+  assert.deepEqual(await onLocal.page.evaluate(() => [
+    window.old.editor.headlineHook.headline,
+    window.old.editor.backgroundMusic.value.track,
+    window.old.editor.voiceVolume.value,
+    window.old.editor.activeTemplateId,
+  ]), ["ฉบับในเครื่องตอนปิด", "/music/calm.mp3", 0.45, "thai-ghost"]);
+  const saved = JSON.parse((await clip.row()).draftJson!) as { headlineHook?: { headline?: string }; voiceVolume?: number };
+  assert.deepEqual([saved.headlineHook?.headline, saved.voiceVolume], ["ฉบับในเครื่องตอนปิด", 0.45]);
+  await onLocal.close();
+});
+
+check("ordinary editor \"ใช้ฉบับในเครื่อง\" while editing keeps all of this window's version", async () => {
+  const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: true, headline: "เริ่มต้น" } } });
+  const localLogoId = await createLogo(clip);
+  const localStock = clip.stock("tips");
+  const { page, close } = await openOldEditor(clip, { savePictures: false });
+  await serverUpdateDraft(clip, {
+    headlineHook: { enabled: true, headline: "ของอีกหน้าต่าง" },
+    backgroundMusic: { track: "/music/other.mp3", volume: 0.2, ducking: false },
+    voiceVolume: 0.6,
+    templateId: "news-fast",
+  });
+
+  await page.evaluate(() => { window.old.editor.applyVideoTemplate("thai-ghost"); });
+  await until(page, () => window.old.editor.activeTemplateId === "thai-ghost");
+  await page.evaluate((logoId, stockSrc) => {
+    const ed = window.old.editor;
+    ed.setHeadlineHook({ enabled: true, headline: "พาดหัวของเครื่องนี้", preset: "banner", topPercent: 19 });
+    ed.setLogoOverlay({ enabled: true, assetId: logoId, position: "top-right", sizePct: 16, opacity: 0.7 });
+    ed.setBackgroundMusic({ track: "/music/calm.mp3", volume: 0.55, ducking: true });
+    ed.setVoiceVolume(0.45);
+    ed.set("fontSize", 76);
+    ed.setBrollTransitionDefault("cut");
+    ed.setWindowEdit(1, { src: stockSrc, kind: "stock", keyword: "tips", clipDuration: 7, transition: "cut" });
+    ed.setTailHoldMs(1800);
+  }, localLogoId, localStock);
+  await until(page, () => window.old.editor.headlineHook.headline === "พาดหัวของเครื่องนี้");
+  await page.evaluate(() => {
+    const ed = window.old.editor;
+    ed.handleCaptionsChange(ed.captions.map((c, i) => (i === 0 ? { ...c, text: "ซับของเครื่องนี้" } : c)), true);
+  });
+
+  await tapRecoveryButton(page, "ใช้ฉบับในเครื่อง");
+  await until(page, () => window.old.whole.recovery.status === "none" && window.old.whole.saveStatus === "saved");
+  const kept = await page.evaluate(() => {
+    const ed = window.old.editor;
+    return {
+      caption0: ed.captions[0]!.text,
+      headline: ed.headlineHook.headline,
+      logoId: ed.logoOverlay?.assetId ?? null,
+      music: ed.backgroundMusic.value,
+      voice: ed.voiceVolume.value,
+      templateId: ed.activeTemplateId,
+      fontSize: ed.cfg.fontSize,
+      transition: ed.brollTransitionDefault,
+      windowEditSrc: ed.windowEdits.get(1)?.src ?? null,
+      tailHoldMs: ed.tailHoldMs,
+    };
+  });
+  assert.deepEqual(kept, {
+    caption0: "ซับของเครื่องนี้",
+    headline: "พาดหัวของเครื่องนี้",
+    logoId: localLogoId,
+    music: { track: "/music/calm.mp3", volume: 0.55, ducking: true },
+    voice: 0.45,
+    templateId: "thai-ghost",
+    fontSize: 76,
+    transition: "cut",
+    windowEditSrc: localStock,
+    tailHoldMs: 1800,
+  });
+  const saved = JSON.parse((await clip.row()).draftJson!) as Record<string, unknown>;
+  assert.deepEqual([
+    (saved.headlineHook as { headline?: string })?.headline,
+    (saved.logoOverlay as { assetId?: string })?.assetId,
+    (saved.backgroundMusic as { track?: string })?.track,
+    saved.voiceVolume,
+    saved.templateId,
+  ], ["พาดหัวของเครื่องนี้", localLogoId, "/music/calm.mp3", 0.45, "thai-ghost"]);
   await close();
 });
 

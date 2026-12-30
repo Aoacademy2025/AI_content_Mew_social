@@ -43,6 +43,7 @@ import {
   parseEditorProjectRecoveryJournal,
   readEditorProjectRecoveryJournal,
   writeEditorProjectRecoveryJournal,
+  type EditorProjectRecoveryJournalV1,
 } from "@/lib/editor-project-recovery-journal";
 import {
   canonicalizeDraftLogoOverlay,
@@ -443,6 +444,34 @@ function draftOfProject({ draft, title }: Record<string, unknown>): unknown {
   return typeof (known as V2Draft).projectTitle === "string" ? known : { ...known, projectTitle: title };
 }
 
+function hasProvenJournalBaseJob(
+  journal: EditorProjectRecoveryJournalV1 | null,
+  project: Record<string, unknown>,
+): boolean {
+  const baseJobId = journal?.baseJobId;
+  if (!baseJobId) return false;
+  if (baseJobId === project.activeJobId) return true;
+  return Array.isArray(project.activeJobAncestors)
+    && project.activeJobAncestors.includes(baseJobId);
+}
+
+function isJournalAlreadySavedOnServer(input: {
+  journal: EditorProjectRecoveryJournalV1 | null;
+  project: Record<string, unknown>;
+  projectId: string;
+  confirmed: EditorProjectAutosaveCandidate;
+}): boolean {
+  const { journal, project, projectId, confirmed } = input;
+  return !!journal
+    && hasProvenJournalBaseJob(journal, project)
+    && journal.draft.brollSource !== "external"
+    && typeof project.title === "string"
+    && journal.draft.projectTitle === project.title
+    && [journal.draft, project.draft].every((draft) => createEditorProjectAutosaveCandidate({
+      projectId, revision: confirmed.revision, draft,
+    })?.fingerprint === confirmed.fingerprint);
+}
+
 function autosaveCandidateFromProject(
   projectId: string,
   project: Record<string, unknown>,
@@ -594,6 +623,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
   const accountDraftDefaultsAllowedRef = useRef(true);
   const hasHydratedDraftRef = useRef(false);
   const trustedResumeDraftRef = useRef<V2Draft | null>(null);
+  const trustedResumeJournalRef = useRef<EditorProjectRecoveryJournalV1 | null>(null);
   const projectIdStorageKeyRef = useRef(PROJECT_ID_KEY);
   const bootstrapGenerationRef = useRef(0);
   const bootstrapAbortControllerRef = useRef<AbortController | null>(null);
@@ -603,6 +633,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
   const markUserDraftMutation = useCallback(() => {
     accountDraftDefaultsAllowedRef.current = false;
     trustedResumeDraftRef.current = null;
+    trustedResumeJournalRef.current = null;
     userDraftMutationTokenRef.current += 1;
     stageExplicitUserDraftMutationRef.current();
   }, []);
@@ -654,6 +685,12 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
   );
   const [projectStatus, setProjectStatus] = useState<ProjectStatus>("draft");
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const activeJobIdRef = useRef<string | null>(null);
+  const noteActiveJobId = useCallback((jobId: string, forProjectId?: string | null) => {
+    if (!jobId) return;
+    if (forProjectId !== undefined && forProjectId !== currentProjectIdRef.current) return;
+    activeJobIdRef.current = jobId;
+  }, []);
   const [activeExportJobId, setActiveExportJobId] = useState<string | null>(null);
   const [appliedStyleSlug, setAppliedStyleSlug] = useState<string | null>(null);
   const [appliedStyleVersion, setAppliedStyleVersion] = useState<string | null>(null);
@@ -1422,6 +1459,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     setSaveStatusRaw(next);
   }, []);
   const [saveRevision, setSaveRevision] = useState(0);
+  const [serverDraftVersion, setServerDraftVersion] = useState(0);
   const [bootstrapRetryRevision, setBootstrapRetryRevision] = useState(0);
   const autosaveGenerationRef = useRef(0);
   const autosaveLineageRef = useRef<AutosaveLineageTracker | null>(null);
@@ -1599,6 +1637,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     const nextLatestVideoId = typeof project.latestVideoId === "string" ? project.latestVideoId : null;
     const nextMedia = (project.previewMediaState as ProjectMediaState | null | undefined) ?? null;
     setProjectStatus((prev) => prev === nextStatus ? prev : nextStatus);
+    activeJobIdRef.current = nextActiveJobId;
     setActiveJobId((prev) => prev === nextActiveJobId ? prev : nextActiveJobId);
     setActiveExportJobId((prev) => prev === nextActiveExportJobId ? prev : nextActiveExportJobId);
     setLatestVideoId((prev) => prev === nextLatestVideoId ? prev : nextLatestVideoId);
@@ -1647,6 +1686,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     autosaveGenerationRef.current += 1;
     autosaveLineageRef.current = null;
     latestDraftRef.current = null;
+    trustedResumeJournalRef.current = null;
     stagedUserDraftMutationTokenRef.current = 0;
   }, []);
 
@@ -1667,6 +1707,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     trustedResumeDraftRef.current = null;
     clearProjectRecoveryData(archivedProjectId);
     currentProjectIdRef.current = null;
+    activeJobIdRef.current = null;
     setProjectId(null);
     setProjectReady(false);
     setRecoveryState({ status: "none" });
@@ -1704,6 +1745,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     };
     autosaveLineageRef.current = tracker;
     latestDraftRef.current = null;
+    trustedResumeJournalRef.current = null;
     stagedUserDraftMutationTokenRef.current = 0;
     editorProjectSaveQueue.seedRevision(nextProjectId, confirmed.revision);
     return tracker;
@@ -1891,10 +1933,11 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     // (SyncLane) instead of queuing a DefaultLane state update from the passive autosave
     // useEffect, which incremented React's nestedUpdateCount across rapid insertText bursts.
     setSaveStatus("saving");
+    const journalBaseJobId = activeJobIdRef.current ?? activeJobId;
     const journalWritten = writeEditorProjectRecoveryJournal(browserStorage(), {
       version: 1,
       projectId,
-      ...(activeJobId ? { baseJobId: activeJobId } : {}),
+      ...(journalBaseJobId ? { baseJobId: journalBaseJobId } : {}),
       baseRevision: tracker.confirmed.revision,
       editedAt: new Date().toISOString(),
       draft: latestLocal.draft,
@@ -1975,7 +2018,9 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
       setProjectInitialization("ready");
       setRecoveryState({ status: "none" });
       if (typeof data?.project?.status === "string") setProjectStatus(data.project.status as ProjectStatus);
-      setActiveJobId(typeof data?.project?.activeJobId === "string" ? data.project.activeJobId : null);
+      const createdActiveJobId = typeof data?.project?.activeJobId === "string" ? data.project.activeJobId : null;
+      activeJobIdRef.current = createdActiveJobId;
+      setActiveJobId(createdActiveJobId);
       setActiveExportJobId(typeof data?.project?.activeExportJobId === "string" ? data.project.activeExportJobId : null);
       setLatestVideoId(typeof data?.project?.latestVideoId === "string" ? data.project.latestVideoId : null);
       setPreviewMediaState((data?.project?.previewMediaState as ProjectMediaState | null | undefined) ?? null);
@@ -2050,6 +2095,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     setProjectId(null);
     setRecoveryState({ status: "none" });
     setProjectStatus("draft");
+    activeJobIdRef.current = null;
     setActiveJobId(null);
     setActiveExportJobId(null);
     setLatestVideoId(null);
@@ -2149,6 +2195,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
         setProjectId(null);
         setProjectReady(false);
         setProjectStatus("draft");
+        activeJobIdRef.current = null;
         setActiveJobId(null);
         setActiveExportJobId(null);
         setLatestVideoId(null);
@@ -2288,6 +2335,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
               setProjectId(null);
               setProjectReady(false);
               setProjectStatus("draft");
+              activeJobIdRef.current = null;
               setActiveJobId(null);
               setActiveExportJobId(null);
               setLatestVideoId(null);
@@ -2370,12 +2418,13 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
         // both raw drafts to the confirmed one: a filled title or a discarded
         // logo must never hide a difference. External media GETs rewrite sources.
         const alreadySaved = decision.kind === "conflict" && decision.local.trusted
-          && !legacyLocalDraft && !!journal?.baseJobId && journal.baseJobId === project.activeJobId
-          && journal.draft.brollSource !== "external"
-          && typeof project.title === "string" && journal.draft.projectTitle === project.title
-          && [journal.draft, project.draft].every((draft) => createEditorProjectAutosaveCandidate({
-            projectId: resolvedProjectId, revision: tracker.confirmed.revision, draft,
-          })?.fingerprint === tracker.confirmed.fingerprint);
+          && !legacyLocalDraft
+          && isJournalAlreadySavedOnServer({
+            journal,
+            project,
+            projectId: resolvedProjectId,
+            confirmed: tracker.confirmed,
+          });
         if (decision.kind === "server" || alreadySaved) {
           trustedResumeDraftRef.current = null;
           applyDraft(serverCandidate.draft as V2Draft);
@@ -2405,6 +2454,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
             return;
           }
           trustedResumeDraftRef.current = localCandidate.draft as V2Draft;
+          trustedResumeJournalRef.current = decision.journal;
           tracker.latestLocal = createEditorProjectAutosaveCandidate({
             projectId: resolvedProjectId,
             revision: tracker.confirmed.revision,
@@ -2752,6 +2802,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     lastPersistedUserMutationTokenRef.current = userDraftMutationTokenRef.current;
     latestQueuedSaveRef.current = { projectId: null, revision: null };
     clearProjectRecoveryData(projectId);
+    setServerDraftVersion((value) => value + 1);
     setProjectReady(true);
     setSaveStatus("idle");
     setRecoveryState({ status: "none" });
@@ -2968,10 +3019,11 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
       const capturedLatestLocal = latestDraftRef.current;
       if (!capturedLatestLocal || capturedLatestLocal !== latestLocal) return;
       if (userDraftMutationTokenRef.current > lastPersistedUserMutationTokenRef.current) {
+        const journalBaseJobId = activeJobIdRef.current ?? activeJobId;
         const journalWritten = writeEditorProjectRecoveryJournal(browserStorage(), {
           version: 1,
           projectId: saveProjectId,
-          ...(activeJobId ? { baseJobId: activeJobId } : {}),
+          ...(journalBaseJobId ? { baseJobId: journalBaseJobId } : {}),
           baseRevision: tracker.confirmed.revision,
           editedAt: new Date().toISOString(),
           draft: capturedLatestLocal.draft,
@@ -2981,6 +3033,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
       }
       lastHandledSaveRevisionRef.current = saveRevision;
       let attempt: EditorProjectAutosaveSnapshot | null = null;
+      let resumedConflictJournal: EditorProjectRecoveryJournalV1 | null = null;
       const revision = editorProjectSaveQueue.enqueue({
         projectId: saveProjectId,
         save: async ({ revision: queuedRevision, signal }) => {
@@ -3022,9 +3075,19 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
           }
           if (result.kind === "conflict") {
             // An earlier try may have got there without an answer. Then the other version is this page's own.
-            if (keepsTrying && decideEditorProjectAutosaveObservation({
+            const observation = decideEditorProjectAutosaveObservation({
               attempt: snapshot, confirmed: tracker.confirmed, issued: tracker.issued, observed: result.server,
-            }).kind !== "conflict") return { kind: "ambiguous" };
+            });
+            if (keepsTrying && observation.kind !== "conflict") {
+              if (trustedResumeJournalRef.current && observation.kind === "saved") {
+                resumedConflictJournal = trustedResumeJournalRef.current;
+              }
+              return { kind: "ambiguous" };
+            }
+            if (trustedResumeJournalRef.current && observation.kind === "saved") {
+              resumedConflictJournal = trustedResumeJournalRef.current;
+              return { kind: "ambiguous" };
+            }
             materializeAutosaveConflict({
               tracker,
               generation,
@@ -3079,8 +3142,14 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
           });
           // "Retry": what is there is a version of this page (its number and its words). When it says what this try
           // says there is nothing left to write.
-          if (decision.kind === "saved"
-            || (keepsTrying && decision.kind === "retry" && decision.confirmed.fingerprint === currentAttempt.fingerprint)) {
+          if ((decision.kind === "saved"
+            || (keepsTrying && decision.kind === "retry" && decision.confirmed.fingerprint === currentAttempt.fingerprint))
+            && (!resumedConflictJournal || isJournalAlreadySavedOnServer({
+              journal: resumedConflictJournal,
+              project: observedProject,
+              projectId: saveProjectId,
+              confirmed: decision.confirmed,
+            }))) {
             acknowledgeAutosaveCandidate(tracker, decision.confirmed);
             applyServerProjectMetadata(observedProject);
             return { kind: "saved" };
@@ -3090,6 +3159,15 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
               tracker,
               generation,
               server: decision.server,
+              requiresServerRefresh: false,
+            });
+            return { kind: "blocked" };
+          }
+          if (resumedConflictJournal) {
+            materializeAutosaveConflict({
+              tracker,
+              generation,
+              server: observed,
               requiresServerRefresh: false,
             });
             return { kind: "blocked" };
@@ -3164,6 +3242,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
             && userDraftMutationTokenRef.current === lastPersistedUserMutationTokenRef.current
           ) {
             trustedResumeDraftRef.current = null;
+            trustedResumeJournalRef.current = null;
             clearProjectRecoveryData(event.projectId);
           }
         },
@@ -3270,7 +3349,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     projectStylePack, setProjectStylePack,
     saveStatus, retryProjectSave,
     flushPendingProjectDraft, confirmedProjectRevision, takeBackInConflict,
-    recovery, retryProjectBootstrap, chooseLocalProjectDraft, chooseServerProjectDraft, retryConflictServerRefresh,
+    recovery, retryProjectBootstrap, chooseLocalProjectDraft, chooseServerProjectDraft, retryConflictServerRefresh, serverDraftVersion,
     canRunProjectOperation, saveAccountVideoDefaults,
     acceptAuthoritativeProjectSnapshot,
     appliedStyleSlug,
@@ -3279,6 +3358,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     styleCommunityWindowOverrides: styleCommunityWindowOverridesState,
     setStyleCommunityWindowOverrides: setStyleCommunityWindowOverridesFromUser,
     reloadProjectFromServer,
+    noteActiveJobId,
   };
 }
 

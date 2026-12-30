@@ -1455,14 +1455,13 @@ async function fromAnotherWindow(clip: StudioClip) {
 }
 for (const mine of [true, false]) row("Two versions of the project: " + (mine ? "mine is kept" : "the newest is taken"), {
   netErrors: true,
-  // The old editor goes on showing the headline of this window after the newest version was chosen. The new one shows what was chosen.
-  except: (kept) => { const { headlineHook } = kept as { headlineHook?: { headline?: string } }; if (!mine && headlineHook) delete headlineHook.headline; },
   old: async (old) => {
     await fromAnotherWindow(old.clip);
     await old.do((editor) => editor.setHeadlineHook({ headline: "ของหน้าต่างนี้" }));
     await old.hands.tap(mine ? "ใช้ฉบับในเครื่อง" : "ใช้ฉบับบนระบบ");
     await until(old.page, () => window.old.whole.recovery.status !== "conflict" && window.old.whole.saveStatus !== "saving");
     await until(old.page, (words) => window.old.whole.headlineHook?.headline === words, mine ? "ของหน้าต่างนี้" : "ของอีกหน้าต่าง");
+    assert.equal(await old.ask((editor) => editor.headlineHook.headline), mine ? "ของหน้าต่างนี้" : "ของอีกหน้าต่าง");
   },
   now: async (now) => {
     await fromAnotherWindow(now.clip);
