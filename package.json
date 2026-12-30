@@ -390,6 +390,7 @@
     "verify:sqlite-tx-contention": "node --conditions=react-server --import tsx scripts/verify-sqlite-tx-contention.ts",
     "verify:sqlite-lock-observer": "python3 scripts/verify-sqlite-lock-observer.py && python3 scripts/verify-sqlite-lock-observer-linux.py",
     "verify:notification-index": "rm -rf /tmp/heroai-notification-index.db && DATABASE_URL=file:/tmp/heroai-notification-index.db npx prisma db push --skip-generate && DATABASE_URL=file:/tmp/heroai-notification-index.db tsx scripts/verify-notification-index.ts",
+    "verify:editor-project-index": "rm -rf /tmp/heroai-editor-project-index.db && DATABASE_URL=file:/tmp/heroai-editor-project-index.db npx prisma db push --skip-generate && DATABASE_URL=file:/tmp/heroai-editor-project-index.db tsx scripts/verify-editor-project-index.ts",
     "verify:prisma-transient-retry": "tsx scripts/verify-prisma-transient-retry.ts",
     "verify:hero-image-scene-retry": "tsx scripts/verify-hero-image-scene-retry.ts && tsx scripts/verify-hero-image-scene-error.ts",
     "verify:hero-image-scene-coverage": "tsx scripts/verify-hero-image-scene-coverage.ts",
