@@ -82,7 +82,7 @@ export async function assertMcpRenderFree(input: {
   const incomingConfig = sourceConfig && typeof sourceConfig === "object"
     ? { ...sourceConfig, keywordPopups: [] }
     : null;
-  if (!rerenderSkipEligible({ sourceConfig, incomingConfig })) {
+  if (!rerenderSkipEligible({ sourceConfig, incomingConfig, fromWorker: true })) {
     throw new McpRenderNotFreeError("rerender_ineligible");
   }
   if (!rerenderSkipBudgetAvailable(input.userId)) {

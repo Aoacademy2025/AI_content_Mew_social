@@ -439,7 +439,7 @@ export async function POST(req: Request) {
             // the paid source; a forged same-frame config with a swapped voice fails here → charges.
             // ChargedClip existence for (userId, canonical(source videoUrl)) via the shared primitive.
             if (
-              rerenderSkipEligible({ sourceConfig, incomingConfig: shortVideoConfig }) &&
+              rerenderSkipEligible({ sourceConfig, incomingConfig: shortVideoConfig, fromWorker: Boolean(await resolveServiceVideoJobId(userId)) }) &&
               (await isBurnAlreadyPaid(userId, parsed?.videoUrl))
             ) {
               // Valid — consume a rate slot only now (an over-limit broll-rerender is refused below).

@@ -296,6 +296,18 @@ async function main() {
     assert.equal(plainSecond.body.jobId, plainFirst.body.jobId);
   });
 
+  await check("a clip told with the real sound of its footage has no voice file: its pictures go in for nothing too", async () => {
+    const real = await studio.clip({ lines: LINES, durationMs: 9_000, config: { bgmVolume: 0, voiceFile: "" } });
+    const start = await spent(real);
+    const wish = await choose(real);
+    const { status, body } = await ask(real, wish, {});
+    assert.equal(status, 200, JSON.stringify(body));
+    const end = await ended(real, body.jobId!);
+    assert.equal(end.status, "done", `${end.errorCode} ${end.errorMessage}`);
+    assert.equal((await real.windowsInClip())[0]!.src, wish.edit.src);
+    assert.deepEqual(await spent(real), start);
+  });
+
   await check("a clip whose own film was never paid for has no free pictures: refused, and not called a full hour", async () => {
     const unpaid = await newClip();
     await prisma.chargedClip.deleteMany({ where: { userId: unpaid.userId } });
