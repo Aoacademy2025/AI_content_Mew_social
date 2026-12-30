@@ -14,12 +14,15 @@ export type AskedFile = {
   state: "asked" | "handed";
   /** When it got this state. */
   at: number;
+  /** Digest of what was on screen when a clip page ordered this file. Absent on older or other-surface orders. */
+  fingerprint?: string;
 };
 
 /** Not known yet, or nobody. */
 type Account = string | null | undefined;
 
 const KEPT_MS = 24 * 60 * 60 * 1_000;
+const FINGERPRINT = /^[a-f0-9]{16}$/;
 /** Noted in this page load before it was known who is here, the newest first. */
 let unsigned: AskedFile[] = [];
 const keyOf = (accountId: string) => `studio-asked-files:${accountId}`;
@@ -27,7 +30,8 @@ const keyOf = (accountId: string) => `studio-asked-files:${accountId}`;
 function isAskedFile(value: unknown): value is AskedFile {
   const file = value as Partial<AskedFile> | null;
   return typeof file?.jobId === "string" && typeof file.projectId === "string" && typeof file.at === "number"
-    && (file.state === "asked" || file.state === "handed");
+    && (file.state === "asked" || file.state === "handed")
+    && (file.fingerprint === undefined || (typeof file.fingerprint === "string" && FINGERPRINT.test(file.fingerprint)));
 }
 
 /** The newest first. While it is not known who is here: what was noted meanwhile. Empty when the browser keeps nothing. */
@@ -62,8 +66,13 @@ function wasHanded(accountId: Account, jobId: string): boolean {
 }
 
 /** The file is on its way. One that was handed over stays so, also when a press is answered with the same file again. */
-export function rememberAsked(accountId: Account, { jobId, projectId }: Pick<AskedFile, "jobId" | "projectId">) {
-  if (!wasHanded(accountId, jobId)) keep(accountId, { jobId, projectId, state: "asked", at: Date.now() });
+export function rememberAsked(
+  accountId: Account,
+  { jobId, projectId, fingerprint }: Pick<AskedFile, "jobId" | "projectId" | "fingerprint">,
+) {
+  if (wasHanded(accountId, jobId)) return;
+  const valid = typeof fingerprint === "string" && FINGERPRINT.test(fingerprint) ? fingerprint : undefined;
+  keep(accountId, { jobId, projectId, state: "asked", at: Date.now(), ...(valid ? { fingerprint: valid } : {}) });
 }
 
 /**

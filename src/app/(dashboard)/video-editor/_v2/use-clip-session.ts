@@ -859,6 +859,7 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
     },
     music: { value: editor.backgroundMusic.value, changed: editor.backgroundMusic.changed, baseHasMusic: editor.backgroundMusic.baseHasMusic },
     setMusic: actions.setMusic,
+    voiceVolume: editor.voiceVolume.value,
 
     save,
     offline,

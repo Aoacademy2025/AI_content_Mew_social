@@ -352,6 +352,8 @@ export type ClipSession = {
   music: Pick<PostPhaseEditor["backgroundMusic"], "value" | "changed" | "baseHasMusic">;
   /** `null`: back to the clip's own. */
   setMusic: (patch: Partial<BackgroundMusicEdit> | null) => void;
+  /** 0 to 2, 0 is silent. Optional for fixtures; set by the real session so file receipts detect voice-level edits. */
+  voiceVolume?: number;
 
   // Saving
   save: ClipSaveState;

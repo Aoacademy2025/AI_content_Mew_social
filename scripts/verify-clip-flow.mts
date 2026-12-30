@@ -458,6 +458,22 @@ check("loaded again while the pictures go in: the file comes without a press, wi
   await close();
 });
 
+check("the pictures are in and the page is loaded again while the file is made: it goes on, and the file comes once", async () => {
+  const { page, clip, person, given, again, close } = await opened({ prepare: (made, who) => server.save(made, { windows: OWN_PICTURE(who) }) });
+  await press(page, GET_FILE);
+  const redone = await server.finish((await newJob(clip, "create")).id);
+  const file = await newJob(clip, "export");
+  await server.work(file.id, 45);
+  await page.waitForFunction((id) => JSON.stringify(localStorage).includes(id), {}, file.id);
+  await again();
+  await fileState(page, "making");
+  const { videoUrl } = await server.finish(file.id);
+  await fileState(page, "started");
+  assert.deepEqual((await given()).map(({ url }) => url), [videoUrl]);
+  isOnTheClip(person, redone.videoUrl, videoUrl);
+  await close();
+});
+
 check("a picture is chosen and the page loaded again: the browser asks nothing, and the file has the picture", async () => {
   const { page, clip, person, given, again, close } = await opened({ visit: { netErrors: true } });
   await choosePicture(page, person);
@@ -599,6 +615,40 @@ check("loaded again while the file is made: it comes once, and not again on the 
   await page.reload();
   await fileState(page, "ready");
   assert.equal((await given()).length, 1);
+  await close();
+});
+
+check("edited after the file was ordered, then reloaded: the older file is never handed over, and one press makes the new one", async () => {
+  const { page, person, clip, given, close } = await opened({ setup: { held: true } });
+  await press(page, GET_FILE);
+  const first = await newJob(clip, "export");
+  await page.waitForFunction((id) => JSON.stringify(localStorage).includes(id), {}, first.id);
+  // Edits saved while the older file is being made.
+  await agentWrites(person, clip, "คำใหม่หลังสั่งไฟล์");
+  await page.reload();
+  await clipState(page, "ready");
+  await fileState(page, "ready");
+  await says(page, ["คำใหม่หลังสั่งไฟล์", GET_FILE]);
+  assert.deepEqual(await given(), [], "while the older file is still making");
+  // The older file finishes in the background: still never handed over or called started.
+  await server.finish(first.id);
+  await page.reload();
+  await clipState(page, "ready");
+  await fileState(page, "ready");
+  await says(page, ["คำใหม่หลังสั่งไฟล์", GET_FILE]);
+  assert.deepEqual(await given(), [], "after the older file finished");
+  // One press makes the file of what is on screen, and reloading while that new file is making shows making.
+  await press(page, GET_FILE);
+  const second = await newJob(clip, "export", 2);
+  await server.work(second.id, 45);
+  await page.waitForFunction((id) => JSON.stringify(localStorage).includes(id), {}, second.id);
+  await page.reload();
+  await fileState(page, "making");
+  await page.waitForSelector("[role=progressbar][aria-valuenow='45']");
+  const { videoUrl } = await server.finish(second.id);
+  await fileState(page, "started");
+  assert.deepEqual((await given()).map(({ url }) => url), [videoUrl]);
+  assert.ok(burned(server.burns.get(videoUrl) as Burn).startsWith(tight("คำใหม่หลังสั่งไฟล์")));
   await close();
 });
 

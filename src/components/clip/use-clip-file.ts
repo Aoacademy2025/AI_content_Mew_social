@@ -14,6 +14,7 @@ import { trackClipDownload, type ClipDownload } from "@/lib/clip-download-teleme
 import { buildHeroSocialHandoffUrl, buildSocialPostCaptionPack, HERO_AI_SOCIAL_SCHEDULER_URL } from "@/lib/social-post-handoff";
 import { clipStarted } from "@/lib/use-active-clips";
 import { resolveVideoDownloadFilename } from "@/lib/video-export-name";
+import { canonicalVideoJobRequest } from "@/lib/video-job-idempotency";
 import type { ClipFile, ClipFileState, ClipFileSurface, UseClipFile } from "./clip-props";
 import { browserCanShare, fetchForSharing, shareFile } from "./share-clip";
 
@@ -55,6 +56,43 @@ const isOpen = ({ status }: ClipSession) => status === "ready" || status === "fi
 const isPhone = (surface: ClipFileSurface) => surface.endsWith("mobile");
 const picturesWait = ({ windows }: ClipSession) => windows.some(({ edit }) => edit !== null);
 
+/** Tells two states of one clip apart. At once, because `look()` cannot wait. Protects nothing, so it need not be a secure one. */
+function digest(text: string): string {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 0x9e3779b1);
+    b = Math.imul(b ^ code, 0x5f356495);
+  }
+  const mixed = [Math.imul(a ^ (a >>> 16), 0x85ebca6b) ^ (b >>> 13), Math.imul(b ^ (b >>> 16), 0xc2b2ae35) ^ (a >>> 13)];
+  return mixed.map((half) => (half >>> 0).toString(16).padStart(8, "0")).join("");
+}
+
+/**
+ * Digest of everything on screen that goes into the exported file (base film, words, look, layers, headline, logo,
+ * music, voice level, transition, and pictures). Excludes clip name, playback time, and async server hints.
+ */
+export function clipFileFingerprint(session: ClipSession): string {
+  return digest(canonicalVideoJobRequest("export", {
+    baseJobId: session.baseJobId,
+    videoUrl: session.player.previewVideoUrl,
+    words: session.shown,
+    cardLen: session.cardLen,
+    tailHoldMs: session.tailHoldMs,
+    look: session.look,
+    layers: session.player.layerVisibility,
+    headline: session.headline.enabled ? session.headline : { enabled: false },
+    logo: session.logo?.enabled ? session.logo : null,
+    music: { changed: session.music.changed, value: session.music.value },
+    ...(session.voiceVolume === undefined ? {} : { voice: session.voiceVolume }),
+    transition: session.player.brollTransitionDefault,
+    windows: session.windows.map(({ index, startMs, endMs, enabled, picture, edit }) => ({
+      index, startMs, endMs, enabled, picture, edit,
+    })),
+  }));
+}
+
 function rowOfCard({ rows }: ClipSession, card: number | undefined): number {
   return (rows.find(({ captionIndexes }) => card !== undefined && captionIndexes.includes(card)) ?? rows.find(({ text }) => !text.trim()))?.index ?? 0;
 }
@@ -72,13 +110,45 @@ export function createClipFileMachine(world: ClipFileWorld) {
   /** Said until the next press or the next change. */
   let refusal: { state: ClipFileState; message: string | null; rowIndex: number | null; changes: number } | null = null;
   /** The file the browser was given last. */
-  let given: { file: ClipLatestFile; changes: number } | null = null;
+  let given: { file: ClipLatestFile; changes: number; fingerprint: string | null } | null = null;
   /** What was last looked up among the files this browser asked for. */
   let looked = "";
+  /** The job that was waited for last. Its end was told: it is not taken up a second time. */
+  let followed = "";
+  /** What the clip was before the person's first change in this visit. */
+  let asOpened = "";
+  /** Last resolved Clerk account, so unsigned entries flush to storage as soon as Clerk answers. */
+  let knownAccount: Input["accountId"] = undefined;
+  /** One-entry memo for `clipFileFingerprint(session)` so playback ticks stay free. */
+  let cachedDeps: readonly unknown[] | null = null;
+  let cachedPrint = "";
   /** On its way for the share sheet, then there. */
   let toShare: { load: AbortController; file: File | null } | null = null;
   let sheetOpen = false;
   let listensTo: ClipSession["afterPicturesAreIn"] | null = null;
+
+  function fingerprintOf(session: ClipSession): string {
+    const deps = [
+      session.baseJobId,
+      session.player.previewVideoUrl,
+      session.shown,
+      session.cardLen,
+      session.tailHoldMs,
+      session.look,
+      session.player.layerVisibility,
+      session.headline,
+      session.logo,
+      session.music.changed,
+      session.music.value,
+      session.voiceVolume,
+      session.player.brollTransitionDefault,
+      session.windows,
+    ];
+    if (cachedDeps && deps.every((value, index) => Object.is(value, cachedDeps![index]))) return cachedPrint;
+    cachedDeps = deps;
+    cachedPrint = clipFileFingerprint(session);
+    return cachedPrint;
+  }
 
   function changed() {
     version += 1;
@@ -90,7 +160,10 @@ export function createClipFileMachine(world: ClipFileWorld) {
     if (session.puttingPicturesIn || (pressed && picturesWait(session))) return "pictures";
     if (pressed || waiting) return "making";
     if (refusal?.changes === session.changes) return refusal.state;
-    return given?.changes === session.changes && !picturesWait(session) ? "started" : "ready";
+    return given?.changes === session.changes
+      && !picturesWait(session)
+      && (given.fingerprint === null || given.fingerprint === fingerprintOf(session))
+      ? "started" : "ready";
   }
 
   // ── The file goes to the browser ─────────────────────────────────────────
@@ -114,7 +187,7 @@ export function createClipFileMachine(world: ClipFileWorld) {
   /** `again`: it was pressed for although this browser had it before. Else it is given only if no other tab or visit did. */
   function handOver(file: ClipLatestFile, changes: number, again: boolean) {
     const { session, surface, accountId } = current!;
-    given = { file, changes };
+    given = { file, changes, fingerprint: changes === session.changes ? fingerprintOf(session) : null };
     const first = world.rememberHanded(accountId, { jobId: file.jobId, projectId: session.projectId });
     if (first || again) give("clip", file);
     dropShare();
@@ -164,10 +237,13 @@ export function createClipFileMachine(world: ClipFileWorld) {
       const { jobId } = answer;
       const { accountId } = current;
       const again = world.askedFiles(accountId).some((file) => file.jobId === jobId && file.state === "handed");
-      world.rememberAsked(accountId, { jobId, projectId: now.projectId });
+      // Picture jobs replace the base before the export. Never sign edits that arrived after the press.
+      const fingerprint = now.changes === changes && now.status === "ready" && !picturesWait(now) ? fingerprintOf(now) : undefined;
+      world.rememberAsked(accountId, { jobId, projectId: now.projectId, ...(fingerprint ? { fingerprint } : {}) });
       const { latestFile } = current.session;
       if (latestFile?.jobId !== jobId || latestFile.state !== "ready") world.clipStarted();
       waiting = { jobId, before: latestFile?.jobId ?? null, changes, again };
+      followed = jobId;
       look();
     } else {
       const state = REFUSED[answer.code] ?? (answer.message ? "refused" : "failed");
@@ -199,14 +275,21 @@ export function createClipFileMachine(world: ClipFileWorld) {
       refusal = { state: "changed_elsewhere", message: null, rowIndex: null, changes: session.changes };
       changed();
     }
-    // Asked for before a reload, on the other page, or in another tab.
-    const seen = [accountId, latest.jobId, latest.state, latest.percent].join(" ");
+    // Asked for before a reload, on the other page, or in another tab — only when the receipt matches what is on screen.
+    // Compared again until the person changes something: a tool may get its value a moment after the clip is there.
+    if (session.status === "ready" && session.changes === 0) asOpened = fingerprintOf(session);
+    const seen = [accountId, latest.jobId, latest.state, latest.percent, session.status, session.puttingPicturesIn, asOpened].join(" ");
     if (seen !== looked && !pressed) {
       looked = seen;
-      if (!waiting && world.askedFiles(accountId).some((file) => file.jobId === latest.jobId && file.projectId === projectId && file.state === "asked")) {
-        waiting = { jobId: latest.jobId, before: null, changes: session.changes, again: false };
-        refusal = null;
-        changed();
+      const files = world.askedFiles(accountId);
+      if (!waiting && followed !== latest.jobId && session.status === "ready" && !session.puttingPicturesIn) {
+        const asked = files.find((file) => file.jobId === latest.jobId && file.projectId === projectId && file.state === "asked");
+        if (asked?.fingerprint && asked.fingerprint === fingerprintOf(session)) {
+          waiting = { jobId: latest.jobId, before: null, changes: session.changes, again: false };
+          followed = latest.jobId;
+          refusal = null;
+          changed();
+        }
       }
     }
     if (waiting?.jobId !== latest.jobId || latest.state === "making") return;
@@ -278,7 +361,11 @@ export function createClipFileMachine(world: ClipFileWorld) {
     /** Every session the page has, in order. */
     follow(input: Input) {
       current = input;
-      const { session } = input;
+      const { session, accountId } = input;
+      if (accountId && accountId !== knownAccount) {
+        knownAccount = accountId;
+        world.askedFiles(accountId);
+      }
       if (!here) return;
       if (listensTo !== session.afterPicturesAreIn) {
         listensTo = session.afterPicturesAreIn;
