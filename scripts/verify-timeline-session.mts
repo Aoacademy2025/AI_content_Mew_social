@@ -745,27 +745,26 @@ check("reload while PATCH in flight before commit on old-editor and clip-page: r
     const key = "editor-v2-recovery:" + clip.id;
     const row = () => studio.prisma.editorProject.findUniqueOrThrow({ where: { id: clip.id } });
     const before = (await row()).draftRevision;
-    let holdBeforeCommit = true;
     let sawHeldPatch = false;
-    let sawReloadGet = false;
     let patchCount = 0;
-    const releasePatch = Promise.withResolvers<void>();
+    // The first save lands just before the one of the reloaded page: all it has read by then is the version before.
+    const secondPatch = Promise.withResolvers<void>();
+    const firstCommitted = Promise.withResolvers<void>();
     const opened = await harness.open("ready", {
       netErrors: true,
       size: [1440, 900],
       answer: async (request) => {
         if (isProjectDraftPatch(clip.id, request)) {
           patchCount += 1;
-          if (holdBeforeCommit) {
+          if (patchCount === 1) {
             sawHeldPatch = true;
-            await releasePatch.promise;
-            return clip.answer(request);
+            await secondPatch.promise;
+            const reply = await clip.answer(request);
+            firstCommitted.resolve();
+            return reply;
           }
-        }
-        if (sawHeldPatch && request.method === "GET" && request.path === "/api/editor-projects/" + clip.id) {
-          const reply = await clip.answer(request);
-          sawReloadGet = true;
-          return reply;
+          secondPatch.resolve();
+          await firstCommitted.promise;
         }
         return clip.answer(request);
       },
@@ -783,14 +782,7 @@ check("reload while PATCH in flight before commit on old-editor and clip-page: r
       assert.ok(Date.now() < end, `${surface}: first-export PATCH dispatched`);
       await new Promise((done) => setTimeout(done, 40));
     }
-    const reloading = reloadNow(page);
-    for (const end = Date.now() + 15_000; !sawReloadGet;) {
-      assert.ok(Date.now() < end, `${surface}: reloaded GET observed pre-PATCH revision`);
-      await new Promise((done) => setTimeout(done, 25));
-    }
-    holdBeforeCommit = false;
-    releasePatch.resolve();
-    await reloading;
+    await reloadNow(page);
     // Wait until the reloaded page's resume-local PATCH (#2) hits the server (409) and settles.
     for (const end = Date.now() + 15_000; patchCount < 2;) {
       assert.ok(Date.now() < end, `${surface}: resume-local PATCH sent`);
