@@ -590,13 +590,17 @@ function canonicalAudioUrl(v: unknown): string | null {
  *
  * Pure + total: any missing / NaN / mismatched field → `false`, so the route simply falls through
  * to NORMAL charging (never an error, same as every other invalid `rerenderOf` condition today).
- * NEVER returns true when the source carries no usable `voiceFile` (can't bind audio identity).
+ * Without a usable `voiceFile` in the source audio identity cannot be bound, so it is `false`. One
+ * exception: a clip told with the real sound of its footage (Story Director "real-moments") has no
+ * narration track at all. `fromWorker` says that the incoming config was made by our own worker out of
+ * the source, never by a client; then "no voice in either" is the same audio.
  */
 export function rerenderSkipEligible(args: {
   sourceConfig: Record<string, unknown> | null | undefined;
   incomingConfig: Record<string, unknown> | null | undefined;
+  fromWorker?: boolean;
 }): boolean {
-  const { sourceConfig, incomingConfig } = args;
+  const { sourceConfig, incomingConfig, fromWorker } = args;
   if (typeof sourceConfig !== "object" || sourceConfig === null) return false;
   if (typeof incomingConfig !== "object" || incomingConfig === null) return false;
 
@@ -610,6 +614,7 @@ export function rerenderSkipEligible(args: {
   // Audio identity: the free re-render must reuse the paid clip's voice, not a swapped one.
   const srcVoice = sourceConfig.voiceFile;
   const inVoice = incomingConfig.voiceFile;
+  if (fromWorker && !srcVoice && !inVoice) return true;
   if (typeof srcVoice !== "string" || !srcVoice.trim()) return false; // no source voice → ineligible
   if (typeof inVoice !== "string" || !inVoice.trim()) return false;
   if (srcVoice.trim() === inVoice.trim()) return true; // verbatim — the legit orchestrator path

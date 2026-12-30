@@ -475,6 +475,16 @@ check("skip: incoming without voiceFile ⇒ NOT eligible", rerenderSkipEligible(
   incomingConfig: { durationInFrames: 900 },
 }) === false);
 
+// A clip told with the real sound of its footage has no voice at all: free for our own worker, never for a client.
+for (const none of [{}, { voiceFile: "" }]) {
+  const noVoice = { durationInFrames: 900, ...none };
+  check("skip: no voice in either, from the worker ⇒ eligible", rerenderSkipEligible({ sourceConfig: noVoice, incomingConfig: noVoice, fromWorker: true }) === true);
+  check("skip: no voice in either, from a client ⇒ NOT eligible", rerenderSkipEligible({ sourceConfig: noVoice, incomingConfig: noVoice }) === false);
+  check("skip: a voice added to a clip without one ⇒ NOT eligible, worker or not", rerenderSkipEligible({ sourceConfig: noVoice, incomingConfig: srcCfg, fromWorker: true }) === false);
+  check("skip: the voice taken away ⇒ NOT eligible, worker or not", rerenderSkipEligible({ sourceConfig: srcCfg, incomingConfig: noVoice, fromWorker: true }) === false);
+  check("skip: no voice, another length ⇒ NOT eligible", rerenderSkipEligible({ sourceConfig: noVoice, incomingConfig: { ...noVoice, durationInFrames: 901 }, fromWorker: true }) === false);
+}
+
 // canonicalization: the /renders/ mirror + absolute-URL form of the SAME file still count as SAME audio.
 check("skip: /renders mirror of same voice ⇒ eligible", rerenderSkipEligible({
   sourceConfig: srcCfg,

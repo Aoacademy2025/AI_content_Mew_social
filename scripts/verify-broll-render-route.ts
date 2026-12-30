@@ -14,6 +14,7 @@ import { resolveMediaBaseUrl } from "../src/lib/render/media-base-url";
 import * as clientConfig from "../src/lib/render/client-config";
 import { stripDangerousCss } from "../src/lib/sanitize-caption-style";
 import * as rerenderSkipBudget from "../src/lib/rerender-skip-budget";
+import * as brollRerender from "../src/lib/broll-rerender";
 
 function compileRenderRoute(source: string): string {
   return ts.transpileModule(source, {
@@ -160,6 +161,11 @@ async function main(): Promise<void> {
   let enqueueCount = 0;
   let probeSpawnCount = 0;
   let refundCount = 0;
+  let clipReserveCount = 0;
+  let minuteReserveCount = 0;
+  let serviceJobId: string | null = null;
+  let burnAlreadyPaid = false;
+  const videoJobs = new Map<string, { id: string; userId: string; status: string; inputJson: string; outputJson: string | null }>();
   const telemetryEvents: Array<Record<string, unknown>> = [];
 
   const fsMock = {
@@ -218,14 +224,20 @@ async function main(): Promise<void> {
       return {
         prisma: {
           user: { findUnique: async () => ({ plan: "BUSINESS" }) },
-          videoJob: { findUnique: async () => null },
+          videoJob: {
+            findUnique: async ({ where }: { where: { id: string } }) => videoJobs.get(where.id) ?? null,
+            findFirst: async ({ where }: { where: { id?: string; userId?: string } }) => {
+              const row = where.id ? videoJobs.get(where.id) : null;
+              return row && (!where.userId || row.userId === where.userId) ? row : null;
+            },
+          },
         },
       };
     }
     if (specifier === "@/lib/usage-limits") {
       return {
         checkClipQuota: async () => ({ allowed: true }),
-        reserveClipUsage: async () => ({ allowed: true }),
+        reserveClipUsage: async () => { clipReserveCount += 1; return { allowed: true }; },
       };
     }
     if (specifier === "@/lib/minute-limits") {
@@ -233,7 +245,7 @@ async function main(): Promise<void> {
     }
     if (specifier === "@/lib/minute-credits") {
       return {
-        reserveMinutesOrCredits: async () => ({ allowed: true, via: "minutes" }),
+        reserveMinutesOrCredits: async () => { minuteReserveCount += 1; return { allowed: true, via: "minutes" }; },
         refundReservation: async () => { refundCount += 1; },
       };
     }
@@ -244,10 +256,17 @@ async function main(): Promise<void> {
       return { QUOTA_EXCEEDED_CODE: "QUOTA_EXCEEDED", quotaUpgradeUserAction: () => null };
     }
     if (specifier === "@/lib/clip-charge") {
-      return { isBurnAlreadyPaid: async () => false, recordChargedClip: async () => undefined };
+      return { isBurnAlreadyPaid: async () => burnAlreadyPaid, recordChargedClip: async () => undefined };
     }
-    if (specifier === "@/lib/broll-rerender") return { rerenderSkipEligible: () => false };
-    if (specifier === "@/lib/mcp/video-job") return { parseVideoJobOutput: () => null };
+    if (specifier === "@/lib/broll-rerender") return brollRerender;
+    if (specifier === "@/lib/mcp/video-job") {
+      return {
+        parseVideoJobOutput: (raw: string | null) => {
+          if (!raw) return null;
+          try { return JSON.parse(raw); } catch { return null; }
+        },
+      };
+    }
     if (specifier === "@/lib/mcp/video-job-funding") {
       return {
         markTransferredVideoJobFundingRefunded: async () => undefined,
@@ -255,16 +274,18 @@ async function main(): Promise<void> {
         VideoJobFundingConfirmationRequiredError,
       };
     }
-    if (specifier === "@/lib/mcp/service-actor") return { resolveServiceVideoJobId: async () => null };
-    // T5: the free re-render budget moved to a leaf module (real one, no imports) and the
-    // MCP must-be-free gate never fires here (no service actor → never consulted).
+    if (specifier === "@/lib/mcp/service-actor") return { resolveServiceVideoJobId: async () => serviceJobId };
+    // T5: the free re-render budget moved to a leaf module (real one, no imports).
     if (specifier === "@/lib/rerender-skip-budget") return rerenderSkipBudget;
     if (specifier === "@/lib/mcp/render-free") {
-      return {
-        MCP_EXPORT_NOT_FREE_CODE: "export_not_free",
-        MCP_RENDER_NOT_FREE_MESSAGE: "not free",
-        videoJobMustBeFree: async () => false,
-      };
+      const renderFreeSource = readFileSync("src/lib/mcp/render-free.ts", "utf8");
+      const compiledRenderFree = ts.transpileModule(renderFreeSource, {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+        fileName: "src/lib/mcp/render-free.ts",
+      }).outputText;
+      const mod = { exports: {} as Record<string, unknown> };
+      new Function("require", "module", "exports", compiledRenderFree)(requireMock, mod, mod.exports);
+      return mod.exports;
     }
     if (specifier === "path") return nodePath;
     if (specifier === "fs") return fsMock;
@@ -395,6 +416,84 @@ async function main(): Promise<void> {
     assert.equal(tooLarge.status, 400);
     assert.equal((await tooLarge.json()).error, "render_config_too_large");
     assert.equal(refundCount, 1, "nothing was reserved for it");
+
+    // Pre-deploy queued or web broll-rerender jobs must never fall through to charging at render time.
+    const sourceConfig = { bgVideos: [{ src: "/api/renders/a.mp4", start: 0, end: 1 }], keywordPopups: [], voiceFile: "/api/renders/voice.mp3", durationInFrames: 30 };
+    videoJobs.set("src-job", {
+      id: "src-job",
+      userId: "route-user",
+      status: "done",
+      inputJson: JSON.stringify({ mode: "script" }),
+      outputJson: JSON.stringify({ videoUrl: "/api/renders/base.mp4", preview: { config: sourceConfig } }),
+    });
+    videoJobs.set("pre-deploy-rerender", {
+      id: "pre-deploy-rerender",
+      userId: "route-user",
+      status: "processing",
+      inputJson: JSON.stringify({ mode: "broll-rerender", sourceJobId: "src-job", windowEdits: [] }),
+      outputJson: null,
+    });
+    videoJobs.set("mcp-rerender", {
+      id: "mcp-rerender",
+      userId: "route-user",
+      status: "processing",
+      inputJson: JSON.stringify({ mode: "broll-rerender", sourceJobId: "src-job", mcpRootJobId: "src-job", mcpMustBeFree: true }),
+      outputJson: null,
+    });
+    const reservesBefore = clipReserveCount + minuteReserveCount;
+    for (let i = 0; i < rerenderSkipBudget.RERENDER_SKIP_RATE_PER_HOUR; i += 1) {
+      rerenderSkipBudget.tryConsumeRerenderRate("route-user");
+    }
+
+    // Budget exhausted: unflagged broll-rerender (e.g. pre-deploy queued) → 409 FREE_RERENDERS_USED, no reserve.
+    burnAlreadyPaid = true;
+    serviceJobId = "pre-deploy-rerender";
+    const overBudget = await POST(new Request("https://example.test/api/videos/render", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fps: 30, rerenderOf: { sourceJobId: "src-job" }, parentJobId: "pre-deploy-rerender", shortVideoConfig: sourceConfig }),
+    }));
+    assert.equal(overBudget.status, 409);
+    assert.deepEqual((await overBudget.json()).error, {
+      code: rerenderSkipBudget.FREE_RERENDERS_USED_CODE,
+      message: rerenderSkipBudget.FREE_RERENDERS_USED_MESSAGE,
+      provider: "heroai",
+      retryable: false,
+    });
+    assert.equal(clipReserveCount + minuteReserveCount, reservesBefore, "over-budget broll-rerender reserves nothing");
+    assert.equal(enqueueCount, 0);
+
+    // Unpaid source: unflagged broll-rerender → 409 RERENDER_NOT_FREE, no reserve.
+    burnAlreadyPaid = false;
+    const unpaid = await POST(new Request("https://example.test/api/videos/render", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fps: 30, rerenderOf: { sourceJobId: "src-job" }, parentJobId: "pre-deploy-rerender", shortVideoConfig: sourceConfig }),
+    }));
+    assert.equal(unpaid.status, 409);
+    assert.deepEqual((await unpaid.json()).error, {
+      code: rerenderSkipBudget.RERENDER_NOT_FREE_CODE,
+      message: rerenderSkipBudget.RERENDER_NOT_FREE_MESSAGE,
+      provider: "heroai",
+      retryable: false,
+    });
+    assert.equal(clipReserveCount + minuteReserveCount, reservesBefore, "unpaid broll-rerender reserves nothing");
+    assert.equal(enqueueCount, 0);
+
+    // MCP broll-rerender keeps its own agent code & message.
+    burnAlreadyPaid = true;
+    serviceJobId = "mcp-rerender";
+    const mcpOver = await POST(new Request("https://example.test/api/videos/render", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fps: 30, rerenderOf: { sourceJobId: "src-job" }, parentJobId: "mcp-rerender", shortVideoConfig: sourceConfig }),
+    }));
+    assert.equal(mcpOver.status, 409);
+    const mcpBody = await mcpOver.json();
+    assert.equal(mcpBody.error?.code, "export_not_free");
+    assert.notEqual(mcpBody.error?.message, rerenderSkipBudget.FREE_RERENDERS_USED_MESSAGE);
+    assert.equal(clipReserveCount + minuteReserveCount, reservesBefore);
+    assert.equal(enqueueCount, 0);
 
     console.log("All broll render route checks passed.");
   } finally {

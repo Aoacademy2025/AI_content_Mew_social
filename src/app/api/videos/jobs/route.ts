@@ -159,7 +159,8 @@ type Body = {
   startedFrom?: unknown;
   // Phase 2 free per-window re-render (mode: "broll-rerender")
   sourceJobId?: unknown; windowEdits?: unknown; brollTransition?: unknown;
-  // Only exactly `true` counts, sent by the detailed editor alone: refuse the re-render rather than take minutes for it.
+  // Optional legacy/detailed-editor client field (kept in the request fingerprint for idempotency);
+  // every `broll-rerender` order through this route is must-be-free on the server regardless.
   mustBeFree?: unknown;
   // Wave 1 backlog: TTS pace / length target, presenter tighten, presenter punch-in zoom
   ttsSpeed?: unknown; targetDurationSec?: unknown;
@@ -369,9 +370,9 @@ export async function POST(req: Request) {
     // ── Phase 2: free per-window b-roll re-render (mode: "broll-rerender") ─────────
     // Reuses the source job's TTS + avatar and only swaps b-roll windows → NOTHING new is
     // fetched or charged, so this SKIPS the API-key guards and the clip-quota reserve. It KEEPS
-    // auth (above), the in-flight cap of 3, and idempotency. The render route's server-trusted
-    // `rerenderOf` skip (not any client flag) is what makes the render itself free; here we only
-    // validate shape + ownership up-front and enqueue. The orchestrator re-checks authoritatively.
+    // auth (above), the in-flight cap of 3, and idempotency. Every order here is `mustBeFree: true`
+    // so over-budget or ineligible re-renders are refused (never charged), both before enqueue and
+    // in the render route's server-trusted `rerenderOf` / `videoJobMustBeFree` defence in depth.
     if (body.mode === "broll-rerender") {
       // Window numbers belong to a specific draft. Never clamp a malformed revision
       // to one that happens to match when applying a split or removal.
@@ -389,7 +390,7 @@ export async function POST(req: Request) {
           brollTransition: body.brollTransition,
           punchZoom: body.punchZoom,
           expectedPendingRevision: num(body.expectedPendingRevision, 0, MAX_PENDING_EDIT_REVISION),
-          mustBeFree: body.mustBeFree === true,
+          mustBeFree: true,
           idempotencyKey,
           idempotencyFingerprint,
         });

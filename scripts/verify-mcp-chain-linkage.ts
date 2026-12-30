@@ -709,7 +709,7 @@ async function main() {
       await refusal(renderFree.assertMcpRenderFree({ userId: freeUser.id, baseVideoUrl: baseUrl })) === null);
 
     const ineligible = await refusal(renderFree.assertMcpRenderFree({
-      userId: freeUser.id, baseVideoUrl: baseUrl, rerender: { sourceConfig: { ...sourceConfig, voiceFile: "" } },
+      userId: freeUser.id, baseVideoUrl: baseUrl, rerender: { sourceConfig: { ...sourceConfig, durationInFrames: 0 } },
     }));
     check("an ineligible rerender config refuses export_not_free", ineligible?.code === "export_not_free"
       && ineligible.reason === "rerender_ineligible", JSON.stringify(ineligible));

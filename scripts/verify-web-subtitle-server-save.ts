@@ -119,6 +119,7 @@ async function serverChecks() {
   const realRequire = createRequire(join(ROOT, "scripts/verify-web-subtitle-server-save.ts"));
   const fromSrc = (path: string) => realRequire(join(ROOT, "src", path));
   const { prisma } = fromSrc("lib/prisma") as typeof import("../src/lib/prisma");
+  const { recordChargedClip } = fromSrc("lib/clip-charge") as typeof import("../src/lib/clip-charge");
   const webDraft = fromSrc("lib/web-subtitle-draft.server") as typeof import("../src/lib/web-subtitle-draft.server");
   const draftLib = fromSrc("lib/mcp/pending-edit-draft") as typeof import("../src/lib/mcp/pending-edit-draft");
   const { enqueueEditorExport, enqueueBrollRerender } = fromSrc("lib/editor-export-enqueue") as typeof import("../src/lib/editor-export-enqueue");
@@ -174,13 +175,15 @@ async function serverChecks() {
     const created = await prisma.editorProject.create({
       data: { userId: "owner", draftJson: options.draft ? JSON.stringify(options.draft) : null },
     });
+    const videoUrl = `/api/renders/base-${seq}.mp4`;
     const base = await prisma.videoJob.create({
       data: {
         userId: "owner", projectId: created.id, type: "create", status: "done",
         inputJson: JSON.stringify({ previewMode: true, ...(options.hold ? { mcpHold: true } : {}) }),
-        outputJson: previewOutput(`/api/renders/base-${seq}.mp4`, options.config),
+        outputJson: previewOutput(videoUrl, options.config),
       },
     });
+    await recordChargedClip("owner", videoUrl, 1);
     await prisma.editorProject.update({ where: { id: created.id }, data: { activeJobId: base.id } });
     return { id: created.id, base };
   }

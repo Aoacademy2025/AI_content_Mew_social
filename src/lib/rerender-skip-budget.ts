@@ -11,7 +11,7 @@
 export const RERENDER_SKIP_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 export const RERENDER_SKIP_RATE_PER_HOUR = 10;
 
-/** The web's detailed editor never pays for putting pictures in: over the budget its job is refused with this. */
+/** Web picture re-renders never spend minutes: over the budget a job is refused with this. */
 export const FREE_RERENDERS_USED_CODE = "free_rerenders_used";
 export const FREE_RERENDERS_USED_MESSAGE = "ใส่ภาพใหม่ครบ 10 ครั้งในชั่วโมงนี้แล้ว ลองใหม่อีกครั้งภายหลัง ภาพที่เลือกไว้ยังอยู่";
 /** And with this when the clip itself has no free re-render: its own render was never paid for, or its sound is another. */
@@ -32,7 +32,8 @@ function recentHits(userId: string, now: number): number[] {
 
 /**
  * Consume one free re-render slot. Call ONLY when a re-render is otherwise valid for the
- * skip — an over-limit re-render returns false and the route falls through to normal charging.
+ * skip — an over-limit re-render returns false (and `broll-rerender` jobs are then refused
+ * by `videoJobMustBeFree` rather than charged).
  */
 export function tryConsumeRerenderRate(userId: string, now: number = Date.now()): boolean {
   const recent = recentHits(userId, now);

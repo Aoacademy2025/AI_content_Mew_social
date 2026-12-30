@@ -439,10 +439,10 @@ export async function POST(req: Request) {
             // the paid source; a forged same-frame config with a swapped voice fails here → charges.
             // ChargedClip existence for (userId, canonical(source videoUrl)) via the shared primitive.
             if (
-              rerenderSkipEligible({ sourceConfig, incomingConfig: shortVideoConfig }) &&
+              rerenderSkipEligible({ sourceConfig, incomingConfig: shortVideoConfig, fromWorker: Boolean(await resolveServiceVideoJobId(userId)) }) &&
               (await isBurnAlreadyPaid(userId, parsed?.videoUrl))
             ) {
-              // Valid — consume a rate slot only now (an over-limit request stays chargeable).
+              // Valid — consume a rate slot only now (an over-limit broll-rerender is refused below).
               rerenderSkipCharge = tryConsumeRerenderRate(userId);
               freeRerendersUsed = !rerenderSkipCharge;
             }
@@ -460,11 +460,11 @@ export async function POST(req: Request) {
     }
 
     // T5 (ADR 0064, G4) defence in depth: a job the MCP edit path enqueued carries
-    // `inputJson.mcpMustBeFree`. It may ride ONLY the two free paths above; if neither applied,
-    // FAIL it here — before any quota check, reservation, funding transfer, supersede or
-    // enqueue — instead of charging. Read only for a service-actor render that is about to
-    // charge, so free renders and every browser request are untouched. The detailed editor's own
-    // re-render carries the same flag and is told whether only the free budget is used up.
+    // `inputJson.mcpMustBeFree`, and every `broll-rerender` job is also must-be-free. It may
+    // ride ONLY the two free paths above; if neither applied, FAIL it here — before any quota
+    // check, reservation, funding transfer, supersede or enqueue — instead of charging. Read
+    // only for a service-actor render that is about to charge, so free renders and every browser
+    // request are untouched. Web B-roll re-renders are told whether only the free budget is used up.
     if (!burnAlreadyPaid && !rerenderSkipCharge) {
       const serviceVideoJobId = await resolveServiceVideoJobId(userId);
       const mustBeFree = serviceVideoJobId && (await videoJobMustBeFree(userId, serviceVideoJobId));
