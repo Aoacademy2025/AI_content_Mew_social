@@ -5,7 +5,7 @@
  * preview mode P4a/P4b) + done/failed placeholder (เฟสแต่งซับเต็มรูปแบบ = P6)
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type Ref } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -261,6 +261,8 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures, clipGoes
   const pendingGeminiRetryRef = useRef<RetryAction | null>(null);
   const confirmingRef = useRef(false); // hard guard vs. double-click before re-render
   const activeProjectIdRef = useRef(p.projectId);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const retrySaveButtonRef = useRef<HTMLButtonElement | null>(null);
   const queryTemplateAppliedRef = useRef(false);
   const mountedRef = useRef(false);
   activeProjectIdRef.current = p.projectId;
@@ -664,6 +666,14 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures, clipGoes
       ? `${missingVoiceIdAlert.message} — เสียง ElevenLabs ต้องใช้คีย์ของคุณเองและมีค่าใช้จ่าย — เสียง Gemini ใช้ได้ทันที ไม่ต้องตั้งค่า`
       : missingVoiceIdAlert.message,
   } : null;
+  const commitProjectTitle = () => {
+    const next = p.projectTitle.trim() || "New Project";
+    if (next !== p.projectTitle) {
+      p.setProjectTitle(next);
+      return true;
+    }
+    return false;
+  };
   return (
     <div
       {...editorDiagnostics}
@@ -880,12 +890,16 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures, clipGoes
               <span style={{ font: `500 13.5px ${font.heading}`, color: color.text }}>ยังไม่มีโปรเจกต์</span>
             ) : (
               <input
+                ref={titleInputRef}
                 aria-label="ชื่อโปรเจกต์"
                 value={p.projectTitle}
-                onChange={(event) => p.setProjectTitle(event.target.value.slice(0, 80))}
-                onBlur={() => {
-                  const trimmed = p.projectTitle.trim();
-                  p.setProjectTitle(trimmed || "New Project");
+                onChange={(event) => {
+                  const next = event.target.value.slice(0, 80);
+                  if (next !== p.projectTitle) p.setProjectTitle(next);
+                }}
+                onBlur={(event) => {
+                  if (event.relatedTarget && event.relatedTarget === retrySaveButtonRef.current) return;
+                  commitProjectTitle();
                 }}
                 className="-mx-1.5 min-w-0 truncate rounded-[6px] border-0 bg-transparent px-1.5 py-0 outline-none transition-colors focus:bg-white/[.06] focus-visible:outline-2 focus-visible:outline-offset-2"
                 style={{ font: `500 13.5px ${font.heading}`, color: color.text }}
@@ -895,8 +909,14 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures, clipGoes
               {emptyProjectState ? <span>ระบบจะสร้างเมื่อมิวกดเริ่ม</span> : (
                 <SaveStatus
                   status={worseSaveStatus(p.saveStatus, subtitleSaveStatus)}
+                  retryButtonRef={retrySaveButtonRef}
+                  onRetryBlur={(event) => {
+                    if (event.relatedTarget && event.relatedTarget === titleInputRef.current) return;
+                    commitProjectTitle();
+                  }}
                   onRetry={() => {
-                    if (p.saveStatus === "error") p.retryProjectSave();
+                    const titleChanged = commitProjectTitle();
+                    if (!titleChanged && p.saveStatus === "error") p.retryProjectSave();
                     if (subtitleSaveStatus === "error") subtitleSave?.retry();
                   }}
                 />
@@ -1322,9 +1342,11 @@ function worseSaveStatus(project: SaveStatusValue, subtitles: SaveStatusValue = 
 
 /** Autosave hint in the topbar subline — reflects useV2Project's debounced persist and the
  *  subtitle save. */
-function SaveStatus({ status, onRetry }: {
+function SaveStatus({ status, onRetry, retryButtonRef, onRetryBlur }: {
   status: SaveStatusValue;
   onRetry: () => void;
+  retryButtonRef?: Ref<HTMLButtonElement>;
+  onRetryBlur?: (event: FocusEvent<HTMLButtonElement>) => void;
 }) {
   if (status === "saving") {
     return <span>กำลังบันทึก…</span>;
@@ -1342,8 +1364,16 @@ function SaveStatus({ status, onRetry }: {
       <span className="inline-flex items-center gap-1.5" style={{ color: color.danger }}>
         ยังไม่ได้บันทึก
         <button
+          ref={retryButtonRef}
           type="button"
+          onMouseDown={(event) => {
+            event.preventDefault();
+          }}
+          onBlur={onRetryBlur}
           onClick={onRetry}
+          onKeyDown={(event) => {
+            if (event.key === " ") event.stopPropagation();
+          }}
           style={{ color: color.link, background: "none", border: "none", padding: 0, cursor: "pointer" }}
         >
           ลองใหม่
