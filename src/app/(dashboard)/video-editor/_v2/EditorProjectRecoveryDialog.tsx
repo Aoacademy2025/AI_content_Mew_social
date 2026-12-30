@@ -151,7 +151,7 @@ export function EditorProjectRecoveryDialog(props: {
             </div>
           ) : recovery.status === "load-error" ? (
             <>
-              {!isNotFound || recovery.message !== title ? (
+              {!isNotFound ? (
                 <div
                   role="alert"
                   className="mt-6 rounded-[10px] border px-4 py-3 text-sm leading-6"

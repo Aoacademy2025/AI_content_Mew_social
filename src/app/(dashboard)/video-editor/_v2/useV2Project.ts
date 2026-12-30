@@ -144,11 +144,8 @@ function replaceResumeWithProjectId(projectId: string): void {
     url.searchParams.delete("resume");
     url.searchParams.set("projectId", projectId);
     const query = url.searchParams.toString();
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${url.pathname}${query ? `?${query}` : ""}${url.hash}`,
-    );
+    // Not with the state of the entry: Next would take that for its own change and keep the old address in mind.
+    window.history.replaceState({}, "", `${url.pathname}${query ? `?${query}` : ""}${url.hash}`);
   } catch {}
 }
 
