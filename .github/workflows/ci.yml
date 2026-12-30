@@ -3,16 +3,79 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: &documents
+      - "docs/**"
+      - "README.md"
+      - "CLAUDE.md"
+      - "AGENTS.md"
+      - "CONTEXT.md"
   push:
     branches: [main]
+    paths-ignore: *documents
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     name: Build
+    if: &needed >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
+      (github.event_name == 'push' &&
+       !contains(github.event.head_commit.message || '', '(#') &&
+       !startsWith(github.event.head_commit.message || '', 'Merge pull request #'))
     # Pinned: ubuntu-latest moved to 26.04 (ffmpeg 8.0) in Nov 2026 and the G24
     # "normalized frames equal the auto-detect path" checks fail there. 24.04 ships
     # ffmpeg 6.1, the version these checks were written against.
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Build-time only — no real secrets needed. Stripe/AI keys are looked up at runtime,
+      # and prisma generate doesn't connect to the DB (a dummy URL is enough).
+      DATABASE_URL: "file:./ci.db"
+      NEXT_DISABLE_ESLINT: "1"
+      CI: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Cache Next.js build cache
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**', 'next.config.*') }}
+          restore-keys: |
+            next-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-
+            next-build-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build
+        run: npm run build
+
+
+  verify-core-a:
+    name: Verify core (1/2)
+    if: *needed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     env:
       # Build-time only — no real secrets needed. Stripe/AI keys are looked up at runtime,
       # and prisma generate doesn't connect to the DB (a dummy URL is enough).
@@ -433,6 +496,34 @@ jobs:
       - name: Verify Hero Script launch, payment, rollout, and guidance
         run: npm run verify:hero-script-launch
 
+
+  verify-core-b:
+    name: Verify core & browser (2/2)
+    if: *needed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      # Build-time only — no real secrets needed. Stripe/AI keys are looked up at runtime,
+      # and prisma generate doesn't connect to the DB (a dummy URL is enough).
+      DATABASE_URL: "file:./ci.db"
+      NEXT_DISABLE_ESLINT: "1"
+      CI: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
       - name: Verify the new look's switch, menu and frame (redesign step 2)
         run: npm run verify:studio-look && npm run verify:studio-look-browser
 
@@ -594,6 +685,34 @@ jobs:
       - name: Verify compound AI auto-review, safety guard, and dynamic word-break wiring
         run: npm run verify:compound-auto-review
 
+
+  verify-ffmpeg:
+    name: Verify media & ffmpeg
+    if: *needed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      # Build-time only — no real secrets needed. Stripe/AI keys are looked up at runtime,
+      # and prisma generate doesn't connect to the DB (a dummy URL is enough).
+      DATABASE_URL: "file:./ci.db"
+      NEXT_DISABLE_ESLINT: "1"
+      CI: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
       # Once /usr/bin/ffmpeg exists, getFfmpegPath() prefers it
       # over the bundled @ffmpeg-installer binary, so earlier steps keep their ffmpeg.
       - name: Verify ffmpeg/ffprobe read user media with a file-only protocol and pinned demuxer (G24)
@@ -640,11 +759,10 @@ jobs:
       - name: Verify edited voice fallback, cancellation and progress
         run: npm run verify:voice-loudness-fallback
 
-      - name: Build
-        run: npm run build
 
   # The inner pages of the new look (redesign step 5), beside "Build" for the same reason as "Clip pages" below.
   inner-pages:
+    if: *needed
     name: Inner pages
     # Pinned like "Build".
     runs-on: ubuntu-24.04
@@ -739,6 +857,7 @@ jobs:
   # Beside "Build", so that a run does not get longer by these checks. Both must be green: deploy.sh asks for every
   # check of the commit. Chrome comes with `npm ci`, as for the browser checks of "Build"; none of these needs ffmpeg.
   clip-pages:
+    if: *needed
     name: Clip pages
     # Pinned like "Build".
     runs-on: ubuntu-24.04
@@ -804,6 +923,7 @@ jobs:
   # The detailed editor (`STUDIO_NEW_EDITOR`), in two jobs beside each other for the same reason as "Clip pages".
   # Production runs Ubuntu 22.04 with ffmpeg 4.4.2, the other jobs 6.1. An option only the newer one has fails there first.
   production-ffmpeg:
+    if: *needed
     name: Export with the ffmpeg of production
     runs-on: ubuntu-22.04
     env:
@@ -854,6 +974,7 @@ jobs:
         run: npm run verify:broll-movement
 
   timeline-parts:
+    if: *needed
     name: Timeline editor, parts
     # Pinned like "Build".
     runs-on: ubuntu-24.04
@@ -914,6 +1035,7 @@ jobs:
         run: npm run verify:timeline-tools-browser
 
   timeline-whole:
+    if: *needed
     name: Timeline editor, whole
     # Pinned like "Build".
     runs-on: ubuntu-24.04
