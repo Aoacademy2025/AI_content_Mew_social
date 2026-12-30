@@ -140,6 +140,53 @@ export type BillingReceiptJobRow = {
   reservationRefundPending: boolean;
 };
 
+const BILLING_RECEIPT_JOB_SELECT = {
+  id: true,
+  userId: true,
+  type: true,
+  status: true,
+  inputJson: true,
+  idempotencyKey: true,
+  projectId: true,
+  budgetQuoteId: true,
+  fundingState: true,
+  fundedCreditsSpent: true,
+  fundedMeteredMinutes: true,
+  reservationRefundPending: true,
+} as const;
+
+const BILLING_RECEIPT_QUOTE_SELECT = {
+  id: true,
+  parentQuoteId: true,
+  status: true,
+  approvedAt: true,
+  source: true,
+  imageCountCeiling: true,
+  imageCreditCeiling: true,
+  renderCreditCeiling: true,
+  includedRenderMinutes: true,
+  totalHeroCreditCeiling: true,
+  pricingJson: true,
+  receiptJson: true,
+} as const;
+
+const BILLING_RECEIPT_IMAGE_SELECT = {
+  id: true,
+  fundingSource: true,
+  chargeState: true,
+  allowanceUnits: true,
+  creditCost: true,
+} as const;
+
+const BILLING_RECEIPT_RENDER_SELECT = {
+  id: true,
+  parentJobId: true,
+  status: true,
+  reservedQuota: true,
+  reservedMinutes: true,
+  creditsSpent: true,
+} as const;
+
 /** Current money, not the cached output receipt. The legacy render receipt above remains
  * the release invariant. This owner-scoped read also works before delivery and after failure.
  * Every component is read in one database snapshot; reservations are already wallet debits. */
@@ -150,7 +197,7 @@ export async function getVideoJobCostReceipt(input: {
 }) {
   const requested = input.requestedRow && input.requestedRow.id === input.videoJobId && input.requestedRow.userId === input.userId
     ? input.requestedRow
-    : await prisma.videoJob.findFirst({ where: { id: input.videoJobId, userId: input.userId } });
+    : await prisma.videoJob.findFirst({ where: { id: input.videoJobId, userId: input.userId }, select: BILLING_RECEIPT_JOB_SELECT });
   if (!requested) return null;
   const requestedInput = storedObject(requested.inputJson);
   const mayBeChildJob =
@@ -158,14 +205,14 @@ export async function getVideoJobCostReceipt(input: {
     typeof requestedInput.mcpRootJobId === "string" ||
     typeof requestedInput.sourceJobId === "string";
   const quote = requested.budgetQuoteId && mayBeChildJob
-    ? await prisma.mcpVideoQuote.findFirst({ where: { id: requested.budgetQuoteId, userId: input.userId, status: "consumed" } })
+    ? await prisma.mcpVideoQuote.findFirst({ where: { id: requested.budgetQuoteId, userId: input.userId, status: "consumed" }, select: { rootJobId: true } })
     : null;
   const hintedRoot = quote?.rootJobId ?? requestedInput.mcpRootJobId ??
     (requested.idempotencyKey === `mcp-chain:${requestedInput.sourceJobId}` ? requestedInput.sourceJobId : null);
   const linkedRoot = typeof hintedRoot === "string"
     ? (hintedRoot === requested.id
         ? requested
-        : await prisma.videoJob.findFirst({ where: { id: hintedRoot, userId: input.userId } }))
+        : await prisma.videoJob.findFirst({ where: { id: hintedRoot, userId: input.userId }, select: BILLING_RECEIPT_JOB_SELECT }))
     : null;
   const root = linkedRoot && (quote || requested.idempotencyKey === `mcp-chain:${linkedRoot.id}` ||
     (requested.projectId && requested.projectId === linkedRoot.projectId)) ? linkedRoot : requested;
@@ -175,11 +222,12 @@ export async function getVideoJobCostReceipt(input: {
       ...(root.budgetQuoteId ? [{ budgetQuoteId: root.budgetQuoteId }] : []),
       ...(root.projectId ? [{ projectId: root.projectId }] : []),
       { idempotencyKey: `mcp-chain:${root.id}` },
-    ] } }),
+    ] }, select: BILLING_RECEIPT_JOB_SELECT }),
     root.budgetQuoteId
       ? prisma.mcpVideoQuote.findMany({
           where: { userId: input.userId, rootJobId: root.id, status: "consumed", OR: [{ id: root.budgetQuoteId }, { parentQuoteId: root.budgetQuoteId }] },
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          select: BILLING_RECEIPT_QUOTE_SELECT,
         })
       : Promise.resolve([]),
   ]);
@@ -196,9 +244,9 @@ export async function getVideoJobCostReceipt(input: {
     prisma.aiGenerationJob.findMany({ where: { userId: input.userId, kind: "image", OR: [
       ...(quoteIds.length ? [{ budgetQuoteId: { in: quoteIds } }] : []),
       ...ids.map(id => ({ idempotencyKey: { startsWith: `video:${id}:` } })),
-    ] } }),
-    prisma.renderJob.findMany({ where: { userId: input.userId, parentJobId: { in: ids } } }),
-    prisma.creditBalance.findUnique({ where: { userId: input.userId } }),
+    ] }, select: BILLING_RECEIPT_IMAGE_SELECT }),
+    prisma.renderJob.findMany({ where: { userId: input.userId, parentJobId: { in: ids } }, select: BILLING_RECEIPT_RENDER_SELECT }),
+    prisma.creditBalance.findUnique({ where: { userId: input.userId }, select: { granted: true, purchased: true } }),
     prisma.promotionalCreditGrant.aggregate({ where: { userId: input.userId, expiresAt: { gt: new Date() }, remainingAmount: { gt: 0 } }, _sum: { remainingAmount: true } }),
   ]);
   const needsRefundLookup =
