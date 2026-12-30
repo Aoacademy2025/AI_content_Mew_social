@@ -383,7 +383,8 @@ check("two exports keep the selected card, time and undo/redo history, even whil
   await redo(page);
   await redo(page);
   assert.deepEqual((await texts(page)).slice(0, 2), ["แมวตัวแรก", "แมวตัวถัดไป"]);
-  assert.equal(await act(page, m => m.exporting.state.step), "ready", "redo restores exactly what was exported");
+  // Redo restores exactly what was exported.
+  await step(page, "ready");
   await charged(clip);
   await close();
 });
@@ -400,11 +401,16 @@ check("progress in the closed button and reopened box, reloading during a job an
   await studio.prisma.videoJob.update({ where: { id: job.id }, data: { progress: 41 } });
   await again();
   await until(page, () => window.model.exporting.state.step === "making" && window.model.exporting.state.percent === 41);
-  await page.evaluate(() => { window.models.clear(); window.models.add(window.model); });
   const polls = () => requests.filter((r) => r.path.endsWith("/" + job.id)).length;
-  const before = polls();
-  for (let i = 0; i < 80 && polls() < before + 3; i++) await new Promise((resolve) => setTimeout(resolve, 100));
-  assert.ok(polls() >= before + 3);
+  const polled = async (times: number) => {
+    const before = polls();
+    for (let i = 0; i < 80 && polls() < before + times; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.ok(polls() >= before + times);
+  };
+  // By then the page has worked out whether the file still is this clip.
+  await polled(1);
+  await page.evaluate(() => { window.models.clear(); window.models.add(window.model); });
+  await polled(3);
   assert.equal(await page.evaluate(() => new Set([...window.models].map((m) => m.exporting)).size), 1);
   await start(page);
   await open(page);
@@ -414,13 +420,13 @@ check("progress in the closed button and reopened box, reloading during a job an
   clip.go();
   await step(page, "ready");
   await until(page, () => window.model.exporting.handedOver);
-  assert.match(await words(page), /เริ่มดาวน์โหลดแล้ว/);
+  await until(page, (box) => document.querySelector<HTMLElement>(box)?.innerText.includes("เริ่มดาวน์โหลดแล้ว") ?? false, file);
   assert.equal((await downloads(page)).length, 1);
   await again();
   await until(page, () => window.clip.latestFile?.state === "ready");
   await open(page);
+  await step(page, "ready");
   await land(page);
-  assert.equal(await act(page, (m) => m.exporting.state.step), "ready");
   assert.equal(await page.$eval(".te-file h2", (heading) => heading.textContent), "ไฟล์พร้อมแล้ว");
   assert.equal((await downloads(page)).length, 1);
   assert.equal(jobs(requests).length, 1);
