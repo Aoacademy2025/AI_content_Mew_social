@@ -906,7 +906,7 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures, clipGoes
               />
             )}
             <div className="hidden items-center gap-1.5 lg:flex" style={{ fontSize: 10.5, color: color.textFaint }}>
-              {emptyProjectState ? <span>ระบบจะสร้างเมื่อมิวกดเริ่ม</span> : (
+              {emptyProjectState ? <span>ระบบจะสร้างเมื่อคุณกดเริ่ม</span> : (
                 <SaveStatus
                   status={worseSaveStatus(p.saveStatus, subtitleSaveStatus)}
                   retryButtonRef={retrySaveButtonRef}
@@ -1318,7 +1318,7 @@ function EmptyProjectView({ onCreate }: { onCreate: () => void }) {
           ไม่มีโปรเจกต์ค้างอยู่แล้ว
         </h1>
         <p className="mt-4 max-w-[500px] text-sm leading-7" style={{ color: color.textSecondary }}>
-          โปรเจกต์ที่นำออกจะไม่เด้งกลับมาในรายการ และระบบจะยังไม่สร้าง New Project จนกว่ามิวจะพร้อมเริ่มงานถัดไป
+          โปรเจกต์ที่นำออกจะไม่เด้งกลับมาในรายการ และระบบจะยังไม่สร้างโปรเจกต์ใหม่ จนกว่าคุณจะพร้อมเริ่มงานถัดไป
         </p>
         <div className="mt-8 flex flex-wrap items-center gap-4">
           <BtnPrimary onClick={onCreate} style={{ minHeight: 46 }}>
