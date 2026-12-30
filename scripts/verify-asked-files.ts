@@ -124,6 +124,26 @@ const checks: [string, () => void][] = [
     for (const ms of [1, 999, 18_699, 599_999]) assert.equal(startMsOf(new URL(clipEditHref("a", ms), "http://x").searchParams.get("t")), ms, "there and back");
     assert.equal(clipDay("2026-12-25T17:30:00Z"), "26 ธ.ค.", "the day in Thailand");
   }],
+  ["optional receipt fingerprint: kept across late sign-in, cleared on hand-over, rejected when malformed", () => {
+    const valid = "a".repeat(64);
+    const other = "0123456789abcdef".repeat(4);
+    rememberAsked("ann", { jobId: "job-1", projectId: "clip-1", fingerprint: valid });
+    assert.deepEqual(askedFiles("ann"), [{ jobId: "job-1", projectId: "clip-1", state: "asked", at: START, fingerprint: valid }]);
+    rememberAsked(undefined, { jobId: "job-2", projectId: "clip-1", fingerprint: other });
+    assert.equal(askedFiles("ann").find(({ jobId }) => jobId === "job-2")?.fingerprint, other, "survives late Clerk sign-in");
+    rememberAsked("ann", { jobId: "job-3", projectId: "clip-1", fingerprint: "not-a-sha256" });
+    assert.deepEqual(askedFiles("ann").find(({ jobId }) => jobId === "job-3"), { jobId: "job-3", projectId: "clip-1", state: "asked", at: START });
+    rememberHanded("ann", { jobId: "job-1", projectId: "clip-1" });
+    assert.deepEqual(askedFiles("ann").find(({ jobId }) => jobId === "job-1"), { jobId: "job-1", projectId: "clip-1", state: "handed", at: START });
+    const [key] = storage.kept.keys();
+    storage.setItem(key, JSON.stringify([
+      { jobId: "bad-fp", projectId: "clip-1", state: "asked", at: START, fingerprint: "short" },
+      { jobId: "bad-type", projectId: "clip-1", state: "asked", at: START, fingerprint: 42 },
+      { jobId: "legacy", projectId: "clip-1", state: "asked", at: START },
+      { jobId: "good", projectId: "clip-1", state: "asked", at: START, fingerprint: valid },
+    ]));
+    assert.deepEqual(askedFiles("ann").map(({ jobId, fingerprint }) => [jobId, fingerprint]), [["legacy", undefined], ["good", valid]]);
+  }],
 ];
 
 let failed = 0;

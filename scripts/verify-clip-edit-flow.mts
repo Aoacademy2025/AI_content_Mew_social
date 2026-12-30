@@ -1602,6 +1602,57 @@ check("the page is opened while a file is made: the words of the person are ther
   await close();
 });
 
+check("edited while a file is made, then reloaded: the older file is never handed over, and one press makes the new one", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, again, close } = await visit(clip);
+  clip.rest();
+  await download(page);
+  await fileState(page, "making");
+  // Change words, headline, logo, music and picture while the first export is still running.
+  await write(page, 1, "หมาตื่นแล้ว");
+  await press(page, "[data-tool=headline]");
+  await type(page, ".ed-panel textarea", "พาดหัวใหม่หลังสั่ง");
+  await press(page, "[data-tool=logo]");
+  await give(page, ".tl-file input");
+  await until(page, () => document.querySelector(".cl-layers img:not([data-staged-broll-preview])") !== null);
+  await choice(page, "top-left");
+  await loudMusic(page);
+  await pictures(page, 2);
+  await another(page, 2, () => page.click("[aria-label='stock news']"));
+  const picked = await pictureOf(page, 2);
+  await saved(page);
+  const wanted = await shown(page);
+
+  // Reload while the older export is still making: must show ordinary ready button, never making or started.
+  await again();
+  await fileState(page, "ready");
+  assert.deepEqual(await files(page), [], "older export is not handed over while making");
+  // Let the older export finish, then reload again: still never handed over or called started.
+  clip.go();
+  for (const end = Date.now() + timeout; clip.burns().length < 1 && Date.now() < end;) await land(page);
+  assert.equal(clip.burns().length, 1);
+  await again();
+  await fileState(page, "ready");
+  assert.deepEqual(await files(page), [], "older export is never handed over after finishing");
+
+  // Also check on the finished-clip page after a reload: same ordinary button, no stale download.
+  await goTo(page, `/clip/${clip.id}`);
+  await page.waitForSelector("[data-clip-page=finished][data-clip-state=ready]", { timeout });
+  await fileState(page, "ready");
+  assert.deepEqual(await files(page), [], "finished-clip page never hands over the older file either");
+
+  // Back on the edit page, one press puts the picture in and makes the file of what is on screen.
+  await goTo(page, `/clip/${clip.id}/edit`);
+  await ready(page);
+  await download(page);
+  await fileState(page, "started");
+  assert.equal((await files(page)).length, 1);
+  assert.equal(clip.burns().length, 2);
+  const newest = await inTheFile(clip);
+  assert.deepEqual([newest.rows, newest.pictures[2], newest.headline, newest.logo, newest.music], [wanted.rows, picked, "พาดหัวใหม่หลังสั่ง", "top-left", LOUD]);
+  await close();
+});
+
 check("download without a change, and a second time: the file is told what is on screen, and is made once", async () => {
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip);
