@@ -478,6 +478,52 @@ export async function assertEditorProjectOwner(userId: string, projectId: string
   return project.id;
 }
 
+const MAX_RERENDER_LINEAGE_HOPS = 64;
+
+/**
+ * Job ids that `activeJobId` derives from solely through completed web
+ * `broll-rerender` hops on this user's same project (never MCP agent jobs,
+ * never a fresh Step-1/2 regeneration, never another project or user).
+ * Used on bootstrap to prove that a browser recovery journal written on an
+ * earlier film of this same clip belongs to the current `activeJobId`.
+ */
+export async function activeJobRerenderAncestors(
+  userId: string,
+  projectId: string,
+  activeJobId: string,
+): Promise<string[]> {
+  const ancestors: string[] = [];
+  const visited = new Set<string>();
+  let currentId = activeJobId;
+
+  for (let hop = 0; hop <= MAX_RERENDER_LINEAGE_HOPS; hop += 1) {
+    if (visited.has(currentId)) break;
+    visited.add(currentId);
+    const job = await prisma.videoJob.findFirst({
+      where: { id: currentId, userId, projectId, type: "create", status: "done" },
+      select: { inputJson: true },
+    });
+    if (!job) break;
+    if (hop > 0) ancestors.push(currentId);
+    if (hop === MAX_RERENDER_LINEAGE_HOPS) break;
+    let parsed: { mode?: unknown; sourceJobId?: unknown; mcpRootJobId?: unknown } | null = null;
+    try {
+      parsed = JSON.parse(job.inputJson);
+    } catch {
+      break;
+    }
+    if (
+      !parsed
+      || parsed.mode !== "broll-rerender"
+      || typeof parsed.sourceJobId !== "string"
+      || !parsed.sourceJobId.trim()
+      || parsed.mcpRootJobId !== undefined
+    ) break;
+    currentId = parsed.sourceJobId.trim();
+  }
+  return ancestors;
+}
+
 /** Keep durable Export pinned to the latest preview the project has accepted.
  * Legacy projects without an active preview remain exportable, but once an
  * activeJobId exists an older preview must never be allowed to overwrite it —
