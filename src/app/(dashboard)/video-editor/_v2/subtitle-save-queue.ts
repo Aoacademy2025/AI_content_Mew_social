@@ -131,8 +131,6 @@ export function createSubtitleSaveQueue(options: {
   let conflictRevision: number | null = null;
   /** The render the editor has open (null = not told yet). */
   let openJobId: string | null = null;
-  /** Bumped when `drop()` abandons waiting/in-flight saves (e.g. adopting the server version). */
-  let generation = 0;
   let lastSaved: { baseJobId: string; revision: number; state: SubtitleDraftState; withheld: boolean } | null = null;
   let failing = false;
   let closed = false;
@@ -284,16 +282,11 @@ export function createSubtitleSaveQueue(options: {
   }
 
   async function send(item: SubtitleSaveItem, expectedRevision: number | null) {
-    const sendGeneration = generation;
     const { baseJobId, state } = item;
     const { sent, left } = additionsOf(item);
     const outcome = await options.transport({ baseJobId, expectedRevision, state, ...(sent ? { additions: sent } : {}) }, { keepalive: false })
       .then(outcomeOf, (): Outcome => ({ kind: "retry", unsure: true, waiting: false }));
     sending = null;
-    if (sendGeneration !== generation) {
-      pump();
-      return;
-    }
     if (openJobId !== null && baseJobId !== openJobId) {
       // The answer is about a render that is no longer open.
       pump();
@@ -406,18 +399,8 @@ export function createSubtitleSaveQueue(options: {
     pending = null;
     withheld = null;
     if (stopped === "conflict" || stopped === "refused") stopped = null;
-    if (!current) {
-      generation += 1;
-      unanswered = null;
-      clearTimer();
-      due = false;
-      retries = 0;
-      failing = false;
-      pump();
-      return;
-    }
     if (sending || unanswered) {
-      push(current);
+      if (current) push(current);
       return;
     }
     clearTimer();

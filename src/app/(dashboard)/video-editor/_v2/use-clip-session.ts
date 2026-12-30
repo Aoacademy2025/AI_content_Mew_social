@@ -72,12 +72,6 @@ function useSessionOfEditor(options?: EditorOptions) {
   useEffect(() => {
     if (exportEnded) void reloadPendingEdit();
   }, [exportEnded, reloadPendingEdit]);
-  const inProjectConflict = p.recovery.status === "conflict";
-  useEffect(() => {
-    if (!inProjectConflict || !draft.subtitleSave) return;
-    draft.subtitleSave.pause(PROJECT_CONFLICT);
-    return () => { draft.subtitleSave?.resume(PROJECT_CONFLICT); };
-  }, [draft.subtitleSave, inProjectConflict]);
 
   const postPhaseProjectProps = {
     ...editorPropsOf(p, draft, job.jobId, options?.savePictures),
@@ -151,8 +145,6 @@ const SAVE_AGAIN_MS = [3_000, 10_000, 30_000];
 
 /** Holds the saves while the draft is read again. */
 const READING = {};
-/** Holds subtitle saves in the ordinary editor while two versions of the project wait for an answer. */
-const PROJECT_CONFLICT = {};
 /** Holds every save of a project that was taken away. */
 const GONE = {};
 

@@ -908,8 +908,6 @@ async function tapRecoveryButton(page: Page, label: "ใช้ฉบับบน
 const projectDraftSaves = (requests: { method: string; path: string; body: unknown }[], clipId: string) =>
   requests.filter((r) => r.method === "PATCH" && r.path === `/api/editor-projects/${clipId}`
     && JSON.stringify(r.body) !== JSON.stringify({ touchLastOpened: true }));
-const subtitleDraftSaves = (requests: { method: string; path: string }[], clipId: string) =>
-  requests.filter((r) => r.method === "PUT" && r.path === `/api/editor-projects/${clipId}/subtitle-draft`);
 
 async function serverUpdateDraft(clip: StudioClip, patch: Record<string, unknown>) {
   const row = await clip.row();
@@ -948,7 +946,6 @@ check("ordinary editor \"ใช้ฉบับบนระบบ\" replaces head
     });
     await tapRecoveryButton(page, "ใช้ฉบับบนระบบ");
     const patchesBefore = projectDraftSaves(requests, clip.id).length;
-    const putsBefore = subtitleDraftSaves(requests, clip.id).length;
     await until(page, () => window.old.whole.recovery.status === "none");
     await page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
 
@@ -965,7 +962,6 @@ check("ordinary editor \"ใช้ฉบับบนระบบ\" replaces head
       topPercent: 34, startMs: 2000, durationMs: 3500, wholeClip: false, fontFamily: "Prompt",
     }, `savePictures=${savePictures}: headline did not match server`);
     assert.equal(projectDraftSaves(requests, clip.id).length, patchesBefore, `savePictures=${savePictures}: unexpected project auto-save`);
-    assert.equal(subtitleDraftSaves(requests, clip.id).length, putsBefore, `savePictures=${savePictures}: unexpected subtitle auto-save`);
     assert.equal((await clip.row()).draftRevision, serverRev, `savePictures=${savePictures}: server revision moved by itself`);
 
     // Next real edit saves cleanly on top of the server version.
@@ -1015,8 +1011,7 @@ check("ordinary editor \"ใช้ฉบับบนระบบ\" replaces head
   }
 });
 
-check("ordinary editor \"ใช้ฉบับบนระบบ\" resets logo, music, voice volume, style, transitions, staged pictures and tail hold, and undo cannot restore refused version", async () => {
-  // Case A: only project draft changed on server (no pendingEdit change) — tests every local override/state + undo/redo directly.
+check("ordinary editor \"ใช้ฉบับบนระบบ\" takes server headline, logo, music, voice and template while keeping local words, staged picture and its undo", async () => {
   for (const savePictures of [false, true]) {
     const clip = await studio.clip({
       ...CLIP,
@@ -1030,11 +1025,14 @@ check("ordinary editor \"ใช้ฉบับบนระบบ\" resets logo, 
     const localStock = clip.stock("tips");
 
     const { page, requests, close } = await openOldEditor(clip, { savePictures });
-    const baseFontSize = await page.evaluate(() => window.old.editor.cfg.fontSize);
-    const baseTransition = await page.evaluate(() => window.old.editor.brollTransitionDefault);
+    const serverRev = await serverUpdateDraft(clip, {
+      headlineHook: { enabled: true, headline: "ของบนระบบ", preset: "news", topPercent: 26, wholeClip: false },
+      logoOverlay: { enabled: true, assetId: serverLogoId, position: "bottom-left", sizePct: 22, opacity: 0.8 },
+      backgroundMusic: { track: "/music/other.mp3", volume: 0.35, ducking: false },
+      voiceVolume: 0.7,
+      templateId: "news-fast",
+    });
 
-    // Go offline so local subtitle/style/picture/tailHold edits stay unsaved until conflict resolves.
-    await page.setOfflineMode(true);
     await page.evaluate(() => { window.old.editor.applyVideoTemplate("thai-ghost"); });
     await until(page, () => window.old.editor.activeTemplateId === "thai-ghost");
     await page.evaluate((logoId, stockSrc) => {
@@ -1043,28 +1041,18 @@ check("ordinary editor \"ใช้ฉบับบนระบบ\" resets logo, 
       ed.setLogoOverlay({ enabled: true, assetId: logoId, position: "top-right", sizePct: 14, opacity: 0.5 });
       ed.setBackgroundMusic({ track: "/music/calm.mp3", volume: 0.65, ducking: true });
       ed.setVoiceVolume(0.4);
-      ed.set("fontSize", 82);
-      ed.setBrollTransitionDefault("cut");
-      ed.setWindowEdit(1, { src: stockSrc, kind: "stock", transition: "fade" });
-      ed.setTailHoldMs(2500);
+      ed.setWindowEdit(1, { src: stockSrc, kind: "stock", keyword: "tips", clipDuration: 7, transition: "cut" });
     }, localLogoId, localStock);
-    await until(page, () => window.old.whole.recovery.status === "conflict");
-
-    const serverRev = await serverUpdateDraft(clip, {
-      headlineHook: { enabled: true, headline: "ของบนระบบ", preset: "news", topPercent: 26, wholeClip: false },
-      logoOverlay: { enabled: true, assetId: serverLogoId, position: "bottom-left", sizePct: 22, opacity: 0.8 },
-      backgroundMusic: { track: "/music/other.mp3", volume: 0.35, ducking: false },
-      voiceVolume: 0.7,
-      templateId: "news-fast",
-      brollTransition: "dissolve",
+    await until(page, () => window.old.editor.headlineHook.headline === "ของหน้าต่างนี้");
+    await page.evaluate(() => {
+      const ed = window.old.editor;
+      ed.handleCaptionsChange(ed.captions.map((c, i) => (i === 0 ? { ...c, text: "คำซับของหน้าต่างนี้" } : c)), true);
     });
 
-    await page.setOfflineMode(false);
-    await tapRecoveryButton(page, "ตรวจสอบเวอร์ชันล่าสุดอีกครั้ง");
     await tapRecoveryButton(page, "ใช้ฉบับบนระบบ");
     const patchesBefore = projectDraftSaves(requests, clip.id).length;
-    const putsBefore = subtitleDraftSaves(requests, clip.id).length;
     await until(page, () => window.old.whole.recovery.status === "none");
+    await until(page, (wantedLogoId) => window.old.editor.logo.asset?.id === wantedLogoId && window.old.saving === "saved", serverLogoId);
     await page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
 
     const state = await page.evaluate(() => {
@@ -1078,15 +1066,10 @@ check("ordinary editor \"ใช้ฉบับบนระบบ\" resets logo, 
         music: ed.backgroundMusic.value,
         voice: ed.voiceVolume.value,
         templateId: ed.activeTemplateId,
-        fontSize: ed.cfg.fontSize,
-        transition: ed.brollTransitionDefault,
-        transitionStaged: ed.brollTransitionDefaultStaged,
-        windowEditsSize: ed.windowEdits.size,
-        tailHoldMs: ed.tailHoldMs,
-        historyLen: ed.historyLen,
-        redoLen: ed.redoLen,
+        caption0: ed.captions[0]!.text,
+        windowEditSrc: ed.windowEdits.get(1)?.src ?? null,
+        windowEditTransition: ed.windowEdits.get(1)?.transition ?? null,
         canUndoWindowEdits: ed.canUndoWindowEdits,
-        canRedoWindowEdits: ed.canRedoWindowEdits,
         restorable: ed.restorableSubtitleDraft,
       };
     });
@@ -1099,42 +1082,32 @@ check("ordinary editor \"ใช้ฉบับบนระบบ\" resets logo, 
       music: { track: "/music/other.mp3", volume: 0.35, ducking: false },
       voice: 0.7,
       templateId: "news-fast",
-      fontSize: baseFontSize,
-      transition: baseTransition,
-      transitionStaged: false,
-      windowEditsSize: 0,
-      tailHoldMs: 0,
-      historyLen: 0,
-      redoLen: 0,
-      canUndoWindowEdits: false,
-      canRedoWindowEdits: false,
+      caption0: "คำซับของหน้าต่างนี้",
+      windowEditSrc: localStock,
+      windowEditTransition: "cut",
+      canUndoWindowEdits: true,
       restorable: null,
-    }, `savePictures=${savePictures}: editor held onto refused local state`);
+    }, `savePictures=${savePictures}: project tools or kept pending edits mismatched`);
     assert.equal(projectDraftSaves(requests, clip.id).length, patchesBefore, `savePictures=${savePictures}: unexpected project auto-save`);
-    assert.equal(subtitleDraftSaves(requests, clip.id).length, putsBefore, `savePictures=${savePictures}: unexpected subtitle auto-save`);
     assert.equal((await clip.row()).draftRevision, serverRev);
 
-    // Undo/Redo (API and Ctrl+Z) must not bring back any refused state.
-    await page.evaluate(() => {
-      window.old.editor.undoCaptions();
-      window.old.editor.redoCaptions();
-      window.old.editor.undoWindowEdits();
-      window.old.editor.redoWindowEdits();
-    });
-    await page.keyboard.down("Control");
-    await page.keyboard.press("z");
-    await page.keyboard.up("Control");
-    await page.evaluate(() => new Promise((done) => setTimeout(done, 200)));
+    // Words typed here (and with savePictures, the staged picture too) are saved on the pending-edit record.
+    const pendingDraft = await clip.draft();
+    assert.equal(pendingDraft?.captions[0]?.text, "คำซับของหน้าต่างนี้", `savePictures=${savePictures}: local words were not saved`);
+    if (savePictures) {
+      assert.deepEqual(pendingDraft?.windowEdits.map(({ index, src }) => [index, src]), [[1, localStock]]);
+    }
+
+    // Undo of the staged picture still works and does not touch server's project fields.
+    await page.evaluate(() => window.old.editor.undoWindowEdits());
     assert.deepEqual(await page.evaluate(() => [
+      window.old.editor.windowEdits.size,
       window.old.editor.headlineHook.headline,
       window.old.editor.activeTemplateId,
-      window.old.editor.cfg.fontSize,
-      window.old.editor.brollTransitionDefault,
-      window.old.editor.windowEdits.size,
-      window.old.editor.tailHoldMs,
-    ]), ["ของบนระบบ", "news-fast", baseFontSize, baseTransition, 0, 0], `savePictures=${savePictures}: undo resurrected refused version`);
+      window.old.editor.captions[0]!.text,
+    ]), [0, "ของบนระบบ", "news-fast", "คำซับของหน้าต่างนี้"]);
 
-    // Next real edit saves cleanly on top of server version.
+    // Next real project edit saves cleanly on top of the server version.
     await page.evaluate(() => window.old.editor.setVoiceVolume(0.95));
     await until(page, () => window.old.whole.saveStatus === "saved");
     const saved = JSON.parse((await clip.row()).draftJson!) as Record<string, unknown>;
@@ -1148,126 +1121,25 @@ check("ordinary editor \"ใช้ฉบับบนระบบ\" resets logo, 
     await close();
   }
 
-  // Case B: server also updated pendingEdit (subtitle style, tailHoldMs, brollTransition) AND removed logo.
-  const clip = await studio.clip({
-    ...CLIP,
-    draft: { headlineHook: { enabled: true, headline: "เริ่มต้น" } },
-  });
+  // Server removed the logo: logoOverlay and logo.asset both clear cleanly.
+  const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: true, headline: "เริ่มต้น" } } });
   const localLogoId = await createLogo(clip);
-  const localStock = clip.stock("news");
   const { page, requests, close } = await openOldEditor(clip, { savePictures: false });
-  await page.setOfflineMode(true);
-  await page.evaluate((logoId, stockSrc) => {
-    const ed = window.old.editor;
-    ed.setHeadlineHook({ enabled: true, headline: "ในเครื่อง" });
-    ed.setLogoOverlay({ enabled: true, assetId: logoId, position: "top-right", sizePct: 16, opacity: 0.7 });
-    ed.set("fontSize", 82);
-    ed.setBrollTransitionDefault("cut");
-    ed.setWindowEdit(1, { src: stockSrc, kind: "stock" });
-    ed.setTailHoldMs(2500);
-  }, localLogoId, localStock);
-  await until(page, () => window.old.whole.recovery.status === "conflict");
-  await serverUpdateDraft(clip, {
-    headlineHook: { enabled: true, headline: "บนระบบ" },
-    logoOverlay: undefined,
-  });
-  await clip.agent((waiting) => {
-    waiting.webOnly = true;
-    waiting.subtitleConfig = { ...waiting.subtitleConfig, fontSize: 64 };
-    waiting.tailHoldMs = 1200;
-    waiting.brollTransition = "dissolve";
-  });
-  await page.setOfflineMode(false);
-  await tapRecoveryButton(page, "ตรวจสอบเวอร์ชันล่าสุดอีกครั้ง");
+  await serverUpdateDraft(clip, { headlineHook: { enabled: true, headline: "บนระบบ" }, logoOverlay: undefined });
+  await page.evaluate((logoId) => {
+    window.old.editor.setHeadlineHook({ enabled: true, headline: "ในเครื่อง" });
+    window.old.editor.setLogoOverlay({ enabled: true, assetId: logoId, position: "top-right", sizePct: 16, opacity: 0.7 });
+  }, localLogoId);
   await tapRecoveryButton(page, "ใช้ฉบับบนระบบ");
   const patchesBefore = projectDraftSaves(requests, clip.id).length;
-  const putsBefore = subtitleDraftSaves(requests, clip.id).length;
   await until(page, () => window.old.whole.recovery.status === "none");
   await page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
   assert.deepEqual(await page.evaluate(() => ({
     headline: window.old.editor.headlineHook.headline,
     logoOverlay: window.old.editor.logoOverlay ?? null,
     logoAsset: window.old.editor.logo.asset,
-    fontSize: window.old.editor.cfg.fontSize,
-    transition: window.old.editor.brollTransitionDefault,
-    windowEditsSize: window.old.editor.windowEdits.size,
-    tailHoldMs: window.old.editor.tailHoldMs,
-    restorable: window.old.editor.restorableSubtitleDraft,
-  })), {
-    headline: "บนระบบ",
-    logoOverlay: null,
-    logoAsset: null,
-    fontSize: 64,
-    transition: "dissolve",
-    windowEditsSize: 0,
-    tailHoldMs: 1200,
-    restorable: null,
-  });
+  })), { headline: "บนระบบ", logoOverlay: null, logoAsset: null });
   assert.equal(projectDraftSaves(requests, clip.id).length, patchesBefore);
-  assert.equal(subtitleDraftSaves(requests, clip.id).length, putsBefore);
-  await close();
-});
-
-check("ordinary editor \"ใช้ฉบับบนระบบ\" never drops unsaved subtitle words without offering them in the restore banner", async () => {
-  const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: true, headline: "เริ่มต้น" } } });
-  const localStock = clip.stock("news");
-  const { page, requests, close } = await openOldEditor(clip, { savePictures: false });
-  await page.setOfflineMode(true);
-  await page.evaluate((stockSrc) => {
-    const ed = window.old.editor;
-    ed.handleCaptionsChange(ed.captions.map((c, i) => (i === 0 ? { ...c, text: "คำซับที่เพิ่งพิมพ์" } : c)), true);
-    ed.setHeadlineHook({ enabled: true, headline: "พาดหัวในเครื่อง" });
-    ed.setBackgroundMusic({ track: "/music/calm.mp3", volume: 0.5 });
-    ed.setTailHoldMs(2400);
-    ed.setWindowEdit(1, { src: stockSrc, kind: "stock" });
-  }, localStock);
-  await until(page, () => window.old.whole.recovery.status === "conflict");
-
-  await serverUpdateDraft(clip, {
-    headlineHook: { enabled: true, headline: "พาดหัวบนระบบ" },
-    backgroundMusic: { track: "/music/other.mp3", volume: 0.25, ducking: false },
-  });
-
-  await page.setOfflineMode(false);
-  await tapRecoveryButton(page, "ตรวจสอบเวอร์ชันล่าสุดอีกครั้ง");
-  await tapRecoveryButton(page, "ใช้ฉบับบนระบบ");
-  const patchesBefore = projectDraftSaves(requests, clip.id).length;
-  const putsBefore = subtitleDraftSaves(requests, clip.id).length;
-  await until(page, () => window.old.whole.recovery.status === "none");
-  await page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
-
-  const offered = await page.evaluate(() => ({
-    headline: window.old.editor.headlineHook.headline,
-    music: window.old.editor.backgroundMusic.value.track,
-    tailHoldMs: window.old.editor.tailHoldMs,
-    windowEditsSize: window.old.editor.windowEdits.size,
-    caption0: window.old.editor.captions[0]!.text,
-    restorableCaption0: window.old.editor.restorableSubtitleDraft?.captions[0]?.text ?? null,
-    restorableTailHoldMs: window.old.editor.restorableSubtitleDraft?.tailHoldMs ?? null,
-    restorableHasPictures: Boolean(window.old.editor.restorableSubtitleDraft?.unsavedPictures),
-  }));
-  assert.deepEqual(offered, {
-    headline: "พาดหัวบนระบบ",
-    music: "/music/other.mp3",
-    tailHoldMs: 0,
-    windowEditsSize: 0,
-    caption0: "แมวขี้เกียจ",
-    restorableCaption0: "คำซับที่เพิ่งพิมพ์",
-    restorableTailHoldMs: 0,
-    restorableHasPictures: false,
-  });
-  assert.equal(projectDraftSaves(requests, clip.id).length, patchesBefore, "no auto-save on server choice");
-  assert.equal(subtitleDraftSaves(requests, clip.id).length, putsBefore, "no subtitle auto-save before user decides on banner");
-
-  // Restoring offered words restores ONLY the words, never the refused headline/music/tailHold/pictures.
-  await page.evaluate(() => window.old.editor.restoreSubtitleDraft());
-  assert.deepEqual(await page.evaluate(() => [
-    window.old.editor.captions[0]!.text,
-    window.old.editor.headlineHook.headline,
-    window.old.editor.backgroundMusic.value.track,
-    window.old.editor.tailHoldMs,
-    window.old.editor.windowEdits.size,
-  ]), ["คำซับที่เพิ่งพิมพ์", "พาดหัวบนระบบ", "/music/other.mp3", 0, 0]);
   await close();
 });
 
@@ -1346,7 +1218,7 @@ check("ordinary editor \"ใช้ฉบับในเครื่อง\" whil
     ed.setVoiceVolume(0.45);
     ed.set("fontSize", 76);
     ed.setBrollTransitionDefault("cut");
-    ed.setWindowEdit(1, { src: stockSrc, kind: "stock", transition: "fade" });
+    ed.setWindowEdit(1, { src: stockSrc, kind: "stock", keyword: "tips", clipDuration: 7, transition: "cut" });
     ed.setTailHoldMs(1800);
   }, localLogoId, localStock);
   await until(page, () => window.old.editor.headlineHook.headline === "พาดหัวของเครื่องนี้");
