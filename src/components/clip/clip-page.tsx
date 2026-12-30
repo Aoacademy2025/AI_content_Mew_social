@@ -12,13 +12,14 @@ import { PrinterMan } from "@/components/create/printer-man";
 import type { PrinterMan as PrinterManHandle } from "@/components/create/printer-man-draw";
 import { anuphan } from "@/components/layout/poster/poster-font";
 import { cn } from "@/lib/utils";
-import { clipEditHref } from "./clip-href";
+import { clipEditHref, detailEditorHref } from "./clip-href";
 import { ClipName } from "./clip-name";
 import { ClipPlayer } from "./clip-player";
 import { CLIP_STAGES, clipPose, type ClipPoseName, type ClipStageName } from "./clip-poses";
 import { clipDay, type ClipFile, type ClipPageProps } from "./clip-props";
 import { ClipRowsList, clock } from "./clip-rows-list";
 import { Confetti, PaperBurst, useFirstVisit } from "./confetti";
+import { useDetailedEdits } from "./use-detailed-edits";
 import "./clip.css";
 
 const CREATE_HREF = "/dashboard";
@@ -381,17 +382,33 @@ function RestoreStrip({ restore }: { restore: NonNullable<ClipSession["restore"]
   );
 }
 
+function DetailedStrip({ waits, projectId }: { waits: NonNullable<ReturnType<typeof useDetailedEdits>>; projectId: string }) {
+  return (
+    <div className="cl-strip">
+      <p><b>{waits.title}</b> <span>{waits.description}</span></p>
+      <div>
+        {waits.hasEditor
+          ? <Link className="pk-lk" href={detailEditorHref(projectId)}>{waits.openLabel}</Link>
+          : <button type="button" className="pk-lk" onClick={waits.keep}>{waits.keepLabel}</button>}
+        <button type="button" className="pk-lk" onClick={waits.discard}>{waits.discardLabel}</button>
+      </div>
+    </div>
+  );
+}
+
 export function ClipPage({ session, file, surface, parts: { FileStatus, OfferStrip } }: ClipPageProps) {
   const router = useRouter();
   const phone = usePhone();
   const { status, projectId, player, durationMs, rows, latestFile } = session;
   const there = status === "ready" || status === "file_only";
   const first = useFirstVisit({ accountId: session.accountId, projectId, ready: status === "ready" });
+  const waits = useDetailedEdits(session);
 
   const strips = (
     <>
       {session.expiringGrant && <GrantStrip grant={session.expiringGrant} />}
       {session.restore && <RestoreStrip restore={session.restore} />}
+      {waits && <DetailedStrip waits={waits} projectId={projectId} />}
     </>
   );
   const nameField = <ClipName name={session.name} onRename={session.setName} />;

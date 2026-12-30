@@ -34,8 +34,8 @@ async function answer<T>(address: string, signal: AbortSignal): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-/** Two reads and no write. */
-async function readClip(projectId: string, signal: AbortSignal): Promise<ClipPlace> {
+/** Two reads and no write. Also asked by the detailed editor's `EditorEntry`. */
+export async function readClip(projectId: string, signal: AbortSignal): Promise<ClipPlace> {
   try {
     const { project } = await answer<{ project: { activeJobId: string | null; pendingEdit: { draft: { webOnly?: boolean } } | null } | null }>(
       `/api/editor-projects/${encodeURIComponent(projectId)}`, signal,

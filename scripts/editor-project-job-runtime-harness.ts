@@ -256,6 +256,8 @@ const shellPath = "src/app/(dashboard)/video-editor/_v2/EditorV2Shell.tsx";
 const shellSource = readFileSync(shellPath, "utf8");
 const clipSessionPath = "src/app/(dashboard)/video-editor/_v2/use-clip-session.ts";
 const clipSessionSource = readFileSync(clipSessionPath, "utf8");
+const projectMenuHookPath = "src/app/(dashboard)/video-editor/_v2/use-project-menu.ts";
+const projectMenuHookSource = readFileSync(projectMenuHookPath, "utf8");
 const jobsRoutePath = "src/app/api/videos/jobs/route.ts";
 const jobsRouteSource = readFileSync(jobsRoutePath, "utf8");
 // T5: the route's export / B-roll re-render branches live in this module now. The exact-replay
@@ -597,6 +599,18 @@ function mountEditorShell(input: {
     }
     // The real wiring of project, draft and job, over the stubs below.
     if (specifier === "./use-clip-session") return loadPlainModule(clipSessionSource, clipSessionPath, requireMock);
+    if (specifier === "./use-project-menu") {
+      const mod = { exports: {} as Record<string, unknown> };
+      const run = new Function(
+        "require",
+        "module",
+        "exports",
+        "fetch",
+        compilePlainModule(projectMenuHookSource, projectMenuHookPath),
+      );
+      run(requireMock, mod, mod.exports, input.fetch);
+      return mod.exports;
+    }
     // Its part for the clip pages (`scripts/verify-clip-session.ts`), which the Shell never runs.
     if ([
       "./usePostPhaseEditor", "./pending-edit-view", "./subtitle-draft-storage", "./subtitle-style",
@@ -714,6 +728,7 @@ function mountEditorShell(input: {
   Object.assign(fakeReact, {
     useState: (...args: unknown[]) => runner.react.useState(args[0]),
     useRef: (...args: unknown[]) => runner.react.useRef(args[0]),
+    useCallback: (...args: unknown[]) => runner.react.useCallback(args[0], args[1] as readonly unknown[]),
     useEffect: (...args: unknown[]) => runner.react.useEffect(
       args[0] as () => void | (() => void),
       args[1] as readonly unknown[] | undefined,
@@ -3469,6 +3484,103 @@ async function narrationReviewRequiresDeliberateConfirmedSubmit(): Promise<void>
   }
 }
 
+async function projectMenuReopenShowsLoadingAfterErrorAndSuccess(): Promise<void> {
+  const firstFetch = deferred<{ ok: boolean; json(): Promise<{ projects?: unknown[] }> }>();
+  const secondFetch = deferred<{ ok: boolean; json(): Promise<{ projects?: unknown[] }> }>();
+  const thirdFetch = deferred<{ ok: boolean; json(): Promise<{ projects?: unknown[] }> }>();
+  const queue = [firstFetch, secondFetch, thirdFetch];
+  let fetchCalls = 0;
+
+  const project = makeShellProject("menu-reopen-project", () => true);
+  const { runner, marker } = mountEditorShell({
+    getProject: () => project,
+    submit: async () => ({ ok: true }),
+    fetch: async (url) => {
+      if (url === "/api/editor-projects") {
+        const next = queue[fetchCalls++];
+        assert.ok(next, `unexpected /api/editor-projects call #${fetchCalls}`);
+        return next.promise;
+      }
+      throw new Error(`unexpected project-menu fetch: ${url}`);
+    },
+    navigations: [],
+  });
+
+  const textOf = (value: unknown): string => {
+    if (typeof value === "string" || typeof value === "number") return String(value);
+    if (Array.isArray(value)) return value.map(textOf).join("");
+    if (value && typeof value === "object" && "props" in value) {
+      return textOf((value as RuntimeNode).props.children);
+    }
+    return "";
+  };
+  const setOpen = (open: boolean) => {
+    const menu = runtimeNodes(runner.current).find((node) => node.type === marker("DropdownMenu"));
+    assert.ok(menu, "EditorV2Shell renders the project DropdownMenu");
+    (menu.props.onOpenChange as (next: boolean) => void)(open);
+    runner.flush();
+  };
+  const menuContentText = () => {
+    const content = runtimeNodes(runner.current).find((node) => node.type === marker("DropdownMenuContent"));
+    return content ? textOf(content) : "";
+  };
+  const hasMenuErrorAlert = () => runtimeNodes(runner.current).some(
+    (node) => node.props.role === "alert" && textOf(node).includes("โหลดรายการไม่สำเร็จ"),
+  );
+
+  // 1) Initial open shows loading while fetch #1 is pending, then error after failure.
+  setOpen(true);
+  assert.equal(fetchCalls, 1, "opening the project menu fetches /api/editor-projects");
+  assert.ok(menuContentText().includes("กำลังโหลด…"), "initial open shows loading indicator");
+  assert.equal(hasMenuErrorAlert(), false, "no error alert while initial fetch is pending");
+
+  firstFetch.resolve({ ok: false, json: async () => ({}) });
+  await settleShell(runner);
+  assert.equal(menuContentText().includes("กำลังโหลด…"), false, "loading ends after failed fetch");
+  assert.equal(hasMenuErrorAlert(), true, "failed fetch shows project menu error alert");
+
+  // 2) Reopening after a failed load MUST show loading again, never the stale error.
+  setOpen(false);
+  setOpen(true);
+  assert.equal(fetchCalls, 2, "reopening after failure triggers a fresh fetch");
+  assert.ok(
+    menuContentText().includes("กำลังโหลด…"),
+    "reopening after a failed load must show กำลังโหลด… until the new response arrives",
+  );
+  assert.equal(
+    hasMenuErrorAlert(),
+    false,
+    "reopening after a failed load must not show the stale error before the new fetch settles",
+  );
+
+  secondFetch.resolve({
+    ok: true,
+    json: async () => ({ projects: [{ id: "p-1", title: "Clip One", status: "draft" }] }),
+  });
+  await settleShell(runner);
+  assert.equal(menuContentText().includes("กำลังโหลด…"), false, "loading ends after successful fetch");
+  assert.ok(menuContentText().includes("Clip One"), "successful fetch renders returned project");
+
+  // 3) Reopening after a good load MUST also show loading until the new answer arrives.
+  setOpen(false);
+  setOpen(true);
+  assert.equal(fetchCalls, 3, "reopening after success triggers a fresh fetch");
+  assert.ok(
+    menuContentText().includes("กำลังโหลด…"),
+    "reopening after a successful load must show กำลังโหลด… until the new response arrives",
+  );
+
+  thirdFetch.resolve({
+    ok: true,
+    json: async () => ({ projects: [{ id: "p-2", title: "Clip Two", status: "draft" }] }),
+  });
+  await settleShell(runner);
+  assert.equal(menuContentText().includes("กำลังโหลด…"), false, "loading ends after second successful fetch");
+  assert.ok(menuContentText().includes("Clip Two"), "refreshed project list replaces previous items");
+
+  runner.unmount();
+}
+
 export async function verifyProjectJobRuntimeGate(): Promise<void> {
   for (const avatarId of ["", "  "]) {
     const project = { ...makeJobRuntimeProject("create"), activeJobId: null, useAvatar: true, avatarId };
@@ -3488,6 +3600,7 @@ export async function verifyProjectJobRuntimeGate(): Promise<void> {
   await sameTickConflictBlocksSubmitAndExport(jobSource);
   await archiveCompletionOwnsDeterministicTransition();
   await archiveUnmountInvalidatesLateCompletion();
+  await projectMenuReopenShowsLoadingAfterErrorAndSuccess();
   await recoveryCannotReleaseShellReceiptAttempt();
   await recoveryCannotDuplicateOwnedBillableSubmit(jobSource);
   await unrelatedResumeAndProjectReplacementCannotReleaseAttempt(jobSource, "create");

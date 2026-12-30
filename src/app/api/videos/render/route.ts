@@ -22,7 +22,7 @@ import {
 } from "@/lib/mcp/video-job-funding";
 import { resolveServiceVideoJobId } from "@/lib/mcp/service-actor";
 import { tryConsumeRerenderRate } from "@/lib/rerender-skip-budget";
-import { MCP_EXPORT_NOT_FREE_CODE, MCP_RENDER_NOT_FREE_MESSAGE, videoJobMustBeFree } from "@/lib/mcp/render-free";
+import { MCP_EXPORT_NOT_FREE_CODE, MCP_RENDER_NOT_FREE_MESSAGE, videoJobMustBeFree, webRerenderNotFree } from "@/lib/mcp/render-free";
 import path from "path";
 import fs from "fs";
 import { randomBytes } from "crypto";
@@ -417,6 +417,7 @@ export async function POST(req: Request) {
     // voiceFile verbatim). Any mismatch/lie/error → skip=false → falls through to NORMAL charging
     // (never an error). Accepted skips are rate-capped 10/user/hour.
     let rerenderSkipCharge = false;
+    let freeRerendersUsed = false;
     if (rerenderOf && typeof rerenderOf === "object") {
       const sourceJobId = (rerenderOf as { sourceJobId?: unknown }).sourceJobId;
       if (typeof sourceJobId === "string" && sourceJobId) {
@@ -437,6 +438,7 @@ export async function POST(req: Request) {
             ) {
               // Valid — consume a rate slot only now (an over-limit request stays chargeable).
               rerenderSkipCharge = tryConsumeRerenderRate(userId);
+              freeRerendersUsed = !rerenderSkipCharge;
             }
           }
         } catch {
@@ -455,16 +457,18 @@ export async function POST(req: Request) {
     // `inputJson.mcpMustBeFree`. It may ride ONLY the two free paths above; if neither applied,
     // FAIL it here — before any quota check, reservation, funding transfer, supersede or
     // enqueue — instead of charging. Read only for a service-actor render that is about to
-    // charge, so free renders and every browser request are untouched.
+    // charge, so free renders and every browser request are untouched. The detailed editor's own
+    // re-render carries the same flag and is told whether only the free budget is used up.
     if (!burnAlreadyPaid && !rerenderSkipCharge) {
       const serviceVideoJobId = await resolveServiceVideoJobId(userId);
-      if (serviceVideoJobId && (await videoJobMustBeFree(userId, serviceVideoJobId))) {
+      const mustBeFree = serviceVideoJobId && (await videoJobMustBeFree(userId, serviceVideoJobId));
+      if (mustBeFree) {
         return NextResponse.json(
           {
             error: {
-              code: MCP_EXPORT_NOT_FREE_CODE,
+              ...(mustBeFree === "web" ? webRerenderNotFree(freeRerendersUsed)
+                : { code: MCP_EXPORT_NOT_FREE_CODE, message: MCP_RENDER_NOT_FREE_MESSAGE }),
               provider: "heroai",
-              message: MCP_RENDER_NOT_FREE_MESSAGE,
               retryable: false,
             },
           },

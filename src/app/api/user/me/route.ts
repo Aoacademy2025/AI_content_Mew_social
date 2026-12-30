@@ -7,6 +7,7 @@ import { classifyEntitlement } from "@/lib/entitlements";
 import { checkMinuteQuota } from "@/lib/minute-limits";
 import { managedKieLaunchOn } from "@/lib/kie-image-guards";
 import { isHeroAiBetaUser, isInternalAiTester, resolveHeroAiImageAccess } from "@/lib/internal-ai-access";
+import { canUseNewEditor } from "@/lib/studio-editor.server";
 import { canSeeNewLook } from "@/lib/studio-look.server";
 import { resolveHeroScriptAccess } from "@/lib/hero-script-rollout.server";
 import { decideBrandLibraryAccess, resolveBrandVisualAccess } from "@/lib/brand-visual-rollout.server";
@@ -154,6 +155,7 @@ export async function GET() {
       heroAiBeta,
       templateTeam: heroAiBeta && !authUser.suspended,
       newLookAvailable: canSeeNewLook(authUser),
+      newEditorAvailable: canUseNewEditor(authUser),
       heroAiImageEligible,
       firstClipPath: firstClipPath.onPath,
       firstClipPathReason: firstClipPath.reason,

@@ -10,6 +10,8 @@ export type StudioLook = "classic" | "poster";
 
 export const LOOK_AVAILABLE_KEY = "studio-look-available";
 export const LOOK_PREFERENCE_KEY = "studio-look-preference";
+/** STUDIO_NEW_EDITOR, as an account last answered in this browser: "1" or "0". Missing: none has been asked yet. */
+export const NEW_EDITOR_KEY = "studio-new-editor-available";
 
 /** Existing team access stays available when admitting a signup cohort. Unknown modes stay off. */
 export function isNewLookAvailable(switchValue: string | undefined, isPicked: boolean, inCohort = false): boolean {
@@ -67,5 +69,6 @@ export function isCreamPage(pathname: string): boolean {
  *  the old frame, so hide that frame for a person who is about to get the new one.
  *  "redrawn": the page in it is the old one as well (see `isRedrawnPage`); "cream": see `isCreamPage`.
  *  "editor held": this editor's address may lead to the clip's own page, so nothing of the editor is shown
- *  until `EditorGate` has asked. The same addresses as `gatedProject` there. */
-export const LOOK_BEFORE_PAINT_SCRIPT = `try{var s=localStorage;if(s.getItem("${LOOK_AVAILABLE_KEY}")==="1"&&s.getItem("${LOOK_PREFERENCE_KEY}")!=="classic"&&!/^\\/admin(\\/|$)/.test(location.pathname)){var p=location.pathname,d=document.documentElement;d.setAttribute("data-look-pending","poster"+(new RegExp(${JSON.stringify(REDRAWN_PATTERN)}).test(p)?" redrawn":"")+(new RegExp(${JSON.stringify(CREAM_PATTERN)}).test(p)?" cream":""));if(p==="/video-editor"){var q=new URLSearchParams(location.search);if(q.get("projectId")&&q.get("detail")!=="1")d.setAttribute("data-editor-held","")}}}catch(e){}`;
+ *  until `EditorGate` has asked. The same addresses as `gatedProject` there. With `detail=1` the clip may open in the
+ *  new detailed editor, so `EditorEntry` holds it as well: not for who is known here not to have that editor. */
+export const LOOK_BEFORE_PAINT_SCRIPT = `try{var s=localStorage;if(s.getItem("${LOOK_AVAILABLE_KEY}")==="1"&&s.getItem("${LOOK_PREFERENCE_KEY}")!=="classic"&&!/^\\/admin(\\/|$)/.test(location.pathname)){var p=location.pathname,d=document.documentElement;d.setAttribute("data-look-pending","poster"+(new RegExp(${JSON.stringify(REDRAWN_PATTERN)}).test(p)?" redrawn":"")+(new RegExp(${JSON.stringify(CREAM_PATTERN)}).test(p)?" cream":""));if(p==="/video-editor"){var q=new URLSearchParams(location.search);if(q.get("projectId")&&(q.get("detail")!=="1"||s.getItem("${NEW_EDITOR_KEY}")!=="0"))d.setAttribute("data-editor-held","")}}}catch(e){}`;

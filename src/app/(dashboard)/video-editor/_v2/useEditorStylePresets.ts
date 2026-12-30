@@ -25,8 +25,9 @@ type PresetApiResponse = {
   message?: string;
 };
 
-function apiMessage(data: PresetApiResponse | null, fallback: string): string {
-  return data?.message || data?.error || fallback;
+/** `word`: what the page calls one of them, also in what the server says. */
+function apiMessage(data: PresetApiResponse | null, fallback: string, word: string): string {
+  return (data?.message || data?.error || fallback).replaceAll("พรีเซ็ต", word);
 }
 
 export function useEditorStylePresets(input: {
@@ -43,8 +44,10 @@ export function useEditorStylePresets(input: {
   canApplyLogo?: () => boolean;
   /** False: the page shows no presets, so none are asked for. */
   enabled?: boolean;
+  /** What the page calls one of them. */
+  word?: string;
 }) {
-  const { enabled = true } = input;
+  const { enabled = true, word = "พรีเซ็ต" } = input;
   const [presets, setPresets] = useState<EditorStylePreset[]>([]);
   const [loading, setLoading] = useState(enabled);
   const [busy, setBusy] = useState(false);
@@ -59,12 +62,12 @@ export function useEditorStylePresets(input: {
           cache: "no-store",
         });
         const data = await response.json().catch(() => null) as PresetApiResponse | null;
-        if (!response.ok) throw new Error(apiMessage(data, "โหลดพรีเซ็ตไม่สำเร็จ"));
+        if (!response.ok) throw new Error(apiMessage(data, `โหลด${word}ไม่สำเร็จ`, word));
         const values = Array.isArray(data?.presets) ? data.presets : [];
         setPresets(values.map(parseEditorStylePreset).filter((preset): preset is EditorStylePreset => Boolean(preset)));
       } catch (error) {
         if (controller.signal.aborted || (error as { name?: string } | null)?.name === "AbortError") return;
-        toast.error(error instanceof Error ? error.message : "โหลดพรีเซ็ตไม่สำเร็จ");
+        toast.error(error instanceof Error ? error.message : `โหลด${word}ไม่สำเร็จ`);
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
@@ -72,7 +75,7 @@ export function useEditorStylePresets(input: {
     return () => {
       try { controller.abort(); } catch {}
     };
-  }, [enabled]);
+  }, [enabled, word]);
 
   const subtitle = useMemo(
     () => presets.filter((preset): preset is SubtitleEditorStylePreset => preset.kind === "subtitle"),
@@ -102,21 +105,21 @@ export function useEditorStylePresets(input: {
         body: JSON.stringify({ kind, name, config }),
       });
       const data = await response.json().catch(() => null) as PresetApiResponse | null;
-      if (!response.ok) throw new Error(apiMessage(data, "บันทึกพรีเซ็ตไม่สำเร็จ"));
+      if (!response.ok) throw new Error(apiMessage(data, `บันทึก${word}ไม่สำเร็จ`, word));
       const preset = parseEditorStylePreset(data?.preset);
-      if (!preset) throw new Error("ข้อมูลพรีเซ็ตที่บันทึกไม่สมบูรณ์");
+      if (!preset) throw new Error(`ข้อมูล${word}ที่บันทึกไม่สมบูรณ์`);
       setPresets((current) => [
         preset,
         ...current.filter((item) => item.id !== preset.id),
       ]);
-      toast.success(`บันทึกพรีเซ็ต “${preset.name}” แล้ว`);
+      toast.success(`บันทึก${word} “${preset.name}” แล้ว`);
       trackEvent("editor_style_preset_saved", {
         status: "done",
         properties: { kind },
       });
       return true;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "บันทึกพรีเซ็ตไม่สำเร็จ");
+      toast.error(error instanceof Error ? error.message : `บันทึก${word}ไม่สำเร็จ`);
       return false;
     } finally {
       setBusy(false);
@@ -143,7 +146,7 @@ export function useEditorStylePresets(input: {
       // visibly applied instead of landing hidden).
       input.onApplyLogo({ ...preset.config, enabled: input.logoConfig?.enabled ?? true });
     }
-    toast.success(`ใช้พรีเซ็ต “${preset.name}” แล้ว`);
+    toast.success(`ใช้${word} “${preset.name}” แล้ว`);
     trackEvent("editor_style_preset_applied", {
       status: "done",
       properties: { kind: preset.kind },
@@ -162,16 +165,16 @@ export function useEditorStylePresets(input: {
         }),
       });
       const data = await response.json().catch(() => null) as PresetApiResponse | null;
-      if (!response.ok) throw new Error(apiMessage(data, "กู้คืนพรีเซ็ตไม่สำเร็จ"));
+      if (!response.ok) throw new Error(apiMessage(data, `กู้คืน${word}ไม่สำเร็จ`, word));
       const restored = parseEditorStylePreset(data?.preset);
-      if (!restored) throw new Error("ข้อมูลพรีเซ็ตที่กู้คืนไม่สมบูรณ์");
+      if (!restored) throw new Error(`ข้อมูล${word}ที่กู้คืนไม่สมบูรณ์`);
       setPresets((current) => [
         restored,
         ...current.filter((item) => item.id !== restored.id),
       ]);
-      toast.success(`กู้คืนพรีเซ็ต “${restored.name}” แล้ว`);
+      toast.success(`กู้คืน${word} “${restored.name}” แล้ว`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "กู้คืนพรีเซ็ตไม่สำเร็จ");
+      toast.error(error instanceof Error ? error.message : `กู้คืน${word}ไม่สำเร็จ`);
     }
   }
 
@@ -184,9 +187,9 @@ export function useEditorStylePresets(input: {
         { method: "DELETE" },
       );
       const data = await response.json().catch(() => null) as PresetApiResponse | null;
-      if (!response.ok) throw new Error(apiMessage(data, "ลบพรีเซ็ตไม่สำเร็จ"));
+      if (!response.ok) throw new Error(apiMessage(data, `ลบ${word}ไม่สำเร็จ`, word));
       setPresets((current) => current.filter((item) => item.id !== preset.id));
-      toast(`ลบพรีเซ็ต “${preset.name}” แล้ว`, {
+      toast(`ลบ${word} “${preset.name}” แล้ว`, {
         duration: 8000,
         action: {
           label: "เลิกทำ",
@@ -198,7 +201,7 @@ export function useEditorStylePresets(input: {
         properties: { kind: preset.kind },
       });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "ลบพรีเซ็ตไม่สำเร็จ");
+      toast.error(error instanceof Error ? error.message : `ลบ${word}ไม่สำเร็จ`);
     } finally {
       setBusy(false);
     }

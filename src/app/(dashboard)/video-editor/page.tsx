@@ -69,6 +69,7 @@ import { preprocessScript } from "./_lib/preprocess-script";
 import { estimateScriptDurationSec } from "./_lib/estimate-duration";
 import { limitsForPlan, nextPlanFor, PLAN_LABEL } from "@/lib/plan-limits";
 import { useAudioPeaks } from "./_components/useAudioPeaks";
+import { EditorEntry } from "./_v2/timeline/EditorEntry";
 import { useEditorV2 } from "./_v2/useEditorV2Flag";
 import { EditorV2Shell } from "./_v2/EditorV2Shell";
 import { useStudioLook } from "@/lib/use-studio-look";
@@ -193,7 +194,7 @@ export default function VideoEditorPage() {
   const newLook = useStudioLook(false) === "poster";
   // The new look leads a finished clip to its own page (redesign step 4); everyone else gets the editor at once.
   // Whoever comes from there has picture changes saved too: they would be gone on the way back.
-  return <EditorGate editor={v2 ? <EditorV2Shell newLook={newLook} /> : <LegacyVideoEditorPage />} detailed={v2 ? <EditorV2Shell savePictures /> : undefined} />;
+  return <EditorGate editor={v2 ? <EditorEntry><EditorV2Shell newLook={newLook} /></EditorEntry> : <LegacyVideoEditorPage />} detailed={v2 ? <EditorEntry><EditorV2Shell savePictures /></EditorEntry> : undefined} />;
 }
 
 function LegacyVideoEditorPage() {

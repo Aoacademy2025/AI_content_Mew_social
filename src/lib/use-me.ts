@@ -42,6 +42,8 @@ export interface MeData {
   templateTeam?: boolean;
   /** STUDIO_NEW_LOOK: this account may see the redesigned frame. Looks only, never access. */
   newLookAvailable?: boolean;
+  /** STUDIO_NEW_EDITOR: in the new look, a clip opens in the new detailed editor. */
+  newEditorAvailable?: boolean;
   heroAiImageEligible?: boolean;
   recommendedAutoMixDefault?: boolean;
   firstClipPath?: boolean;

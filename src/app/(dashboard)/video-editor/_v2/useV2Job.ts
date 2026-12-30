@@ -114,6 +114,8 @@ export type SubmitExportInput = {
   /** T8 (ADR 0064, G21): the Pending Edit Draft revision the Post phase loaded, if any —
    *  omitted when no draft was loaded. A mismatch on the server comes back as `staleRevision`. */
   expectedPendingRevision?: number;
+  /** The detailed editor: the version of the project it shows. Another one on the server is a `staleRevision` too. */
+  expectedProjectRevision?: number;
   /** Asked once after a `stale_revision` refusal: the newer revision, when it is the page's own
    *  save of exactly this text. The export then goes out once more with it. "none" (clip pages):
    *  the page's own export has cleared the draft, so it goes out once more without a revision. */
@@ -124,6 +126,8 @@ export type SubmitExportInput = {
 
 export type SubmitResult = {
   ok: boolean;
+  /** Nothing was sent: the person has changed what the file is to be made of. */
+  stopped?: boolean;
   message?: string;
   warning?: string;
   code?: ProviderErrorCode | "render_receipt_changed";
@@ -482,7 +486,7 @@ export function useV2Job(p: V2Project, clip?: {
       confirmedMeteredMinutes,
       reusableAiImages,
     });
-    const attempt: OwnedSubmitAttempt = existingAttempt ?? {
+    const attempt: OwnedSubmitAttempt = existingAttempt ? { ...existingAttempt } : {
       kind: "create",
       projectId: p.projectId ?? null,
       idempotencyKey,
@@ -494,8 +498,7 @@ export function useV2Job(p: V2Project, clip?: {
       baselineStoredJobId: storedJobId(p.projectId),
       promise: null,
     };
-    let ownedPromise!: Promise<SubmitResult>;
-    ownedPromise = (async () => {
+    const ownedPromise = (async (): Promise<SubmitResult> => {
       setJob((j) => ({ ...j, phase: "submitting", errorMessage: null, errorCode: null, errorProvider: null }));
       let retryAmbiguous = true;
       try {
@@ -581,6 +584,7 @@ export function useV2Job(p: V2Project, clip?: {
       ...(input.script ? { script: input.script } : {}),
       ...(typeof input.sceneCount === "number" ? { exportSceneCount: input.sceneCount } : {}),
       ...(typeof expectedPendingRevision === "number" ? { expectedPendingRevision } : {}),
+      ...(typeof input.expectedProjectRevision === "number" ? { expectedProjectRevision: input.expectedProjectRevision } : {}),
       ...(input.backgroundMusic ? { backgroundMusic: input.backgroundMusic } : {}),
       ...(forClip ? { reuseUnchanged: true } : {}),
     });
@@ -593,7 +597,7 @@ export function useV2Job(p: V2Project, clip?: {
     const body = existingAttempt?.body ?? exportBody(idempotencyKey, input.expectedPendingRevision);
     // On a clip page the base stays on screen: the export is not the job of the page.
     const setExportJob: typeof setJob = forClip ? () => {} : setJob;
-    const attempt: OwnedSubmitAttempt = existingAttempt ?? {
+    const attempt: OwnedSubmitAttempt = existingAttempt ? { ...existingAttempt } : {
       kind: "export",
       projectId: p.projectId ?? null,
       idempotencyKey,
@@ -605,8 +609,7 @@ export function useV2Job(p: V2Project, clip?: {
       baselineStoredJobId: storedJobId(p.projectId),
       promise: null,
     };
-    let ownedPromise!: Promise<SubmitResult>;
-    ownedPromise = (async () => {
+    const ownedPromise = (async (): Promise<SubmitResult> => {
       setExportJob((j) => ({ ...j, phase: "submitting", errorMessage: null, errorCode: null, errorProvider: null }));
       let retryAmbiguous = true;
       try {
@@ -653,7 +656,7 @@ export function useV2Job(p: V2Project, clip?: {
             ok: false,
             message: quota ? quotaExceededText(quota, fallback) : apiErrorMessage(d, fallback),
             ...(quota ? { quota } : {}),
-            ...(errorCode === "stale_revision" ? { staleRevision: true } : {}),
+            ...(errorCode === "stale_revision" || errorCode === "stale_project" ? { staleRevision: true } : {}),
             ...(forClip ? { status: res.status } : {}),
           };
         }
@@ -867,10 +870,12 @@ export function useV2Job(p: V2Project, clip?: {
         }
         // What was exported from this base is how the clip was left. After that only the draft is newer.
         const left = base?.output && snapshot && (madeFrom ?? base.id) === base.id ? snapshot : null;
+        // Placement replaces the presenter film on the same job. The snapshot still owns the words.
+        const presenterFilm = base?.output?.preview?.avatarVideoUrl ? base.output.videoUrl : null;
         setJob(base ? {
           ...IDLE, phase: "done", jobId: base.id, jobType: base.type ?? null, projectId: base.projectId ?? null,
           contentPreflightId: base.contentPreflightId ?? null, sceneRerollCapability: base.sceneRerollCapability ?? null, progress: 100,
-          output: left ? { ...base.output!, videoUrl: left.videoUrl, preview: left.preview, editSnapshot: left } : base.output ?? null,
+          output: left ? { ...base.output!, videoUrl: presenterFilm || left.videoUrl, preview: left.preview, editSnapshot: left } : base.output ?? null,
           mediaState: mediaStateFromJobPoll(base.mediaState, previewMediaStateRef.current),
         } : IDLE);
         // A clip made without a stop in between is its own file.

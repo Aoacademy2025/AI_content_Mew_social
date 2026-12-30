@@ -43,6 +43,8 @@ export type StudioClipOptions = {
   windows?: Json[];
   /** What the render was told of (`preview.config`), beside the pictures. */
   config?: Json;
+  /** What else the preview knows, beside its words: a presenter who can be moved. */
+  preview?: Json;
 };
 
 const TILES = ["ayutthaya", "coffee-comic", "chaophraya", "tips", "unboxing", "news", "compare", "first-100k", "rainy-chat", "doodle"];
@@ -59,8 +61,9 @@ const cardsOf = (lines: string[], durationMs: number) => lines.flatMap((line, pl
     : [{ text: words.slice(0, half).join(" "), startMs: from, endMs: middle }, { text: words.slice(half).join(" "), startMs: middle, endMs: to }];
 });
 
-/** `meanwhile`: whoever still needs the working folder. It is left when that is done. */
-export async function openStudio(meanwhile?: Promise<unknown>) {
+/** `meanwhile`: whoever still needs the working folder. It is left when that is done.
+ *  `charges`: a render goes through the REAL route, which alone decides what is free and what takes minutes. */
+export async function openStudio(meanwhile?: Promise<unknown>, { charges = false }: { charges?: boolean } = {}) {
   const ROOT = process.cwd();
   const dir = mkdtempSync(join(tmpdir(), "clip-studio-"));
   // Prisma holds the file on Windows until the process has ended: then the folder of the system's own clean-up.
@@ -83,6 +86,8 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
   const FILM = join(PUBLIC, "create/doodle/small.mp4");
   await sharp({ create: { width: 400, height: 200, channels: 4, background: "#ff3d1f" } }).png().toFile(join(PUBLIC, "logo.png"));
   const newRender = (name: string) => { cpSync(FILM, join(PUBLIC, "renders", name)); return `/api/renders/${name}`; };
+  // The real render takes a sound from its own folders only.
+  const voice = charges ? newRender("voice.mp3") : "/voice.mp3";
   /** The server looks for it in one folder, the browser is given it from the other. */
   const newStock = (name: string, tile: string) => {
     for (const folder of [join(dir, "stocks"), join(PUBLIC, "stocks")]) cpSync(join(PUBLIC, "create", tile, "small.mp4"), join(folder, name));
@@ -92,6 +97,16 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
   // ── The app's own code ──
   const realRequire = createRequire(join(ROOT, "scripts/clip-studio-server.ts"));
   const fromSrc = (path: string) => realRequire(join(ROOT, "src", path));
+  const standIn = (path: string, exports: unknown) => {
+    const stub = new Module(join(ROOT, "src", path));
+    Object.assign(stub, { exports, loaded: true });
+    realRequire.cache[join(ROOT, "src", path)] = stub;
+  };
+  if (charges) {
+    // On Windows it is looked for in the working folder, which is a throwaway one by the time it is needed.
+    const ffmpeg = (fromSrc("lib/ffmpeg-path") as typeof import("../src/lib/ffmpeg-path")).getFfmpegPath();
+    standIn("lib/ffmpeg-path.ts", { getFfmpegPath: () => ffmpeg });
+  }
   const { prisma } = fromSrc("lib/prisma") as typeof import("../src/lib/prisma");
   const draftLib = fromSrc("lib/mcp/pending-edit-draft") as typeof import("../src/lib/mcp/pending-edit-draft");
   const { runOrchestrator } = fromSrc("lib/mcp/orchestrator") as typeof import("../src/lib/mcp/orchestrator");
@@ -106,20 +121,29 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true }, fileName: path,
     }).outputText;
     const loaded = { exports: {} as Record<string, Handler> };
-    new Function("require", "module", "exports", compiled)((specifier: string) => (specifier.startsWith("@/") ? fromSrc(specifier.slice(2)) : realRequire(specifier)), loaded, loaded.exports);
+    new Function("require", "module", "exports", compiled)((specifier: string) => (specifier.startsWith("@/") ? fromSrc(specifier.slice(2))
+      : specifier.startsWith(".") ? fromSrc(join("app/api", path, specifier)) : realRequire(specifier)), loaded, loaded.exports);
     return loaded.exports;
   }
   // Who is signed in, for every module that asks: Clerk itself is not loaded.
-  const clerk = new Module(join(ROOT, "src/lib/clerk-auth.ts"));
-  clerk.exports = { getCurrentUser: async () => prisma.user.findUnique({ where: { id: actor.getStore() ?? "" } }) };
-  clerk.loaded = true;
-  realRequire.cache[join(ROOT, "src/lib/clerk-auth.ts")] = clerk;
+  standIn("lib/clerk-auth.ts", { getCurrentUser: async () => prisma.user.findUnique({ where: { id: actor.getStore() ?? "" } }) });
+  /** The job the worker is at, as the headers of its own requests say it. */
+  const workerIsAt = new AsyncLocalStorage<string>();
+  if (charges) {
+    process.env.MINUTE_QUOTA = "1";
+    standIn("lib/mcp/service-actor.ts", { resolveServiceVideoJobId: async (userId: string) => (actor.getStore() === userId ? workerIsAt.getStore() ?? null : null) });
+  }
+  const render = charges ? route("videos/render").POST! : null;
+  const { decodePipelineResponse } = fromSrc("lib/mcp/pipeline-client") as typeof import("../src/lib/mcp/pipeline-client");
   const routes: [RegExp, Record<string, Handler>][] = [
     [/^\/api\/editor-projects\/([^/]+)$/, route("editor-projects/[id]")],
     [/^\/api\/editor-projects\/([^/]+)\/subtitle-draft$/, route("editor-projects/[id]/subtitle-draft")],
     [/^\/api\/editor-projects\/([^/]+)\/pending-edit$/, route("editor-projects/[id]/pending-edit")],
     [/^\/api\/videos\/jobs$/, route("videos/jobs")],
     [/^\/api\/videos\/jobs\/(?!active$)([^/]+)$/, route("videos/jobs/[id]")],
+    [/^\/api\/editor-projects$/, route("editor-projects")],
+    [/^\/api\/user\/editor-style-presets$/, route("user/editor-style-presets")],
+    [/^\/api\/user\/editor-style-presets\/([^/]+)$/, route("user/editor-style-presets/[id]")],
     [/^\/api\/user\/brand-assets$/, route("user/brand-assets")],
     [/^\/api\/user\/brand-assets\/([^/]+)$/, route("user/brand-assets/[id]")],
   ];
@@ -138,11 +162,27 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
   async function runJob(id: string, userId: string, projectId: string) {
     const caller = {
       async post(path: string, body: Json) {
+        // A picture job with a presenter re-composites the new background for free.
+        if (path === "/api/heygen/composite") {
+          const videoUrl = newRender(`recomp-${made += 1}.mp4`);
+          await recordChargedClip(userId, videoUrl, 0);
+          return { videoUrl };
+        }
         if (path === "/api/videos/render") {
           if (broken.has(userId)) throw new Error(broken.get(userId));
           const videoUrl = newRender(`out-${made += 1}.mp4`);
           const burn = body.subtitleOverlayConfig as Json | undefined;
+          // The file without music lies beside the other one: the job looks for it there.
+          if (burn?.dualTikTokExport === true) newRender(`out-${made}-tiktok-nobgm.mp4`);
           if (burn) burns.set(projectId, [...burns.get(projectId) ?? [], structuredClone(burn)]);
+          if (render) {
+            const request = new Request("https://example.test/api/videos/render", { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
+            const response = await actor.run(userId, () => workerIsAt.run(id, () => render(request, { params: Promise.resolve({ id: "" }) })));
+            const { jobId } = decodePipelineResponse<{ jobId: string }>("POST", path, response.status, await response.text());
+            const { reservedMinutes } = await prisma.renderJob.update({ where: { id: jobId }, data: { status: "DONE", videoUrl, startedAt: new Date(), finishedAt: new Date() } });
+            if (!burn) await recordChargedClip(userId, videoUrl, reservedMinutes ?? 0);
+            return { jobId };
+          }
           const row = await prisma.renderJob.create({
             data: {
               userId, parentJobId: body.parentJobId as string, type: burn ? "BURN" : "RENDER", status: "DONE", videoUrl,
@@ -188,7 +228,7 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
   let people = 0;
   await prisma.music.create({ data: { title: "Calm", filename: "calm.mp3" } });
 
-  async function clip({ lines, durationMs, uploaded = false, as, draft, windows: different = [], config = {}, example, title = "แมวขี้เกียจ" }: StudioClipOptions) {
+  async function clip({ lines, durationMs, uploaded = false, as, draft, windows: different = [], config = {}, example, preview, title = "แมวขี้เกียจ" }: StudioClipOptions) {
     const userId = `person-${people += 1}`;
     const mine = people;
     await prisma.user.create({ data: { id: userId, name: userId, email: `${userId}@example.test`, plan: "PRO", minutesLimit: 80 } });
@@ -233,9 +273,15 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
           version: 2, mode: "preview", videoUrl,
           preview: {
             captions, fullText: text, audioDurationMs: durationMs,
-            words: captions.map(({ text: word, startMs, endMs }) => ({ word, startMs, endMs })),
-            ...(uploaded ? { avatarMode: "direct", avatarVideoUrl: videoUrl } : { voiceUrl: "/voice.mp3" }),
-            config: { durationInFrames: Math.round(durationMs * 0.03), ...(uploaded ? {} : { voiceFile: "/voice.mp3" }), bgVideos: windows, ...config },
+            // Each word knows its place in the text: cards of another length are cut out of the text there.
+            words: captions.map(({ text: word, startMs, endMs }, at) => {
+              const startChar = captions.slice(0, at).reduce((from, before) => text.indexOf(before.text, from) + before.text.length, 0);
+              const from = text.indexOf(word, startChar);
+              return { word, startMs, endMs, startChar: from, endChar: from + word.length };
+            }),
+            ...(uploaded ? { avatarMode: "direct", avatarVideoUrl: videoUrl } : { voiceUrl: voice }),
+            config: { durationInFrames: Math.round(durationMs * 0.03), ...(uploaded ? {} : { voiceFile: voice }), bgVideos: windows, ...config },
+            ...preview,
           },
         }),
       },
@@ -291,13 +337,20 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
       return { status: 200, body: ordered.get(order)! };
     }
 
+    /** What puts the presenter in another place: the film of it is made elsewhere, and cost nothing. */
+    let seat: Json | null = null;
+    function presenter(method: string, path: string, body: Json): unknown {
+      if (path === "/api/heygen/preview-bg") return { previewUrl: null, seat: { scale: 1, offsetX: 0, offsetY: 40 } };
+      if (path.startsWith("/api/avatar-presets/")) return { layout: method === "PUT" ? (seat = body) : seat };
+      return path === "/api/heygen/composite" ? { videoUrl: newRender(`placed-${mine}-${files += 1}.mp4`) } : null;
+    }
+
     const plain: Record<string, () => unknown> = {
       "/api/user/me": () => ({
         id: userId, role: "USER", name: "Fixture", plan: "PRO", effectivePlan: "PRO", minuteQuota: true, minutesLimit: 80, minutesUsed: 3,
         newLookAvailable: true, brandLibraryAllowed: true, canUseLogoOverlay: true, internalAiTester: true,
       }),
       "/api/user/video-settings": () => ({ ttsProvider: "gemini", geminiVoiceName: "Kore" }),
-      "/api/user/editor-style-presets": () => ({ presets: [] }),
       "/api/videos/usage": () => ({
         plan: "PRO", used: 3, limit: 100, remaining: 97,
         resetAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
@@ -315,6 +368,8 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
       const what = /^\/api\/videos\/broll-window\/(search|select|upload|generate)$/.exec(path)?.[1];
       if (what) return picture(what, (typeof body === "object" && body ? body : {}) as Json);
       if (path in plain && method === "GET") return { status: 200, body: plain[path]!() };
+      const moved = presenter(method, path, (body ?? {}) as Json);
+      if (moved) return { status: 200, body: moved };
       for (const [address, handlers] of routes) {
         const found = address.exec(path);
         const handler = found && handlers[method];
@@ -377,13 +432,17 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
   async function serveMedia(page: Page) {
     const wire = await page.createCDPSession();
     wire.on("Fetch.requestPaused", ({ requestId, request }) => {
-      const url = request.url.replace(/\/api\/user\/brand-assets\/[^/]+\/image.*/, "/logo.png").replace(/\/api\/(stocks|renders|music)\//, "/$1/");
+      const url = request.method !== "GET" ? request.url : request.url.replace(/\/api\/user\/brand-assets\/[^/]+\/image.*/, "/logo.png").replace(/\/api\/(stocks|renders|music)\//, "/$1/");
       void wire.send("Fetch.continueRequest", { requestId, url }).catch(() => { /* the page has gone on */ });
     });
     await wire.send("Fetch.enable", { patterns: ["*/api/stocks/*", "*/api/renders/*", "*/api/music/*", "*/api/user/brand-assets/*/image*"].map((urlPattern) => ({ urlPattern })) });
   }
 
-  return { clip, serveMedia };
+  return {
+    clip, serveMedia, prisma,
+    /** The worker has done everything that was asked of it so far. */
+    worked: async () => { for (let before; before !== work;) await (before = work); },
+  };
 }
 export type Studio = Awaited<ReturnType<typeof openStudio>>;
 export type StudioClip = Awaited<ReturnType<Studio["clip"]>>;

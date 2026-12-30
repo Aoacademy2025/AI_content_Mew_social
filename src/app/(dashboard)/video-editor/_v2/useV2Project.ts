@@ -528,8 +528,11 @@ const DEFAULT_PROJECT = EDITOR_DEFAULT_DRAFT;
 
 /** `projectId`: the project of this page, for a page that knows it. It counts like the id in the
  *  address: another project is never opened in its place. Read when the page mounts, so another
- *  id needs another mount. */
-export function useV2Project({ projectId: givenProjectId }: { projectId?: string } = {}) {
+ *  id needs another mount.
+ *  `saveAgainMs`: a save nobody answered (no net) is no question for the person. Work goes on, and it is
+ *  sent again by itself after these waits. Only another version that was really seen is a conflict. */
+export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { projectId?: string; saveAgainMs?: readonly number[] } = {}) {
+  const keepsTrying = saveAgainMs !== undefined;
   const [accountId, setAccountId] = useState<string | null>(null);
   // Keep the first client render byte-compatible with SSR. Local/server drafts are
   // applied after mount in ensureServerProject(); reading localStorage here causes
@@ -593,8 +596,9 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
       && recoveryRef.current.status === "none",
     [],
   );
+  const takingBackRef = useRef(false);
   const canAcceptUserMutation = useCallback(
-    () => canRunProjectOperation(),
+    () => canRunProjectOperation() || takingBackRef.current,
     [canRunProjectOperation],
   );
   const [projectStatus, setProjectStatus] = useState<ProjectStatus>("draft");
@@ -1378,6 +1382,23 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
   const retryProjectSave = useCallback(() => {
     if (canRunProjectOperation()) setSaveRevision((revision) => revision + 1);
   }, [canRunProjectOperation]);
+  const saveTriesRef = useRef(0);
+  useEffect(() => {
+    if (saveStatus === "saved") saveTriesRef.current = 0;
+    if (!saveAgainMs || saveStatus !== "error") return;
+    const again = () => {
+      saveTriesRef.current += 1;
+      retryProjectSave();
+    };
+    const timer = setTimeout(() => {
+      if (navigator.onLine) again();
+    }, saveAgainMs[Math.min(saveTriesRef.current, saveAgainMs.length - 1)]);
+    window.addEventListener("online", again);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("online", again);
+    };
+  }, [retryProjectSave, saveAgainMs, saveStatus]);
   const mountedRef = useRef(false);
   const currentProjectIdRef = useRef<string | null>(projectId);
   currentProjectIdRef.current = projectId;
@@ -1398,6 +1419,12 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
         || tracker.latestLocal.fingerprint === tracker.confirmed.fingerprint
       );
   }
+
+  /** The version of the draft on the server that this page's own stands on. Null: none is known. */
+  const confirmedProjectRevision = useCallback((): number | null => {
+    const tracker = autosaveLineageRef.current;
+    return tracker && tracker.projectId === currentProjectIdRef.current ? tracker.confirmed.revision : null;
+  }, []);
 
   function settleProjectDraftFlushWaiters(projectId: string | null, saved: boolean): void {
     const pending = projectDraftFlushWaitersRef.current;
@@ -1664,6 +1691,7 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
       writeEditorProjectRecoveryJournal(browserStorage(), {
         version: 1,
         projectId: currentId,
+        ...(typeof project.activeJobId === "string" ? { baseJobId: project.activeJobId } : {}),
         baseRevision: candidate.revision,
         editedAt: new Date().toISOString(),
         draft: rebasedLocal.draft,
@@ -1806,13 +1834,44 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
     const journalWritten = writeEditorProjectRecoveryJournal(browserStorage(), {
       version: 1,
       projectId,
+      ...(activeJobId ? { baseJobId: activeJobId } : {}),
       baseRevision: tracker.confirmed.revision,
       editedAt: new Date().toISOString(),
       draft: latestLocal.draft,
     });
     if (!journalWritten) clearEditorProjectRecoveryJournal(browserStorage(), projectId);
-  }, [setRecoveryState, setSaveStatus]);
+  }, [activeJobId, setRecoveryState, setSaveStatus]);
   stageExplicitUserDraftMutationRef.current = stageExplicitUserDraftMutation;
+
+  /** Two versions wait for an answer, and nothing can be changed. Only what a hand had moved and let go of goes back: `run`
+   *  puts it back with the setters above, and the version of this page is without it. False: not while an answer is on its way. */
+  const takeBackInConflict = useCallback((run: () => boolean): boolean => {
+    const conflict = recoveryRef.current;
+    const projectId = currentProjectIdRef.current;
+    const tracker = autosaveLineageRef.current;
+    if (conflict.status !== "conflict" || conflict.resolving || !projectId || tracker?.projectId !== projectId || !tracker.latestLocal) return false;
+    takingBackRef.current = true;
+    try {
+      if (!run()) return false;
+    } finally {
+      takingBackRef.current = false;
+    }
+    const latestLocal = createEditorProjectAutosaveCandidate({
+      projectId, revision: tracker.confirmed.revision, draft: canonicalizeDraftLogoOverlay(effectiveDraftRef.current),
+    });
+    const local = latestLocal && createRecoveryCandidate({
+      projectId, draft: latestLocal.draft, revision: conflict.local.revision, updatedAt: conflict.local.updatedAt, trusted: conflict.local.trusted,
+    });
+    if (!local) return false;
+    tracker.latestLocal = latestLocal;
+    latestDraftRef.current = latestLocal;
+    setRecoveryState({ ...conflict, local });
+    const journalWritten = writeEditorProjectRecoveryJournal(browserStorage(), {
+      version: 1, projectId, baseRevision: tracker.confirmed.revision, editedAt: new Date().toISOString(), draft: latestLocal.draft,
+    });
+    if (!journalWritten) clearEditorProjectRecoveryJournal(browserStorage(), projectId);
+    return true;
+  }, [setRecoveryState]);
 
   const createServerProject = useCallback(async (
     draft: V2Draft,
@@ -2216,10 +2275,21 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
           if (projectIdStorageKeyRef.current !== PROJECT_ID_KEY) storage?.removeItem(PROJECT_ID_KEY);
         } catch {}
 
-        if (decision.kind === "server") {
+        // A reload can lose the acknowledgement after PATCH committed. Compare
+        // both raw drafts to the confirmed one: a filled title or a discarded
+        // logo must never hide a difference. External media GETs rewrite sources.
+        const alreadySaved = decision.kind === "conflict" && decision.local.trusted
+          && !legacyLocalDraft && !!journal?.baseJobId && journal.baseJobId === project.activeJobId
+          && journal.draft.brollSource !== "external"
+          && typeof project.title === "string" && journal.draft.projectTitle === project.title
+          && [journal.draft, project.draft].every((draft) => createEditorProjectAutosaveCandidate({
+            projectId: resolvedProjectId, revision: tracker.confirmed.revision, draft,
+          })?.fingerprint === tracker.confirmed.fingerprint);
+        if (decision.kind === "server" || alreadySaved) {
           trustedResumeDraftRef.current = null;
           applyDraft(serverCandidate.draft as V2Draft);
-          clearProjectRecoveryData(resolvedProjectId);
+          if (alreadySaved) clearEditorProjectRecoveryJournal(storage, resolvedProjectId);
+          else clearProjectRecoveryData(resolvedProjectId);
           lastPersistedUserMutationTokenRef.current = userDraftMutationTokenRef.current;
           setRecoveryState({ status: "none" });
           setProjectReady(true);
@@ -2768,8 +2838,15 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
       && latestDraftRef.current?.projectId === projectId
       ? latestDraftRef.current
       : null;
+    // Tried again, and nothing was changed since: word for word what went out before. Only so is it known again when
+    // the server had taken it and the answer was lost.
+    const sentBefore = keepsTrying && !hasUserMutation && latestDraftRef.current?.projectId === projectId
+      && [...tracker.issued.values()].some(({ fingerprint }) => fingerprint === latestDraftRef.current?.fingerprint)
+      ? latestDraftRef.current
+      : null;
     const draft = stagedLocal?.draft
       ?? trustedResumeDraftRef.current
+      ?? sentBefore?.draft
       ?? canonicalizeDraftLogoOverlay(buildDraft()) as V2Draft;
     const latestLocal = createEditorProjectAutosaveCandidate({
       projectId,
@@ -2800,6 +2877,7 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
         const journalWritten = writeEditorProjectRecoveryJournal(browserStorage(), {
           version: 1,
           projectId: saveProjectId,
+          ...(activeJobId ? { baseJobId: activeJobId } : {}),
           baseRevision: tracker.confirmed.revision,
           editedAt: new Date().toISOString(),
           draft: capturedLatestLocal.draft,
@@ -2849,6 +2927,10 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
             return { kind: "saved" };
           }
           if (result.kind === "conflict") {
+            // An earlier try may have got there without an answer. Then the other version is this page's own.
+            if (keepsTrying && decideEditorProjectAutosaveObservation({
+              attempt: snapshot, confirmed: tracker.confirmed, issued: tracker.issued, observed: result.server,
+            }).kind !== "conflict") return { kind: "ambiguous" };
             materializeAutosaveConflict({
               tracker,
               generation,
@@ -2886,6 +2968,7 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
             || tracker.blocked
           ) return { kind: "blocked" };
           if (!observed || !observedProject) {
+            if (keepsTrying) return { kind: "blocked" };
             materializeAutosaveConflict({
               tracker,
               generation,
@@ -2900,7 +2983,10 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
             issued: tracker.issued,
             observed,
           });
-          if (decision.kind === "saved") {
+          // "Retry": what is there is a version of this page (its number and its words). When it says what this try
+          // says there is nothing left to write.
+          if (decision.kind === "saved"
+            || (keepsTrying && decision.kind === "retry" && decision.confirmed.fingerprint === currentAttempt.fingerprint)) {
             acknowledgeAutosaveCandidate(tracker, decision.confirmed);
             applyServerProjectMetadata(observedProject);
             return { kind: "saved" };
@@ -2945,6 +3031,7 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
             applyServerProjectMetadata(retryResult.project);
             return { kind: "saved" };
           }
+          if (keepsTrying && retryResult.kind !== "conflict") return { kind: "blocked" };
           materializeAutosaveConflict({
             tracker,
             generation,
@@ -2954,7 +3041,7 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
           return { kind: "blocked" };
         },
         onBlocked: () => {
-          if (!tracker.blocked) {
+          if (!tracker.blocked && !keepsTrying) {
             materializeAutosaveConflict({
               tracker,
               generation,
@@ -2992,7 +3079,7 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
     return () => { clearTimeout(t); };
   }, [mode, projectTitle, script, scriptTargetDurationSec, clipUrl, clipDurationSec, brollSource, voiceEngine, geminiVoiceName, geminiVoiceStyle, voiceId, omniVoiceId, musicTrack, musicTrackKind, bgmVolume, useAvatar, avatarId, avatarEngine,
       targetClipCount, avatarMode, avatarIntroSecs, avatarTailSecs, kieModel, autoMixProviders, mixPreset, brollRegionPreference, brollVisualStyle, logoOverlay, brandSubtitleDefault, layerVisibility, headlineHook, backgroundMusic, ttsSpeedState, tightenState, punchZoomState, clipUrlsState, clipNamesState, presenterFitState, templateIdState, sfxModeState, brollTransitionState, motionThemeIdState, motionMascotState, styleCommunityWindowOverridesState, storyDirectorBriefState, storyBgVideosState, storyOverlaysState, storyVoiceModeState, storyModelTierState, storyMomentCaptionsState, dualTikTokExportState, autoExportAfterPreviewState, projectId, projectReady,
-      acknowledgeAutosaveCandidate, materializeAutosaveConflict, ownsAutosaveLineage, setRecoveryState, saveRevision]);
+      activeJobId, acknowledgeAutosaveCandidate, keepsTrying, materializeAutosaveConflict, ownsAutosaveLineage, setRecoveryState, saveRevision]);
 
   // ข้อมูลอวตาร (ชื่อ + thumbnail) เมื่อมี avatarId — debounce กันยิง HeyGen ทุก keystroke
   useEffect(() => {
@@ -3087,7 +3174,7 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
     brandContentPreflightId, setBrandContentPreflightId,
     projectStylePack, setProjectStylePack,
     saveStatus, retryProjectSave,
-    flushPendingProjectDraft,
+    flushPendingProjectDraft, confirmedProjectRevision, takeBackInConflict,
     recovery, retryProjectBootstrap, chooseLocalProjectDraft, chooseServerProjectDraft, retryConflictServerRefresh,
     canRunProjectOperation, saveAccountVideoDefaults,
     acceptAuthoritativeProjectSnapshot,

@@ -23,7 +23,7 @@ const DEFAULT_LAYOUT: AvatarLayout = { scale: 1, offsetX: 0, offsetY: 0 };
 /** Nobody has placed this presenter: the composite seats it on the bottom edge by itself. */
 const isUnplaced = (l: AvatarLayout) => l.scale === 1 && l.offsetX === 0 && l.offsetY === 0;
 
-export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs, avatarVideoUrl, tailAvatarUrl, bgVideoUrl, logoOverlay, logoAsset, logoVisible = true, jobId, onDone, onClose }: {
+export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs, avatarVideoUrl, tailAvatarUrl, bgVideoUrl, logoOverlay, logoAsset, logoVisible = true, jobId, onDone, onClose, onBusyChange, canKeep, silentToast = false }: {
   avatarId: string;
   avatarMode: string;              // full | bookend | bookend-both
   introSecs: number;
@@ -38,8 +38,13 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
    *  จอนี้เคยไม่ส่งอะไรเลย → default true). ค่าเดียวกับ preview หลักเป๊ะ ๆ. */
   logoVisible?: boolean;
   jobId: string | null;
-  onDone: (newVideoUrl: string) => void;
+  onDone: (newVideoUrl: string, kept?: boolean) => void;
   onClose: () => void;
+  /** The detailed editor blocks export and checks the original film before updating its job. */
+  onBusyChange?: (busy: boolean) => void;
+  canKeep?: () => boolean;
+  /** When true, the caller reports success or failure (used by the detailed editor). */
+  silentToast?: boolean;
 }) {
   const [layout, setLayout] = useState<AvatarLayout>(DEFAULT_LAYOUT);
   // Where the presenter stands in the made clip when nobody has placed it (lib/presenter-seat).
@@ -141,6 +146,7 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
 
   useEffect(() => {
     let alive = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- clear the previous presenter while its replacement loads
     setAvatarPreviewUrl(null);
     setAvatarPreviewState("loading");
     // Reset to the t=0 opacity so a stale value from the PREVIOUS clip can't flash before the
@@ -232,9 +238,25 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
   }
   function onBoxPointerUp() { dragRef.current = null; }
 
+  function onBoxKeyDown(event: React.KeyboardEvent) {
+    if (busy || event.altKey || event.metaKey || event.ctrlKey) return;
+    const dx = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+    const dy = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+    if (!dx && !dy) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const step = event.shiftKey ? 10 : 1;
+    setLayout((l) => ({
+      ...l,
+      offsetX: Math.max(-200, Math.min(200, l.offsetX + dx * step)),
+      offsetY: Math.max(-200, Math.min(200, l.offsetY + dy * step)),
+    }));
+  }
+
   async function apply() {
     if (busy) return;
     setBusy(true);
+    onBusyChange?.(true);
     let presetSaved = false;
     try {
       // 1) save preset ก่อน — ต่อให้ composite พังก็ยังได้ประโยชน์รอบหน้า (spec: error handling)
@@ -267,20 +289,26 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
       if (!res.ok || !d?.videoUrl) throw new Error(d?.error ?? `composite failed (${res.status})`);
 
       // 3) persist ลง job — resume งานที่ยังไม่ export จะเห็นตำแหน่งใหม่ (best-effort)
-      if (jobId) {
-        await fetch(`/api/videos/jobs/${encodeURIComponent(jobId)}`, {
+      let kept = canKeep?.() ?? true;
+      if (jobId && kept) {
+        const patched = await fetch(`/api/videos/jobs/${encodeURIComponent(jobId)}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ videoUrl: d.videoUrl }),
-        }).catch(() => {});
+        }).catch(() => null);
+        kept = !!patched?.ok;
       }
 
-      toast.success("ปรับตำแหน่งอวตารแล้ว — บันทึกเป็นค่าเริ่มต้นของอวตารนี้ให้ด้วย");
-      onDone(d.videoUrl as string);
+      if (!silentToast) {
+        if (kept) toast.success("ปรับตำแหน่งอวตารแล้ว — บันทึกเป็นค่าเริ่มต้นของอวตารนี้ให้ด้วย");
+        else toast.warning("ปรับตำแหน่งในคลิปแล้ว แต่ยังเก็บลงงานไม่ได้");
+      }
+      onDone(d.videoUrl as string, kept);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "re-composite ไม่สำเร็จ";
       toast.error(presetSaved ? `${msg} — ตำแหน่งถูกบันทึกไว้แล้ว จะถูกใช้ในการเรนเดอร์ครั้งหน้า` : msg);
     } finally {
+      onBusyChange?.(false);
       setBusy(false);
     }
   }
@@ -309,6 +337,10 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
           />
           <div className="absolute inset-0" style={{ background: "rgba(10,10,16,.35)" }} />
         <div
+          role="group"
+          tabIndex={busy ? -1 : 0}
+          aria-label="ตำแหน่งพิธีกร ใช้ปุ่มลูกศรเพื่อย้าย กด Shift ค้างเพื่อย้ายไกลขึ้น"
+          onKeyDown={onBoxKeyDown}
           onPointerDown={onBoxPointerDown}
           onPointerMove={onBoxPointerMove}
           onPointerUp={onBoxPointerUp}
@@ -376,6 +408,7 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
         <div className="flex items-center gap-3">
           <GroupLabel>ขนาด</GroupLabel>
           <input
+            aria-label="ขนาดพิธีกร"
             type="range" min={0.1} max={2.5} step={0.05} value={layout.scale}
             disabled={busy}
             onChange={(e) => setLayout((l) => ({ ...l, scale: Number(e.target.value) }))}

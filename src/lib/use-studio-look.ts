@@ -1,14 +1,18 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
-import { fetchMe } from "@/lib/use-me";
+import { askMe, fetchMe, type MeData } from "@/lib/use-me";
 import {
   LOOK_AVAILABLE_KEY,
+  LOOK_PREFERENCE_KEY,
+  NEW_EDITOR_KEY,
   readStudioLook,
   rememberLookAvailable,
   rememberLookPreference,
   type StudioLook,
 } from "@/lib/studio-look";
+
+export { NEW_EDITOR_KEY };
 
 const listeners = new Set<() => void>();
 /** The account has answered, or could not. */
@@ -64,6 +68,14 @@ function showPage() {
   root.removeAttribute("data-look-shown");
 }
 
+/** What the server says of this account, for the next page load. */
+function rememberAccount(me: MeData) {
+  rememberNewEditor(me.newEditorAvailable === true);
+  const available = me.newLookAvailable === true;
+  if (available === (browserStorage()?.getItem(LOOK_AVAILABLE_KEY) === "1")) return;
+  change(() => rememberLookAvailable(browserStorage(), available));
+}
+
 export function useStudioLook(checkAccount = true): StudioLook {
   const look = useSyncExternalStore<StudioLook>(subscribe, currentStudioLook, () => "classic");
 
@@ -72,9 +84,7 @@ export function useStudioLook(checkAccount = true): StudioLook {
     void fetchMe().then((me) => {
       // No answer (offline, signed out) is not a "no": keep what we knew.
       if (!me) return;
-      const available = me.newLookAvailable === true;
-      if (available === (browserStorage()?.getItem(LOOK_AVAILABLE_KEY) === "1")) return;
-      change(() => rememberLookAvailable(browserStorage(), available));
+      rememberAccount(me);
     }).catch(() => {}).finally(() => change(() => { answered = true; }));
   }, [checkAccount]);
 
@@ -103,4 +113,40 @@ export function useCanReturnToNewLook(): boolean {
     () => browserStorage()?.getItem(LOOK_AVAILABLE_KEY) === "1" && currentStudioLook() === "classic",
     () => false,
   );
+}
+
+/**
+ * What this browser remembers of the new detailed editor. False: the old one, and nobody need be asked, because the person
+ * chose the old look or an account was told no. True only prepares the page: it may have been said to another account, or
+ * before the switch was closed, so `askNewEditor` decides. Null: no account has answered here yet.
+ */
+export function newEditorKnown(): boolean | null {
+  const storage = browserStorage();
+  // Without a memory this browser always has the old look.
+  if (!storage || storage.getItem(LOOK_PREFERENCE_KEY) === "classic") return false;
+  const known = storage.getItem(NEW_EDITOR_KEY);
+  if (known !== "1" && known !== "0") return null;
+  return known === "1" && currentStudioLook() === "poster";
+}
+
+/** `newEditorKnown`, followed as it changes. */
+export function useNewEditorKnown(): boolean | null {
+  return useSyncExternalStore(subscribe, newEditorKnown, () => null);
+}
+
+export function rememberNewEditor(available: boolean) {
+  if (browserStorage()?.getItem(NEW_EDITOR_KEY) === (available ? "1" : "0")) return;
+  change(() => browserStorage()?.setItem(NEW_EDITOR_KEY, available ? "1" : "0"));
+}
+
+/**
+ * Does the person who is signed in now have the new detailed editor? Always a question to the server: `fetchMe` may give
+ * the account of before. No answer is a no, and changes nothing of what is remembered.
+ */
+export async function askNewEditor(): Promise<boolean> {
+  const me = await askMe();
+  if (!me) return false;
+  rememberAccount(me);
+  // The look counts as it is now: allowed by the server, not given up by the person, and kept by this browser.
+  return me.newEditorAvailable === true && currentStudioLook() === "poster";
 }

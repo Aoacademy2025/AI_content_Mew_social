@@ -14,6 +14,8 @@ import {
   clearSubtitleDraft,
   decidePendingEditResyncAction,
   hasUnsavedSubtitleChanges,
+  isForDetailedEditor,
+  joinSubtitleDrafts,
   parseStoredSubtitleDraft,
   readSubtitleDraft,
   rekeySubtitleDraft,
@@ -22,11 +24,14 @@ import {
   subtitleDraftKey,
   writeSubtitleDraft,
   type StorageLike,
+  type SubtitleDraftScope,
   type SubtitleDraftState,
 } from "../src/app/(dashboard)/video-editor/_v2/subtitle-draft-storage";
+import { addCopy, browserCopies } from "../src/app/(dashboard)/video-editor/_v2/browser-copies";
 import {
   DEFAULT_V2_SUB, buildV2BurnConfig, resolveSmartDefaultV2Sub, restyleSubtitles, type V2SubConfig,
 } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { NO_PICTURES, applyPicturesPatch, type PicturesPatch } from "../src/app/(dashboard)/video-editor/_v2/pending-edit-view";
 import { sameStyle, swapStyle } from "../src/app/(dashboard)/video-editor/_v2/style-step";
 import { createEditorExportSnapshot, parseEditorExportSnapshot } from "../src/lib/editor-export-snapshot";
 import { normalizeSubtitleStylePresetConfig } from "../src/lib/editor-style-preset-contract";
@@ -384,6 +389,278 @@ console.log("3) Re-key / migration on adoptJob (B-roll apply + reload survival)"
   pass("rekeySubtitleDraft preserves source draft when destination write hits quota");
 }
 
+console.log("3b) What only the detailed editor can give back has a place of its own");
+{
+  const owner = { accountId: "acct-1", projectId: "proj-1" };
+  const scope = { ...owner, jobId: "job-1" };
+  const waiting = { ...scope, detailed: true };
+  const picture = (src: string) => ({ picture: { kind: "stock" as const, src, keyword: "ข่าว", clipDuration: 7 } });
+  const free = (at: number, src: string) => ({ windows: [[at, picture(src)]] as PicturesPatch["windows"], overlays: {}, freeOnly: true as const });
+  const typed = (text: string) => makeState({ captions: [{ text, startMs: 0, endMs: 1_500, tag: "hook" }] });
+  assert.equal(subtitleDraftKey(scope), `${SUBTITLE_DRAFT_STORAGE_PREFIX}acct-1:proj-1:job-1`, "the key of every copy until now");
+  assert.notEqual(subtitleDraftKey({ ...owner, jobId: "job-1:detailed" }), subtitleDraftKey(waiting));
+  assert.deepEqual([
+    {}, { unsavedPictures: { windows: [], overlays: { headlineHook: null } } }, { unsavedPictures: { ...free(1, "a.mp4"), freeOnly: undefined } },
+    { unsavedPictures: free(1, "a.mp4") }, { unsavedPictures: { windows: [], overlays: {}, transition: "cut" as const } },
+    { unsavedPictures: { windows: [], overlays: {}, transition: null } },
+  ].map((copy) => isForDetailedEditor(copy)), [false, false, false, true, true, true]);
+  pass("a free picture and a way from picture to picture are the detailed editor's, everything else is anybody's");
+
+  const storage = new MemoryStorage();
+  assert.equal(writeSubtitleDraft(storage, scope, { ...typed("แบบละเอียด"), unsavedPictures: free(1, "a.mp4") }, 1_000), true);
+  assert.deepEqual([...storage.map.keys()], [subtitleDraftKey(waiting)]);
+  assert.equal(readSubtitleDraft(storage, scope), null, "no other page finds it");
+  assert.equal(writeSubtitleDraft(storage, scope, typed("หน้าคลิป"), 2_000), true);
+  assert.equal(clearSubtitleDraft(storage, scope), true);
+  assert.equal(readSubtitleDraft(storage, waiting)?.captions[0].text, "แบบละเอียด");
+  pass("words written or cleared on another page leave it as it is");
+
+  const told = { ...readSubtitleDraft(storage, waiting)!, told: true as const };
+  assert.equal(writeSubtitleDraft(storage, scope, told, told.savedAt), true);
+  assert.deepEqual(readSubtitleDraft(storage, waiting), told);
+  pass("that the person was told is kept with it");
+
+  // A full browser: everything else goes first, and this never.
+  const full = new MemoryStorage();
+  assert.equal(writeSubtitleDraft(full, scope, { ...typed("รออยู่"), unsavedPictures: free(1, "a.mp4") }, 1), true);
+  assert.equal(writeSubtitleDraft(full, { ...owner, jobId: "older" }, typed("เก่า"), 2), true);
+  full.setItem = () => { throw new DOMException("Quota exceeded", "QuotaExceededError"); };
+  assert.equal(writeSubtitleDraft(full, { ...owner, jobId: "new" }, typed("ใหม่"), 3), false);
+  assert.deepEqual([...full.map.keys()], [subtitleDraftKey(waiting)]);
+  pass("it is never thrown away to make room");
+
+  // Pictures that do not fit beside the words: from another page nothing is written, rather than a copy that says less.
+  const room = new MemoryStorage();
+  const huge = free(1, `${"a".repeat(SUBTITLE_DRAFT_MAX_BYTES)}.mp4`);
+  assert.equal(writeSubtitleDraft(room, scope, typed("หน้าคลิป"), 1), true);
+  assert.equal(writeSubtitleDraft(room, scope, { ...typed("แบบละเอียด"), unsavedPictures: huge }, 2), false);
+  assert.equal(readSubtitleDraft(room, scope)?.captions[0].text, "หน้าคลิป");
+  pass("too much for one copy: the words of another page are not written over");
+
+  // The clip has a new video.
+  const moved = new MemoryStorage();
+  const next = { ...owner, jobId: "job-2" };
+  assert.equal(writeSubtitleDraft(moved, scope, { ...typed("แบบละเอียด"), unsavedPictures: free(1, "a.mp4") }, 1), true);
+  assert.equal(writeSubtitleDraft(moved, scope, typed("หน้าคลิป"), 2), true);
+  assert.equal(rekeySubtitleDraft(moved, owner, "job-1", "job-2")?.captions[0].text, "หน้าคลิป");
+  assert.ok(readSubtitleDraft(moved, waiting), "each is carried along by itself");
+  assert.equal(rekeySubtitleDraft(moved, owner, "job-1", "job-2", true)?.captions[0].text, "แบบละเอียด");
+  assert.deepEqual([...moved.map.keys()].sort(), [subtitleDraftKey(next), subtitleDraftKey({ ...next, detailed: true })]);
+  assert.equal(writeSubtitleDraft(moved, scope, { ...typed("ไม่ใช้"), onlyPictures: true, unsavedPictures: { ...free(1, "b.mp4"), transition: "cut" } }, 3), true);
+  const both = rekeySubtitleDraft(moved, owner, "job-1", "job-2", true)!;
+  assert.deepEqual([both.captions[0].text, both.onlyPictures, both.unsavedPictures!.transition, both.unsavedPictures!.freeOnly, both.savedAt, both.jobId],
+    ["แบบละเอียด", undefined, "cut", true, 3, "job-2"]);
+  const shown = applyPicturesPatch(NO_PICTURES, both.unsavedPictures!);
+  assert.equal(shown.windows.get(1)?.src, "b.mp4");
+  assert.equal(joinSubtitleDrafts(both, { ...both, ...typed("หลังสุด"), told: true }).captions[0].text, "หลังสุด");
+  assert.equal(joinSubtitleDrafts(both, { ...both, told: true }).told, undefined, "something new in it is said again");
+  pass("two of them become one: the later wins where both say something, and nothing else is lost");
+}
+
+console.log("3c) A copy belongs to whoever wrote it: two detailed tabs and a clip page on one storage");
+{
+  const owner = { accountId: "acct-1", projectId: "proj-1" };
+  const scope = { ...owner, jobId: "job-1" };
+  const waiting = { ...scope, detailed: true };
+  const typed = (text: string) => makeState({ captions: [{ text, startMs: 0, endMs: 1_500, tag: "hook" }] });
+  const free = (at: number, src: string) => ({ windows: [[at, { picture: { kind: "stock" as const, src } }]] as PicturesPatch["windows"], overlays: {}, freeOnly: true as const });
+  const CUT = { windows: [], overlays: {}, transition: "cut" as const, freeOnly: true as const };
+  const only = (unsavedPictures: PicturesPatch) => ({ ...typed("ไม่นับ"), onlyPictures: true as const, unsavedPictures });
+  const tabs = () => {
+    const storage = new MemoryStorage();
+    return { storage, a: browserCopies(() => storage), b: browserCopies(() => storage), at: (place = scope as SubtitleDraftScope) => readSubtitleDraft(storage, place) };
+  };
+  /** Not one letter more than there is now. */
+  const full = (storage: MemoryStorage) => {
+    const { setItem } = MemoryStorage.prototype;
+    const size = () => [...storage.map].reduce((sum, [key, value]) => sum + key.length + value.length, 0);
+    const room = size();
+    storage.setItem = (key, value) => {
+      if (size() - (storage.map.get(key)?.length ?? -key.length) + value.length > room) throw new DOMException("Quota exceeded", "QuotaExceededError");
+      setItem.call(storage, key, value);
+    };
+    return () => { storage.setItem = setItem; };
+  };
+
+  {
+    const { storage, a, b, at } = tabs();
+    a.keep(scope, typed("คำเดิม"));
+    const saved = at()!;
+    writeSubtitleDraft(storage, scope, saved, saved.savedAt + 1);
+    a.clear();
+    assert.equal(at()?.captions[0].text, "คำเดิม", "a fresh copy with identical words belongs to its writer");
+    b.keep(scope, only(CUT));
+    assert.deepEqual(a.waiting(scope, false).map((copy) => copy.captions[0].text), ["คำเดิม"]);
+    assert.equal(a.waiting(scope).length, 2);
+    for (let i = 0; i < 100; ++i) assert.equal(a.keep(scope, typed(String(i))), false);
+    assert.equal(storage.map.size, 2);
+    assert.equal(a.answer(scope, saved), true);
+    a.clear();
+    assert.equal(at(), null);
+    assert.ok(at(waiting));
+    pass("ordinary tabs only offer the shared copy and never replace unfamiliar words");
+  }
+  {
+    const { a, b, at } = tabs();
+    assert.equal(a.keep(scope, only(CUT)), true);
+    assert.deepEqual(a.waiting(scope), [], "nobody is asked about their own");
+    b.clear();
+    assert.equal(b.keep(scope, typed("แท็บสอง")), true);
+    b.clear();
+    assert.deepEqual([at(), at(waiting)?.unsavedPictures?.transition], [null, "cut"]);
+    assert.equal(b.waiting(scope).length, 1);
+    a.clear();
+    assert.deepEqual([at(waiting), b.waiting(scope)], [null, []]);
+    pass("saving and clearing takes only what this tab wrote");
+  }
+  {
+    const { storage, a, at } = tabs();
+    writeSubtitleDraft(storage, scope, typed("หน้าคลิป"), 1);
+    assert.equal(a.keep(scope, only(CUT)), true);
+    assert.equal(at()?.captions[0].text, "หน้าคลิป");
+    assert.equal(a.keep(scope, typed("คำของแท็บนี้")), false, "it would hide the other's words");
+    assert.deepEqual([at()?.captions[0].text, at(waiting)?.unsavedPictures?.transition], ["หน้าคลิป", "cut"]);
+    pass("words of another page are neither written over nor removed");
+  }
+  {
+    const { a, b, at } = tabs();
+    a.keep(scope, only(CUT));
+    const [asked] = b.waiting(scope);
+    a.keep(scope, only({ ...free(1, "a.mp4"), ...CUT, windows: free(1, "a.mp4").windows }));
+    assert.equal(b.answer(scope, asked), false, "it has changed since");
+    assert.equal(at(waiting)?.unsavedPictures?.windows.length, 1);
+    const [now] = b.waiting(scope);
+    assert.equal(b.answer(scope, now), true);
+    assert.deepEqual(b.waiting(scope), []);
+    b.clear();
+    assert.equal(at(waiting), null);
+    assert.equal(b.answer(scope, now), false, "it is gone");
+    pass("an answer counts only for the copy it was given for");
+  }
+  {
+    const { a, b, at } = tabs();
+    a.keep(scope, only(CUT));
+    const [asked] = b.waiting(scope);
+    a.keep(scope, only(CUT));
+    assert.equal(b.answer(scope, asked), true, "written once more, it is still the same");
+    pass("the content stands for a copy, not the moment it was written");
+    assert.ok(at(waiting));
+  }
+  {
+    const { a, b, at } = tabs();
+    a.keep(scope, only(CUT));
+    assert.equal(b.keep(scope, { ...typed("แท็บสอง"), unsavedPictures: free(1, "b.mp4") }), true);
+    const both = at(waiting)!;
+    assert.deepEqual([both.captions[0].text, both.unsavedPictures?.transition, both.unsavedPictures?.windows.length], ["แท็บสอง", "cut", 1]);
+    assert.deepEqual(b.waiting(scope).map(({ unsavedPictures }) => unsavedPictures?.transition), ["cut"]);
+    a.keep(scope, only(CUT)); // pagehide, after b combined the two
+    assert.deepEqual(at(waiting), both, "flushing the same work leaves the other tab's write intact");
+    b.clear();
+    assert.deepEqual([at(waiting)?.onlyPictures, at(waiting)?.unsavedPictures], [true, CUT], "what was its own is saved, the rest is as it was");
+    assert.equal(b.keep(scope, only({ ...CUT, transition: null })), false, "each would hide the other");
+    assert.deepEqual(at(waiting)?.unsavedPictures, CUT);
+    assert.equal(b.keep(scope, only({ ...CUT, windows: free(1, "b.mp4").windows })), true);
+    b.clear();
+    assert.deepEqual(at(waiting)?.unsavedPictures, CUT, "it said that as well, and took it back: the other's stays");
+    b.keep(scope, only(CUT));
+    b.keep(scope, typed("แท็บสอง"));
+    assert.deepEqual([at(waiting)?.unsavedPictures, b.waiting(scope).length], [CUT, 1], "the same alone, and then nothing of it");
+    assert.equal(b.keep(scope, only({ ...CUT, windows: free(1, "b.mp4").windows })), true);
+    assert.equal(b.answer(scope, b.waiting(scope)[0]), true, "the server has it");
+    b.clear();
+    assert.deepEqual([at(waiting), at()], [null, null], "a save that has all of it leaves nothing to ask");
+    pass("two that do not hide one another are one copy, and come apart again");
+  }
+  {
+    // Taken away and never there are not the same.
+    const { a, b, at } = tabs();
+    a.keep(scope, only({ ...CUT, overlays: { backgroundMusic: null } }));
+    b.keep(scope, only(CUT));
+    b.clear();
+    assert.deepEqual(at(waiting)?.unsavedPictures?.overlays, { backgroundMusic: null });
+    pass("a thing that was taken away counts as work, too");
+  }
+  {
+    const { storage, a } = tabs();
+    writeSubtitleDraft(storage, scope, only(CUT), 2_000);
+    writeSubtitleDraft(storage, scope, typed("เก่ากว่า"), 1_000);
+    assert.deepEqual(a.waiting(scope).map(({ savedAt }) => savedAt), [1_000, 2_000]);
+    writeSubtitleDraft(storage, scope, typed("ใหม่กว่า"), 3_000);
+    assert.deepEqual(a.waiting(scope).map(({ savedAt }) => savedAt), [2_000, 3_000]);
+    pass("the older one is asked about first, whichever it is");
+  }
+  {
+    const { storage, a, at } = tabs();
+    writeSubtitleDraft(storage, { ...owner, jobId: "another" }, typed("คลิปอื่น"), 1);
+    a.keep(scope, typed("คำ"));
+    const roomAgain = full(storage);
+    assert.equal(a.keep(scope, { ...typed("คำ"), unsavedPictures: free(1, "a.mp4") }), false);
+    assert.deepEqual([at()?.captions[0].text, at(waiting), storage.map.size], ["คำ", null, 2], "the words stay, and nobody else pays for it");
+    const gaveWay = { ...only(CUT), version: SUBTITLE_DRAFT_VERSION, jobId: "job-1", savedAt: 5 };
+    assert.equal(a.leave(scope, gaveWay), false);
+    assert.deepEqual([a.holdsMore(scope), a.holdsMore({ ...scope, projectId: "proj-2" }), a.waiting(scope).length], [true, false, 1], "still asked about");
+    assert.equal(a.answer(scope, gaveWay), true);
+    assert.deepEqual([a.holdsMore(scope), a.waiting(scope)], [false, []]);
+    assert.equal(addCopy(storage, scope, only(CUT)), false);
+    roomAgain();
+    assert.equal(addCopy(storage, scope, only(CUT)), true);
+    assert.equal(addCopy(storage, scope, only({ ...CUT, transition: null })), false);
+    pass("without room nothing is thrown away, and it is said that it is not kept");
+  }
+  {
+    // The clip has a new video.
+    const { storage, a, b, at } = tabs();
+    const next = { ...owner, jobId: "job:2" };
+    const there = { ...next, detailed: true };
+    a.keep(scope, only(CUT));
+    writeSubtitleDraft(storage, { ...owner, projectId: "proj-1:x", jobId: "job-1" }, only(CUT), 1);
+    const roomAgain = full(storage);
+    b.carry(owner, "job-1", "job:2");
+    b.clear();
+    assert.deepEqual([at(waiting)?.unsavedPictures, at(there), b.holdsMore(next)], [CUT, null, false], "it stays where it was");
+    const [asked, ...more] = browserCopies(() => storage).waiting(next);
+    assert.deepEqual([asked.unsavedPictures, asked.jobId, more.length], [CUT, "job-1", 0], "and is found again from there");
+    roomAgain();
+    b.carry(owner, "job-1", "job:2");
+    assert.ok(at(waiting), "nothing is taken away before this page's own is kept, too");
+    b.keep(next, typed("แท็บสอง"));
+    assert.deepEqual([at(waiting), at(there)?.unsavedPictures, at(next)?.captions[0].text, b.waiting(next).length], [null, CUT, "แท็บสอง", 1]);
+    pass("it goes along to the new video, or stays where it was");
+  }
+  {
+    // Left with an older video, and answered from the new one.
+    const { storage, a, b, at } = tabs();
+    const next = { ...owner, jobId: "job-2" };
+    a.keep(scope, only(CUT));
+    assert.equal(b.answer(next, b.waiting(next)[0]), true);
+    b.keep(next, only(CUT));
+    assert.deepEqual([at(waiting), at({ ...next, detailed: true })?.unsavedPictures], [null, CUT]);
+    b.clear();
+    assert.equal(storage.map.size, 0);
+    pass("an answer reaches the copy that was left with an older video");
+  }
+  {
+    // Ordinary words of an older video are looked for by nobody.
+    const { storage, b, at } = tabs();
+    const next = { ...owner, jobId: "job-2" };
+    writeSubtitleDraft(storage, scope, typed("หน้าคลิป"), 1);
+    full(storage);
+    b.carry(owner, "job-1", "job-2-with-a-longer-name");
+    assert.deepEqual([at()?.captions[0].text, b.holdsMore(next), b.waiting(next).length], ["หน้าคลิป", true, 1], "this page holds them, and knows it");
+    assert.equal(b.answer(next, b.waiting(next)[0]), true);
+    b.clear();
+    assert.deepEqual([storage.map.size, b.holdsMore(next)], [0, false]);
+    pass("ordinary words that cannot be moved count as held by this page only");
+  }
+  {
+    const { a } = tabs();
+    a.keep(scope, only(CUT));
+    a.forget();
+    assert.equal(a.waiting(scope).length, 1);
+    pass("a page that starts anew asks about its own as well");
+  }
+}
+
 console.log("4) SecurityError (private browsing) and QuotaExceededError safety");
 {
   const savedWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -593,10 +870,10 @@ console.log("6) Editor hook, desktop/mobile banner, and 'แก้ซับต�
   // 2) Debounced save, B-roll apply flush & adoptJob re-key, export clear
   assert.match(hookSource, /SUBTITLE_DRAFT_DEBOUNCE_MS/, "debounced localStorage write configured");
   assert.match(hookSource, /flushSubtitleDraftNow\(operation\.sourceJobId\)/, "flushes subtitle draft before B-roll apply");
-  assert.match(hookSource, /rekeySubtitleDraft\(/, "re-keys subtitle draft on B-roll job adoption");
+  assert.match(hookSource, /operation\.sourceJobId\]\)\) takeCopiesAlong\(from, newJobId\)/, "moves copies on B-roll job adoption");
   assert.match(
     hookSource,
-    /clearStoredSubtitleDraft\(\[exportSource\.jobId, job\.jobId, activeDraftJobIdRef\.current\]\)/,
+    /clearStoredSubtitleDraft\(\);\s+const exportedBaseline/,
     "clears stored draft upon successful export",
   );
   pass("debounced save, B-roll adoptJob re-key, and export clear are wired");
