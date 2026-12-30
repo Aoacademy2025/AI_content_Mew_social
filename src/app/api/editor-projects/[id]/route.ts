@@ -2,6 +2,7 @@ import { externalMediaContext } from "@/lib/external-media.server";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/clerk-auth";
 import {
+  activeJobRerenderAncestors,
   archiveEditorProject,
   getEditorProjectWithMediaState,
 } from "@/lib/editor-projects";
@@ -30,7 +31,17 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 
     const external = project.activeJobId ? await externalMediaContext(user.id, project.activeJobId) : null;
     const sourceDraft = external ? { ...(project.draft ?? {}), brollSource: "external", stockSource: "none" } : project.draft;
-    return NextResponse.json({ project: { ...project, draft: sourceDraft, pendingEdit } });
+    const activeJobAncestors = project.activeJobId
+      ? await activeJobRerenderAncestors(user.id, id, project.activeJobId)
+      : [];
+    return NextResponse.json({
+      project: {
+        ...project,
+        draft: sourceDraft,
+        pendingEdit,
+        ...(activeJobAncestors.length ? { activeJobAncestors } : {}),
+      },
+    });
   } catch (error) {
     console.error("[api/editor-projects/:id] get error:", error);
     return NextResponse.json({ error: "internal_error" }, { status: 500 });

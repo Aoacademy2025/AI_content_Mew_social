@@ -1147,6 +1147,125 @@ async function main() {
       "missing Logo row leaves the project unchanged",
     );
 
+    // Proven web broll-rerender lineage (`activeJobRerenderAncestors`).
+    const lineageProject = await projects.createEditorProject(alice.id, { title: "Lineage clip" });
+    const otherLineageProject = await projects.createEditorProject(alice.id, { title: "Other clip" });
+    const rootCreate = await prisma.videoJob.create({
+      data: {
+        userId: alice.id, projectId: lineageProject.id, type: "create", status: "done",
+        inputJson: JSON.stringify({ mode: "script", previewMode: true, script: "root" }),
+      },
+    });
+    const webRerender1 = await prisma.videoJob.create({
+      data: {
+        userId: alice.id, projectId: lineageProject.id, type: "create", status: "done",
+        inputJson: JSON.stringify({ mode: "broll-rerender", previewMode: true, sourceJobId: rootCreate.id, windowEdits: [] }),
+      },
+    });
+    const webRerender2 = await prisma.videoJob.create({
+      data: {
+        userId: alice.id, projectId: lineageProject.id, type: "create", status: "done",
+        inputJson: JSON.stringify({ mode: "broll-rerender", previewMode: true, sourceJobId: webRerender1.id, windowEdits: [] }),
+      },
+    });
+    const mcpRerender = await prisma.videoJob.create({
+      data: {
+        userId: alice.id, projectId: lineageProject.id, type: "create", status: "done",
+        inputJson: JSON.stringify({ mode: "broll-rerender", previewMode: true, sourceJobId: rootCreate.id, mcpRootJobId: rootCreate.id, windowEdits: [] }),
+      },
+    });
+    const webAfterMcp = await prisma.videoJob.create({
+      data: {
+        userId: alice.id, projectId: lineageProject.id, type: "create", status: "done",
+        inputJson: JSON.stringify({ mode: "broll-rerender", previewMode: true, sourceJobId: mcpRerender.id, windowEdits: [] }),
+      },
+    });
+    const regeneratedCreate = await prisma.videoJob.create({
+      data: {
+        userId: alice.id, projectId: lineageProject.id, type: "create", status: "done",
+        inputJson: JSON.stringify({ mode: "script", previewMode: true, script: "fresh" }),
+      },
+    });
+    const otherProjectRoot = await prisma.videoJob.create({
+      data: {
+        userId: alice.id, projectId: otherLineageProject.id, type: "create", status: "done",
+        inputJson: JSON.stringify({ mode: "script", previewMode: true, script: "other" }),
+      },
+    });
+    const crossProjectRerender = await prisma.videoJob.create({
+      data: {
+        userId: alice.id, projectId: lineageProject.id, type: "create", status: "done",
+        inputJson: JSON.stringify({ mode: "broll-rerender", previewMode: true, sourceJobId: otherProjectRoot.id, windowEdits: [] }),
+      },
+    });
+    const processingRerender = await prisma.videoJob.create({
+      data: {
+        userId: alice.id, projectId: lineageProject.id, type: "create", status: "processing",
+        inputJson: JSON.stringify({ mode: "broll-rerender", previewMode: true, sourceJobId: rootCreate.id, windowEdits: [] }),
+      },
+    });
+    const cycleA = await prisma.videoJob.create({
+      data: {
+        userId: alice.id, projectId: lineageProject.id, type: "create", status: "done",
+        inputJson: JSON.stringify({ mode: "broll-rerender", sourceJobId: "placeholder" }),
+      },
+    });
+    const cycleB = await prisma.videoJob.create({
+      data: {
+        userId: alice.id, projectId: lineageProject.id, type: "create", status: "done",
+        inputJson: JSON.stringify({ mode: "broll-rerender", sourceJobId: cycleA.id }),
+      },
+    });
+    await prisma.videoJob.update({
+      where: { id: cycleA.id },
+      data: { inputJson: JSON.stringify({ mode: "broll-rerender", sourceJobId: cycleB.id }) },
+    });
+
+    ok(
+      JSON.stringify(await projects.activeJobRerenderAncestors(alice.id, lineageProject.id, rootCreate.id)) === "[]",
+      "root create job has no rerender ancestors",
+    );
+    ok(
+      JSON.stringify(await projects.activeJobRerenderAncestors(alice.id, lineageProject.id, webRerender1.id))
+        === JSON.stringify([rootCreate.id]),
+      "single web broll-rerender proves its source job",
+    );
+    ok(
+      JSON.stringify(await projects.activeJobRerenderAncestors(alice.id, lineageProject.id, webRerender2.id))
+        === JSON.stringify([webRerender1.id, rootCreate.id]),
+      "chained web broll-rerenders prove each ancestor back to the root create job",
+    );
+    ok(
+      JSON.stringify(await projects.activeJobRerenderAncestors(alice.id, lineageProject.id, mcpRerender.id)) === "[]",
+      "MCP agent broll-rerender does not prove a browser ancestor",
+    );
+    ok(
+      JSON.stringify(await projects.activeJobRerenderAncestors(alice.id, lineageProject.id, webAfterMcp.id))
+        === JSON.stringify([mcpRerender.id]),
+      "web rerender after an MCP rerender stops at the MCP hop",
+    );
+    ok(
+      JSON.stringify(await projects.activeJobRerenderAncestors(alice.id, lineageProject.id, regeneratedCreate.id)) === "[]",
+      "regenerated create job has no rerender ancestors",
+    );
+    ok(
+      JSON.stringify(await projects.activeJobRerenderAncestors(alice.id, lineageProject.id, crossProjectRerender.id)) === "[]",
+      "cross-project sourceJobId is rejected",
+    );
+    ok(
+      JSON.stringify(await projects.activeJobRerenderAncestors(alice.id, lineageProject.id, processingRerender.id)) === "[]",
+      "unfinished broll-rerender proves no ancestors",
+    );
+    ok(
+      JSON.stringify(await projects.activeJobRerenderAncestors(bob.id, lineageProject.id, webRerender2.id)) === "[]",
+      "another user cannot read rerender lineage",
+    );
+    ok(
+      JSON.stringify(await projects.activeJobRerenderAncestors(alice.id, lineageProject.id, cycleA.id))
+        === JSON.stringify([cycleB.id]),
+      "cyclic sourceJobId chain terminates cleanly",
+    );
+
     for (const fileKind of ["missing", "directory", "symlink"] as const) {
       const unavailableProject = await projects.createEditorProject(alice.id, {
         title: `Unavailable Logo ${fileKind}`,

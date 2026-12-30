@@ -529,6 +529,379 @@ check("lost acknowledgement on reopening: keep asking for a different draft or a
   }
 });
 
+/** Reloads a page that may still have an unsaved-work prompt open. */
+async function reloadNow(page: Page) {
+  const accept = (dialog: { accept: () => Promise<void> }) => void dialog.accept().catch(() => {});
+  page.on("dialog", accept);
+  try { await page.reload(); }
+  finally { page.off("dialog", accept); }
+}
+
+const isProjectDraftPatch = (clipId: string, request: { method: string; path: string; body: unknown }) =>
+  request.method === "PATCH" && request.path === "/api/editor-projects/" + clipId
+  && JSON.stringify(request.body) !== JSON.stringify({ touchLastOpened: true });
+
+for (const surface of ["video-editor", "old-editor", "clip-page"] as const) {
+  check(`reload around first export with new pictures (${surface}): after PATCH committed, before 1.5s answer`, async () => {
+    const clip = await studio.clip(CLIP);
+    const key = "editor-v2-recovery:" + clip.id;
+    const row = () => studio.prisma.editorProject.findUniqueOrThrow({ where: { id: clip.id } });
+    const before = (await row()).draftRevision;
+    let delayPatch = true;
+    const answer = async (request: Parameters<StudioClip["answer"]>[0]) => {
+      const reply = await clip.answer(request);
+      if (delayPatch && isProjectDraftPatch(clip.id, request)) {
+        await new Promise((done) => setTimeout(done, 1_500));
+      }
+      return reply;
+    };
+    const opened = await harness.open("ready", { answer, netErrors: true, size: [1440, 900] });
+    const { page, close, requests } = opened;
+    await studio.serveMedia(page);
+    await page.evaluate((to) => window.__go(to), addressOf(clip).replace("/video-editor?", `/${surface}?`));
+    if (surface === "old-editor") await until(page, () => window.old?.editor.videoRef.current != null);
+    else await ready(page);
+
+    let newPic: string;
+    if (surface === "old-editor") {
+      newPic = clip.stock("news");
+      await page.evaluate((src) => { window.old.editor.setWindowEdit(1, { src, kind: "stock", keyword: "ข่าว", clipDuration: 7 }); }, newPic);
+      await until(page, () => window.old.editor.pendingBrollEditCount === 1);
+      await page.evaluate(() => void window.old.editor.exportVideo(true));
+    } else if (surface === "clip-page") {
+      newPic = clip.stock("news");
+      await page.evaluate((src) => window.clip.setPicture(1, { kind: "stock", src, keyword: "ข่าว", clipDuration: 7 }), newPic);
+      await until(page, () => window.clip.save === "saved" && window.clip.windows[1]!.edit !== null);
+      await page.evaluate(() => void window.clip.exportNow({ picturesConfirmed: true }));
+    } else {
+      newPic = await stock(page, clip, 1);
+      await saved(page);
+      await press(page);
+    }
+
+    // Wait until the new film is active and the post-export PATCH committed on the server,
+    // while its 1.5s delayed answer has NOT returned to the browser yet.
+    for (const end = Date.now() + 20_000; ;) {
+      const current = await row();
+      if (current.activeJobId && current.activeJobId !== clip.root.id && current.draftRevision > before) break;
+      assert.ok(Date.now() < end, "new film and post-export PATCH committed");
+      await new Promise((done) => setTimeout(done, 40));
+    }
+    const committed = await row();
+    assert.ok(committed.activeJobId && committed.activeJobId !== clip.root.id, "export produced a new film job");
+    assert.equal(committed.draftRevision, before + 1);
+    assert.ok(await page.evaluate((name) => localStorage.getItem(name) !== null, key), "journal still present before delayed PATCH answer");
+
+    delayPatch = false;
+    const beforeReloadPatches = requests.filter((r) => isProjectDraftPatch(clip.id, r)).length;
+    await reloadNow(page);
+    if (surface === "old-editor") {
+      await until(page, () => document.querySelector('[data-old="done"], [data-old="rendering"]') !== null || window.old?.editor.videoRef.current != null || document.body.innerText.includes("ใช้ฉบับในเครื่อง"));
+      assert.equal(await page.evaluate(() => document.body.innerText.includes("ใช้ฉบับในเครื่อง")), false, "no false 2-versions dialog");
+    } else if (surface === "clip-page") {
+      await until(page, () => window.clip?.status === "ready" || (window.clip?.status === "loading" && window.clip?.save === "unsaved"));
+      assert.equal(await page.evaluate(() => window.clip?.status), "ready", "clip-page opens cleanly without stuck conflict");
+      await ready(page);
+      assert.equal(await page.evaluate(() => window.clip.windows[1]!.picture?.src ?? null), newPic, "new picture is in the film");
+    } else {
+      await until(page, () => window.clip?.status === "ready" || window.model?.conflict != null);
+      assert.equal(await page.evaluate(() => window.model?.conflict ?? null), null, "no false 2-versions conflict");
+      await ready(page);
+      assert.equal(await pictureAt(page, 1), newPic, "new picture is in the film");
+    }
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
+    assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), null, "recovery journal cleared");
+    assert.equal((await row()).draftRevision, committed.draftRevision, "no redundant revision bump");
+    assert.equal(requests.filter((r) => isProjectDraftPatch(clip.id, r)).length, beforeReloadPatches, "no redundant PATCH after reload");
+    const savedHeadline = JSON.parse((await row()).draftJson!).headlineHook?.headline;
+    assert.ok(typeof savedHeadline === "string" && savedHeadline.length > 0, "headline saved on server");
+    await close();
+  });
+}
+
+for (const moment of ["before PATCH sent", "while PATCH in flight before commit", "while pictures finish before poll", "after PATCH answered"] as const) {
+  check(`reload around first export with new pictures (one tab): ${moment}`, async () => {
+    const clip = await studio.clip(CLIP);
+    const key = "editor-v2-recovery:" + clip.id;
+    const row = () => studio.prisma.editorProject.findUniqueOrThrow({ where: { id: clip.id } });
+    const before = (await row()).draftRevision;
+    let holdBeforeCommit = moment === "while PATCH in flight before commit";
+    let delayAfterCommit = moment === "while pictures finish before poll";
+    let holdJobDone = moment === "while pictures finish before poll";
+    let sawHeldPatch = false;
+    let sawReloadGet = false;
+    const releasePatch = Promise.withResolvers<void>();
+    const releaseDone = Promise.withResolvers<void>();
+
+    const { page, close } = await visit(clip, {
+      netErrors: true,
+      answer: async (request) => {
+        if (holdBeforeCommit && isProjectDraftPatch(clip.id, request)) {
+          sawHeldPatch = true;
+          await releasePatch.promise;
+          return clip.answer(request);
+        }
+        if (sawHeldPatch && request.method === "GET" && request.path === "/api/editor-projects/" + clip.id) {
+          const reply = await clip.answer(request);
+          sawReloadGet = true;
+          return reply;
+        }
+        if (holdJobDone && request.method === "GET" && request.path.startsWith("/api/videos/jobs/") && !request.path.endsWith("/" + clip.root.id)) {
+          await releaseDone.promise;
+          return clip.answer(request);
+        }
+        const reply = await clip.answer(request);
+        if (delayAfterCommit && isProjectDraftPatch(clip.id, request)) {
+          await new Promise((done) => setTimeout(done, 1_500));
+        }
+        return reply;
+      },
+    });
+
+    const newPic = await stock(page, clip, 1);
+    await saved(page);
+
+    if (moment === "while pictures finish before poll") {
+      clip.rest();
+      await press(page);
+      await until(page, () => window.clip.puttingPicturesIn);
+      // User edits headline while pictures are still going in (journal gets old baseJobId).
+      await headline(page, "แก้ตอนภาพกำลังเข้า");
+      // Let the worker finish broll-rerender on the server while job poll is held (onAdoptJob never runs)
+      // and wait until both the new activeJobId and the PATCH are committed on the server.
+      clip.go();
+      for (const end = Date.now() + 20_000; ;) {
+        const current = await row();
+        if (current.activeJobId && current.activeJobId !== clip.root.id && current.draftRevision > before) break;
+        assert.ok(Date.now() < end, "new film and headline PATCH committed while client still unaware");
+        await new Promise((done) => setTimeout(done, 40));
+      }
+      holdJobDone = false;
+      delayAfterCommit = false;
+      releaseDone.resolve();
+      await reloadNow(page);
+      await until(page, () => window.clip?.status === "ready" || window.model?.conflict != null);
+      assert.equal(await page.evaluate(() => window.model?.conflict ?? null), null, "no false 2-versions conflict");
+      await ready(page);
+      await saved(page);
+      assert.equal(await act(page, ({ headline: { value } }) => value.headline), "แก้ตอนภาพกำลังเข้า");
+      assert.equal(await pictureAt(page, 1), newPic);
+      assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), null);
+      await close();
+      return;
+    }
+
+    await press(page);
+    if (moment === "before PATCH sent") {
+      // Wait until the new film is adopted and export has staged the headline journal, BEFORE the 1s debounce sends PATCH.
+      await until(page, (name) => localStorage.getItem(name) !== null, key);
+      assert.equal((await row()).draftRevision, before, "PATCH has not committed yet");
+      await reloadNow(page);
+      await ready(page);
+      await saved(page);
+      assert.equal(await act(page, ({ conflict }) => conflict), null);
+      assert.equal((await row()).draftRevision, before + 1);
+      assert.equal(await pictureAt(page, 1), newPic);
+      assert.ok(JSON.parse((await row()).draftJson!).headlineHook?.headline);
+    } else if (moment === "while PATCH in flight before commit") {
+      for (const end = Date.now() + 20_000; !sawHeldPatch;) {
+        assert.ok(Date.now() < end, "PATCH dispatched");
+        await new Promise((done) => setTimeout(done, 40));
+      }
+      assert.equal((await row()).draftRevision, before, "PATCH has not committed yet");
+      const reloading = reloadNow(page);
+      // Wait for the reloaded page's GET to observe the pre-PATCH revision (resume-local),
+      // then let the earlier PATCH commit before the reloaded page's resume-local PATCH runs.
+      for (const end = Date.now() + 15_000; !sawReloadGet;) {
+        assert.ok(Date.now() < end, "reloaded page GET completed");
+        await new Promise((done) => setTimeout(done, 25));
+      }
+      holdBeforeCommit = false;
+      releasePatch.resolve();
+      await reloading;
+      await ready(page);
+      await saved(page);
+      assert.equal(await act(page, ({ conflict }) => conflict), null);
+      assert.equal((await row()).draftRevision, before + 1);
+      assert.equal(await pictureAt(page, 1), newPic);
+      assert.ok(JSON.parse((await row()).draftJson!).headlineHook?.headline);
+    } else {
+      await step(page, "ready");
+      await saved(page);
+      assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), null);
+      await reloadNow(page);
+      await ready(page);
+      assert.equal(await act(page, ({ conflict }) => conflict), null);
+      assert.equal(await pictureAt(page, 1), newPic);
+      assert.ok(JSON.parse((await row()).draftJson!).headlineHook?.headline);
+    }
+    await close();
+  });
+}
+
+check("reload while PATCH in flight before commit on old-editor and clip-page: resume-local reconciles without 2-versions dialog", async () => {
+  for (const surface of ["old-editor", "clip-page"] as const) {
+    const clip = await studio.clip(CLIP);
+    const key = "editor-v2-recovery:" + clip.id;
+    const row = () => studio.prisma.editorProject.findUniqueOrThrow({ where: { id: clip.id } });
+    const before = (await row()).draftRevision;
+    let holdBeforeCommit = true;
+    let sawHeldPatch = false;
+    let sawReloadGet = false;
+    let patchCount = 0;
+    const releasePatch = Promise.withResolvers<void>();
+    const opened = await harness.open("ready", {
+      netErrors: true,
+      size: [1440, 900],
+      answer: async (request) => {
+        if (isProjectDraftPatch(clip.id, request)) {
+          patchCount += 1;
+          if (holdBeforeCommit) {
+            sawHeldPatch = true;
+            await releasePatch.promise;
+            return clip.answer(request);
+          }
+        }
+        if (sawHeldPatch && request.method === "GET" && request.path === "/api/editor-projects/" + clip.id) {
+          const reply = await clip.answer(request);
+          sawReloadGet = true;
+          return reply;
+        }
+        return clip.answer(request);
+      },
+    });
+    const { page, close } = opened;
+    await studio.serveMedia(page);
+    await page.evaluate((to) => window.__go(to), addressOf(clip).replace("/video-editor?", `/${surface}?`));
+    if (surface === "old-editor") await until(page, () => window.old?.editor.videoRef.current != null);
+    else await ready(page);
+
+    if (surface === "old-editor") await page.evaluate(() => void window.old.editor.exportVideo(true));
+    else await page.evaluate(() => void window.clip.exportNow({ picturesConfirmed: true }));
+
+    for (const end = Date.now() + 20_000; !sawHeldPatch;) {
+      assert.ok(Date.now() < end, `${surface}: first-export PATCH dispatched`);
+      await new Promise((done) => setTimeout(done, 40));
+    }
+    const reloading = reloadNow(page);
+    for (const end = Date.now() + 15_000; !sawReloadGet;) {
+      assert.ok(Date.now() < end, `${surface}: reloaded GET observed pre-PATCH revision`);
+      await new Promise((done) => setTimeout(done, 25));
+    }
+    holdBeforeCommit = false;
+    releasePatch.resolve();
+    await reloading;
+    // Wait until the reloaded page's resume-local PATCH (#2) hits the server (409) and settles.
+    for (const end = Date.now() + 15_000; patchCount < 2;) {
+      assert.ok(Date.now() < end, `${surface}: resume-local PATCH sent`);
+      await new Promise((done) => setTimeout(done, 40));
+    }
+    if (surface === "old-editor") {
+      await until(page, (name) => localStorage.getItem(name) === null || document.body.innerText.includes("ใช้ฉบับในเครื่อง"), key);
+      assert.equal(await page.evaluate(() => document.body.innerText.includes("ใช้ฉบับในเครื่อง")), false, `${surface}: no false 2-versions dialog`);
+    } else {
+      await until(page, (name) => localStorage.getItem(name) === null || window.clip?.save === "unsaved", key);
+      assert.equal(await page.evaluate(() => window.clip?.save), "saved", `${surface}: reconciled cleanly without conflict`);
+    }
+    assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), null, `${surface}: recovery journal cleared`);
+    assert.equal((await row()).draftRevision, before + 1);
+    await close();
+  }
+});
+
+check("first export of a brand-new clip in old-editor (activeJobId started null in this tab) with 1.5s delayed PATCH: no false 2-versions dialog", async () => {
+  const clip = await studio.clip({ ...CLIP, as: "none" });
+  const key = "editor-v2-recovery:" + clip.id;
+  const row = () => studio.prisma.editorProject.findUniqueOrThrow({ where: { id: clip.id } });
+  const before = (await row()).draftRevision;
+  let delayPatch = true;
+  const opened = await harness.open("ready", {
+    netErrors: true,
+    size: [1440, 900],
+    answer: async (request) => {
+      const reply = await clip.answer(request);
+      if (delayPatch && isProjectDraftPatch(clip.id, request)) {
+        await new Promise((done) => setTimeout(done, 1_500));
+      }
+      return reply;
+    },
+  });
+  const { page, close } = opened;
+  await studio.serveMedia(page);
+  // Mirror creating a new clip in the same tab: project initially had activeJobId: null when opened,
+  // while useV2Job picked up the newly created job (stored under editor-v2-job:<projectId>).
+  await page.evaluate((projectId, jobId, to) => {
+    localStorage.setItem(`editor-v2-job:${projectId}`, jobId);
+    window.__go(to);
+  }, clip.id, clip.root.id, addressOf(clip).replace("/video-editor?", "/old-editor?"));
+  await until(page, () => window.old?.editor.videoRef.current != null);
+  // Server already points EditorProject.activeJobId to the finished create job.
+  await studio.prisma.editorProject.update({ where: { id: clip.id }, data: { activeJobId: clip.root.id, status: "post" } });
+
+  await page.evaluate(() => void window.old.editor.exportVideo(true));
+  for (const end = Date.now() + 20_000; ;) {
+    if ((await row()).draftRevision > before) break;
+    assert.ok(Date.now() < end, "first-export PATCH committed");
+    await new Promise((done) => setTimeout(done, 40));
+  }
+  assert.ok(await page.evaluate((name) => localStorage.getItem(name) !== null, key), "journal present before delayed PATCH answer");
+  delayPatch = false;
+  await reloadNow(page);
+  await until(page, () => document.querySelector('[data-old="done"], [data-old="rendering"]') !== null || window.old?.editor.videoRef.current != null || document.body.innerText.includes("ใช้ฉบับในเครื่อง"));
+  assert.equal(await page.evaluate(() => document.body.innerText.includes("ใช้ฉบับในเครื่อง")), false, "no false 2-versions dialog");
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 1_000)));
+  assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), null, "recovery journal cleared");
+  await close();
+});
+
+check("lost acknowledgement after a new film: keep asking when the film is unrelated, agent-made, external, or the draft differs", async () => {
+  const { clip, before, revision, key, journal, reopen } = await interruptedSave();
+  async function stillAsks(copy = journal) {
+    const { page, close } = await reopen("old-editor", copy);
+    await until(page, () => document.body.innerText.includes("ใช้ฉบับในเครื่อง"));
+    assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), JSON.stringify(copy));
+    await close();
+  }
+  // 1. A regenerated create job (not a broll-rerender of journal.baseJobId) is active: must keep asking.
+  const regenerated = await studio.prisma.videoJob.create({
+    data: {
+      userId: clip.userId, projectId: clip.id, type: "create", status: "done", finishedAt: new Date(),
+      inputJson: JSON.stringify({ mode: "script", previewMode: true, script: "สคริปต์ใหม่" }),
+      outputJson: clip.root.outputJson,
+    },
+  });
+  await studio.prisma.editorProject.update({ where: { id: clip.id }, data: { activeJobId: regenerated.id } });
+  await stillAsks();
+
+  // 2. An MCP agent broll-rerender (carries mcpRootJobId) is active: must keep asking.
+  const mcpRerender = await studio.prisma.videoJob.create({
+    data: {
+      userId: clip.userId, projectId: clip.id, type: "create", status: "done", finishedAt: new Date(),
+      inputJson: JSON.stringify({ mode: "broll-rerender", previewMode: true, sourceJobId: clip.root.id, mcpRootJobId: clip.root.id, windowEdits: [] }),
+      outputJson: clip.root.outputJson,
+    },
+  });
+  await studio.prisma.editorProject.update({ where: { id: clip.id }, data: { activeJobId: mcpRerender.id } });
+  await stillAsks();
+
+  // 3. A legitimate web broll-rerender is active, but draft/title/logo/base/external differs: must keep asking.
+  const webRerender = await studio.prisma.videoJob.create({
+    data: {
+      userId: clip.userId, projectId: clip.id, type: "create", status: "done", finishedAt: new Date(),
+      inputJson: JSON.stringify({ mode: "broll-rerender", previewMode: true, sourceJobId: clip.root.id, windowEdits: [] }),
+      outputJson: clip.root.outputJson,
+    },
+  });
+  await studio.prisma.editorProject.update({ where: { id: clip.id }, data: { activeJobId: webRerender.id } });
+  await stillAsks({ ...journal, draft: { ...journal.draft, script: "ต่างกัน" } });
+  await stillAsks({ ...journal, draft: { ...journal.draft, brollSource: "external" } });
+  await stillAsks({ ...journal, draft: { ...journal.draft, logoOverlay: { invalid: true } } });
+  await stillAsks({ ...journal, draft: { ...journal.draft, projectTitle: "ชื่ออื่น" } });
+  await stillAsks({ ...journal, baseJobId: "another-job" });
+  await stillAsks({ ...journal, baseJobId: undefined });
+  assert.equal(await revision(), before + 1);
+});
+
 check("the answer and the look at the server were both lost, and nothing was typed since: one edit stays one version", async () => {
   const { clip, page, close, revision, before, netIsBack } = await lostAnswer();
   netIsBack();
