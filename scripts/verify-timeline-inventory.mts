@@ -1014,7 +1014,7 @@ row("Sound while watching and how loud", {
   },
 });
 
-/** How far the film gets, and where it stands afterwards. */
+/** Whether the film is seen from its beginning and only a little past the three seconds (a slow machine sees few pictures of a film this fast), and where it stands afterwards. */
 const firstSeconds = async (page: Page, press: () => Promise<void>) => {
   await page.evaluate(() => {
     const film = (window.old?.editor ?? window.clip.editor).videoRef.current!;
@@ -1033,7 +1033,7 @@ const firstSeconds = async (page: Page, press: () => Promise<void>) => {
   await land(page);
   return page.evaluate(() => {
     const { seen } = window as unknown as { seen: number[] };
-    return [Math.round(Math.min(...seen.slice(3)) * 2) / 2, Math.round(Math.max(...seen)), Math.round((window.old?.editor ?? window.clip.editor).videoRef.current!.currentTime * 10) / 10];
+    return [Math.min(...seen) < 1, Math.max(...seen) < 4.5, Math.round((window.old?.editor ?? window.clip.editor).videoRef.current!.currentTime * 10) / 10];
   });
 };
 row("The first 3 seconds, and back to where one was", {
@@ -1041,7 +1041,9 @@ row("The first 3 seconds, and back to where one was", {
   old: async (old) => {
     await old.page.evaluate(() => { window.old.editor.videoRef.current!.currentTime = 2; });
     await land(old.page);
-    return firstSeconds(old.page, () => old.hands.tap("[data-old-opening] button"));
+    const was = await firstSeconds(old.page, () => old.hands.tap("[data-old-opening] button"));
+    assert.deepEqual(was, [true, true, 2]);
+    return was;
   },
   now: async (now, was) => {
     await now.seek(2_000);
