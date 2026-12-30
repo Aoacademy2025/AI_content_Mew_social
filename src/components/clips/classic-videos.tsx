@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { clipHref } from "@/components/clip/clip-href";
+import { resumeVideoHref } from "@/components/making/editor-href";
 import { markProjectOpened } from "@/lib/opened-clips";
 import { useClipEnded } from "@/lib/use-active-clips";
 import { useStudioLook } from "@/lib/use-studio-look";
@@ -756,6 +757,7 @@ function VideoCard({
   const showThumb = !!video.thumbnail && !thumbFailed;
 
   const canPreview = isReady && !!previewSrc;
+  const resumeHref = resumeVideoHref(video.id, video.project?.id);
   const router = useRouter();
   // In the new look a press on a finished clip with a project opens the clip's page, with or without its file.
   const clipPage = newLook && isReady && video.project ? clipHref(video.project.id) : null;
@@ -917,7 +919,7 @@ function VideoCard({
           </>
         )}
         {isRendering && (
-          <Link href={`/video-editor?resume=${video.id}`}
+          <Link href={resumeHref}
             className="flex items-center gap-1 rounded-full px-3 h-10 text-xs font-semibold text-white transition-all hover:scale-105"
             style={{ background: "rgba(251,191,36,.25)", border: `1px solid ${STATUS_WARNING}8c` }}
             title="เปิดในเอดิเตอร์เพื่อทำต่อ (เช่น Burn ซับ)">
@@ -958,7 +960,7 @@ function VideoCard({
         onClick={e => e.stopPropagation()}
         style={renaming ? { pointerEvents: "none", opacity: 0 } : undefined}>
         {isRendering && (
-          <Link href={`/video-editor?resume=${video.id}`}
+          <Link href={resumeHref}
             className="flex min-h-11 items-center gap-1 rounded-full px-3 text-xs font-semibold text-white"
             style={{ background: "rgba(251,191,36,.35)", border: `1px solid ${STATUS_WARNING}8c` }}>
             <RefreshCw className="h-3.5 w-3.5" /> ทำต่อ
