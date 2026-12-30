@@ -6,6 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { getCurrentUser } from "@/lib/clerk-auth";
 import { prisma } from "@/lib/prisma";
+import { serveMediaGet } from "@/lib/media-serving";
+import { runtimeMediaStorage } from "@/lib/media-storage-rollout";
+import { fetchMediaToTempFile } from "@/lib/media-import/fetch";
 import {
   applyKenBurns,
   downloadAndCrop,
@@ -68,6 +71,37 @@ async function copyOwnedHeroImage(outputUrl: string, imagePath: string): Promise
   const sourcePath = path.join(process.cwd(), "public", "renders", filename);
   if (!fs.existsSync(sourcePath)) throw new Error("persisted Hero image is missing");
   fs.copyFileSync(sourcePath, imagePath);
+}
+
+/** The original image behind an order, even after its scene was deleted. No generation or billing on this path. */
+export async function GET(req: Request) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const id = new URL(req.url).searchParams.get("imageJobId");
+  const missing = () => NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (!id || id.length > 128) return missing();
+  const job = await prisma.aiGenerationJob.findFirst({
+    where: { id, userId: user.id, kind: "image", productSurface: "scene_reroll", status: "completed", chargeState: "settled" },
+    select: { outputUrl: true },
+  });
+  const url = job?.outputUrl;
+  if (!url) return missing();
+  const local = /^\/api\/renders\/(ai-image-[a-z0-9-]+\.(?:png|jpg|webp))$/i.exec(url);
+  const cacheControl = "private, no-store";
+  const headers = { "X-Content-Type-Options": "nosniff" };
+  if (local) return serveMediaGet(req, { area: "renders", filename: local[1], storage: runtimeMediaStorage(), cors: headers, cacheControl });
+  // Production originals can live on a different origin. Only the stored URL is used, with the media import limits.
+  if (!url.startsWith("https://")) return missing();
+  try {
+    const file = await fetchMediaToTempFile(url, { accept: { image: 25 * 1024 * 1024 }, signal: req.signal, deadlineMs: 30_000 });
+    try {
+      return new Response(await fs.promises.readFile(file.path), { headers: { ...headers, "Content-Type": file.mime, "Cache-Control": cacheControl } });
+    } finally {
+      safeUnlink(file.path);
+    }
+  } catch {
+    return NextResponse.json({ error: "Image unavailable" }, { status: 502 });
+  }
 }
 
 export async function POST(req: Request) {

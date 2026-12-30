@@ -179,6 +179,7 @@ type Body = {
   expectedProjectRevision?: unknown;
   // EP5 U7: music changed in the Post phase (validated by enqueueEditorExport).
   backgroundMusic?: unknown;
+  voiceVolume?: unknown;
   // Only exactly `true` counts: give the export that already holds this content (export-reuse.ts).
   reuseUnchanged?: unknown;
 };
@@ -372,6 +373,14 @@ export async function POST(req: Request) {
     // `rerenderOf` skip (not any client flag) is what makes the render itself free; here we only
     // validate shape + ownership up-front and enqueue. The orchestrator re-checks authoritatively.
     if (body.mode === "broll-rerender") {
+      // Window numbers belong to a specific draft. Never clamp a malformed revision
+      // to one that happens to match when applying a split or removal.
+      if (Array.isArray(body.windowEdits) && body.windowEdits.some(edit => edit?.splitFrom !== undefined || edit?.removed || edit?.movement !== undefined)
+        && body.expectedPendingRevision !== undefined
+        && (!Number.isSafeInteger(body.expectedPendingRevision) || Number(body.expectedPendingRevision) < 0
+          || Number(body.expectedPendingRevision) > MAX_PENDING_EDIT_REVISION)) {
+        return NextResponse.json({ error: "stale_revision" }, { status: 409 });
+      }
       try {
         const result = await enqueueBrollRerender({
           user,
@@ -418,6 +427,7 @@ export async function POST(req: Request) {
           expectedPendingRevision: num(body.expectedPendingRevision, 0, MAX_PENDING_EDIT_REVISION),
           expectedProjectRevision: num(body.expectedProjectRevision, 0, Number.MAX_SAFE_INTEGER),
           backgroundMusic: body.backgroundMusic,
+          voiceVolume: body.voiceVolume,
           reuseUnchanged: body.reuseUnchanged === true,
         });
         if (!result.ok) return editorEnqueueRefusalResponse(result);
@@ -1125,6 +1135,9 @@ export async function POST(req: Request) {
       const candidateSegs = body.storyBgVideos.slice(0, 48).filter(
         (v): v is Record<string, unknown> => Boolean(v && typeof v === "object" && typeof (v as { src?: unknown }).src === "string"),
       );
+      if (candidateSegs.some(v => v.movement !== undefined || v.movementStart !== undefined || v.movementEnd !== undefined)) {
+        return NextResponse.json({ error: "invalid_edits" }, { status: 400 });
+      }
       const uniqueSrcs = [...new Set(candidateSegs.map((v) => String(v.src).trim()).filter(Boolean))];
       if (uniqueSrcs.length > 0) {
         const owned = await prisma.mediaImport.findMany({

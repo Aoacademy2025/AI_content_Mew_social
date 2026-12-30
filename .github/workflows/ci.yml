@@ -594,7 +594,7 @@ jobs:
       - name: Verify compound AI auto-review, safety guard, and dynamic word-break wiring
         run: npm run verify:compound-auto-review
 
-      # Kept last before Build: once /usr/bin/ffmpeg exists, getFfmpegPath() prefers it
+      # Once /usr/bin/ffmpeg exists, getFfmpegPath() prefers it
       # over the bundled @ffmpeg-installer binary, so earlier steps keep their ffmpeg.
       - name: Verify ffmpeg/ffprobe read user media with a file-only protocol and pinned demuxer (G24)
         run: |
@@ -630,6 +630,15 @@ jobs:
           npm run verify:settings-credits-northstar
           npm run verify:docs-and-updates
           npm run verify:pricing-northstar
+
+      - name: Verify picture splits, removals and camera movements
+        run: npm run verify:broll-window-structure && npm run verify:broll-movement
+
+      - name: Verify headline timing and voice loudness in exported files
+        run: npm run verify:headline-start && npm run verify:voice-loudness
+
+      - name: Verify edited voice fallback, cancellation and progress
+        run: npm run verify:voice-loudness-fallback
 
       - name: Build
         run: npm run build
@@ -793,6 +802,57 @@ jobs:
         run: npm run verify:clip-timing-browser
 
   # The detailed editor (`STUDIO_NEW_EDITOR`), in two jobs beside each other for the same reason as "Clip pages".
+  # Production runs Ubuntu 22.04 with ffmpeg 4.4.2, the other jobs 6.1. An option only the newer one has fails there first.
+  production-ffmpeg:
+    name: Export with the ffmpeg of production
+    runs-on: ubuntu-22.04
+    env:
+      DATABASE_URL: "file:./ci.db"
+      NEXT_DISABLE_ESLINT: "1"
+      CI: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Install the ffmpeg of production
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version | sed -n '1p'
+          ffmpeg -version | grep -q '^ffmpeg version 4\.4\.'
+
+      - name: Verify edited voice fallback, cancellation and progress
+        run: npm run verify:voice-loudness-fallback
+
+      # Each part answers for itself: one failure does not hide the next.
+      - name: Verify headline timing in exported files
+        if: ${{ !cancelled() }}
+        run: npm run verify:headline-start
+
+      - name: Verify voice loudness in exported files
+        if: ${{ !cancelled() }}
+        run: npm run verify:voice-loudness
+
+      - name: Verify picture splits and removals
+        if: ${{ !cancelled() }}
+        run: npm run verify:broll-window-structure
+
+      - name: Verify camera movements
+        if: ${{ !cancelled() }}
+        run: npm run verify:broll-movement
+
   timeline-parts:
     name: Timeline editor, parts
     # Pinned like "Build".
@@ -886,6 +946,29 @@ jobs:
       # Each line of the plan's inventory: done in the old editor and in the new one, and what is sent is compared.
       - name: Verify every tool of the old editor in the detailed editor, on a computer and a phone
         run: npm run verify:timeline-inventory
+
+      - name: Verify the new picture, headline and voice draft fields
+        run: npm run verify:timeline-round2-fields
+
+      - name: Install media tools for timeline previews and exports
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Verify picture, headline and voice commands and their history
+        run: npm run verify:timeline-round2-model
+
+      - name: Verify saving and applying picture, headline and voice edits
+        run: npm run verify:timeline-round2-session
+
+      - name: Verify picture movement and sound in the preview
+        run: npm run verify:timeline-round2-preview
+
+      - name: Compare staged pictures and transitions with rendered frames
+        run: npm run verify:timeline-picture-render
+
+      - name: Verify round two controls with mouse, keys and touch
+        run: npm run verify:timeline-round2-controls
 
       - name: Verify the whole way through the detailed editor, from opening it to the second file
         run: npm run verify:timeline-flow

@@ -1,3 +1,4 @@
+import { originalWindowIndex } from "./broll-window-structure";
 import { externalMediaPlan, mediaWindows, previewWindowOwner } from "./external-media";
 import type { WindowEdit } from "./broll-rerender";
 import { isMotionBrollUri, normalizeMotionTemplateConfig, parseMotionTemplateIdFromUri, type MotionTemplateConfig } from "./motion-broll-catalog";
@@ -10,7 +11,7 @@ export type OwnedImportView = { status: string; errorCode: string | null; result
  */
 export type PendingWindowMedia = {
   index: number; status: "ready" | "pending" | "failed"; error?: string; edit?: WindowEdit; original?: true;
-  beside?: Pick<WindowEdit, "transition" | "fit">;
+  beside?: Pick<WindowEdit, "transition" | "fit" | "movement">;
 };
 
 /** A picture this clip already has in another window (two windows swapped on the web). Stored only;
@@ -50,15 +51,19 @@ export function firstWindowPicture(firstPreview: VideoJobPreviewData | null, ind
 }
 
 /** One owner-resolved projection used by both clients and final-export validation. */
-export function resolvePendingWindowMedia(rootPreview: VideoJobPreviewData | null, edits: PendingEditWindowEdit[], imports: Map<string, OwnedImportView>): PendingWindowMedia[] {
+export function resolvePendingWindowMedia(rootPreview: VideoJobPreviewData | null, edits: PendingEditWindowEdit[], imports: Map<string, OwnedImportView>, baseConfig?: unknown): PendingWindowMedia[] {
+  const base = mediaWindows(baseConfig);
   return edits.map(edit => {
     // Time, transition and fit stand beside every kind of picture.
     const style = {
       ...(edit.transition ? { transition: edit.transition } : {}),
       ...(edit.fit ? { fit: edit.fit } : {}),
+      ...(edit.movement ? { movement: edit.movement } : {}),
     };
     const beside = {
       ...style,
+      ...(edit.splitFrom !== undefined ? { splitFrom: edit.splitFrom } : {}),
+      ...(edit.removed ? { removed: true as const } : {}),
       ...(edit.start !== undefined ? { start: edit.start } : {}),
       ...(edit.end !== undefined ? { end: edit.end } : {}),
     };
@@ -143,7 +148,7 @@ export function resolvePendingWindowMedia(rootPreview: VideoJobPreviewData | nul
         },
       };
     }
-    const first = kind === "original" ? firstWindowPicture(rootPreview, edit.index) : null;
+    const first = kind === "original" ? firstWindowPicture(rootPreview, originalWindowIndex(base[edit.splitFrom ?? edit.index], edit.splitFrom ?? edit.index)) : null;
     if (!first) return { index: edit.index, status: "failed", error: "original_unavailable" };
     // Where the first render showed no picture, only the person's own switch brings one up.
     if (!first.src || !(first.shown || edit.enabled === true)) return { index: edit.index, status: "ready", original: true, edit: { index: edit.index, enabled: false, ...beside } };

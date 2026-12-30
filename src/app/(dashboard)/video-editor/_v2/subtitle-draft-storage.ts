@@ -62,11 +62,13 @@ export type UnsavedPictures = {
 
 /**
  * Only the detailed editor can give this copy back. On another page its pictures would lose the promise that they cost no
- * minute, and how one picture gives way to the next is not saved there at all. So it is kept in a place of its own: the
+ * minute, how one picture gives way to the next is not saved there at all, and there is nothing there to split, delete or
+ * move a picture with. So it is kept in a place of its own: the
  * other pages never offer, overwrite or clear it, they carry it along to a new video of the clip and say that it waits.
  */
 export function isForDetailedEditor({ unsavedPictures }: UnsavedPictures): boolean {
-  return unsavedPictures?.freeOnly === true || unsavedPictures?.transition !== undefined;
+  return unsavedPictures?.freeOnly === true || unsavedPictures?.transition !== undefined
+    || Boolean(unsavedPictures?.windows.some(([, { splitFrom, removed, movement }]) => splitFrom !== undefined || removed !== undefined || movement));
 }
 
 export type StoredSubtitleDraft = Omit<SubtitleDraftState, "pictures"> & UnsavedPictures & {

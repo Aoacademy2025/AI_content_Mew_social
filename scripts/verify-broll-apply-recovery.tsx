@@ -402,7 +402,7 @@ async function main() {
       (n) => (window as unknown as { __ed: StyleEd }).__ed.pendingBrollEditCount === n, { timeout: 5_000 }, count);
     await page.goto(`http://127.0.0.1:${address.port}/video-editor`);
     await page.waitForSelector("#stage");
-    assert.deepEqual((await styleEd()).style0, { transition: "dissolve", followsDefault: true, fit: "cover" },
+    assert.deepEqual((await styleEd()).style0, { transition: "dissolve", followsDefault: true, fit: "cover", movement: null },
       "legacy window reads as dissolve + cover");
     await page.evaluate(() => (window as unknown as { __ed: StyleEd }).__ed.setBrollWindowStyle(0, { transition: "cut", fit: "contain" }));
     await waitCount(1);
@@ -417,7 +417,7 @@ async function main() {
     await page.waitForFunction(() => (window as unknown as { __ed: StyleEd }).__ed.windowEdits.get(0)?.fit === undefined);
     const staged = await styleEd();
     assert.deepEqual(staged.edit0, { transition: "cut" }, "fit equal to the base drops only that field");
-    assert.deepEqual(staged.style0, { transition: "cut", followsDefault: false, fit: "cover" });
+    assert.deepEqual(staged.style0, { transition: "cut", followsDefault: false, fit: "cover", movement: null });
     assert.equal(staged.def, "cut");
     await page.click("#apply");
     await page.waitForFunction(() => (window as unknown as { __postBodies: unknown[] }).__postBodies.length === 1);

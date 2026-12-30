@@ -304,6 +304,12 @@ export async function POST(req: Request) {
 
     // Service identity is authoritative even when the body omits its parent.
     const serviceParentJobId = await resolveServiceVideoJobId(userId);
+    // Movement and its clock are authored only by the finished-clip worker,
+    // after it has checked the source picture. A raw config has no such proof.
+    if ((!serviceParentJobId || !rerenderOf?.sourceJobId) && Array.isArray(shortVideoConfig?.bgVideos)
+      && shortVideoConfig.bgVideos.some((w: Record<string, unknown>) => w?.movement !== undefined)) {
+      return NextResponse.json({ error: "invalid_edits" }, { status: 400 });
+    }
     if (serviceParentJobId && parentJobId != null && parentJobId !== serviceParentJobId) {
       throw new VideoBudgetHoldError("render_parent_changed");
     }
@@ -1145,6 +1151,7 @@ export async function POST(req: Request) {
         resolvedAudioMix = {
           voiceFile: mixVoice,
           voiceVolume: mixNumber(rawAudioMix.voiceVolume),
+          ...(rawAudioMix.voiceEdited === true ? { voiceEdited: true, voiceBaseVolume: mixNumber(rawAudioMix.voiceBaseVolume) } : {}),
           ...(mixBgm ? { bgmFile: mixBgm } : {}),
           bgmVolume: mixNumber(rawAudioMix.bgmVolume),
           ducking: rawAudioMix.ducking === true,

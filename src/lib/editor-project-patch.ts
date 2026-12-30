@@ -9,6 +9,9 @@ function projectError(error: unknown) {
       { status: 413 },
     );
   }
+  if (code === "voice_unavailable" || code === "invalid_voice_volume" || code === "invalid_headline_hook") {
+    return NextResponse.json({ error: code, message: (error as Error).message }, { status: 400 });
+  }
   if (code === "invalid_status") {
     return NextResponse.json({ error: "invalid_status" }, { status: 400 });
   }

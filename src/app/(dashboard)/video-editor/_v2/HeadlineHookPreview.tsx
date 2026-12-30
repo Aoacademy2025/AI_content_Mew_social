@@ -2,7 +2,7 @@
 
 import React, { memo, useEffect, useRef, useState } from "react";
 import {
-  headlineHookEndMs,
+  headlineHookEndMs, headlineTiming,
   titleEnterMs,
   isHeadlineHookActive,
   type HeadlineHookConfig,
@@ -75,9 +75,10 @@ export const HeadlineHookPreview = memo(function HeadlineHookPreview({
     return <div ref={rootRef} className="hidden" />;
   }
 
-  const durationMs = headlineHookEndMs(hook, totalDurationMs);
-  const elapsedMs = Math.max(0, Math.min(durationMs, videoMs));
-  const previewElapsedMs = !playing ? Math.max(elapsedMs, titleEnterMs(hook)) : elapsedMs;
+  const startMs = hook.startMs ? headlineTiming(hook, totalDurationMs).startMs : 0;
+  const durationMs = headlineHookEndMs(hook, totalDurationMs) - startMs;
+  const elapsedMs = Math.max(0, Math.min(durationMs, videoMs - startMs));
+  const previewElapsedMs = !playing && !hook.startMs && !hook.wholeClip ? Math.max(elapsedMs, titleEnterMs(hook)) : elapsedMs;
   const motion = headlineHookMotionAt(previewElapsedMs, durationMs, hook);
 
   return (

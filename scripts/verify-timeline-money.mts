@@ -281,8 +281,11 @@ async function unsavedInDetail(clip: StudioClip, work: (page: Page) => Promise<u
   return { ...opened, go, detail, onClipPage, saves: (does: boolean) => { lost = !does; } };
 }
 /** Says yes to whatever this page offers to bring back, in the detailed editor with its own button. */
+/** "กู้คืน" as long as it is there. What has no place any more is said without it. */
 const takeOffers = async (page: Page) => {
-  for (let time = 0; time < 3 && await page.evaluate(() => window.clip.restore !== null); time += 1) {
+  const canTake = () => page.evaluate(() => window.clip.restore !== null
+    && (!window.model || window.model.notices.some(({ id, buttons }) => id === "newer-subtitles" && buttons.some(({ name }) => name === "กู้คืน"))));
+  for (let time = 0; time < 3 && await canTake(); time += 1) {
     await page.evaluate(() => {
       if (!window.model) return void window.clip.restore!.restore();
       window.model.notices.find(({ id }) => id === "newer-subtitles")!.buttons.find(({ name }) => name === "กู้คืน")!.run();
@@ -526,6 +529,14 @@ check("times that do not fit any more, because the clip page has moved the next 
   await saved(page);
   const third = (await clip.draft())!.windowEdits.find(({ index }) => index === 3)!;
   assert.deepEqual([third.src, third.start, third.end], [src, undefined, ends], "the newer times stay");
+  const rest = () => page.evaluate(() => {
+    const notice = window.model.notices.find(({ id }) => id === "newer-subtitles");
+    return notice && [notice.words, notice.buttons.map(({ name }) => name)];
+  });
+  assert.deepEqual(await rest(), ["ภาพที่แก้ค้างไว้ใส่กลับไม่ได้ ช่วงเดิมไม่อยู่แล้ว", ["ไม่ใช้"]], "the times are still kept, and that is said");
+  await page.evaluate(() => window.model.notices.find(({ id }) => id === "newer-subtitles")!.buttons[0]!.run());
+  await land(page);
+  assert.deepEqual([await rest() ?? null, await kept(page)], [null, []], "dropped when the person says so");
   await close();
 });
 

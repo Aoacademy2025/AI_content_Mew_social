@@ -338,10 +338,10 @@ function ToolSideContext({
         </div>
       );
     }
-    const endMs = Math.min(h.durationMs, model.transport.durationMs);
+    const { startMs, endMs } = model.rows.headline.cards[0] ?? { startMs: 0, endMs: Math.min(h.durationMs, model.transport.durationMs) };
     return (
       <div className="te-ph-tool-ctx">
-        <span className="te-ph-chip">พาดหัว 0:00–{formatMinutesSeconds(endMs)}</span>
+        <span className="te-ph-chip">พาดหัว {formatMinutesSeconds(startMs)}–{formatMinutesSeconds(endMs)}</span>
         <button type="button" className="te-ph-word-btn" data-phone-opener="write-headline-1" onClick={() => onEditHeadline(1)}>
           <span data-te-dots>{h.headline || "บรรทัด 1"}</span>
           <PhoneIcon name="pen" className="te-ph-cap-pen" />

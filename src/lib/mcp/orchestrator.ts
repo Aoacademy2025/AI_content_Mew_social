@@ -1,5 +1,5 @@
 import { clipDirection, directMotionWindows } from "@/lib/motion-direction";
-import { rebaseWebPendingMedia, StaleWebApplyError } from "@/lib/mcp/pending-edit-draft";
+import { firstCreateJob, rebaseWebPendingMedia, StaleWebApplyError } from "@/lib/mcp/pending-edit-draft";
 import { normalizeStoryOverlays, type StoryOverlayItem } from "@/lib/story-overlays";
 import { materializeSmoothSlowMoSegments } from "@/lib/story-director-analyzer.server";
 import type { StoryMomentCaption, StoryVoiceMode } from "@/lib/story-director-planner";
@@ -215,6 +215,8 @@ import { buildScriptedMotionWindows, keepAmountsWhole } from "@/lib/motion-windo
 import {
   buildCutawayBackgroundTimeline,
   cutawayPieceLimit,
+  cutawayTimelineSourceFromJob,
+  sceneRerollBeatTarget,
   effectiveManualCutawayPieceCount,
   isCutawayBrollSegment,
   manualCutawayWindowCount,
@@ -1835,7 +1837,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const avatarSfxCues = avatarSfxMode === "subtle"
         ? planTransitionSfxCues({
             sfxMode: "subtle",
-            hasOpeningHook: Boolean(avatarHook?.enabled),
+            hasOpeningHook: Boolean(avatarHook?.enabled && !avatarHook.startMs),
+            headlineStartMs: avatarHook?.enabled ? avatarHook.startMs : undefined,
             brollStartTimesSec: avatarBgVideos
               .filter((v) => v && v.brollEnabled !== false && Boolean(v.src) && typeof v.start === "number")
               .map((v) => v.start as number),
@@ -2017,8 +2020,34 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         await failJob(jobId, { code: "invalid_window_media", message: UNKNOWN_WINDOW_FILE_MESSAGE });
         return;
       }
-      const mergeRes = mergeWindowEdits(srcBgVideos, editsRes);
+      const structural = editsRes.some(e => e.removed || e.splitFrom !== undefined);
+      const restoring = editsRes.some(e => e.src) && srcBgVideos.some(w => w?.originalIndex !== undefined);
+      const movement = editsRes.some(e => e.movement);
+      const first = src.projectId && (structural || restoring || movement) ? await firstCreateJob(userId, src.projectId, src.id) : null;
+      if (movement) {
+        const { movementsAllowed } = await import("../broll-movement.server");
+        if (!await movementsAllowed(userId, preview, first?.preview ?? null, editsRes)) {
+          await failJob(jobId, { code: "invalid_edits", message: "ช่วงนี้ใช้การขยับภาพไม่ได้" });
+          return;
+        }
+      }
+      const firstConfig = first?.preview?.config as { bgVideos?: Record<string, unknown>[] } | undefined;
+      const mergeRes = mergeWindowEdits(srcBgVideos, editsRes, firstConfig?.bgVideos);
       if ("error" in mergeRes) { await failJob(jobId, mergeRes.error); return; }
+
+      if (mergeRes.layout) {
+        // A later render may have no presenter ranges left. Keep the actual beat identity,
+        // including a presenter with no beat, before changing those ranges.
+        const source = first ? {
+          ...cutawayTimelineSourceFromJob({ inputJson: first.inputJson }),
+          cutawayPersonRanges: first.preview?.cutawayPersonRanges,
+        } : null;
+        const current = cutawayTimelineSourceFromJob(src);
+        mergeRes.layout.forEach(({ baseIndex, originalIndex }, i) => {
+          const beat = source ? sceneRerollBeatTarget(originalIndex, source) : sceneRerollBeatTarget(baseIndex, current);
+          mergeRes.bgVideos[i].originalBeat = beat.kind === "presenter" ? null : beat.visualBeatSequence;
+        });
+      }
 
       // New base config: source preview config with merged b-roll, no keyword popups (base render).
       // HERO-156: Clear inherited AutoMix pacing bounds on explicit user B-roll edits so
@@ -2083,7 +2112,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           const rrDecision = planCutawayRecomposite(
             mergeRes.bgVideos,
             rrBasePersonRanges,
-            srcBgVideos as CutawayBrollSegment[],
+            (mergeRes.layout?.map(row => srcBgVideos[row.baseIndex]) ?? srcBgVideos) as CutawayBrollSegment[],
           );
           rrCutawayPersonRanges = rrDecision.personRanges;
           if (rrDecision.skipComposite) {
@@ -2190,7 +2219,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           if (src.projectId && input.webPendingEditRevision !== undefined) {
             await rebaseWebPendingMedia(tx, { userId, projectId: src.projectId, sourceJobId: src.id,
               jobId: completedJob.id, revision: input.webPendingEditRevision,
-              indices: editsRes.map(e => e.index), transitionApplied: !!requestRes.brollTransition,
+              layout: mergeRes.layout, indices: editsRes.map(e => e.index), transitionApplied: !!requestRes.brollTransition,
               punchZoomApplied: typeof requestRes.punchZoom === "boolean" });
           }
         },
@@ -2220,13 +2249,13 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           .catch(() => null);
         await Promise.all(editsRes.map(async (edit) => {
           const reason: FirstPassVisualRejectionReason | null =
-            firstPassVisualRejectionReasonForWindow(srcBgVideos[edit.index], edit);
+            firstPassVisualRejectionReasonForWindow(srcBgVideos[edit.splitFrom ?? edit.index], edit);
           if (!reason) return;
           await recordFirstPassVisualRejection(userId, {
             actor: user,
             projectId: src.projectId!,
             videoJobId: src.id,
-            sceneIndex: edit.index,
+            sceneIndex: srcBgVideos[edit.splitFrom ?? edit.index]?.originalIndex ?? edit.splitFrom ?? edit.index,
             reason,
             projectVisualContextJson: src.projectVisualContextJson,
             cohort: rejectionCohort,
@@ -2796,7 +2825,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         && input.headlineHook !== null
         && input.headlineHook.enabled === false;
       const upHeadlineHookEndMs = upHeadlineHook?.enabled
-        ? upHeadlineHook.durationMs
+        ? (upHeadlineHook.startMs ? 0 : upHeadlineHook.durationMs)
         : upExplicitHookDisabled ? 0 : titleToComeMs(input, upFullText, upDurMs, !!clipStyleSlug);
       const upLook = directionFor([currentLook && input.title, ...upCaps.map(c => c.text)].filter(Boolean).join(" "), resolvedSubtitleDesign.fontFamily);
       // Only the news split recipe pairs the speaker with its first real
@@ -2817,7 +2846,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         windows: upPlannedWindows,
         headlineEndMs: upHeadlineHookEndMs,
         headlineOnTop: (upHeadlineHook?.topPercent ?? 20) <= 45,
-        title: upHeadlineHook?.enabled ? upHeadlineHook.headline
+        title: upHeadlineHook?.enabled && !upHeadlineHook.startMs ? upHeadlineHook.headline
           : upHeadlineHookEndMs > 0 ? scriptHeadline(upFullText).headline : undefined,
         clipLook: upLook,
         keepFirstPiece: splitScreenNews && upPlannedWindows.length > 1,
@@ -3979,7 +4008,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       && input.headlineHook !== null
       && input.headlineHook.enabled === false;
     const scriptHeadlineHookEndMs = scriptInitialHook?.enabled
-      ? scriptInitialHook.durationMs
+      ? (scriptInitialHook.startMs ? 0 : scriptInitialHook.durationMs)
       : scriptExplicitHookDisabled ? 0 : titleToComeMs(input, input.script ?? "", durMs, !!clipStyleSlug);
     const scriptStockIsPaced = !brollDisabled && shouldCapAutoBrollWindows({
       brollDisabled,
@@ -4011,7 +4040,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const scriptClock = inJobLook(() => phraseClock({
       script: input.script ?? "", captions: timedCaptionInput, words: capRes.words, audioEndMs: durMs,
     }));
-    const scriptTitle = scriptInitialHook?.enabled ? scriptInitialHook.headline
+    const scriptTitle = scriptInitialHook?.enabled && !scriptInitialHook.startMs ? scriptInitialHook.headline
       : scriptHeadlineHookEndMs > 0 ? scriptHeadline(input.script ?? "").headline : undefined;
     const presenterSeconds = { mode: input.avatarMode, introSecs: input.avatarIntroSecs ?? 5, tailSecs: input.avatarTailSecs ?? 5 };
     // With no time to read a card, the background or the footage carries the moment under the caption.
@@ -4547,7 +4576,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const scriptSfxCues = resolvedSfxMode === "subtle"
       ? planTransitionSfxCues({
           sfxMode: "subtle",
-          hasOpeningHook: Boolean(scriptHook?.enabled),
+          hasOpeningHook: Boolean(scriptHook?.enabled && !scriptHook.startMs),
+          headlineStartMs: scriptHook?.enabled ? scriptHook.startMs : undefined,
           brollStartTimesSec: scriptBgVideos
             .filter((v) => v && v.brollEnabled !== false && Boolean(v.src) && typeof v.start === "number")
             .map((v) => v.start as number),

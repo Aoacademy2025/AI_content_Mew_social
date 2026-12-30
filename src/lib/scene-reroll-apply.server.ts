@@ -148,8 +148,7 @@ export async function prepareAppliedSceneRerollAssets(
     if (
       derivative.userId !== input.userId
       || derivative.imageJobId !== imageJobId
-      || !renders.has(derivative.sourceVideoJobId)
-      || derivative.sceneIndex !== edit.index
+      || !renders.matches(derivative.sourceVideoJobId, derivative.sceneIndex, edit.splitFrom ?? edit.index)
       || derivative.src !== edit.src
     ) {
       throw new Error("Applied Scene Reroll derivative does not belong to this video scene");
@@ -169,15 +168,17 @@ export async function prepareAppliedSceneRerollAssets(
     }
     const source = candidateSource(candidate.inputJson);
     const { sourceVideoJobId } = derivative;
-    if (source?.videoJobId !== sourceVideoJobId || source.sceneIndex !== edit.index) {
+    if (source?.videoJobId !== sourceVideoJobId || source.sceneIndex !== derivative.sceneIndex) {
       throw new Error("Applied Scene Reroll candidate does not belong to this video scene");
     }
+    // Two halves of a pending paid picture use the same settled candidate only once.
+    if (prepared.some(p => p.derivativeId === derivative.id)) continue;
     // Scene, beat and look are those of the render the picture was made for.
     const sourceJob = await prisma.videoJob.findFirst({
       where: { id: sourceVideoJobId, userId: input.userId },
       select: { inputJson: true, outputJson: true, contentPreflightId: true },
     });
-    const beatTarget = sceneRerollBeatTarget(edit.index, cutawayTimelineSourceFromJob(sourceJob ?? {}));
+    const beatTarget = sceneRerollBeatTarget(derivative.sceneIndex, cutawayTimelineSourceFromJob(sourceJob ?? {}));
     let prompt: { visualBeatId: string; identityKey: string } | null = null;
     if (beatTarget.kind === "broll") {
       try {
@@ -210,7 +211,7 @@ export async function prepareAppliedSceneRerollAssets(
       derivativeId: derivative.id,
       userId: input.userId,
       sourceVideoJobId,
-      sceneIndex: edit.index,
+      sceneIndex: derivative.sceneIndex,
       src: derivative.src,
       beatId: prompt?.visualBeatId ?? null,
       outputUrl: candidate.outputUrl,

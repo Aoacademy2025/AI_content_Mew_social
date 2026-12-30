@@ -478,6 +478,53 @@ for (const from of ["handed", "asked", "asked unchanged"]) check("clip page with
   await close();
 });
 
+/** The changes of round 2, each as one press. Movement needs ffprobe: verify-timeline-round2-session.mts has it. */
+const ROUND_2 = ["voice", "headline time", "whole clip", "split", "joint", "delete"] as const;
+async function round2(page: Page, what: string) {
+  if (what === "voice") await act(page, (m) => m.music.voiceVolume!.set(1.5));
+  if (what === "headline time") await act(page, (m) => m.headline.set({ startMs: 5_000 }));
+  if (what === "whole clip") await act(page, (m) => m.headline.wholeClip!.set(true));
+  if (what === "joint") await act(page, ({ drag }) => { drag.start(); drag.change({ row: "pictures", leftIndex: 1, timeMs: 5_500 }); drag.commit(); });
+  if (what === "split") {
+    await choose(page, "pictures", 1);
+    await act(page, (m) => m.transport.seek(4_500));
+    assert.equal(await command(page, "picture-split"), null);
+  }
+  if (what === "delete") {
+    await choose(page, "pictures", 3);
+    assert.equal(await command(page, "picture-delete"), null);
+  }
+}
+
+for (const edit of [...ROUND_2, "nothing"]) check("receipt of round 2: " + edit, async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, again, close } = await visit(clip);
+  await observe(page);
+  await act(page, (m) => m.headline.set({ enabled: true, headline: "แมวครองโลก", durationMs: 4_000, timeChosen: true }));
+  // What is in the file already: the receipt must know it again after a reload.
+  if (edit === "nothing") for (const one of ROUND_2) if (one !== "whole clip") await round2(page, one);
+  await saved(page);
+  await start(page);
+  await until(page, () => window.model.exporting.handedOver);
+  // After an export with another voice level the page goes on saying that it saves, though nothing is left to save.
+  if (edit !== "nothing") await saved(page);
+  await again();
+  await step(page, "ready");
+  if (edit !== "nothing") {
+    await round2(page, edit);
+    await step(page, "ask");
+    await saved(page);
+    await again();
+    await until(page, () => window.clip.latestFile?.state === "ready");
+    await land(page);
+    assert.equal(await act(page, (m) => m.exporting.state.step), "ask", "nor after a reload");
+  }
+  assert.equal((await downloads(page)).length, 1);
+  assert.equal((await clip.jobs("export")).length, 1);
+  await charged(clip);
+  await close();
+});
+
 for (const edit of ["headline", "logo", "music", "look", "placement", "captions", "name", "tail", "picture"]) {
   check("receipt after another browser edits " + edit, async () => {
     const clip = await studio.clip(edit === "placement" ? PRESENTER : CLIP);

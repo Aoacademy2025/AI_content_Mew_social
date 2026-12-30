@@ -7,6 +7,8 @@
 
 export type BrollTimelineWindow = {
   index: number;
+  /** Where it plays among the others, while splits or deletes wait. Without it the number says it. */
+  place?: number;
   startMs: number;
   endMs: number;
 };
@@ -60,7 +62,7 @@ export function moveBrollBoundary(
   const left = ordered[position];
   const right = ordered[position + 1];
   if (!left || !right) return null;
-  if (right.index !== left.index + 1) return null;
+  if ((right.place ?? right.index) !== (left.place ?? left.index) + 1) return null;
   if (Math.abs(left.endMs - right.startMs) > BROLL_TIMELINE_TOLERANCE_MS) return null;
 
   const earliest = left.startMs + MIN_BROLL_TIMELINE_WINDOW_MS;

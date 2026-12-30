@@ -2,6 +2,7 @@ import { CURRENT_LOOK, isCurrentLook, lookField, withLookText, type Look } from 
 import type { ActiveStylePackId } from "./style-pack-catalog";
 import { openingTitle, truncateAtWordBoundary } from "./opening-title";
 import { sanitizeSubtitleDisplayText } from "./subtitle-text-sanitization";
+import { clampTailHoldMs } from "./tail-hold";
 
 export { firstHeadlineLine, truncateAtWordBoundary } from "./opening-title";
 
@@ -41,6 +42,9 @@ export type HeadlineHookConfig = {
   enabled: boolean;
   headline: string;
   subheadline?: string;
+  /** Timeline milliseconds. Missing means the opening. Whole clip ignores both edges. */
+  startMs?: number;
+  wholeClip?: boolean;
   durationMs: number;
   /** Somebody set `durationMs`, also when it is the standard time: the title stays exactly that long. */
   timeChosen?: true;
@@ -447,6 +451,88 @@ export function headlineHookOffsetPercent(hook: HeadlineHookConfig): number {
   return hook.anchor === "bottom" ? 100 - hook.topPercent : hook.topPercent;
 }
 
+export function validHeadlineTiming(input: { startMs?: unknown; wholeClip?: unknown }): boolean {
+  return (input.startMs === undefined || (typeof input.startMs === "number" && Number.isSafeInteger(input.startMs) && input.startMs >= 0))
+    && (input.wholeClip === undefined || typeof input.wholeClip === "boolean");
+}
+
+/** Preserve the chosen length when a card is moved past the last possible start.
+ * A project can be read without its clip. In that case keep both edges until binding. */
+export function headlineTiming(hook: { startMs?: number; durationMs: number; wholeClip?: boolean }, totalDurationMs: number) {
+  const total = Math.max(1, Math.round(totalDurationMs));
+  if (hook.wholeClip) return { startMs: 0, durationMs: total };
+  const durationMs = Math.min(total, clampHeadlineHookDurationMs(hook.durationMs, total));
+  return { startMs: clamp(hook.startMs ?? 0, 0, total - durationMs), durationMs };
+}
+
+/** The title has a place of its own on the time line: it starts later, or stays for the whole clip. */
+export const isTimedHeadline = (hook: { startMs?: number; wholeClip?: boolean } | null | undefined): boolean =>
+  Boolean(hook?.startMs || hook?.wholeClip);
+
+/** The clip length a title is measured with. A timed one may stand over the held end too, by the frames of the file. */
+export function headlineClipMs(
+  hook: { startMs?: number; wholeClip?: boolean } | null | undefined, durationMs: number, tailHoldMs: number,
+): number {
+  if (!isTimedHeadline(hook)) return durationMs;
+  return Math.round((Math.round(durationMs * 30 / 1000) + Math.round(clampTailHoldMs(tailHoldMs) * 30 / 1000)) * 1000 / 30);
+}
+
+/**
+ * Where a hand puts the title: its start, its end, or all of it. `clip`: its length without the held end. One that starts
+ * with the clip ends inside the film, a later one may stand over the held end too.
+ */
+export function moveHeadlineTime(
+  { startMs, endMs }: { startMs: number; endMs: number }, part: "start" | "end" | "whole", toMs: number,
+  clip: { durationMs: number; tailHoldMs: number },
+): { startMs: number; endMs: number } {
+  if (part === "end" && !startMs) return { startMs, endMs: clampHeadlineHookDurationMs(toMs, clip.durationMs) };
+  const total = headlineClipMs({ startMs: 1 }, clip.durationMs, clip.tailHoldMs);
+  const length = (ms: number) => clampHeadlineHookDurationMs(ms, total);
+  if (part === "end") return { startMs, endMs: startMs + Math.min(length(toMs - startMs), total - startMs) };
+  if (part === "start") return { startMs: clamp(Math.round(toMs), Math.max(0, endMs - length(total)), Math.max(0, endMs - length(0))), endMs };
+  const own = length(endMs - startMs);
+  const from = clamp(Math.round(toMs), 0, total - own);
+  return { startMs: from, endMs: from + own };
+}
+
+export type HeadlineTime = Pick<HeadlineHookConfig, "startMs" | "durationMs" | "timeChosen">;
+
+/**
+ * What a change means for the time of the title. A start or a length of its own ends "the whole clip", and switching that
+ * off brings back `before`, the time it had until then. Null: nobody knows, so it gets the usual opening time.
+ */
+export function headlineTimePatch(
+  patch: Partial<HeadlineHookConfig>, current: HeadlineHookConfig, before: HeadlineTime | null,
+): Partial<HeadlineHookConfig> {
+  if (patch.wholeClip) return { ...patch, startMs: undefined };
+  const own = patch.startMs !== undefined || patch.durationMs !== undefined;
+  const chosen = patch.startMs !== undefined && !("timeChosen" in patch) ? { timeChosen: true as const } : {};
+  if (!current.wholeClip || !(own || "wholeClip" in patch)) return { ...patch, ...chosen };
+  return {
+    startMs: before?.startMs, durationMs: before?.durationMs, timeChosen: before?.timeChosen,
+    ...patch, ...chosen, wholeClip: undefined,
+  };
+}
+
+export function headlineStartFrame(hook: { startMs?: number; wholeClip?: boolean } | null | undefined, fps: number) {
+  return hook?.startMs && !hook.wholeClip ? Math.ceil(hook.startMs * fps / 1000) : 0;
+}
+
+/** Reads before a base clip is available must not move a title to the
+ * default one-minute boundary or turn a whole-clip duration into a day. */
+export function savedHeadlineHook(value: unknown, fallbackMs = 60_000, verticalPos?: number) {
+  const hook = value as Partial<HeadlineHookConfig> | null;
+  const duration = hook?.wholeClip && typeof hook.durationMs === "number" && Number.isFinite(hook.durationMs)
+    ? clamp(hook.durationMs, 1, 86_400_000) : hook?.startMs ? 86_400_000 : fallbackMs;
+  const normalized = normalizeHeadlineHook(value, duration, verticalPos);
+  // At 8s the smart minimum is 2800ms. A placeholder duration must not
+  // stretch this saved choice before it can be bound to the actual clip.
+  if (normalized?.startMs && typeof hook?.durationMs === "number" && hook.durationMs < MIN_HEADLINE_HOOK_DURATION_MS) {
+    normalized.durationMs = clampHeadlineHookDurationMs(hook.durationMs, MIN_SMART_DEFAULT_HEADLINE_CLIP_MS);
+  }
+  return normalized;
+}
+
 export function normalizeHeadlineHook(
   value: unknown,
   totalDurationMs = 60_000,
@@ -454,6 +540,7 @@ export function normalizeHeadlineHook(
 ): HeadlineHookConfig | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const input = value as Record<string, unknown>;
+  if (!validHeadlineTiming(input)) return null;
   const headline = sanitizeHeadlineHookText(input.headline, {
     maxChars: MAX_HEADLINE_HOOK_CHARS,
     maxLines: 2,
@@ -507,15 +594,18 @@ export function normalizeHeadlineHook(
     offsetPercent = Math.round(anchor === "bottom" ? 100 - topPercent : topPercent);
   }
 
-  const durationMs = clampHeadlineHookDurationMs(
-    finiteOr(input.durationMs, autoHeadlineHookDurationMs(totalDurationMs)),
-    totalDurationMs,
-  );
+  const requested = finiteOr(input.durationMs, autoHeadlineHookDurationMs(totalDurationMs));
+  const timed = Boolean(input.startMs || input.wholeClip);
+  const { startMs, durationMs } = timed
+    ? headlineTiming({ durationMs: requested, startMs: input.startMs as number | undefined, wholeClip: input.wholeClip === true }, totalDurationMs)
+    : { startMs: 0, durationMs: clampHeadlineHookDurationMs(requested, totalDurationMs) };
   return {
     enabled: input.enabled === true && headline.length > 0,
     headline,
     ...(subheadline ? { subheadline } : {}),
     durationMs,
+    ...(startMs ? { startMs } : {}),
+    ...(input.wholeClip === true ? { wholeClip: true } : {}),
     ...(input.timeChosen === true ? { timeChosen: true as const } : {}),
     ...lookField(input.look),
     ...(isTitleDirection(input.artDirection) ? { artDirection: input.artDirection } : {}),
@@ -564,9 +654,10 @@ export const isScriptTitle = (hook: Partial<HeadlineHookConfig>) => hook.leadTex
 /** The time of a title nobody set one for: with the voice for a title from the script, else by the length of the clip. */
 export function automaticTitleTime(
   hook: HeadlineHookConfig, totalDurationMs: number,
-): Pick<HeadlineHookConfig, "durationMs" | "timeChosen"> {
+): Pick<HeadlineHookConfig, "durationMs" | "timeChosen" | "startMs" | "wholeClip"> {
   const durationMs = isScriptTitle(hook) ? SMART_DEFAULT_HEADLINE_DURATION_MS : autoHeadlineHookDurationMs(totalDurationMs);
-  return { durationMs: clampHeadlineHookDurationMs(durationMs, totalDurationMs), timeChosen: undefined };
+  return { durationMs: clampHeadlineHookDurationMs(durationMs, totalDurationMs), timeChosen: undefined,
+    ...(isTimedHeadline(hook) ? { startMs: undefined, wholeClip: undefined } : {}) };
 }
 
 /**
@@ -576,9 +667,14 @@ export function automaticTitleTime(
 export function timeOfStyle(
   style: { durationMs: number; timeChosen?: true },
   current?: Partial<HeadlineHookConfig> | null,
-): Pick<HeadlineHookConfig, "durationMs" | "timeChosen"> {
+): Pick<HeadlineHookConfig, "durationMs" | "timeChosen" | "wholeClip" | "startMs"> {
   const { durationMs } = style;
-  return { durationMs, timeChosen: style.timeChosen ?? (current?.durationMs === durationMs ? current.timeChosen : undefined) };
+  return {
+    durationMs: current?.wholeClip ? current.durationMs ?? durationMs : durationMs,
+    timeChosen: style.timeChosen ?? (current?.durationMs === durationMs ? current.timeChosen : undefined),
+    ...(current?.startMs ? { startMs: current.startMs } : {}),
+    ...(current?.wholeClip ? { wholeClip: true } : {}),
+  };
 }
 
 const isHexColor = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/iu.test(value);
@@ -602,7 +698,7 @@ function openingTitleFields(
     ...(isHexColor(input.accent) ? { accent: input.accent } : {}),
     ...(input.shade === true ? { shade: true as const } : {}),
     // Only the standard opening beat follows the voice. A chosen duration stays as chosen.
-    ...(typeof input.leaveAtMs === "number"
+    ...(!input.startMs && !input.wholeClip && typeof input.leaveAtMs === "number"
       && (followsVoice(input, durationMs) || (followsShot(input, durationMs) && input.leaveAtMs < durationMs))
       && input.leaveAtMs >= MIN_OPENING_TITLE_MS && input.leaveAtMs <= MAX_OPENING_TITLE_MS
       ? { leaveAtMs: Math.round(input.leaveAtMs) } : {}),
@@ -763,6 +859,10 @@ export function headlineHookEndMs(
   totalDurationMs: number,
 ): number {
   if (!hook?.enabled || !hook.headline.trim()) return 0;
+  if (hook.startMs || hook.wholeClip) {
+    const time = headlineTiming(hook, totalDurationMs);
+    return time.startMs + time.durationMs;
+  }
   const endMs = clampHeadlineHookDurationMs(hook.durationMs, totalDurationMs);
   return hook.leaveAtMs === undefined ? endMs : Math.min(hook.leaveAtMs, Math.max(endMs, finiteOr(totalDurationMs, 0)));
 }
@@ -773,7 +873,7 @@ export function isHeadlineHookActive(
   totalDurationMs: number,
 ): boolean {
   const endMs = headlineHookEndMs(hook, totalDurationMs);
-  return endMs > 0 && timeMs >= 0 && timeMs < endMs;
+  return endMs > 0 && timeMs >= (hook?.startMs ? headlineTiming(hook, totalDurationMs).startMs : 0) && timeMs < endMs;
 }
 
 /** Keeps source captions immutable while clipping only their visible overlay span. */
@@ -782,6 +882,11 @@ export function visibleCaptionRangeAfterHeadline(
   hook: HeadlineHookConfig | null | undefined,
   totalDurationMs: number,
 ): { startMs: number; endMs: number } | null {
+  if (hook?.wholeClip) return caption;
+  if (hook?.enabled && hook.startMs) {
+    const { startMs } = headlineTiming(hook, totalDurationMs);
+    if (caption.startMs < startMs) return { ...caption, endMs: Math.min(caption.endMs, startMs) };
+  }
   const hookEnd = headlineHookEndMs(hook, totalDurationMs);
   const startMs = Math.max(caption.startMs, hookEnd);
   if (caption.endMs <= startMs) return null;
@@ -793,6 +898,8 @@ export function headlineHookEndFrame(
   fps: number,
   totalFrames: number,
 ): number {
+  if (hook?.enabled && hook.wholeClip && hook.headline.trim()) return totalFrames;
+  if (hook?.startMs) return Math.min(totalFrames, Math.ceil(headlineHookEndMs(hook, totalFrames * 1000 / fps) * fps / 1000));
   const safeFps = Number.isFinite(fps) && fps > 0 ? fps : 30;
   const totalMs = Math.max(1_000, (Math.max(1, totalFrames) / safeFps) * 1_000);
   return Math.min(totalFrames, Math.round((headlineHookEndMs(hook, totalMs) / 1_000) * safeFps));

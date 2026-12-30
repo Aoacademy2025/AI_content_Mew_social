@@ -329,7 +329,7 @@ check("the commands of a picture, the headline and the music", async () => {
   const { page, close } = await visit(clip);
   await choose(page, "pictures", 1);
   assert.equal(await act(page, ({ panel }) => panel.tab), "picture");
-  assert.deepEqual(await reasons(page), { "picture-change": null, "picture-shorter": null, "picture-longer": null });
+  assert.deepEqual(await reasons(page), { "picture-change": null, "picture-split": "เส้นแดงใกล้ขอบภาพเกินไป", "picture-shorter": null, "picture-longer": null, "picture-delete": null });
   await command(page, "picture-longer");
   const { windows } = await seen(page);
   assert.deepEqual([windows[1]!.endMs, windows[2]!.startMs, windows[2]!.endMs], [6_500, 6_500, 9_000]);

@@ -2,7 +2,7 @@
 
 /** พาดหัว: the words and how long they stand. Look, font and height stay as they are. */
 import { useId } from "react";
-import { MAX_HEADLINE_HOOK_CHARS, MAX_HEADLINE_HOOK_DURATION_MS, autoHeadlineHookDurationMs } from "@/lib/headline-hook";
+import { MAX_HEADLINE_HOOK_CHARS, MAX_HEADLINE_HOOK_DURATION_MS, autoHeadlineHookDurationMs, isTimedHeadline } from "@/lib/headline-hook";
 import type { ClipTool, HeadlineToolProps } from "../clip-props";
 import { Seg, type SegChoice } from "./seg";
 import "./tools.css";
@@ -20,8 +20,10 @@ function lengths({ headline, durationMs }: Pick<HeadlineToolProps, "headline" | 
   };
   // Over two minutes the first part is the whole 20 seconds: one choice for one thing.
   const offered: Length[] = first < full ? ["first", "full", "off"] : ["full", "off"];
-  const lasts = (ms: number) => Math.abs(headline.durationMs - ms) < 1;
-  const chosen: Length | null = !headline.enabled ? "off" : lasts(full) ? "full" : lasts(first) ? "first" : null;
+  // The detailed editor and an agent can start it later or keep it for the whole clip. None of these choices says that.
+  const lasts = (ms: number) => !headline.startMs && Math.abs(headline.durationMs - ms) < 1;
+  const whole = headline.wholeClip && durationMs <= MAX_HEADLINE_HOOK_DURATION_MS;
+  const chosen: Length | null = !headline.enabled ? "off" : whole ? "full" : headline.wholeClip ? null : lasts(full) ? "full" : lasts(first) ? "first" : null;
   return { first, full, words, offered, chosen };
 }
 
@@ -43,7 +45,10 @@ function HeadlinePanel(props: HeadlineToolProps) {
       <Seg
         className="tl-seg tl-stack" labelledBy={shownTitle} chosen={chosen}
         choices={offered.map((value): SegChoice<Length> => ({ value, face: <span>{words[value]}</span> }))}
-        onChoose={(value) => onChange(value === "off" ? { enabled: false } : { enabled: true, durationMs: value === "first" ? first : full, timeChosen: true })}
+        onChoose={(value) => onChange(value === "off" ? { enabled: false } : {
+          enabled: true, durationMs: value === "first" ? first : full, timeChosen: true,
+          ...(isTimedHeadline(headline) ? { startMs: undefined, wholeClip: undefined } : {}),
+        })}
       />
     </div>
   );
@@ -53,6 +58,6 @@ export const headlineTool: ClipTool<HeadlineToolProps> = {
   Panel: HeadlinePanel,
   now: (props) => {
     const { chosen, words } = lengths(props);
-    return chosen === "off" ? "ไม่ใส่" : chosen ? words[chosen] : "";
+    return chosen === "off" ? "ไม่ใส่" : chosen ? words[chosen] : props.headline.wholeClip ? "ตลอดคลิป" : "";
   },
 };

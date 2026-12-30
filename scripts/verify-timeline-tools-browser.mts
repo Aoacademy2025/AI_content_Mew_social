@@ -62,8 +62,10 @@ const press = async (page: Page, selector: string, key = false) => {
 };
 const last = async (h: OpenTimeline, path: string, ...values: unknown[]) =>
   assert.deepEqual((await h.calls(path)).at(-1), [path, ...values]);
+/** Waits: the words can hang on an answer that comes after the press has been drawn. */
 const text = async (page: Page, words: string) => {
-  assert.ok(await page.evaluate((words) => document.body.innerText.includes(words), words), words);
+  await page.waitForFunction((words) => document.body.innerText.includes(words), { timeout: 2200 }, words)
+    .catch(() => assert.fail(words));
 };
 
 for (const size of sizes) {
@@ -137,7 +139,7 @@ for (const size of sizes) {
     assert.deepEqual(h.requests.filter((r) => r.path.endsWith("/search")).at(-1)?.body,
       { keyword: "กาแฟ", brollRegionPreference, ...(stockMood && { stockMood }) });
     await press(page, label("ตัวเลือก 1"));
-    await last(h, "picture.choose", index, { kind: "stock", ...stock, keyword: "กาแฟ" });
+    await last(h, "picture.choose", { id: index, index }, { kind: "stock", ...stock, keyword: "กาแฟ" });
     assert.deepEqual(h.requests.find((r) => r.path.endsWith("/select"))?.body,
       { keyword: "กาแฟ", provider: "pexels", videoUrl: candidates[0].videoUrl });
     const after = (await h.now()).model;
@@ -146,7 +148,7 @@ for (const size of sizes) {
     await press(page, byText("ภาพเดิม"), true);
     await last(h, "picture.choose", index, { kind: "original" });
     await sendFile(page, "photo.jpg");
-    await last(h, "picture.choose", index, { kind: "upload", ...upload, clipDuration: (original.endMs - original.startMs) / 1000 });
+    await last(h, "picture.choose", { id: index, index }, { kind: "upload", ...upload, clipDuration: (original.endMs - original.startMs) / 1000 });
     assert.match(String(h.requests.find(({ path }) => path.endsWith("/upload"))?.body), /photo.jpg/);
     await press(page, byText("ใช้ซ้ำจากคลิปนี้"));
     const first = (await h.now()).model.picture.reuse.list[0];
@@ -262,6 +264,19 @@ for (const size of sizes) {
     await h.change({ desk: { playing: true, wish: { tab: "music", part: "songs", turn: 1 } } });
     await last(h, "panel.done");
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), "ไม่ใส่เพลง");
+    if (size[0] < 1024) {
+      // The real library: many begin alike, so on a phone the whole name must be read.
+      const cut = await page.$eval(".te-pick-song b", (name) => {
+        const was = name.textContent;
+        const cut = ["Pop-Funk-Happy-Groovy", "Pop-Corporate-Happy", "Jazz-Ambient-Cinematic-Dramatic", "Lofi-RnB-Laid Back-Peaceful-Jazz"].filter((title) => {
+          name.textContent = title;
+          return name.scrollHeight > name.clientHeight + 1;
+        });
+        name.textContent = was;
+        return cut;
+      });
+      assert.deepEqual(cut, [], "song names that are cut");
+    }
     const playing = () => page.evaluate(() => document.body.dataset.playing);
     await press(page, label("ลองฟัง แสงแรก"));
     await last(h, "transport.pause");
@@ -336,7 +351,10 @@ for (const size of sizes) {
     assert.equal(ask(h).length, 2);
     assert.equal((ask(h)[1].body as { requestId: string }).requestId, requestId);
     await last(h, "picture.setAiLeft", { balance: 12, allowanceLeft: null });
-    await last(h, "picture.choose", slot.index, { kind: "ai", src: ai.src, imageJobId: ai.imageJobId, clipDuration: (slot.endMs - slot.startMs) / 1000 });
+    const order = (await h.calls("picture.choose")).at(-1)?.[3] as { requestId: string; home: { startMs: number; endMs: number } };
+    assert.equal(order.requestId, requestId);
+    assert.deepEqual([order.home.startMs, order.home.endMs], [slot.startMs, slot.endMs]);
+    await last(h, "picture.choose", { id: slot.index, index: slot.index }, { kind: "ai", src: ai.src, imageJobId: ai.imageJobId, clipDuration: (slot.endMs - slot.startMs) / 1000 }, order);
     await press(page, label("กลับไปคลังภาพ"));
     await h.change({ model: { picture: { ai: { allowanceLeft: 2 } } } });
     await press(page, label("ภาพ AI"), true);
@@ -624,8 +642,8 @@ for (const leave of ["remove editor", "change path"]) {
     await slow.finish(page, { body: ai });
     assert.equal((await h.calls("picture.choose")).length, 0);
     assert.equal((await h.calls("picture.setAiLeft")).length, 0);
-    const stored = await page.evaluate(() => Object.entries(localStorage).find(([k]) => k.startsWith("timeline-picture:"))?.[1]);
-    assert.equal(JSON.parse(stored).request.requestId, requestId);
+    const stored = await page.evaluate(() => Object.entries(localStorage).find(([k]) => k.startsWith("clip-ai-picture:"))?.[1]);
+    assert.equal(JSON.parse(stored).requestId, requestId);
     if (leave === "change path") {
       await page.evaluate((url) => history.replaceState(null, "", url), before);
       await selectWindow(h, 0);
@@ -713,7 +731,7 @@ for (const fallback of ["session", "memory"]) {
     }, fallback === "memory");
     await order(page);
     await slow.finish(page, { status: 502, body: null });
-    if (fallback === "session") assert.ok(await page.evaluate(() => Object.keys(sessionStorage).some((k) => k.startsWith("timeline-picture:"))));
+    if (fallback === "session") assert.ok(await page.evaluate(() => Object.keys(sessionStorage).some((k) => k.startsWith("clip-ai-picture:"))));
     await press(page, byText("ใส่ภาพนี้"));
     assert.deepEqual(ask(h)[1].body, ask(h)[0].body);
     assert.equal((await h.calls("picture.choose")).length, 1);

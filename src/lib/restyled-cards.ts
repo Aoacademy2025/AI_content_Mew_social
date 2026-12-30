@@ -17,7 +17,7 @@ import { MIN_CARDS_MS } from "./study-cards";
 
 /** What applying a style again does to a clip that is already made: its presenter and its own cards stay. */
 
-type Span = { index: number; startMs: number; endMs: number };
+type Span = { index: number; baseIndex?: number; startMs: number; endMs: number };
 type Caption = { text: string; startMs: number; endMs: number };
 type Preview = Parameters<typeof previewWindowOwner>[0] & Parameters<typeof presenterSpans>[0];
 
@@ -34,7 +34,7 @@ export function presenterWindows(preview: Preview, spans: readonly Span[], total
   const seconds = preview?.avatarMode?.startsWith("bookend") ? presenterSpans({ ...preview, cutawayPersonRanges: null }, totalMs) : [];
   const free = seconds.reduce((left, { startMs, endMs }) => left - (Math.min(endMs, totalMs) - startMs), totalMs);
   if (seconds.length && free < MIN_CARDS_MS) return new Set(spans.map((span) => span.index));
-  return new Set(spans.filter((span) => previewWindowOwner(preview, span.index) === "presenter"
+  return new Set(spans.filter((span) => previewWindowOwner(preview, span.baseIndex ?? span.index) === "presenter"
     || seconds.some(({ startMs, endMs }) =>
       span.endMs - span.startMs - (Math.min(span.endMs, endMs) - Math.max(span.startMs, startMs)) <= SEEN_MS))
     .map((span) => span.index));
@@ -87,7 +87,7 @@ export function ownStyleCards(input: {
   const ownClip = input.madeWithTheme && (frozen
     ? colours(frozen) === colours(look) && frozen.study === look.study && frozen.direction === look.direction : !input.palette);
   return input.spans.map((span) => {
-    const row = windows[span.index];
+    const row = windows[span.baseIndex ?? span.index];
     const card = row?.brollEnabled === false ? null : normalizeMotionTemplateConfig(row?.motionTemplate);
     // No card where the style draws one: the customer's own picture, or nothing is said.
     if (!card) return ownClip ? "stays" : null;

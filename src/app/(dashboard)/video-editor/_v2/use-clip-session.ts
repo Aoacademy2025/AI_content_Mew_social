@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
+import { clipOf, settleAiOrders } from "@/lib/ai-picture-orders";
 import { isStillBroll } from "@/lib/broll-playback";
 import { HERO_AI_IMAGE_CREDITS } from "@/lib/credit-costs";
 import { customerSentence } from "@/lib/customer-api-error";
@@ -24,7 +25,7 @@ import type {
   DetailedClipSession,
   FirstPicture,
 } from "./clip-session-types";
-import { PICTURE_KEYS, webPendingWindowEdits } from "./pending-edit-view";
+import { originalWindowIndex, PICTURE_KEYS, webPendingWindowEdits, type WebPendingEdit } from "./pending-edit-view";
 import { PICTURES_DRAFT_RESTORE_COPY, SUBTITLE_DRAFT_RESTORE_COPY } from "./subtitle-draft-storage";
 import { enforceV2ExportCardLineBudget, restyleSubtitles, type V2Caption } from "./subtitle-style";
 import { usePendingEditDraft } from "./usePendingEditDraft";
@@ -101,6 +102,8 @@ function editorPropsOf(p: ReturnType<typeof useV2Project>, draft: ClipDraft, job
     onHeadlineHookChange: p.setHeadlineHook,
     backgroundMusic: p.backgroundMusic,
     onBackgroundMusicChange: p.setBackgroundMusic,
+    voiceVolume: p.voiceVolume,
+    onVoiceVolumeChange: p.setVoiceVolume,
     logoEligible: p.canUseLogoOverlay,
     logoEntitlement: p.logoEntitlement,
     logoEntitlementStalled: p.logoEntitlementStalled,
@@ -162,7 +165,7 @@ const changedElsewhere: ClipExportResult = { ok: false, code: "stale_revision", 
 const stopped: ClipExportResult = { ok: false, code: "pictures_stopped", message: null };
 const nothingToDo = () => {};
 
-type BaseWindow = { src?: unknown; start?: unknown; end?: unknown; keyword?: unknown; stillImage?: boolean; provider?: string; motionTemplate?: unknown };
+type BaseWindow = { src?: unknown; start?: unknown; end?: unknown; keyword?: unknown; stillImage?: boolean; provider?: string; motionTemplate?: unknown; fit?: unknown };
 /** `src: null`: its file is no longer kept. */
 type KnownFirst = { src: string | null; stillImage: boolean };
 
@@ -230,24 +233,90 @@ function useAccountNotes(asksCredits: boolean) {
   return { expiringGrant, credits };
 }
 
-/** The pictures the clip was first made with, by window, from the server's own record. Null until it has said them. */
-function useFirstPictures(projectId: string, ready: boolean, opening: number): ReadonlyMap<number, KnownFirst> | null {
-  const [found, setFound] = useState<{ projectId: string; pictures: ReadonlyMap<number, KnownFirst> } | null>(null);
-  const known = found?.projectId === projectId ? found.pictures : null;
-  // They never change, so one answer is enough. Without one it is asked again when the clip is read again.
-  const asks = ready && !known;
+type ServerSays = {
+  revision?: number;
+  firstPictures?: (KnownFirst & { index: number })[];
+  windows?: { index: number; movementAvailable: boolean }[];
+  voiceAvailable?: boolean;
+};
+type KnownOfClip = {
+  projectId: string;
+  /** The pictures the clip was first made with, by the number the window had then. Null: deleted when it was asked. */
+  first: ReadonlyMap<number, KnownFirst | null>;
+  /** The pictures that can move (`movingPicture`). */
+  movable: ReadonlySet<string>;
+  voiceAvailable: boolean | null;
+  /** The pictures it was asked about. */
+  about: string;
+};
+/** One picture of the base window it belongs to. Both halves of a window show the same. */
+const movingPicture = (baseIndex: number, src: unknown) => `${baseIndex}|${typeof src === "string" ? src : ""}`;
+/** The pictures of a saved draft, with everything that decides whether they can move. Splits and deletes alone say nothing new. */
+function picturesOfDraft(draft: WebPendingEdit | null): string {
+  const media = new Map(draft?.draft.windowMedia?.map(({ index, status, original }) => [index, [status, original]]));
+  const rows = [...webPendingWindowEdits(draft?.draft ?? null)].flatMap(([index, { splitFrom, src, fit }]) =>
+    (src || fit || media.has(index) ? [JSON.stringify([splitFrom ?? index, src, fit, media.get(index)])] : []));
+  return [...new Set(rows)].sort().join();
+}
+
+/**
+ * What only the server knows of the clip: its first pictures and, for the detailed editor, which pictures can move and
+ * whether the voice is a file of its own. Null until it has said it.
+ *
+ * The first pictures never change, so one answer is enough; without one it is asked again when the clip is read again. For
+ * movement the server opens files: it is asked when the page opens and when the pictures of the saved draft change.
+ */
+function useServerSays({ projectId, ready, opening, base, baseJobId, draft, detailed }: {
+  projectId: string; ready: boolean; opening: number; base: readonly unknown[] | undefined; baseJobId: string | null; draft: WebPendingEdit | null; detailed: boolean;
+}): KnownOfClip | null {
+  const [found, setFound] = useState<KnownOfClip | null>(null);
+  const known = found?.projectId === projectId ? found : null;
+  const about = useMemo(() => (detailed ? `${baseJobId} ${picturesOfDraft(draft)}` : ""), [baseJobId, detailed, draft]);
+  /** The answer was about another version of the draft than this one: asked again when this page has the next. */
+  const [missed, setMissed] = useState<{ about: string; revision: number | null } | null>(null);
+  const revision = draft?.revision ?? null;
+  const asks = ready && (!known || known.about !== about) && !(missed?.about === about && missed.revision === revision);
+  const page = useRef({ base, draft });
+  useEffect(() => { page.current = { base, draft }; });
   useEffect(() => {
     if (!asks) return;
     let gone = false;
-    void authenticatedFetch(`/api/editor-projects/${projectId}/pending-edit`, { cache: "no-store" })
+    const asked = page.current.draft;
+    void authenticatedFetch(`/api/editor-projects/${projectId}/pending-edit${detailed ? "?movement=1" : ""}`, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
-      .then((d: { firstPictures?: (KnownFirst & { index: number })[] } | null) => {
+      .then((d: ServerSays | null) => {
         if (gone || !Array.isArray(d?.firstPictures)) return;
-        setFound({ projectId, pictures: new Map(d.firstPictures.map(({ index, src, stillImage }) => [index, { src, stillImage }])) });
+        const { base = [], draft: now } = page.current;
+        const windows = base as readonly BaseWindow[];
+        // Its numbers are those of the draft it has read.
+        const fits = !detailed || (!asked && !now) ? { draft: now } : [now, asked].flatMap((one) => (one?.revision === d.revision ? [{ draft: one }] : []))[0];
+        const edits = webPendingWindowEdits((fits?.draft ?? now)?.draft ?? null);
+        setFound((before) => {
+          const same = before?.projectId === projectId ? before : null;
+          const first = new Map(same?.first);
+          for (const [index, { removed }] of edits) {
+            const original = originalWindowIndex(windows[index], index);
+            if (removed && index < windows.length && !first.has(original)) first.set(original, null);
+          }
+          for (const { index, src, stillImage } of d.firstPictures!) {
+            // A half shows the first picture of the window it was cut from.
+            if (index < windows.length || !windows.length) first.set(originalWindowIndex(windows[index], index), { src, stillImage });
+          }
+          const movable = new Set(same?.movable);
+          for (const { index, movementAvailable } of fits && d.windows || []) {
+            const edit = edits.get(index);
+            const baseIndex = edit?.splitFrom ?? index;
+            // A picture shown whole does not move, and says nothing of the same one over the whole screen.
+            if ((edit?.fit ?? windows[baseIndex]?.fit) === "contain") continue;
+            movable[movementAvailable ? "add" : "delete"](movingPicture(baseIndex, edit?.src ?? windows[baseIndex]?.src));
+          }
+          return { projectId, first, movable, voiceAvailable: d.voiceAvailable ?? same?.voiceAvailable ?? null, about: fits ? about : same?.about ?? "" };
+        });
+        if (!fits) setMissed({ about, revision: now?.revision ?? null });
       })
       .catch(nothingToDo);
     return () => { gone = true; };
-  }, [asks, projectId, opening]);
+  }, [about, asks, detailed, projectId, opening]);
   return known;
 }
 
@@ -353,13 +422,15 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
     () => presenterSpansOf(editor.preview, editor.presenterRanges, durationMs, brollTimelineSpans.length > 0),
     [editor.preview, editor.presenterRanges, durationMs, brollTimelineSpans.length],
   );
-  const firstPictures = useFirstPictures(projectId, ready, opening);
-  const windows = useMemo<ClipWindow[]>(() => brollTimelineSpans.map(({ index, startMs, endMs }) => {
-    const base = (previewConfig?.bgVideos as BaseWindow[] | undefined)?.[index];
+  const serverSays = useServerSays({ projectId, ready, opening, base: previewConfig?.bgVideos as BaseWindow[] | undefined, baseJobId: job.jobId, draft: pendingEdit, detailed });
+  const firstPictures = serverSays?.first ?? null;
+  const movable = serverSays?.movable;
+  const windows = useMemo<ClipWindow[]>(() => brollTimelineSpans.map(({ index, place, baseIndex, originalIndex, window, startMs, endMs }) => {
+    const base = (previewConfig?.bgVideos as BaseWindow[] | undefined)?.[baseIndex];
     const edit = windowEdits.get(index) ?? null;
     const [inClip, waiting] = [pictureInFilm(base, editor.previewVideoUrl), edit?.src ? pictureOf(edit) : null];
-    const made = firstPictures?.get(index);
-    const first: FirstPicture = firstPictures
+    const made = firstPictures?.get(originalIndex);
+    const first: FirstPicture = firstPictures && made !== null
       ? !made || (made.src !== null && made.src === (edit?.src ?? base?.src)) ? { state: "shown" }
         : made.src === null ? { state: "gone" }
           : { state: "there", picture: made.src === base?.src ? inClip : pictureOf({ src: made.src, stillImage: made.stillImage }) }
@@ -367,12 +438,17 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
       : !edit?.src ? { state: "shown" } : inClip ? { state: "there", picture: inClip } : { state: "gone" };
     return {
       index, startMs, endMs, edit, first,
+      ...(place === undefined ? {} : { place }), ...(baseIndex === index ? {} : { baseIndex }), ...(originalIndex === index ? {} : { originalIndex }),
+      ...(edit || place !== undefined ? { window } : {}),
+      ...(detailed ? {
+        canMove: !edit?.original && (edit?.fit ?? base?.fit) !== "contain" && Boolean(movable?.has(movingPicture(baseIndex, edit?.src ?? base?.src))),
+      } : {}),
       picture: edit?.src ? waiting : inClip,
       keyword: edit?.src ? edit.keyword ?? null : typeof base?.keyword === "string" && base.keyword ? base.keyword : null,
       enabled: editor.isBrollWindowEnabled(index),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `isBrollWindowEnabled` reads what is listed here
-  }), [brollTimelineSpans, previewConfig, windowEdits, editor.presenterRanges, editor.previewVideoUrl, firstPictures]);
+  }), [brollTimelineSpans, previewConfig, windowEdits, editor.presenterRanges, editor.previewVideoUrl, firstPictures, movable, detailed]);
 
   const { expiringGrant, credits } = useAccountNotes(canMakeAiPicture);
   const [aiPictureLeft, setAiPictureLeft] = useState<Pick<AiPictureRight, "balance" | "allowanceLeft"> | null>(null);
@@ -397,8 +473,10 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
   const editWaits = editor.hasUnsavedSubtitleEdits;
   const saves = [draft.subtitleSaveStatus, p.saveStatus];
   const save: ClipSaveState = saves.includes("error") || p.recovery.status === "conflict" || (!savePictures && !picturesAreSaved)
-    // What the banner offers is in this browser only, until the person has said what to do with it.
-    || (editWaits && (puttingPicturesIn || draft.subtitleSaveOff)) || editor.restorableSubtitleDraft !== null
+    || (editWaits && (puttingPicturesIn || draft.subtitleSaveOff))
+    // What the banner offers is in this browser only, until the person has said what to do with it. What has no place in the
+    // clip any more is not a part of it.
+    || (editor.restorableSubtitleDraft !== null && editor.restores !== "nothing")
     ? "unsaved" : editWaits || saves.includes("saving") ? "saving" : "saved";
 
   // ── What the person does ──
@@ -419,14 +497,24 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
     return settle;
   });
 
-  /** The other version of the project. The detailed editor lets go of its own headline and song in the same step: they
-   *  stood over those of the project until the clip was read again, for good when that failed, and the next change of
-   *  the headline would have been saved over the other window's. */
+  // An AI picture is paid for: its order ends only when the server has the picture, waiting for the clip or in it.
+  const { accountId } = p;
+  const onServer = savePictures ? pendingEdit?.draft ?? null : null;
+  useEffect(() => {
+    if (!ready || !savePictures) return;
+    const film = (previewConfig as { bgVideos?: { src?: unknown }[] } | null)?.bgVideos ?? [];
+    const held = new Set([...film.map(({ src }) => src), ...(onServer?.windowEdits ?? []).map(({ src }) => src)]);
+    settleAiOrders(clipOf(accountId, projectId), ({ src }) => held.has(src));
+  }, [accountId, onServer, previewConfig, projectId, ready, savePictures]);
+
+  /** The other version of the project. The detailed editor lets go of its own headline, song and voice level in the same
+   *  step: they stood over those of the project until the clip was read again, for good when that failed, and the next
+   *  change of the headline would have been saved over the other window's. */
   const takeTheirProject = useCallback(() => {
     const { p: { recovery, chooseServerProjectDraft }, editor } = latest.current;
     if (recovery.status !== "conflict" || recovery.resolving || recovery.requiresServerRefresh) return;
     const { templateId } = recovery.server.draft;
-    if (detailed) editor.putWork({ title: undefined, music: undefined, templateId: isActiveStylePackId(templateId) ? templateId : null });
+    if (detailed) editor.putWork({ title: undefined, music: undefined, voice: undefined, templateId: isActiveStylePackId(templateId) ? templateId : null });
     chooseServerProjectDraft();
   }, [detailed]);
 
@@ -508,10 +596,10 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
     };
 
     /** The first picture of a window as a change, or null when the clip shows it by itself. */
-    const firstPictureOf = (index: number, made: KnownFirst | undefined, waits: PendingWindowMedia | undefined): WindowEdit | "gone" | null => {
+    const firstPictureOf = (baseIndex: number, made: KnownFirst | null | undefined, waits: PendingWindowMedia | undefined): WindowEdit | "gone" | null => {
       if (!made) return null;
       if (made.src === null) return "gone";
-      const base = (latest.current.editor.previewConfig?.bgVideos as BaseWindow[] | undefined)?.[index];
+      const base = (latest.current.editor.previewConfig?.bgVideos as BaseWindow[] | undefined)?.[baseIndex];
       // A file an agent asked for stays in the draft until another picture is named.
       if (base?.src === made.src && (!waits || waits.original)) return null;
       const motionTemplate = isMotionBrollUri(made.src)
@@ -626,7 +714,10 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
           // What was chosen beside a file that is still on its way belongs to the window, not to that file.
           const edit: WindowEdit = { ...file?.beside, ...window.edit };
           for (const key of PICTURE_KEYS) delete edit[key];
-          const picture = choice.kind === "original" ? firstPictureOf(windowIndex, firstPictures?.get(windowIndex), file) : choice;
+          // It was chosen for the picture that goes.
+          delete edit.movement;
+          const { baseIndex = windowIndex, originalIndex = windowIndex } = window;
+          const picture = choice.kind === "original" ? firstPictureOf(baseIndex, firstPictures?.get(originalIndex), file) : choice;
           if (picture === "gone") {
             later = false;
             return false;
@@ -638,7 +729,8 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
           addedToRef.current = editor.windowEdits;
           // The words of a scene drawn by code are only in the server's record.
           if (savePictures && edit.original && edit.motionTemplate) settlingRef.current = saveAndReadAgain();
-          const film = editor.videoRef.current;
+          // The detailed editor has a clock of its own, and sends the film there by that.
+          const film = detailed ? null : editor.videoRef.current;
           if (film) {
             film.pause();
             film.currentTime = window.startMs / 1_000 + 0.05;
@@ -733,6 +825,7 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
       onPreviewVideoVolumeChange: editor.onPreviewVideoVolumeChange,
       syncPreviewVideoAudio: editor.syncPreviewVideoAudio,
       brollTransitionDefault: editor.brollTransitionDefault,
+      stagedPresenter: editor.stagedBroll.presenter,
       layerVisibility: editor.layerVisibility,
       plannedStatCards: editor.plannedStatCards,
       subtitleSuppressionEndMs: editor.subtitleSuppressionEndMs,
@@ -803,5 +896,6 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
   return {
     ...session, project: p, editor, change: actions.changed, takeBack: actions.takeBack, gone: actions.gone, pictureWaits: actions.pictureWaits, conflict,
     aiPictureReason: job.sceneRerollCapability?.message ?? null,
+    structureOff: draft.structureOff, voiceAvailable: serverSays?.voiceAvailable ?? null,
   };
 }

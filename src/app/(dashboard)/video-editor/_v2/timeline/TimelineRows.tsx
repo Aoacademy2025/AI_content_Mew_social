@@ -12,7 +12,9 @@ export const names = {
 };
 
 export function RowName({ row, rows, model }: { row: TimelineRowId; rows: TimelineRows; model: TimelineEditorModel }) {
-  const shown = rows[row]?.shown;
+  const voice = model.music.voiceVolume;
+  const shown = rows[row]?.shown ?? (row === "voice" && voice && !voice.available
+    ? { ...voice, on: voice.value > 0, set: () => model.say(voice.reason) } : null);
   const audio = row === "music" || row === "voice";
   const on = row === "music" && rows === model.rows ? model.music.isOn : shown?.on;
   return <div className="tr-name" data-te-small>
@@ -127,10 +129,10 @@ function moving(rows: TimelineRows, change: TimelineMove): TimelineCard[] {
     }
     return cards;
   }
-  if (change.row === "headline") return rows.headline.cards.map(c => ({ ...c, endMs: change.endMs }));
-  return rows.pictures.cards.map(c => {
+  if (change.row === "headline") return rows.headline.cards.map(c => ({ ...c, startMs: change.startMs ?? c.startMs, endMs: change.endMs }));
+  return rows.pictures.cards.map((c, i, cards) => {
     if (c.windowIndex === change.leftIndex) return { ...c, endMs: change.timeMs };
-    if (c.windowIndex === change.leftIndex + 1) return { ...c, startMs: change.timeMs };
+    if (cards[i - 1]?.windowIndex === change.leftIndex) return { ...c, startMs: change.timeMs };
     return c;
   });
 }

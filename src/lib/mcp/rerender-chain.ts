@@ -183,6 +183,11 @@ export async function continueMcpRerenderChain(input: {
       state = loaded.state;
       break;
     }
+    // A structural render rebases inside the completion transaction, before the new
+    // numbers become visible. Never replay old numbers against a different base.
+    if (Array.isArray(rerenderInput.windowEdits) && rerenderInput.windowEdits.some(
+      e => e?.splitFrom !== undefined || e?.removed,
+    )) return { kind: "superseded" };
     const draft = {
       ...loaded.state.draft,
       baseJobId: rerender.id,
@@ -230,6 +235,7 @@ export async function continueMcpRerenderChain(input: {
       // edits the agent added while the re-render ran stay for the next export_video.
       ...(!draftHasBrollChanges(state.draft) ? { pendingEditRevision: state.revision } : {}),
       ...(state.draft.backgroundMusic ? { backgroundMusic: state.draft.backgroundMusic } : {}),
+      ...(state.draft.voiceVolume !== undefined ? { voiceVolume: state.draft.voiceVolume } : {}),
       // The customer already ordered this export (export_video); the server finishes it.
       inflightCap: false,
       projectTransition: "while_in_flight",

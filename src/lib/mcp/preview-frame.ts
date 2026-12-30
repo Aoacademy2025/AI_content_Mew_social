@@ -22,7 +22,8 @@ import { mcpPublicOrigin } from "@/lib/mcp/tools";
 import { mcpImageReply } from "@/lib/mcp/tool-reply";
 import { prepareBrollRenderAssets, renderedWindowSpansMs, type BrollCoverageAsset } from "@/lib/broll-coverage";
 import { prepareFilledWindowRenderAssets } from "@/lib/broll-placeholders";
-import { headlineHookEndFrame } from "@/lib/headline-hook";
+import { subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
+import { headlineHookEndFrame, headlineStartFrame } from "@/lib/headline-hook";
 import { canManageBrandMark, getBrandAssetPath } from "@/lib/brand-assets.server";
 import { resolveBrandVisualAccess } from "@/lib/brand-visual-rollout.server";
 import { resolveEffectiveEntitlement } from "@/lib/entitlements";
@@ -32,6 +33,8 @@ import { renderPreviewStill, resolvePreviewServeUrl } from "@/lib/render/preview
 import { isCurrentLook } from "@/lib/look";
 import { motionCardsField } from "@/lib/motion-visible-copy";
 import { clientRenderConfig, plainColours } from "@/lib/render/client-config";
+import { pictureLayout, hasStructure } from "@/lib/broll-window-structure";
+import { mediaWindows } from "@/lib/external-media";
 import { retimeMotionWindows } from "@/lib/motion-insert-copy";
 import { matchMotionFrames } from "@/lib/motion-frames";
 import { readMotionFrames } from "@/lib/motion-frames.server";
@@ -317,7 +320,7 @@ export async function planStill(
         notes.push(`ช่วง B-roll #${edit.index} ยังแสดงภาพเดิม เพราะไฟล์ที่นำเข้ายังไม่พร้อม (${row?.status ?? "failed"}) — เช็คด้วย get_edit_state`);
       }
     }
-    const resolvable = new Set(reportableWindowEdits(root, draft.windowEdits, imports).map((edit) => edit.index));
+    const resolvable = new Set(reportableWindowEdits(root, draft.windowEdits, imports, base.preview.config).map((edit) => edit.index));
     if (resolvable.size > 0) {
       merged = mergedBgVideosForReport(root, base, draft.windowEdits, imports);
       // Same array back = the merge was refused (validation): nothing new to draw.
@@ -331,9 +334,10 @@ export async function planStill(
         burn = toBurnConfig(draft, { videoUrl: base.videoUrl, preview });
       }
       const spans = renderedWindowSpansMs(merged, shortFrames / RENDER_FPS, RENDER_FPS);
-      for (const index of resolvable) {
-        const span = spans.get(index);
-        if (span && atMs >= span.startMs && atMs < span.endMs) pendingWindowIndex = index;
+      const layout = draft.windowEdits.some(hasStructure) ? pictureLayout(mediaWindows(base.preview.config), draft.windowEdits) : null;
+      for (const [position, span] of spans) {
+        const index = Array.isArray(layout) ? layout[position]?.index : position;
+        if (index !== undefined && (layout || resolvable.has(index)) && span && atMs >= span.startMs && atMs < span.endMs) pendingWindowIndex = index;
       }
     }
   }
@@ -546,10 +550,9 @@ export async function getPreviewFrameTool(user: User, args: PreviewFrameArgs) {
 
   const { headlineHook } = plan.burn;
   const hookEndFrame = headlineHook ? headlineHookEndFrame(headlineHook, RENDER_FPS, totalFrames) : 0;
-  const headline = !!headlineHook?.enabled && frame < hookEndFrame;
-  const captionIndex = headline
-    ? -1
-    : burn.keywordPopups.findIndex((popup) => popup.text.trim() && frame >= popup.start && frame < popup.end);
+  const headline = !!headlineHook?.enabled && frame >= headlineStartFrame(headlineHook, RENDER_FPS) && frame < hookEndFrame;
+  const captionIndex = burn.keywordPopups.findIndex((popup) => popup.text.trim() && frame >= popup.start && frame < popup.end
+    && (!headline || headlineHook.wholeClip || (headlineHook.startMs && !subtitleWaitsForHeadline(popup.topPercent ?? 72, headlineHook))));
   const totalMs = Date.now() - startedAt;
   // One line per still: latency + which bundle served it. No ids beyond the job, no content.
   console.log(`[get_preview_frame] job=${held.root.id} frame=${frame} composition=${plan.compositionId} bundle=${serve.source} bundleMs=${serve.bundleMs} renderMs=${still.renderMs} totalMs=${totalMs} bytes=${still.jpeg.length}`);

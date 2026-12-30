@@ -8,12 +8,15 @@
  */
 import { flushSync } from "react-dom";
 import { backgroundMusicTrackPath, type BackgroundMusicEdit } from "@/lib/background-music";
-import { effectiveBrollFit, isBrollTransition, type BrollTransition, type BrollTransitionEdit } from "@/lib/broll-window-style";
+import { adoptOldAiOrders, aiOrderTarget, aiPictureFits, aiPicturePlaced, type AiPictureOrder, clipOf, followAiOrders, forgetPlaced } from "@/lib/ai-picture-orders";
+import { splitWindow, deleteWindow } from "@/lib/broll-windows-now";
+import { effectiveBrollFit, isBrollTransition, type BrollMovement, type BrollTransition, type BrollTransitionEdit } from "@/lib/broll-window-style";
 import type { EditorStylePreset } from "@/lib/editor-style-preset-contract";
 import { automaticTitleTime, clampHeadlineHookDurationMs, type HeadlineHookConfig, type HeadlineHookSuggestion } from "@/lib/headline-hook";
 import { normalizeLogoOverlayConfig, type LogoOverlayConfig } from "@/lib/logo-overlay";
 import { withLookText } from "@/lib/look";
 import { startPlayback } from "@/lib/media-playback";
+import { createHomeKeeper, findHome, homeOf, type PictureDeletion, type PictureHome } from "@/lib/picture-home";
 import type { MotionThemeId } from "@/lib/motion-broll-catalog";
 import { pickDefaultMusicTrack, type MusicTrackForMoodPick } from "@/lib/music-mood";
 import { activeStylePacks, type ActiveStylePackId } from "@/lib/style-pack-catalog";
@@ -29,18 +32,20 @@ import { restyleSubtitles, splitCaptionAt, type V2Caption, type V2CardLen, type 
 import type { ClipWork, WindowEdit } from "../usePostPhaseEditor";
 import { createFilmClock } from "./timeline-clock";
 import {
-  addReason, addWords, alignIds, cardOf, chosenCaption, chosenPicture, deleteWords, jointBy, keep, mergeWords, moveWords, previewOf, SPLIT_REASONS, splitWords,
+  addReason, addWords, alignIds, cardOf, chosenCaption, chosenPicture, deleteWords, headlineAt, headlineHereReason, headlineSpan, jointBy, keep, mergeWords, moveWords,
+  pictureId, pictureSplitReason, previewOf, SPLIT_REASONS, splitWords,
   type ClipView, type PictureFile, type RowSwitches, type Words,
 } from "./timeline-commands";
 import {
-  commandPointer, hasMusic, surface, TIMELINE, type PanelWish, type PictureInClip, type TimelineCommandId, type TimelineEditorPageProps, type TimelineMove, type TimelineQuestion,
+  commandPointer, hasMusic, surface, TIMELINE, type PanelWish, type PictureInClip, type PicturePlace, type TimelineCommandId, type TimelineEditorPageProps, type TimelineMove, type TimelineQuestion,
   type TimelineSelection, type TimelineTab,
 } from "./types";
-import { changedParts, createTimelineHistory, isPicturePart, partsOf, workOf, type PartName, type WorkPart } from "./use-timeline-history";
+import { changedParts, createTimelineHistory, isPicturePart, movesPlaces, partsOf, workOf, type PartName, type WorkPart } from "./use-timeline-history";
 
 /** A picture that was chosen while the clip could not take it. It is shown, and given again (`giveKept`). */
 export type KeptPictures = {
-  places: { index: number; picture: ClipPicture | null; keyword: string | null; edit: WindowEdit }[];
+  places: { at: PicturePlace; picture: ClipPicture | null; keyword: string | null; edit: WindowEdit; order?: AiPictureOrder }[];
+  /** Only while every place is there. It reads their numbers of that moment. */
   give: () => unknown;
   /** How many steps there were when it was chosen: undo takes it away before those. */
   steps: number;
@@ -93,6 +98,8 @@ const OPENING_MS = 3_000;
 const withoutPicture = (edit: WindowEdit | null | undefined): WindowEdit => {
   const rest: WindowEdit = { ...edit };
   for (const key of PICTURE_KEYS) delete rest[key];
+  // It was chosen for the picture that goes.
+  delete rest.movement;
   return rest;
 };
 export const bringsPicture = (edit: WindowEdit) => Boolean(edit.src || edit.motionTemplate || edit.original);
@@ -100,7 +107,7 @@ export const bringsPicture = (edit: WindowEdit) => Boolean(edit.src || edit.moti
 /** The clip with the pictures that wait for it. */
 export function withKept(windows: ClipWindow[], kept: readonly KeptPictures[]): ClipWindow[] {
   if (!kept.length) return windows;
-  const places = new Map(kept.flatMap((one) => one.places.map((place) => [place.index, place] as const)));
+  const places = new Map(kept.flatMap((one) => one.places.map((place) => [place.at.index, place] as const)));
   return windows.map((window) => {
     const place = places.get(window.index);
     if (!place) return window;
@@ -171,20 +178,27 @@ export function createTimelineEngine(first: DetailedClipSession) {
   // ── What the clip is made of ──
   let base: string | null = null;
   let work: ClipWork | null = null;
+  /** The places somebody holds on to: a picture on its way, what waits, the chosen one, the open panel. */
+  const keeper = createHomeKeeper();
+  const places: { place: PicturePlace & { index: number | null }; home: PictureHome }[] = [];
+  let placeIds = 0;
   let parts: WorkPart = new Map();
   /** Put back without waiting for it: on its way to the clip, and nobody else's change. */
   const onTheWay: WorkPart = new Map();
   let mine = false;
+  let deleting: PictureDeletion | undefined;
   /** A logo is on its way: whatever comes of it belongs to one step. */
   let logoComes = false;
   const now = (): WorkPart => (onTheWay.size ? new Map([...parts, ...onTheWay]) : parts);
-  const atOnce = (run: () => unknown): boolean => {
+  const atOnce = (run: () => unknown, deletion?: PictureDeletion): boolean => {
     let done = false;
     mine = true;
+    deleting = deletion;
     try {
       flushSync(() => { done = run() !== false; });
     } finally {
       mine = false;
+      deleting = undefined;
       onTheWay.clear();
     }
     return done;
@@ -194,7 +208,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
   let untold = false;
   const history = createTimelineHistory({
     now,
-    put: (back) => atOnce(() => session.change((editor) => editor.putWork(workOf(back)))),
+    put: (back, deletion) => atOnce(() => session.change((editor) => editor.putWork(workOf(back))), deletion),
     putSoon: (back) => {
       if (!session.takeBack(workOf(back))) return false;
       back.forEach((was, name) => onTheWay.set(name, was));
@@ -203,13 +217,13 @@ export function createTimelineEngine(first: DetailedClipSession) {
     tell: () => { if (arriving) untold = true; else set({}); },
   });
   /** One change of the clip, one step. `same`: goes on with the step before when that has the same. False: nothing was changed. */
-  const act = (run: () => unknown, same: string | null = null): boolean => {
+  const act = (run: () => unknown, same: string | null = null, deletion?: PictureDeletion): boolean => {
     pointer.end();
     const before = now();
-    const done = atOnce(run);
+    const done = atOnce(run, deletion);
     if (!done) return false;
     if (desk.keptAgain.length) set({ keptAgain: [] });
-    history.add(changedParts(before, parts), same);
+    history.add(changedParts(before, parts), same, deletion);
     return true;
   };
   type Editor = DetailedClipSession["editor"];
@@ -318,7 +332,9 @@ export function createTimelineEngine(first: DetailedClipSession) {
     pointer.end();
     history.rest();
     set({ selection, ...(card && TAB_OF[selection!.row] ? { tab: TAB_OF[selection!.row] } : {}) });
-    if (card && (clock.now() < card.startMs || clock.now() >= card.endMs)) seek(card.startMs ? card.startMs + 20 : 0);
+    if (card && (clock.now() < card.startMs || clock.now() >= card.endMs)) {
+      seek(!card.startMs ? 0 : selection!.row === "pictures" ? seenAt(card) : card.startMs + 20);
+    }
   };
   type Wish = PanelWish extends infer One ? One extends { turn: number } ? Omit<One, "turn"> : never : never;
   const wish = (next: Wish) => {
@@ -329,6 +345,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
   const switches: RowSwitches = {
     captions: (on) => { change((editor) => editor.setLayerEnabled("subtitles", on)); },
     headline: (on) => { change((editor) => editor.setHeadlineHook({ enabled: on })); },
+    voice: (on) => { if (on !== session.editor.voiceVolume.value > 0) setVoice(on ? lastVoice : 0); },
     presenter: (on) => { if (view && view.facts.canHidePresenter === null) change((editor) => editor.setLayerEnabled("avatar", on)); },
     music: (on) => { if (on !== hasMusic(session.music)) { if (on) musicBack(); else setMusic({ track: null }); } },
   };
@@ -347,6 +364,14 @@ export function createTimelineEngine(first: DetailedClipSession) {
       return moved && putWords({ ...others, captions: moved.captions }) ? moved.landed : null;
     }
     if (what.row === "headline") {
+      const from = headlineSpan(view.clip, view.facts).startMs;
+      if (what.startMs !== undefined || from) {
+        const { startMs = from, endMs } = what;
+        const patch = { durationMs: Math.round(endMs - startMs), timeChosen: true as const, ...(startMs === from ? {} : { startMs: Math.round(startMs) }) };
+        if (!change((editor) => editor.setHeadlineHook(patch))) return null;
+        const is = headlineSpan(session, session);
+        return what.startMs === undefined ? is.endMs : is.startMs;
+      }
       const durationMs = clampHeadlineHookDurationMs(what.endMs, session.durationMs);
       return change((editor) => editor.setHeadlineHook({ durationMs, timeChosen: true })) ? durationMs : null;
     }
@@ -374,6 +399,15 @@ export function createTimelineEngine(first: DetailedClipSession) {
     if (musicOff()) return say(musicOff()!);
     change((editor) => editor.putWork({ music: lastMusic?.value }));
   };
+  // ── The voice ──
+  /** The last level it was heard with, for "เปิดเสียง". */
+  let lastVoice = 1;
+  const voiceOff = () => view?.facts.canChangeVoice ?? null;
+  const setVoice = (level: number) => {
+    if (voiceOff()) return say(voiceOff()!);
+    if (Number.isFinite(level)) change((editor) => editor.setVoiceVolume(Math.max(0, Math.min(2, level))));
+  };
+
   let songsAsked: Promise<readonly LibrarySong[]> | null = null;
   /** The library of the studio, for the names in the row and for the song of a style. */
   const songs = () => songsAsked ??= (async () => {
@@ -409,21 +443,42 @@ export function createTimelineEngine(first: DetailedClipSession) {
   };
 
   // ── Pictures ──
+  /** The place that has this number now. It stays the same thing when the numbers change. */
+  const placeAt = (index: number): PicturePlace => {
+    const known = places.find(({ place }) => place.index === index);
+    if (known) return known.place;
+    const layout = keeper.layout();
+    const window = layout?.windows.find((one) => one.index === index);
+    const place = { id: placeIds += 1, index: window ? index : null };
+    if (window) places.push({ place, home: homeOf(layout!.jobId, window) });
+    return place;
+  };
   const picturesOff = () => view?.facts.canChangePictures ?? null;
   const settingsOff = () => view?.facts.canSetPictures ?? null;
   const refused = (reason: string | null) => { if (reason) say(reason); return reason !== null; };
-  const placeOf = (index: number) => view?.clip.windows.find((window) => window.index === index);
+  /** The window of the present base it is made of. */
+  const inBase = (index: number) => session.windows.find((window) => window.index === index)?.baseIndex ?? index;
+  const placeOf = (index: number | null) => view?.clip.windows.find((window) => window.index === index);
   const canTake = () => session.status === "ready" && !session.puttingPicturesIn && !session.conflict;
   const remember = (file: PictureFile) => {
     if (!desk.files.some(({ src }) => src === file.src)) set({ files: [...desk.files, file] });
   };
   /** Gives it to the clip, or keeps it until the clip can take it: behind the ones that wait already, also when it is for
    *  the same place. Each is a step of its own, and of what waits the last one shows (`withKept`). */
-  const giveOrKeep = (places: KeptPictures["places"], give: () => unknown) => {
+  const giveOrKeep = (places: KeptPictures["places"], give: KeptPictures["give"]) => {
+    for (const { edit } of places) if (edit.kind === "ai" && edit.imageJobId) aiPicturePlaced(edit.imageJobId);
     if (!desk.kept.length && canTake() && act(give)) return;
     pointer.end();
     set({ kept: [...desk.kept, { places, give, steps: history.steps() }], keptAgain: [] });
     session.pictureWaits();
+  };
+  /** Its place is not there any more, and nobody else's is touched. A file is among those of the clip already
+   *  (`remember`), an AI picture stays ordered (`ai-picture-orders.ts`). */
+  const layoutNow = () => ({ jobId: session.baseJobId ?? "", windows: session.windows });
+  const keepForLater = (imageJobIds: string[], order?: AiPictureOrder) => {
+    for (const id of imageJobIds) aiPicturePlaced(id, false);
+    if (order && aiOrderTarget(order, layoutNow()) === null) return;
+    say(imageJobIds.length ? "ช่องเดิมไม่อยู่แล้ว เก็บภาพ AI ไว้ให้แล้ว" : "ช่องเดิมไม่อยู่แล้ว ภาพอยู่ในใช้ซ้ำจากคลิปนี้");
   };
   let giving = false;
   const giveKept = () => {
@@ -433,34 +488,83 @@ export function createTimelineEngine(first: DetailedClipSession) {
       for (const one of desk.kept) {
         if (!canTake()) return;
         const { keptAgain } = desk;
-        if (!one.places.every(({ index }) => session.windows.some((window) => window.index === index)) || act(one.give)) {
-          // What was undone meanwhile can still be done again: this is no new change of the person.
-          set({ kept: desk.kept.filter((other) => other !== one), keptAgain });
-        } else return;
+        const isGone = one.places.some(({ at, order }) => at.index === null || (order && !aiPictureFits(order, layoutNow(), at.index)));
+        if (!isGone && !act(one.give)) return;
+        // What was undone meanwhile can still be done again: this is no new change of the person.
+        set({ kept: desk.kept.filter((other) => other !== one), keptAgain });
+        if (isGone) keepForLater(one.places.flatMap(({ edit }) => (edit.kind === "ai" && edit.imageJobId ? [edit.imageJobId] : [])), one.places[0].order);
       }
     } finally {
       giving = false;
     }
   };
-  const choose = (index: number, choice: PictureChoice): boolean => {
+  /** The pictures have other numbers or other times. Every place goes along, with what was chosen for it and with the
+   *  selection. Called while the page is drawn, before it reads the desk: so nobody is told. */
+  const follow = ({ accountId, projectId, baseJobId, windows }: DetailedClipSession) => {
+    if (baseJobId === null || !windows.length) return;
+    const chosenId = desk.selection?.row === "pictures" ? desk.selection.id : null;
+    const chosen = chosenId === null ? undefined : keeper.layout()?.windows.find((window) => pictureId(window) === chosenId);
+    const chosenPlace = chosen && placeAt(chosen.index);
+    const isFirst = keeper.layout() === null;
+    const layout = { jobId: baseJobId, windows };
+    const step = keeper.follow(layout, mine, deleting);
+    if (accountId && (isFirst || step)) adoptOldAiOrders(accountId, projectId, layout);
+    if (!step) return;
+    followAiOrders(clipOf(accountId, projectId), step);
+    const taken = new Set<number>();
+    for (const one of [...places].sort((left, right) => Number(left.place.index === null) - Number(right.place.index === null))) {
+      one.home = step(one.home);
+      const index = findHome(layout, one.home);
+      one.place.index = index === null || taken.has(index) ? null : index;
+      if (index !== null) taken.add(index);
+    }
+    const next = chosenPlace && windows.find(({ index }) => index === chosenPlace.index);
+    desk = {
+      ...desk, kept: [...desk.kept], keptAgain: [...desk.keptAgain],
+      ...(chosenPlace ? { selection: next ? { row: "pictures", id: pictureId(next) } : null } : {}),
+    };
+  };
+  /** Where a picture is seen alone: until then the one before it still fades out. */
+  const seenAt = ({ startMs, endMs }: { startMs: number; endMs: number }) => startMs + Math.min(300, Math.floor((endMs - startMs) / 2));
+  /** Somebody who chooses a picture wants to see it. The film is sent there by the clock, never on its own: a film
+   *  moved past the clock leaves the red line where it was. */
+  const showPicture = (window: { startMs: number; endMs: number }) => {
+    if (!canTake()) return;
+    pause();
+    clock.seek(seenAt(window));
+  };
+  const choose = (at: number | PicturePlace, choice: PictureChoice, order?: AiPictureOrder): boolean => {
+    const place = typeof at === "number" ? placeAt(at) : at;
+    const still = choice.kind === "ai" || (choice.kind === "upload" && choice.stillImage);
+    const file = choice.kind === "original" || !choice.src ? null : {
+      src: choice.src, picture: { src: choice.src, still }, keyword: choice.kind === "stock" ? choice.keyword : null,
+    };
+    if (order && choice.kind === "ai" && (place.index === null || !aiPictureFits(order, layoutNow(), place.index))) {
+      keepForLater([choice.imageJobId], order);
+      return false;
+    }
+    if (typeof at !== "number" && place.index === null && file) {
+      if (choice.kind !== "ai" && choice.kind !== "original") remember({ ...file, ...(still ? {} : { clipDuration: choice.clipDuration }) });
+      keepForLater(choice.kind === "ai" ? [choice.imageJobId] : []);
+      return false;
+    }
     if (refused(picturesOff())) return false;
-    const window = placeOf(index);
+    const window = placeOf(place.index);
     if (!window) { say(CANNOT_USE); return false; }
     const { first: made } = window;
     if (choice.kind === "original") {
       if (made.state === "gone") { say("ภาพแรกของช่องนี้ไม่อยู่แล้ว"); return false; }
       if (made.state === "shown" && window.enabled) return true;
       const picture = made.state === "there" ? made.picture : window.picture;
-      giveOrKeep([{ index, picture, keyword: null, edit: { original: true, ...(picture && { src: picture.src, stillImage: picture.still }) } }],
-        () => session.setPicture(index, choice));
+      giveOrKeep([{ at: place, picture, keyword: null, edit: { original: true, ...(picture && { src: picture.src, stillImage: picture.still }) } }],
+        () => session.setPicture(place.index!, choice));
+      showPicture(window);
       return true;
     }
-    if (!choice.src) { say(CANNOT_USE); return false; }
-    const still = choice.kind === "ai" || (choice.kind === "upload" && choice.stillImage);
-    const picture = { src: choice.src, still };
-    const keyword = choice.kind === "stock" ? choice.keyword : null;
-    if (choice.kind !== "ai") remember({ src: choice.src, picture, keyword, ...(still ? {} : { clipDuration: choice.clipDuration }) });
-    giveOrKeep([{ index, picture, keyword, edit: choice }], () => session.setPicture(index, choice));
+    if (!file) { say(CANNOT_USE); return false; }
+    if (choice.kind !== "ai") remember({ ...file, ...(still ? {} : { clipDuration: choice.clipDuration }) });
+    giveOrKeep([{ at: place, picture: file.picture, keyword: file.keyword, edit: choice, order }], () => session.setPicture(place.index!, choice));
+    showPicture(window);
     return true;
   };
   type Change = { windowIndex: number; change: WindowEdit };
@@ -468,11 +572,14 @@ export function createTimelineEngine(first: DetailedClipSession) {
   const changeWindows = (changes: Change[]) => session.change((editor) => {
     const raw = (editor.previewConfig as { bgVideos?: unknown[] } | null)?.bgVideos;
     const edits = changes.map(({ windowIndex: index, change: next }) => {
-      const film = raw?.[index] as { fit?: unknown; transition?: unknown } | undefined;
+      const film = raw?.[inBase(index)] as { fit?: unknown; transition?: unknown; movement?: unknown } | undefined;
       const waits = editor.windowEdits.get(index);
       const edit = Object.fromEntries(Object.entries({ ...(bringsPicture(next) ? withoutPicture(waits) : waits), ...next })
         .filter(([, value]) => value !== undefined)) as WindowEdit;
+      // The server refuses these two together.
+      if ((edit.fit ?? effectiveBrollFit(film?.fit)) === "contain") delete edit.movement;
       // As the film has it already: nothing waits.
+      if (!edit.src && !edit.original && edit.movement !== undefined && edit.movement === film?.movement) delete edit.movement;
       if (edit.fit === effectiveBrollFit(film?.fit)) delete edit.fit;
       if (edit.transition === (isBrollTransition(film?.transition) ? film.transition : "default")) delete edit.transition;
       // A picture in a place that is shown anyway switches nothing on.
@@ -490,9 +597,10 @@ export function createTimelineEngine(first: DetailedClipSession) {
     for (const { change: { src, kind, keyword = null, clipDuration, stillImage } } of known) {
       if (src && kind !== "ai") remember({ src, picture: { src, still: !!stillImage }, keyword, ...(stillImage || clipDuration === undefined ? {} : { clipDuration }) });
     }
-    giveOrKeep(known.map(({ windowIndex: index, change: next }) => ({
-      index, picture: next.src ? { src: next.src, still: !!next.stillImage } : null, keyword: next.keyword ?? null, edit: next,
-    })), () => changeWindows(known));
+    const kept = known.map(({ windowIndex, change: next }) => ({
+      at: placeAt(windowIndex), picture: next.src ? { src: next.src, still: !!next.stillImage } : null, keyword: next.keyword ?? null, edit: next,
+    }));
+    giveOrKeep(kept, () => changeWindows(kept.map(({ at, edit }) => ({ windowIndex: at.index!, change: edit }))));
     return true;
   };
   const reuse = (index: number, src: string): boolean => {
@@ -507,15 +615,17 @@ export function createTimelineEngine(first: DetailedClipSession) {
       src, stillImage: file.picture.still, clipDuration: file.clipDuration ?? (window.endMs - window.startMs) / 1_000,
       ...(file.keyword ? { keyword: file.keyword } : {}), ...(window.enabled ? {} : { enabled: true }),
     };
-    giveOrKeep([{ index, picture: file.picture, keyword: file.keyword ?? null, edit: change }], () => {
-      const inFilm = (session.player.previewConfig?.bgVideos as { src?: unknown }[] | undefined)?.[index]?.src === src;
+    const place = placeAt(index);
+    giveOrKeep([{ at: place, picture: file.picture, keyword: file.keyword ?? null, edit: change }], () => {
+      const index = place.index!;
+      const inFilm = (session.player.previewConfig?.bgVideos as { src?: unknown }[] | undefined)?.[inBase(index)]?.src === src;
       // The film shows it already. Only what an agent has asked for there must be named another.
       if (!inFilm || session.agentChanges?.windows.includes(index)) return changeWindows([{ windowIndex: index, change }]);
       const edit = withoutPicture(session.windows.find((one) => one.index === index)?.edit);
       if (!window.enabled) edit.enabled = true;
       return session.change((editor) => editor.replaceWindowEdits([{ index, edit: Object.keys(edit).length ? edit : null }]));
     });
-    if (canTake()) clock.seek(window.startMs + 50);
+    showPicture(window);
     return true;
   };
   // ── Logo ──
@@ -569,7 +679,47 @@ export function createTimelineEngine(first: DetailedClipSession) {
     "presenter-shown": () => { if (view) switches.presenter(!view.clip.layers.avatar); },
     "music-change": () => { if (!refused(musicOff())) wish({ tab: "music", part: "songs" }); },
     "music-remove": () => setMusic({ track: null }),
-    "picture-split": () => {}, "picture-delete": () => {}, "headline-here": () => {}, "voice-muted": () => {},
+    "picture-split": () => {
+      const window = view?.clip.windows[chosenPicture(view)];
+      if (!view || !window) return;
+      const cutMs = Math.round(clock.now());
+      if (refused(pictureSplitReason(view, cutMs)) || !changePlaces((windows, edits) => splitWindow(windows, edits, window.index, cutMs))) return;
+      const half = session.windows.find(({ index, baseIndex }) => baseIndex === window.index && index !== window.index);
+      if (half) choosePicture(half);
+    },
+    "picture-delete": () => {
+      const place = view ? chosenPicture(view) : -1;
+      const window = view?.clip.windows[place];
+      if (!view || !window || refused(settingsOff() ?? view.facts.canCutPictures)) return;
+      if (view.clip.windows.length < 2) return;
+      // Of the first of two halves the second gets its number.
+      const parent = window.baseIndex ?? window.index;
+      const isDone = changePlaces((windows, edits) => deleteWindow(windows, edits, window.index),
+        { parent, side: parent === window.index ? "left" : "right" });
+      if (!isDone) return;
+      choosePicture(session.windows[Math.max(0, place - 1)]);
+    },
+    "headline-here": () => {
+      if (!view || refused(headlineHereReason(view, clock.now()))) return;
+      move({ row: "headline", ...headlineAt(view, clock.now()) });
+    },
+    "voice-muted": () => { if (view) switches.voice(view.clip.voice <= 0); },
+  };
+  /** Splits and deletes give several windows other times and numbers: they change together, in one step. */
+  const changePlaces = (to: (windows: readonly unknown[], edits: ReadonlyMap<number, WindowEdit>) => Map<number, WindowEdit> | null, deletion?: PictureDeletion): boolean =>
+    act(() => session.change((editor) => {
+      const { windowEdits } = editor;
+      const next = view && to(view.facts.base.windows, windowEdits);
+      if (!next) return false;
+      const changed = [...new Set([...windowEdits.keys(), ...next.keys()])].filter((index) => windowEdits.get(index) !== next.get(index));
+      return editor.replaceWindowEdits(changed.map((index) => ({ index, edit: next.get(index) ?? null })));
+    }), null, deletion);
+  /** The red line goes along only when it stands somewhere else. */
+  const choosePicture = (window: ClipWindow) => {
+    history.rest();
+    set({ selection: { row: "pictures", id: pictureId(window) }, tab: "picture" });
+    const now = clock.now();
+    if (now < window.startMs || now >= window.endMs) clock.seek(now < window.startMs ? seenAt(window) : window.endMs - 20);
   };
   const longer = (ms: number) => {
     if (!view || refused(settingsOff())) return;
@@ -607,7 +757,8 @@ export function createTimelineEngine(first: DetailedClipSession) {
    * already, else the one under the red line, else the first. The red line stays where it is.
    */
   const chosenFor = (tab: TimelineTab): TimelineSelection | null => {
-    if (desk.selection && TAB_OF[desk.selection.row] === tab) return desk.selection;
+    // How loud the voice is stands in the tool for music.
+    if (desk.selection && (TAB_OF[desk.selection.row] === tab || (desk.selection.row === "voice" && tab === "music"))) return desk.selection;
     const row = (Object.keys(TAB_OF) as (keyof typeof TAB_OF)[]).find((one) => TAB_OF[one] === tab);
     const cards = row && view?.rows[row]?.cards;
     const now = clock.now();
@@ -635,7 +786,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
       ?? view.clip.windows.find(({ startMs, endMs }) => now >= startMs && now < endMs) ?? view.clip.windows[0]);
     if (window) {
       trackEvent("motion_broll_quick_cta_clicked", { properties: { themeId, surface: surface() === "mobile" ? "post-phase-mobile" : "post-phase" } });
-      select({ row: "pictures", id: `picture-${window.index}` });
+      select({ row: "pictures", id: pictureId(window) });
     }
     wish({ tab: "picture", part: "motion", themeId });
   };
@@ -734,6 +885,8 @@ export function createTimelineEngine(first: DetailedClipSession) {
     run: (id: TimelineCommandId) => runs[id],
 
     // Told by the hook.
+    follow,
+    placeAt,
     /** Before anything on the page looks at the new clip. Nothing may be drawn from here. */
     arrive(next: Rendered) {
       arriving = true;
@@ -746,18 +899,19 @@ export function createTimelineEngine(first: DetailedClipSession) {
           ({ work } = session.editor);
           parts = partsOf(work);
         }
+        if (next.view.clip.voice > 0) lastVoice = next.view.clip.voice;
         lastWords = { captions: session.captions, ids: next.view.clip.captionIds };
         if (hasMusic(session.music)) lastMusic = { value: work?.music };
         const isNew = lastBase !== null && lastBase !== base;
         if (isNew) history.picturesAreIn();
         if (lastBase !== null && !mine && before !== parts) {
-          const was = changedParts(before, parts);
-          for (const name of [...was.keys()]) if (onTheWay.delete(name) || (isNew && isPicturePart(name))) was.delete(name);
-          if (logoComes && was.has("logo")) {
-            history.add(new Map([["logo", was.get("logo")]]), "logo file");
-            was.delete("logo");
+          const others = changedParts(before, parts);
+          for (const name of [...others.keys()]) if (onTheWay.delete(name) || (isNew && isPicturePart(name))) others.delete(name);
+          if (logoComes && others.has("logo")) {
+            history.add(new Map([["logo", others.get("logo")]]), "logo file");
+            others.delete("logo");
           }
-          history.foreign(was.keys() as Iterable<PartName>);
+          history.foreign(others.keys() as Iterable<PartName>, !isNew && [...others.keys()].some(isPicturePart) && movesPlaces(before, parts));
         }
       }
       arriving = false;
@@ -786,6 +940,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
       clock.stop();
       pointer.end();
       removeEventListener("beforeunload", quietWhenGone);
+      forgetPlaced(clipOf(session.accountId, session.projectId));
     },
 
     undoReason: (): string | null => {
@@ -822,7 +977,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
     fixOpening: () => {
       set({ dark: false });
       const window = session.windows.find(({ enabled }) => enabled) ?? session.windows[0];
-      if (window) select({ row: "pictures", id: `picture-${window.index}` });
+      if (window) select({ row: "pictures", id: pictureId(window) });
     },
     setMuted: (muted: boolean) => { if (muted !== session.editor.previewMuted) session.editor.togglePreviewMute(); },
     setVolume: (volume: number) => session.editor.setPreviewVolume(Math.max(0, Math.min(1, volume))),
@@ -878,6 +1033,8 @@ export function createTimelineEngine(first: DetailedClipSession) {
     setHeadline: (patch: Partial<HeadlineHookConfig>) => {
       change((editor) => editor.setHeadlineHook(patch), typed(Object.keys(patch)) ? "headline words" : undefined);
     },
+    /** Off, the title has the time again that it had before. */
+    setWholeClip: (on: boolean) => { if (on !== !!session.headline.wholeClip) change((editor) => editor.setHeadlineHook({ wholeClip: on || undefined })); },
     automaticHeadlineTime: () => { change((editor) => editor.setHeadlineHook(automaticTitleTime(editor.headlineHook, editor.totalDurationMs))); },
     askIdeas: () => { void session.editor.generateHeadlineSuggestions(); },
     useIdea: (idea: HeadlineHookSuggestion) => { change((editor) => editor.selectHeadlineSuggestion(idea)); },
@@ -894,6 +1051,11 @@ export function createTimelineEngine(first: DetailedClipSession) {
     setTransition: (index: number, transition: BrollTransitionEdit) => {
       if (placeOf(index) && !refused(settingsOff())) change((editor) => editor.setBrollWindowStyle(index, { transition }));
     },
+    /** Of the chosen picture. */
+    setMovement: (movement: BrollMovement) => {
+      const window = view?.clip.windows[chosenPicture(view)];
+      if (window?.canMove && !refused(settingsOff())) change((editor) => editor.setBrollWindowStyle(window.index, { movement }));
+    },
     setTransitionDefault: (transition: BrollTransition) => { if (!refused(settingsOff())) change((editor) => editor.setBrollTransitionDefault(transition)); },
     setTailHold: (ms: number) => { change((editor) => editor.setTailHoldMs(ms)); },
 
@@ -904,6 +1066,7 @@ export function createTimelineEngine(first: DetailedClipSession) {
     retryLogoSave: () => { void session.editor.logo.retryProjectSave(); },
     retryLogoRight: () => { void session.project.retryEntitlement(); },
 
+    setVoice,
     setMusic,
     firstMusic: () => { if (session.music.changed && !refused(musicOff())) change((editor) => editor.resetBackgroundMusic()); },
     setSceneSound: (on: boolean) => { change((editor) => editor.setCfg((look) => restyleSubtitles(look, { sfxMode: on ? "subtle" : "none" }))); },

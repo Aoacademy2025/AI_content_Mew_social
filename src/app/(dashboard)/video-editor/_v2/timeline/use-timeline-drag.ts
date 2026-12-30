@@ -1,6 +1,7 @@
+import { useKeyDrag } from "./use-key-drag";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { MIN_BROLL_TIMELINE_WINDOW_MS, moveBrollBoundary } from "@/lib/broll-timeline-boundary";
-import { clampHeadlineHookDurationMs } from "@/lib/headline-hook";
+import { moveHeadlineTime } from "@/lib/headline-hook";
 import { captionMove, limit, moment, revealZoom, snapTime, type Axis, type Part } from "@/lib/timeline-geometry";
 import { TIMELINE, type TimelineCard, type TimelineEditorModel, type TimelineMove, type TimelineRowId, type TimelineRows } from "./types";
 
@@ -39,7 +40,7 @@ function prepare(model: TimelineEditorModel, hit: Hit, axis: Axis, keyboard = fa
   }
   const index = rows[row]!.cards.findIndex(other => other.id === card.id);
   const left = index - Number(part === "start");
-  const windows = rows.pictures.cards.map(({ windowIndex: index, startMs, endMs }) => ({ index, startMs, endMs }));
+  const windows = rows.pictures.cards.map(({ windowIndex: index, place, startMs, endMs }) => ({ index, place, startMs, endMs }));
   return (delta: number, snap: boolean) => {
     const { time, snapped } = snapTime(from + delta, snap ? stops : [], TIMELINE.snapPx / axis.scale, part === "whole" ? length : 0);
     let change: TimelineMove;
@@ -56,8 +57,9 @@ function prepare(model: TimelineEditorModel, hit: Hit, axis: Axis, keyboard = fa
       target = joint.boundaryMs;
       change = { row, leftIndex, timeMs: target };
     } else if (row === "headline") {
-      target = clampHeadlineHookDurationMs(time, clipEnd);
-      change = { row, endMs: target };
+      const to = moveHeadlineTime(card, part, time, { durationMs: clipEnd, tailHoldMs: model.picture.tailHoldMs });
+      target = part === "end" ? to.endMs : to.startMs;
+      change = part === "end" ? { row, endMs: to.endMs } : { row, ...to };
     } else return null;
     return { row, from, at: target, snapped: snapped && Math.abs(target - time) <= 5, part, length, change };
   };
@@ -130,6 +132,7 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
     };
   }, []);
 
+  const startKey = useKeyDrag(model.drag);
   const key = useCallback((event: KeyboardEvent, row: TimelineRowId, card: TimelineCard, part: Part) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" || event.ctrlKey || event.metaKey) return;
     const able = movement(model.rows, row, card, part);
@@ -139,11 +142,10 @@ export function useTimelineDrag(model: TimelineEditorModel, axis: Axis, phone: b
     if (active.current) return;
     if (model.selection?.id !== card.id) model.select({ row, id: card.id });
     const delta = (event.key === "ArrowLeft" ? -1 : 1) * (event.shiftKey ? TIMELINE.keyLongStepMs : TIMELINE.keyStepMs);
-    model.drag.start();
+    startKey(event);
     const result = prepare(model, { row, card, part }, axis, true)(delta, false);
     if (result && result.at !== result.from) model.drag.change(result.change);
-    model.drag.commit();
-  }, [model, axis]);
+  }, [model, axis, startKey]);
 
   function down(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || !(event.target instanceof Element) || event.target.closest(".tr-add,.tr-away")) return;

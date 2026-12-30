@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { externalWindowStates, mediaWindows, type ExternalWindowState } from "@/lib/external-media";
 import { ownedDraftImports, validateExternalMediaExport } from "@/lib/external-media.server";
 import { resolvePendingWindowMedia, type PendingWindowMedia } from "@/lib/pending-broll-media";
+import { addsStructure, hasStructure, pictureLayout, type PicturePosition } from "@/lib/broll-window-structure";
 import { MAX_BROLL_WINDOW_EDITS, mergeWindowEdits, type WindowEdit } from "@/lib/broll-rerender";
 import { prisma } from "@/lib/prisma";
 import { withTransientSqliteRetry } from "@/lib/sqlite-retry";
@@ -28,7 +29,7 @@ import {
 import {
   automaticHeadlineHook,
   fillHeadlineFromScript,
-  normalizeHeadlineHook,
+  normalizeHeadlineHook, savedHeadlineHook,
   resolveInitialHeadlineHookFromJobInput,
   titleInLook,
   type HeadlineHookConfig,
@@ -37,10 +38,13 @@ import { isFirstLookClip } from "@/lib/look";
 import { isActiveStylePackId, stylePack } from "@/lib/style-pack-catalog";
 import { titleForPreview, titleOfPair, type OpeningScene } from "@/lib/title-placement";
 import { normalizeLogoOverlayConfig, type LogoOverlayConfig } from "@/lib/logo-overlay";
-import { normalizeBackgroundMusicEdit, type BackgroundMusicEdit } from "@/lib/background-music";
+import { backgroundMusicVoiceFile } from "@/lib/background-music.server";
+import { baseVoiceVolume, isVoiceVolume, normalizeBackgroundMusicEdit, type BackgroundMusicEdit } from "@/lib/background-music";
 import { MAX_EDITOR_PROJECT_DRAFT_BYTES, MAX_EDITOR_PROJECT_DRAFT_REVISION } from "@/lib/editor-projects";
 import {
   isBrollFit,
+  isBrollMovement,
+  type BrollMovement,
   isBrollTransition,
   isBrollTransitionEdit,
   type BrollFit,
@@ -69,6 +73,8 @@ import { effectiveSfxMode, isSfxMode, planTransitionSfxCues, type SfxMode } from
 export const PENDING_EDIT_DRAFT_VERSION = 1;
 
 export type PendingEditWindowEdit = {
+  splitFrom?: number;
+  removed?: true;
   index: number;
   src: string | null;
   importId?: string;
@@ -82,6 +88,7 @@ export type PendingEditWindowEdit = {
   transition?: BrollTransitionEdit;
   /** U3: "cover" (fill, crop) or "contain" (whole picture over a blurred, darkened copy). */
   fit?: BrollFit;
+  movement?: BrollMovement;
   /** Procedural Canvas / HyperFrames Motion B-Roll scene configuration. */
   motionTemplate?: MotionTemplateConfig;
   /** Only a pending whole-style pass owns this card. Manual picks omit this marker. */
@@ -130,6 +137,7 @@ export type PendingEditDraft = {
   /** EP5 U7: the music chosen after creation (`set_background_music`). Absent = the base
    *  render's own music, burned exactly as today. */
   backgroundMusic?: BackgroundMusicEdit;
+  voiceVolume?: number;
   /** EP5 backlog #14 (ADR 0066: shared draft field, exposed to both web and MCP). 0-3000 ms,
    *  default 0 = today's behaviour. */
   tailHoldMs: number;
@@ -217,6 +225,19 @@ export function draftDurationMs(preview: VideoJobPreviewData, captions: readonly
   return Math.max(preview.audioDurationMs || 0, captions[captions.length - 1]?.endMs ?? 0, 1_000);
 }
 
+/** Use the exact two frame roundings in buildV2BurnConfig, including the held tail. */
+export function timelineDurationMs(preview: VideoJobPreviewData, captions: readonly V2Caption[], tailHoldMs = 0) {
+  return Math.round((Math.round(draftDurationMs(preview, captions) * 30 / 1000)
+    + Math.round(clampTailHoldMs(tailHoldMs) * 30 / 1000)) * 1000 / 30);
+}
+
+export function bindTimelineTitle(draft: PendingEditDraft, preview: VideoJobPreviewData) {
+  if (draft.headlineHook?.wholeClip || draft.headlineHook?.startMs) {
+    draft.headlineHook = normalizeHeadlineHook(draft.headlineHook,
+      timelineDurationMs(preview, draft.captions, draft.tailHoldMs), draft.subtitleConfig.verticalPos) ?? undefined;
+  }
+}
+
 function editorFields(draft: Pick<PendingEditDraft, "captions" | "originalCaptions" | "subtitleConfig" | "cardLen" | "captionOverrides" | "tailHoldMs">): EditorExportDraft {
   return {
     version: 1,
@@ -248,12 +269,15 @@ function parseWindowEdits(value: unknown): PendingEditWindowEdit[] | null {
       !item
       || !Number.isInteger(item.index)
       || (item.index as number) < 0
+      || (item.splitFrom !== undefined && (!Number.isSafeInteger(item.splitFrom) || (item.splitFrom as number) < 0 || item.removed !== undefined))
+      || (item.removed !== undefined && (item.removed !== true || item.src !== null || item.importId !== undefined || item.replacementKind !== "style"))
       || (item.src !== null && typeof item.src !== "string")
       || (item.importId !== undefined && typeof item.importId !== "string")
       || (item.imageJobId !== undefined && typeof item.imageJobId !== "string")
       || (item.clipDuration !== undefined && (typeof item.clipDuration !== "number" || !Number.isFinite(item.clipDuration) || item.clipDuration <= 0))
       || typeof item.replacementKind !== "string"
       || (item.transition !== undefined && !isBrollTransitionEdit(item.transition))
+      || (item.movement !== undefined && (!isBrollMovement(item.movement) || item.removed || item.fit === "contain" || item.replacementKind === "motion"))
       || (item.fit !== undefined && !isBrollFit(item.fit))
       || (item.start !== undefined && !isSeconds(item.start))
       || (item.end !== undefined && !isSeconds(item.end))
@@ -275,11 +299,14 @@ function parseWindowEdits(value: unknown): PendingEditWindowEdit[] | null {
         : {}),
       replacementKind: item.replacementKind,
       ...(isBrollTransitionEdit(item.transition) ? { transition: item.transition } : {}),
+      ...(isBrollMovement(item.movement) ? { movement: item.movement } : {}),
       ...(isBrollFit(item.fit) ? { fit: item.fit } : {}),
       ...(motionTemplate ? { motionTemplate } : {}),
       ...(motionTemplate && item.replacementKind === "motion" && item.appliedMotionStyle === true
         ? { appliedMotionStyle: true as const } : {}),
       // After the older fields: a re-render finds the entries it applied by their exact JSON.
+      ...(typeof item.splitFrom === "number" ? { splitFrom: item.splitFrom } : {}),
+      ...(item.removed === true ? { removed: true } : {}),
       ...(isSeconds(item.start) ? { start: item.start } : {}),
       ...(isSeconds(item.end) ? { end: item.end } : {}),
       ...(typeof item.enabled === "boolean" ? { enabled: item.enabled } : {}),
@@ -290,7 +317,7 @@ function parseWindowEdits(value: unknown): PendingEditWindowEdit[] | null {
   return edits;
 }
 
-const BESIDE_THE_PICTURE = ["start", "end", "transition", "fit"] as const;
+const BESIDE_THE_PICTURE = ["removed", "splitFrom", "start", "end", "transition", "fit", "movement"] as const;
 /** What a re-render is asked for has no `null` and no kind it does not need; the draft has both. */
 type ChangedWindow = Partial<Omit<PendingEditWindowEdit, "src">> & { index: number; src?: string | null };
 
@@ -371,6 +398,7 @@ export function pendingEditDraftJson(draft: PendingEditDraft): string {
   if (draft.freeOnly) draft = { ...draft, freeOnly: stillFreeOnly(draft.freeOnly, draft) };
   if (!draft.webOnly) return JSON.stringify(draft);
   const { words: _words, fullText: _fullText, headlineHook: _headline, logoOverlay: _logo, backgroundMusic: _music, agentChanges: _changes, ...own } = draft;
+  delete own.voiceVolume;
   const pictures = draft.windowEdits.length > 0 || draft.brollTransition !== undefined;
   return JSON.stringify({ ...own, ...(pictures ? { webPictures: true } : {}) });
 }
@@ -383,7 +411,7 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
   if (typeof input.baseJobId !== "string" || !input.baseJobId) return null;
   const editor = normalizeEditorExportDraft({ ...input, version: 1 });
   const windowEdits = parseWindowEdits(input.windowEdits);
-  if (!editor || !windowEdits) return null;
+  if (!editor || !windowEdits || windowEdits.some(e => e.splitFrom !== undefined && e.start === undefined)) return null;
   const freeOnly = parseFreeOnly(input.freeOnly);
   if (input.webOnly === true && ((windowEdits.length === 0 && input.brollTransition === undefined) || input.webPictures === true)
     && input.punchZoom === undefined) {
@@ -410,9 +438,10 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
   const fullText = typeof input.fullText === "string" ? input.fullText : undefined;
   const headlineHook = input.headlineHook === undefined
     ? undefined
-    : normalizeHeadlineHook(input.headlineHook, 86_400_000, editor.subtitleConfig.verticalPos);
+    : savedHeadlineHook(input.headlineHook, 86_400_000, editor.subtitleConfig.verticalPos);
   const logoOverlay = input.logoOverlay === undefined ? undefined : normalizeLogoOverlayConfig(input.logoOverlay);
   const backgroundMusic = input.backgroundMusic === undefined ? undefined : normalizeBackgroundMusicEdit(input.backgroundMusic);
+  if (input.voiceVolume !== undefined && !isVoiceVolume(input.voiceVolume)) return null;
   if (headlineHook === null || logoOverlay === null || backgroundMusic === null) return null;
   const subtitleConfig = editor.subtitleConfig as V2SubConfig;
   if (input.brollTransition !== undefined && !isBrollTransition(input.brollTransition)) return null;
@@ -433,6 +462,7 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
     ...(headlineHook ? { headlineHook: titleInLook(headlineHook, subtitleConfig.look) } : {}),
     ...(logoOverlay ? { logoOverlay } : {}),
     ...(backgroundMusic ? { backgroundMusic } : {}),
+    ...(isVoiceVolume(input.voiceVolume) ? { voiceVolume: input.voiceVolume } : {}),
     tailHoldMs: clampTailHoldMs(editor.tailHoldMs),
     windowEdits,
     ...(isBrollTransition(input.brollTransition) ? { brollTransition: input.brollTransition } : {}),
@@ -447,6 +477,10 @@ type TimeSpan = { startMs: number; endMs: number };
 
 /** The times of the B-roll windows, with the joints a draft moves: one row on the page each. */
 export function windowRows(preview: Pick<VideoJobPreviewData, "config">, windowEdits: PendingEditWindowEdit[]): TimeSpan[] {
+  if (windowEdits.some(hasStructure)) {
+    const layout = pictureLayout(mediaWindows(preview.config), windowEdits);
+    if (Array.isArray(layout)) return layout.map(({ start, end }) => ({ startMs: start * 1000, endMs: end * 1000 }));
+  }
   const edits = new Map(windowEdits.map((edit) => [edit.index, edit]));
   return mediaWindows(preview.config).map((window, index) => ({
     startMs: Number(edits.get(index)?.start ?? window.start) * 1_000,
@@ -509,7 +543,7 @@ export function nextAgentChanges(
   for (const index of new Set([...was.keys(), ...is.keys()])) {
     const edit = is.get(index);
     if (sameJson(was.get(index), edit)) continue;
-    const something = edit && (edit.replacementKind !== STYLE_ONLY_REPLACEMENT_KIND || edit.transition || edit.fit);
+    const something = edit && (edit.replacementKind !== STYLE_ONLY_REPLACEMENT_KIND || edit.transition || edit.fit || edit.movement || hasStructure(edit));
     // An agent that takes a change back: its own is no longer there, a person's was changed.
     if (agent && (something || !windows.has(index))) windows.add(index);
     else windows.delete(index);
@@ -538,7 +572,7 @@ export function nextAgentChanges(
   const soundChanged = sounds[0] !== sounds[1] && (agent || (sounds[0] !== undefined && sounds[1] !== undefined));
   const differs = {
     headline: !sameJson(before.headlineHook, after.headlineHook),
-    music: !sameJson(before.backgroundMusic, after.backgroundMusic),
+    music: !sameJson(before.backgroundMusic, after.backgroundMusic) || before.voiceVolume !== after.voiceVolume,
     look: soundChanged || !sameJson(look(before), look(after)),
   };
   return {
@@ -588,7 +622,9 @@ export function seedPendingEditDraft(input: {
   const captions = !edits && design.cardLen !== "sentence" && originalCaptions.length && !isFirstLookClip(preview)
     ? freshWordCaptions(preview, design.cardLen, subtitleConfig)
     : (edits?.captions ?? originalCaptions).map(caption => ({ ...caption }));
-  const totalDurationMs = draftDurationMs(preview, captions);
+  const savedTitle = record(projectDraft.headlineHook ?? job.headlineHook);
+  const totalDurationMs = savedTitle?.wholeClip || savedTitle?.startMs
+    ? timelineDurationMs(preview, captions, edits?.tailHoldMs) : draftDurationMs(preview, captions);
   const projectHeadlineHook = projectDraft.headlineHook !== undefined
     ? normalizeHeadlineHook(projectDraft.headlineHook, totalDurationMs, subtitleConfig.verticalPos)
     : undefined;
@@ -627,6 +663,7 @@ export function seedPendingEditDraft(input: {
     ...(headlineHook ? { headlineHook } : {}),
     ...(logoOverlay ? { logoOverlay } : {}),
     ...(backgroundMusic ? { backgroundMusic } : {}),
+    ...(isVoiceVolume(projectDraft.voiceVolume) && backgroundMusicVoiceFile(preview) ? { voiceVolume: projectDraft.voiceVolume } : {}),
     tailHoldMs: clampTailHoldMs(edits?.tailHoldMs),
     windowEdits: input.webDraft?.windowEdits.map((edit) => ({ ...edit })) ?? [],
     ...(input.webDraft?.brollTransition ? { brollTransition: input.webDraft.brollTransition } : {}),
@@ -683,7 +720,7 @@ export async function agentChangesOf(userId: string, projectId: string, draft: P
  * Held Preview is its own first render). Null when the way back is broken: then nobody knows what
  * the first pictures were.
  */
-export async function firstCreateJob(userId: string, projectId: string, jobId: string): Promise<{ id: string; preview: VideoJobPreviewData | null } | null> {
+export async function firstCreateJob(userId: string, projectId: string, jobId: string): Promise<{ id: string; inputJson: string; preview: VideoJobPreviewData | null } | null> {
   const visited = new Set<string>();
   let id = jobId;
   while (!visited.has(id)) {
@@ -697,7 +734,7 @@ export async function firstCreateJob(userId: string, projectId: string, jobId: s
     }
     if (job.type !== "create") return null;
     const first = await prisma.videoJob.findFirst({ where: { id, userId, projectId }, select: { outputJson: true } });
-    return { id, preview: parseVideoJobOutput(first?.outputJson ?? null)?.preview ?? null };
+    return { id, inputJson: job.inputJson, preview: parseVideoJobOutput(first?.outputJson ?? null)?.preview ?? null };
   }
   return null;
 }
@@ -758,6 +795,7 @@ export async function loadPendingEditState(
   const reRenderedBase = baseInput.mode === "broll-rerender" && baseInput.mcpRootJobId === root.id ? baseInput.sourceJobId : null;
   const webDraft = stored?.webOnly && (stored.baseJobId === base.id || stored.baseJobId === reRenderedBase) ? stored : undefined;
   if (stored && !stored.webOnly && stored.rootJobId === root.id) {
+    bindTimelineTitle(stored, base.preview);
     return { ok: true, state: { projectId: project.id, revision: project.pendingEditRevision, draft: stored, stored: true, base } };
   }
   const draft = seedPendingEditDraft({
@@ -837,10 +875,13 @@ export async function savePendingEditDraft(
  * unless the tool put another picture there or says that it took the window back (`takenBack`).
  */
 function keepWebWindowFields(before: PendingEditDraft, after: PendingEditDraft, takenBack?: number): PendingEditWindowEdit[] {
-  const edits = after.windowEdits.map((edit) => ({ ...edit }));
+  const removed = new Map(before.windowEdits.filter(e => e.removed).map(e => [e.index, e]));
+  const edits = after.windowEdits.map(edit => ({ ...(removed.get(edit.index) ?? edit) }));
   const byIndex = new Map(edits.map((edit) => [edit.index, edit]));
   for (const earlier of before.windowEdits) {
     const time = {
+      ...(earlier.splitFrom !== undefined ? { splitFrom: earlier.splitFrom } : {}),
+      ...(earlier.removed ? { removed: true as const } : {}),
       ...(earlier.start !== undefined ? { start: earlier.start } : {}),
       ...(earlier.end !== undefined ? { end: earlier.end } : {}),
     };
@@ -851,7 +892,7 @@ function keepWebWindowFields(before: PendingEditDraft, after: PendingEditDraft, 
     }
     const keepSwitch = earlier.replacementKind === STYLE_ONLY_REPLACEMENT_KIND && earlier.enabled !== undefined
       && earlier.index !== takenBack;
-    if ((Object.keys(time).length === 0 && !keepSwitch) || edits.length >= MAX_BROLL_WINDOW_EDITS) continue;
+    if (Object.keys(time).length === 0 && !keepSwitch) continue;
     edits.push({ index: earlier.index, src: null, replacementKind: STYLE_ONLY_REPLACEMENT_KIND, ...time, ...(keepSwitch ? { enabled: earlier.enabled } : {}) });
   }
   return edits;
@@ -876,8 +917,28 @@ export async function updatePendingEditDraft(
     if (!mutation.ok) return { ok: false, code: mutation.code, message: mutation.message };
     const { webOnly, ...before } = state.draft;
     delete mutation.draft.webOnly;
+    bindTimelineTitle(mutation.draft, state.base.preview);
     if (mutation.draft.headlineHook) mutation.draft.headlineHook = titleInLook(mutation.draft.headlineHook, mutation.draft.subtitleConfig.look);
     mutation.draft.windowEdits = keepWebWindowFields(before, mutation.draft, mutation.takenBack);
+    const edits = mutation.draft.windowEdits;
+    if (edits.length > MAX_BROLL_WINDOW_EDITS) return { ok: false, code: "invalid_input" };
+    if (edits.some(hasStructure)) {
+      if (before.baseJobId !== state.base.id) return { ok: false, code: "stale_revision" };
+      if (process.env.EDITOR_WINDOW_STRUCTURE === "0" && addsStructure(before.windowEdits, edits)) return { ok: false, code: "invalid_input" };
+      const layout = pictureLayout(mediaWindows(state.base.preview.config), edits);
+      if ("error" in layout) return { ok: false, code: "invalid_input", message: layout.error };
+    }
+    // A caption edit must not probe every file in a picture draft.
+    if (edits.some(e => e.movement) && !sameJson(before.windowEdits, edits)) {
+      const first = await firstCreateJob(userId, state.projectId, state.base.id);
+      const resolved = resolvePendingWindowMedia(first?.preview ?? null, edits, await ownedDraftImports(userId, mutation.draft), state.base.preview.config);
+      const ready = resolved.flatMap(row => row.status === "ready" && row.edit ? [row.edit] : []);
+      const { movementsAllowed } = await import("../broll-movement.server");
+      if (ready.filter(e => e.movement).length !== edits.filter(e => e.movement).length
+        || !await movementsAllowed(userId, state.base.preview, first?.preview ?? null, ready)) {
+        return { ok: false, code: "invalid_input", message: "ช่วงนี้ใช้การขยับภาพไม่ได้ ดู windows[].allowedMovements ใน get_edit_state" };
+      }
+    }
     const current = state.stored && !webOnly
       ? await agentChangesOf(userId, state.projectId, before, state.base)
       : NO_AGENT_CHANGES;
@@ -905,15 +966,16 @@ type ProjectDraftHeadlineWrite =
 function projectDraftWithHeadline(
   draftJson: string | null,
   draftRevision: number,
-  exported: { headlineHook?: HeadlineHookConfig; backgroundMusic?: BackgroundMusicEdit },
+  exported: { headlineHook?: HeadlineHookConfig; backgroundMusic?: BackgroundMusicEdit; voiceVolume?: number },
 ): ProjectDraftHeadlineWrite {
   const draft = draftJson ? record(parseJson(draftJson)) : {};
   if (!draft) return { kind: "blocked", reason: "draft_not_object" };
   const patch: Record<string, unknown> = {};
   if (exported.headlineHook) {
-    const current = draft.headlineHook === undefined ? null : normalizeHeadlineHook(draft.headlineHook, 86_400_000);
+    const current = draft.headlineHook === undefined ? null : savedHeadlineHook(draft.headlineHook, 86_400_000);
     if (!current || JSON.stringify(current) !== JSON.stringify(exported.headlineHook)) patch.headlineHook = exported.headlineHook;
   }
+  if (isVoiceVolume(exported.voiceVolume) && exported.voiceVolume !== draft.voiceVolume) patch.voiceVolume = exported.voiceVolume;
   if (exported.backgroundMusic) {
     const current = normalizeBackgroundMusicEdit(draft.backgroundMusic);
     if (!current || JSON.stringify(current) !== JSON.stringify(exported.backgroundMusic)) patch.backgroundMusic = exported.backgroundMusic;
@@ -981,10 +1043,11 @@ export async function clearPendingEditDraftIfRevision(
     });
     if (!project) return false;
     const stored = parsePendingEditDraft(project.pendingEditJson);
-    const headlineWrite = options.persistHeadlineHook && (stored?.headlineHook || stored?.backgroundMusic)
+    const headlineWrite = options.persistHeadlineHook && (stored?.headlineHook || stored?.backgroundMusic || stored?.voiceVolume !== undefined)
       ? projectDraftWithHeadline(project.draftJson, project.draftRevision, {
         headlineHook: stored.headlineHook,
         backgroundMusic: stored.backgroundMusic,
+        voiceVolume: stored.voiceVolume,
       })
       : null;
     if (headlineWrite?.kind === "blocked") {
@@ -1091,7 +1154,8 @@ export function toBurnConfig(draft: PendingEditDraft, base: Pick<PendingEditBase
   const baseAlreadyHasAudibleSfx =
     baseConfigSfx === "subtle"
     && base.preview.avatarMode !== "direct"
-    && !draft.backgroundMusic;
+    && !draft.backgroundMusic && (draft.voiceVolume === undefined || draft.voiceVolume === baseVoiceVolume(base.preview.config)
+      || !backgroundMusicVoiceFile(base.preview));
   const effectiveSfx = requestedSfx === "subtle" && !baseAlreadyHasAudibleSfx ? "subtle" : "none";
   const rawBgVideos = Array.isArray((base.preview.config as { bgVideos?: unknown } | undefined)?.bgVideos)
     ? ((base.preview.config as { bgVideos: Array<{ start?: number; brollEnabled?: boolean; src?: string }> }).bgVideos)
@@ -1100,14 +1164,15 @@ export function toBurnConfig(draft: PendingEditDraft, base: Pick<PendingEditBase
   const sfxCues = effectiveSfx === "subtle"
     ? planTransitionSfxCues({
         sfxMode: "subtle",
-        hasOpeningHook: Boolean(draft.headlineHook?.enabled),
+        hasOpeningHook: Boolean(draft.headlineHook?.enabled && !draft.headlineHook.startMs),
+        headlineStartMs: draft.headlineHook?.enabled ? draft.headlineHook.startMs : undefined,
         brollStartTimesSec: rawBgVideos
           .filter((v) => v && v.brollEnabled !== false && Boolean(v.src) && typeof v.start === "number")
           .map((v) => v.start as number),
         punchCueTimesSec: exportCaptions
           .filter((c) => c.tag === "hook")
           .map((c) => c.startMs / 1000),
-        totalDurationSec: audioDurMs / 1000,
+        totalDurationSec: (draft.headlineHook?.startMs ? timelineDurationMs(base.preview, exportCaptions, draft.tailHoldMs) : audioDurMs) / 1000,
       })
     : undefined;
   const burn = buildV2BurnConfig(
@@ -1174,6 +1239,7 @@ export type PendingEditForWeb = {
     /** The logo an agent's export burns (its draft holds the one the project had then). */
     logoOverlay?: LogoOverlayConfig;
     backgroundMusic?: BackgroundMusicEdit;
+    voiceVolume?: number;
     /** Always there for an agent's draft, also when empty. */
     agentChanges?: AgentChanges;
     tailHoldMs: number;
@@ -1209,6 +1275,7 @@ export function pendingEditForWeb(project: {
       ...(draft.headlineHook ? { headlineHook: draft.headlineHook } : {}),
       ...(draft.logoOverlay ? { logoOverlay: draft.logoOverlay } : {}),
       ...(draft.backgroundMusic ? { backgroundMusic: draft.backgroundMusic } : {}),
+      ...(draft.voiceVolume !== undefined ? { voiceVolume: draft.voiceVolume } : {}),
       ...(draft.sfxMode ? { sfxMode: draft.sfxMode } : {}),
       tailHoldMs: draft.tailHoldMs,
     },
@@ -1227,13 +1294,15 @@ export async function pendingEditForWebResolved(userId: string, project: Paramet
   const baseOutput = parseVideoJobOutput(base.outputJson);
   const basePreview = baseOutput?.preview;
   if (!basePreview) return null;
+  bindTimelineTitle(draft, basePreview);
+  if (draft.headlineHook) view.draft.headlineHook = draft.headlineHook;
   const first = root.projectId ? await firstCreateJob(userId, root.projectId, root.id) : null;
   const rootPreview = first?.preview ?? parseVideoJobOutput(root.outputJson)?.preview ?? null;
-  const windowMedia = resolvePendingWindowMedia(rootPreview, draft.windowEdits, await ownedDraftImports(userId, draft));
+  const windowMedia = resolvePendingWindowMedia(rootPreview, draft.windowEdits, await ownedDraftImports(userId, draft), basePreview.config);
   const windowEdits = windowMedia.flatMap(w => w.edit ? [w.edit] : []);
   const merged = mergeWindowEdits((basePreview.config as { bgVideos?: unknown[] }).bgVideos ?? [], windowEdits);
   const refusal = await validateExternalMediaExport({ userId, sourceJobId: draft.baseJobId, draft, allowPending: true });
-  const requiredWindows = refusal?.windows ?? externalWindowStates(rootPreview?.config, "error" in merged ? basePreview.config : { bgVideos: merged.bgVideos });
+  const requiredWindows = refusal?.windows ?? externalWindowStates(rootPreview?.config, "error" in merged ? basePreview.config : { bgVideos: merged.bgVideos }, "error" in merged ? undefined : merged.layout);
   for (const media of windowMedia) {
     const window = requiredWindows.find(w => w.index === media.index);
     if (window && media.status !== "ready") { window.state = media.status; if (media.error) window.importError = media.error; }
@@ -1255,6 +1324,25 @@ export async function pendingEditForWebResolved(userId: string, project: Paramet
   };
 }
 
+/** Apply is the only point at which draft numbers change. Map every reference in the same transaction. */
+export function reindexDraft(draft: PendingEditDraft, layout: PicturePosition[]) {
+  const numbers = new Map(layout.map((row, i) => [row.index, i]));
+  const remap = (edits: PendingEditWindowEdit[]) => edits.flatMap(e => {
+    const index = numbers.get(e.index);
+    if (index === undefined) return [];
+    const remaining = { ...e, index };
+    delete remaining.splitFrom;
+    delete remaining.removed;
+    return [remaining];
+  });
+  draft.windowEdits = remap(draft.windowEdits);
+  if (draft.freeOnly) draft.freeOnly = { ...draft.freeOnly, windowEdits: remap(draft.freeOnly.windowEdits) };
+  if (draft.agentChanges) {
+    const marks = new Set(draft.agentChanges.windows);
+    draft.agentChanges = { ...draft.agentChanges, windows: layout.flatMap((row, i) => marks.has(row.index) ? [i] : []) };
+  }
+}
+
 export class StaleWebApplyError extends Error {
   constructor() {
     super("มีการแก้ไขใหม่ระหว่างใช้การเปลี่ยนแปลง งานนี้ยังไม่ถูกนำไปใช้ กรุณาโหลด Editor ใหม่ ตรวจสอบการแก้ไขล่าสุด แล้วกด Apply อีกครั้ง");
@@ -1263,27 +1351,49 @@ export class StaleWebApplyError extends Error {
 }
 
 /** Completion and activation share this transaction: a newer draft must abort both. */
-export async function rebaseWebPendingMedia(tx: Prisma.TransactionClient, input: { userId: string; projectId: string; sourceJobId: string; jobId: string; revision: number; indices: number[]; transitionApplied: boolean; punchZoomApplied?: boolean }) {
-  const project = await tx.editorProject.findFirst({ where: { id: input.projectId, userId: input.userId, pendingEditRevision: input.revision }, select: { pendingEditJson: true } });
+export async function rebaseWebPendingMedia(tx: Prisma.TransactionClient, input: { userId: string; projectId: string; sourceJobId: string; jobId: string; revision: number; indices: number[]; layout?: PicturePosition[]; transitionApplied: boolean; punchZoomApplied?: boolean }) {
+  const project = await tx.editorProject.findFirst({
+    where: { id: input.projectId, userId: input.userId, pendingEditRevision: input.revision,
+      ...(input.layout ? { activeJobId: input.sourceJobId, status: { not: "archived" } } : {}) },
+    select: { pendingEditJson: true },
+  });
+  // Even a direct split with no draft checks the base and revision before it can activate.
+  if (input.layout && project?.pendingEditJson === null) return;
   const draft = parsePendingEditDraft(project?.pendingEditJson ?? null);
   if (!draft || draft.baseJobId !== input.sourceJobId) throw new StaleWebApplyError();
-  const job = draft.windowEdits.some(e => e.importId && input.indices.includes(e.index))
+  const indices = new Set(input.indices);
+  const job = draft.windowEdits.some(e => (hasStructure(e) || e.importId || e.imageJobId || (input.layout && e.src)) && indices.has(e.index))
     ? await tx.videoJob.findFirst({ where: { id: input.jobId, userId: input.userId }, select: { inputJson: true } })
     : null;
   const applied = record(parseJson(job?.inputJson))?.windowEdits;
+  const edits = new Map(Array.isArray(applied) ? applied.map(record).map(item => [item?.index, item]) : []);
   const windowEdits = draft.windowEdits.flatMap(e => {
-    if (!input.indices.includes(e.index)) return [e];
+    if (!indices.has(e.index)) return [e];
     // Only what stands beside an import that is not there (yet) was applied: the file itself was not used.
-    const edit = Array.isArray(applied) ? applied.map(record).find(item => item?.index === e.index) : undefined;
-    if (!e.importId || !edit || edit.src !== undefined) return [];
+    const edit = edits.get(e.index);
+    if (hasStructure(e) && !input.layout) {
+      // A page applying only ordinary edits cannot consume a waiting cut or removal.
+      if (e.removed || !edit || (!edit.src && (e.importId || e.src))) return [e];
+      return [{ index: e.index, splitFrom: e.splitFrom, start: e.start, end: e.end, src: null, replacementKind: STYLE_ONLY_REPLACEMENT_KIND }];
+    }
+    const waitingFile = e.importId || e.imageJobId || (input.layout && e.src && e.replacementKind !== "original");
+    if (!waitingFile || !edit || edit.src !== undefined) return [];
     const rest = { ...e };
-    for (const field of ["start", "end", "transition", "fit"] as const) if (edit[field] !== undefined) delete rest[field];
+    if (input.layout) delete rest.splitFrom;
+    for (const field of ["start", "end", "transition", "fit", "movement"] as const) if (edit[field] !== undefined) delete rest[field];
     // The switch as it was applied, so the file does not come up by itself when it is there.
     if (edit.enabled === false) rest.enabled = false;
     else if (edit.enabled === true) delete rest.enabled;
     return [rest];
   });
   const next = { ...draft, baseJobId: input.jobId, windowEdits };
+  if (input.layout) {
+    reindexDraft(next, input.layout);
+    // A subset may leave a joint pointing to a deleted neighbour. Roll back both
+    // the draft and the activation instead of storing an impossible next edit.
+    if (windowEdits.some(e => e.start !== undefined || e.end !== undefined)
+      && "error" in pictureLayout(input.layout, next.windowEdits)) throw new StaleWebApplyError();
+  }
   if (input.transitionApplied) delete next.brollTransition;
   if (input.punchZoomApplied) delete next.punchZoom;
   const updated = await tx.editorProject.updateMany({ where: { id: input.projectId, userId: input.userId, pendingEditRevision: input.revision }, data: { pendingEditJson: pendingEditDraftJson(next), pendingEditRevision: { increment: 1 } } });

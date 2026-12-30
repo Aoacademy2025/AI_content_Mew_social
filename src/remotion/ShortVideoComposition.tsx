@@ -23,9 +23,9 @@ import { isCurrentLook, type Look } from "../lib/look";
 import { renderSubtitle } from "./renderSubtitle";
 import { BROLL_SEQUENCE_GUARD_FRAMES } from "../lib/broll-coverage";
 import { isStillBroll, resolveBrollPlaybackPlan } from "../lib/broll-playback";
-import { effectiveBrollFit, type BrollFit } from "../lib/broll-window-style";
+import { effectiveBrollFit, movementAtFrame, movementClock, type MovementClock, type BrollFit } from "../lib/broll-window-style";
 import { bgmEnvelopeGainAt, speechSegments } from "../lib/background-music";
-import { headlineHookEndFrame } from "../lib/headline-hook";
+import { headlineHookEndFrame, headlineStartFrame } from "../lib/headline-hook";
 import { planStatCardsForCaptions, type StatCardItem } from "../lib/stat-cards";
 import { overlayCaptionTop, settleCaptions } from "../lib/overlay-caption-placement";
 import { cardArtContext, cardsBefore } from "../lib/motion-session";
@@ -256,6 +256,7 @@ function VideoClipPass({
 }
 
 type VideoClipProps = {
+  clock?: MovementClock;
   src: string;
   startFrom: number;
   segDurFrames: number;
@@ -301,6 +302,21 @@ function VideoClip(props: VideoClipProps) {
     ? interpolate(frame, [segDurFrames, segDurFrames + tailFrames], [1, 0], { easing: ease, extrapolateLeft: "clamp", extrapolateRight: "clamp" })
     : 1;
   const opacity = Math.min(fadeIn, fadeOut);
+
+  if (props.clock) {
+    const { scale, x, y } = movementAtFrame(props.clock, frame);
+    const style = { width, height, objectFit: "cover" as const, ...(!skipGrade ? { filter: GRADE_FILTER } : {}) };
+    return (
+      <AbsoluteFill style={{ opacity, overflow: "hidden" }}>
+        <AbsoluteFill style={{ transform: `scale(${scale})`, transformOrigin: `${100 * x}% ${100 * y}%` }}>
+          {/\.(png|jpe?g|webp)(?:[?#]|$)/i.test(src)
+            ? <Img src={src} style={style} />
+            : <Freeze frame={0}><OffthreadVideo src={src} startFrom={0} endAt={2} muted style={style} /></Freeze>}
+        </AbsoluteFill>
+        <CinematicOverlay />
+      </AbsoluteFill>
+    );
+  }
 
   if (stillImage && !timelineAligned) {
     const kbProgress = activeKb ? interpolate(frame, [0, totalFrames], [0, 1], { easing: Easing.linear, extrapolateLeft: "clamp", extrapolateRight: "clamp" }) : 0;
@@ -865,11 +881,12 @@ export function ShortVideoComposition({
   const preset = subtitleStylePreset ?? "stroke";
   const textEffect: SubtitleTextEffect = subtitleTextEffect ?? "pop";
   const accentColor = subtitleAccentColor ?? "#FFE500";
-  const headlineHook = requestedTitle && faceSafePlacement
-    ? rememberedPlan("title", [requestedTitle, bgVideos, keywordPopups, fps], () => positionOpeningTitle(requestedTitle, bgVideos, keywordPopups.length ? keywordPopups[0]?.topPercent : null, bgVideos,
+  const headlineHook = requestedTitle && (faceSafePlacement || requestedTitle.wholeClip)
+    ? rememberedPlan("title", [requestedTitle, bgVideos, keywordPopups, fps], () => positionOpeningTitle(requestedTitle, faceSafePlacement ? bgVideos : undefined, keywordPopups.length ? keywordPopups[0]?.topPercent : null, bgVideos,
       keywordPopups.map(p => ({ text: p.text, startMs: p.start / fps * 1000, endMs: p.end / fps * 1000 })),
       keywordPopups.flatMap(p => p.words ?? []).map(w => ({ startMs: w.startFrame / fps * 1000, endMs: w.endFrame / fps * 1000 }))))
     : requestedTitle;
+  const hookStartFrame = headlineStartFrame(headlineHook, fps);
   const hookEndFrame = headlineHookEndFrame(headlineHook, fps, durationInFrames);
 
   const baseSfxCues = effectiveSfxMode(sfxMode) === "subtle"
@@ -877,7 +894,8 @@ export function ShortVideoComposition({
       ? sfxCues
       : planTransitionSfxCues({
           sfxMode: "subtle",
-          hasOpeningHook: Boolean(headlineHook?.enabled && hookEndFrame > 0),
+          hasOpeningHook: Boolean(headlineHook?.enabled && !hookStartFrame && hookEndFrame > 0),
+          headlineStartMs: headlineHook?.enabled ? headlineHook.startMs : undefined,
           brollStartTimesSec: bgVideos
             .filter((v) => v.brollEnabled !== false && Boolean(v.src))
             .map((v) => v.start),
@@ -899,7 +917,7 @@ export function ShortVideoComposition({
       fps,
       faceSafePlacement: faceSafePlacement !== false,
       resolveFaceBoxesAtMs,
-      headlineHook: headlineHook as { enabled?: boolean; topPercent?: number } | undefined,
+      headlineHook,
       hookEndFrame,
       storyOverlays: resolvedStoryOverlays,
     });
@@ -921,6 +939,7 @@ export function ShortVideoComposition({
             enabled: true,
             look,
             headlineHookEndMs: (hookEndFrame / fps) * 1000,
+            headlineStartMs: headlineHook?.startMs,
             totalDurationMs,
             shots: faceSafePlacement ? bgVideos : undefined,
             motionCards: motionCards.length ? motionCards : null,
@@ -957,6 +976,7 @@ export function ShortVideoComposition({
           transition?: unknown;
           fit: BrollFit;
           timelineAligned: boolean;
+          clock?: MovementClock;
           alreadyAnimatedStill: boolean;
           isUploadedMovingVideo: boolean;
           motionTemplate: MotionTemplateConfig | null;
@@ -992,6 +1012,7 @@ export function ShortVideoComposition({
             transition: v.transition,
             fit: effectiveBrollFit(v.fit),
             timelineAligned: v.timelineAligned === true,
+            clock: movementClock(v, fps),
             alreadyAnimatedStill,
             // Uploaded real moving clips already carry natural handheld/subject motion;
             // adding artificial Ken Burns drift fights camera pans and hurts crispness.
@@ -1046,7 +1067,7 @@ export function ShortVideoComposition({
 
           if (v.motionTemplate || isMotionBrollUri(v.src)) {
             const fallbackId = parseMotionTemplateIdFromUri(v.src) ?? "doodle.hook-character";
-            const hookOverCards = Boolean(headlineHook?.enabled)
+            const hookOverCards = Boolean(headlineHook?.enabled && !hookStartFrame)
               && ((headlineHook as { topPercent?: number }).topPercent ?? 20) <= 45;
             const hookOverlapsMotion = hookOverCards && hookEndFrame > 0 && seqFrom < hookEndFrame;
             return (
@@ -1092,6 +1113,7 @@ export function ShortVideoComposition({
                 clipDurFrames={clipDurFrames}
                 clipIndex={i}
                 kenBurns={kenBurns && !v.alreadyAnimatedStill && !v.isUploadedMovingVideo}
+                clock={v.clock}
                 stillImage={v.alreadyAnimatedStill}
                 keepClipAudio={v.keepClipAudio}
                 clipAudioVolume={v.clipAudioVolume}
@@ -1159,12 +1181,13 @@ export function ShortVideoComposition({
           resolveFaceBoxesAtMs={resolveFaceBoxesAtMs}
           activeSubtitleBands={coordinatedSubtitles}
           headlineHookEndMs={hookEndMs}
+          headlineStartMs={headlineHook?.startMs}
         />
       )}
 
-      {headlineHook?.enabled && hookEndFrame > 0 && (
-        <Sequence from={0} durationInFrames={hookEndFrame} layout="none">
-          <HeadlineHookOverlay hook={headlineHook} durationInFrames={hookEndFrame} />
+      {headlineHook?.enabled && hookEndFrame > hookStartFrame && (
+        <Sequence from={hookStartFrame} durationInFrames={hookEndFrame - hookStartFrame} layout="none">
+          <HeadlineHookOverlay hook={headlineHook} durationInFrames={hookEndFrame - hookStartFrame} />
         </Sequence>
       )}
 

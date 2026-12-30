@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import {
-  backgroundMusicTrackFilename,
+  backgroundMusicTrackFilename, baseBackgroundMusicEdit, baseVoiceVolume, isVoiceVolume,
   normalizeBackgroundMusicEdit,
   speechSegments,
   type SubtitleAudioMix,
@@ -107,26 +107,39 @@ export function backgroundMusicVoiceFile(preview: Pick<VideoJobPreviewData, "con
   return typeof preview.voiceUrl === "string" && preview.voiceUrl.trim() ? preview.voiceUrl : null;
 }
 
+export const VOICE_UNAVAILABLE = "คลิปนี้ปรับความดังเสียงพูดไม่ได้ เพราะไม่มีไฟล์เสียงพูดแยก";
+
 export type BackgroundMusicMixResult =
   | { ok: true; audioMix: SubtitleAudioMix }
-  | { ok: false; error: "invalid_background_music" | "background_music_unavailable"; message: string };
+  | { ok: false; error: "invalid_background_music" | "background_music_unavailable" | "invalid_voice_volume" | "voice_unavailable"; message: string };
 
 /**
  * The export's `audioMix`, from the user's edit + the export source's preview. The voice track,
- * its volume and the duck timing all come from the server-held preview; only the track choice,
- * volume and ducking flag come from the caller, and the track is checked against the library.
+ * original levels and duck timing come from the server-held preview. A voice-only edit
+ * keeps the original music and its automatic ducking.
  */
 export async function buildBackgroundMusicAudioMix(
   userId: string,
   value: unknown,
   preview: Pick<VideoJobPreviewData, "config" | "voiceUrl" | "words" | "captions">,
+  requestedVoice?: unknown,
 ): Promise<BackgroundMusicMixResult> {
-  const edit = normalizeBackgroundMusicEdit(value);
+  if (requestedVoice !== undefined && !isVoiceVolume(requestedVoice)) {
+    return { ok: false, error: "invalid_voice_volume", message: "ความดังเสียงพูดต้องเป็นตัวเลข 0-2" };
+  }
+  const voiceOnly = requestedVoice !== undefined && value == null;
+  const baseTrack = preview.config?.bgmFile;
+  const edit = voiceOnly ? {
+    ...baseBackgroundMusicEdit(preview.config).edit,
+    track: typeof baseTrack === "string" && baseTrack.trim() ? baseTrack : null,
+    ducking: true,
+  } : normalizeBackgroundMusicEdit(value);
   if (!edit) return { ok: false, error: "invalid_background_music", message: "ข้อมูลเพลงประกอบไม่ถูกต้อง" };
   if (edit.track !== null && !(await backgroundMusicTrackAllowed(userId, edit.track, preview.config?.bgmFile))) {
     return { ok: false, error: "invalid_background_music", message: "ไม่พบเพลงที่เลือกในคลังเพลง — เลือกเพลงใหม่แล้วลองอีกครั้ง" };
   }
   const voiceFile = backgroundMusicVoiceFile(preview);
+  if (!voiceFile && requestedVoice !== undefined) return { ok: false, error: "voice_unavailable", message: VOICE_UNAVAILABLE };
   if (!voiceFile) {
     return {
       ok: false,
@@ -134,11 +147,11 @@ export async function buildBackgroundMusicAudioMix(
       message: "คลิปนี้เปลี่ยนเพลงไม่ได้ เพราะไม่พบไฟล์เสียงพากย์แยก — ส่งออกด้วยเพลงเดิมได้ตามปกติ",
     };
   }
-  const rawVoiceVolume = preview.config?.voiceVolume;
-  const voiceVolume = typeof rawVoiceVolume === "number" && Number.isFinite(rawVoiceVolume)
-    ? Math.min(2, Math.max(0, rawVoiceVolume))
-    : 1;
-  const duckSegments = edit.ducking && edit.track
+  const voiceBaseVolume = baseVoiceVolume(preview.config);
+  const voiceVolume = requestedVoice ?? voiceBaseVolume;
+  const edited = voiceVolume !== voiceBaseVolume;
+  const ducking = edit.ducking && !(edited && voiceVolume === 0);
+  const duckSegments = ducking && edit.track
     ? speechSegments({ words: preview.words, captions: preview.captions })
     : [];
   return {
@@ -146,9 +159,10 @@ export async function buildBackgroundMusicAudioMix(
     audioMix: {
       voiceFile,
       voiceVolume,
+      ...(edited ? { voiceEdited: true, voiceBaseVolume } : {}),
       ...(edit.track ? { bgmFile: edit.track } : {}),
       bgmVolume: edit.volume,
-      ducking: edit.ducking,
+      ducking,
       ...(duckSegments.length ? { duckSegments } : {}),
     },
   };

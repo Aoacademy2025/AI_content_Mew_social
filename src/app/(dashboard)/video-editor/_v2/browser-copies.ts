@@ -121,17 +121,18 @@ export function browserCopies(storage: () => StorageLike | null) {
     /** Something of this clip is held by this page only. */
     holdsMore: (scope: SubtitleDraftScope) => looseOf(scope).length > 0,
 
-    /** The person has answered about `asked`, so it is this page's now. False: that does not wait any more. */
-    answer(scope: SubtitleDraftScope, asked: StoredSubtitleDraft): boolean {
+    /** The person has answered about `asked`, so it is this page's now, but for `left`: that goes on waiting. False: `asked`
+     *  does not wait any more. */
+    answer(scope: SubtitleDraftScope, asked: StoredSubtitleDraft, left: StoredSubtitleDraft | null = null): boolean {
       const held = looseOf(scope).find(({ copy }) => sameCopy(copy, asked));
-      loose = loose.filter((one) => one !== held);
+      loose = loose.flatMap((one) => (one !== held ? [one] : left ? [{ ...one, copy: left }] : []));
       let found = held !== undefined;
       // It may have been left with the video it was made for.
       for (const jobId of [scope.jobId, asked.jobId]) {
         const place = placeOf({ ...scope, jobId }, asked);
         const { key, there, waits } = look(place);
         if (!there || !sameCopy(waits, asked)) continue;
-        mine.set(key, { place, savedAt: there.savedAt, content: contentOf(there), waits: null });
+        mine.set(key, { place, savedAt: there.savedAt, content: contentOf(there), waits: left });
         found = true;
       }
       return found;

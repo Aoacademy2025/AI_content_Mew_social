@@ -6,7 +6,7 @@ import { MAX_EDITOR_PROJECT_DRAFT_BYTES } from "@/lib/editor-projects";
 import { normalizeSubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import { resolveMcpChain } from "@/lib/mcp/chain-export";
 import {
-  agentChangesOf,
+  agentChangesOf, bindTimelineTitle,
   discardPendingEditDraft,
   firstCreateJob,
   freeOnlyAfter,
@@ -20,10 +20,13 @@ import {
   type AgentChanges,
   type PendingEditDraft,
 } from "@/lib/mcp/pending-edit-draft";
+import { addsStructure } from "@/lib/broll-window-structure";
 import { mergeSentWindows, parseSentWindows, type SentWindow } from "@/lib/pending-broll-media.server";
 import { normalizeBackgroundMusicEdit } from "@/lib/background-music";
 import { isBrollTransition, type BrollTransition } from "@/lib/broll-window-style";
-import { normalizeHeadlineHook, titleInLook } from "@/lib/headline-hook";
+import { backgroundMusicVoiceFile, VOICE_UNAVAILABLE } from "./background-music.server";
+import { isVoiceVolume } from "./background-music";
+import { savedHeadlineHook, titleInLook } from "@/lib/headline-hook";
 import { normalizeLogoOverlayConfig } from "@/lib/logo-overlay";
 import { CURRENT_LOOK, isCurrentLook, lookField } from "@/lib/look";
 import { resolvedMcpSubtitleDesignFromInput, type ResolvedMcpSubtitleJobInput } from "@/lib/mcp/orchestrator-steps";
@@ -69,6 +72,7 @@ export type SaveWebSubtitleDraftError =
   | "invalid_draft"
   | "invalid_windows"
   | "invalid_window_media"
+  | "voice_unavailable"
   | "invalid_overlays"
   | "draft_too_large"
   | "not_found"
@@ -82,7 +86,7 @@ export type SaveWebSubtitleDraftResult =
   // `agentChanges`: what is left of the agent's after this save, when `windows`, `brollTransition` or
   // `overlays` were sent over an agent's draft.
   | { ok: true; revision: number; webOnly: boolean; agentChanges?: AgentChanges }
-  | { ok: false; status: 400 | 404 | 409 | 413 | 503; error: SaveWebSubtitleDraftError };
+  | { ok: false; status: 400 | 404 | 409 | 413 | 503; error: SaveWebSubtitleDraftError; message?: string };
 
 function refuse(
   status: 400 | 404 | 409 | 413 | 503,
@@ -96,7 +100,7 @@ type SubtitleFields = Pick<
   "captions" | "captionOverrides" | "subtitleConfig" | "cardLen" | "tailHoldMs"
 >;
 
-type Overlays = Pick<PendingEditDraft, "headlineHook" | "logoOverlay" | "backgroundMusic">;
+type Overlays = Pick<PendingEditDraft, "headlineHook" | "logoOverlay" | "backgroundMusic" | "voiceVolume">;
 
 type ParsedInput = {
   baseJobId: string;
@@ -117,9 +121,10 @@ type ParsedInput = {
 function parseOverlays(value: unknown, verticalPos: number): Overlays | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const read = {
-    headlineHook: (raw: unknown) => normalizeHeadlineHook(raw, 86_400_000, verticalPos),
+    headlineHook: (raw: unknown) => savedHeadlineHook(raw, 86_400_000, verticalPos),
     logoOverlay: normalizeLogoOverlayConfig,
     backgroundMusic: normalizeBackgroundMusicEdit,
+    voiceVolume: (raw: unknown) => isVoiceVolume(raw) ? raw : null,
   };
   const overlays: Record<string, unknown> = {};
   for (const [name, normalize] of Object.entries(read)) {
@@ -236,6 +241,9 @@ export async function saveWebSubtitleDraft(
     const preview = output?.preview;
     if (!preview || !Array.isArray(preview.captions)) return refuse(409, "base_changed");
 
+    if (overlays?.voiceVolume !== undefined && !backgroundMusicVoiceFile(preview)) {
+      return { ok: false, status: 400, error: "voice_unavailable", message: VOICE_UNAVAILABLE };
+    }
     const stored = parsePendingEditDraft(project.pendingEditJson);
     const live = stored?.baseJobId === baseJobId ? stored : null;
     const upToDate = expectedRevision === project.pendingEditRevision;
@@ -286,6 +294,7 @@ export async function saveWebSubtitleDraft(
       ...(brollTransition === undefined ? {} : { brollTransition: brollTransition ?? undefined }),
       ...(start.webOnly ? {} : overlays),
     };
+    bindTimelineTitle(next, preview);
     if (next.headlineHook) next.headlineHook = titleInLook(next.headlineHook, next.subtitleConfig.look);
     if (input.freeOnly) next.freeOnly = freeOnlyAfter(live, next);
 
@@ -296,7 +305,7 @@ export async function saveWebSubtitleDraft(
       && (live.brollTransition === undefined || brollTransition !== undefined);
     if (live && (upToDate || (live.webOnly && namesAllPictures))
       && merged.ok && sameSubtitleFields(live, fields) && sameJson(live.windowEdits, next.windowEdits)
-      && (["brollTransition", "headlineHook", "logoOverlay", "backgroundMusic"] as const).every((name) => sameJson(live[name], next[name]))) {
+      && (["brollTransition", "headlineHook", "logoOverlay", "backgroundMusic", "voiceVolume"] as const).every((name) => sameJson(live[name], next[name]))) {
       return answer(project.pendingEditRevision, live);
     }
     if (await prisma.videoJob.count({ where: { ...BROLL_RERENDER_IN_FLIGHT, userId, projectId } })) {
@@ -304,7 +313,10 @@ export async function saveWebSubtitleDraft(
     }
     if (stored && !live && !stored.webOnly) return refuse(409, "draft_elsewhere");
     if (live && !upToDate) return refuse(409, "stale_revision");
-    if (!merged.ok) return refuse(400, merged.error);
+    if (!merged.ok) return { ...merged, status: 400 };
+    if (process.env.EDITOR_WINDOW_STRUCTURE === "0" && addsStructure(start.windowEdits, next.windowEdits)) {
+      return refuse(503, "disabled");
+    }
 
     // Sound effects live twice: the web exports `subtitleConfig.sfxMode`, an agent's export the
     // draft's own `sfxMode` (absent = the render's). Follow the web only when it changed the

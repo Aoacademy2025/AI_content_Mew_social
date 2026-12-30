@@ -107,6 +107,8 @@ export function PostPhaseMobile({
   onHeadlineHookChange,
   backgroundMusic,
   onBackgroundMusicChange,
+  voiceVolume,
+  onVoiceVolumeChange,
   logoEligible,
   logoEntitlement,
   logoEntitlementStalled,
@@ -152,6 +154,8 @@ export function PostPhaseMobile({
   onHeadlineHookChange: (next: HeadlineHookConfig | undefined) => void;
   backgroundMusic?: BackgroundMusicEdit;
   onBackgroundMusicChange?: (next: BackgroundMusicEdit | undefined, mirror?: BackgroundMusicEdit) => void;
+  voiceVolume?: number;
+  onVoiceVolumeChange?: (next: number | undefined) => void;
   logoEligible: boolean;
   logoEntitlement: LogoEntitlementState;
   /** HERO-17: the automatic retry ladder is spent, so the panel must offer a manual one. */
@@ -200,6 +204,8 @@ export function PostPhaseMobile({
     onHeadlineHookChange,
     backgroundMusic,
     onBackgroundMusicChange,
+    voiceVolume,
+    onVoiceVolumeChange,
     logoEligible,
     projectSaveStatus,
     onRetryProjectSave,
@@ -513,14 +519,7 @@ export function PostPhaseMobile({
             onError={onPreviewError}
             className="h-full w-full object-cover"
           />
-          <StagedBrollPreview
-            config={ed.previewConfig}
-            transition={ed.brollTransitionDefault}
-            timeMs={ed.timeMs}
-            playing={ed.playing}
-            spans={ed.brollTimelineSpans}
-            edits={ed.windowEdits}
-          />
+          <StagedBrollPreview {...ed.stagedBroll} />
           <LogoOverlayPreview
             value={logoOverlay}
             asset={ed.logo.asset}
@@ -528,7 +527,7 @@ export function PostPhaseMobile({
           />
           <HeadlineHookPreview
             hook={ed.headlineHook}
-            totalDurationMs={ed.totalDurationMs}
+            totalDurationMs={ed.titleClipMs}
             videoRef={ed.videoRef}
             playing={ed.playing}
             onTopPercent={(topPercent) => ed.setHeadlineHook({ topPercent })}
@@ -557,7 +556,7 @@ export function PostPhaseMobile({
             statCards={plannedStatCards}
             headlineHook={previewTitle}
             words={ed.preview?.words}
-            clipMs={ed.totalDurationMs}
+            clipMs={ed.titleClipMs}
           />
           {!ed.playing && !ed.adjustingAvatar && !busy && (
             <button

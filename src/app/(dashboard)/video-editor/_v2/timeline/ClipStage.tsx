@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SubtitleFonts } from "@/components/subtitle-fonts";
+import { headlineClipMs } from "@/lib/headline-hook";
 import { AvatarAdjustOverlay } from "../AvatarAdjustOverlay";
 import { HeadlineHookPreview } from "../HeadlineHookPreview";
 import { LogoOverlayPreview } from "../LogoOverlayPreview";
@@ -41,6 +42,7 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
 
   const { player, windows, shown, look } = effective;
   const { videoRef, previewVideoUrl, timeMs, playing } = player;
+  const titleClipMs = headlineClipMs(effective.headline, effective.durationMs, effective.tailHoldMs);
 
   const edits = useMemo(
     () => new Map(windows.flatMap(({ index, edit }) => (edit ? [[index, edit] as const] : []))),
@@ -224,13 +226,14 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
 
       {effective.status !== "file_only" && previewVideoUrl ? (
         <div className="te-stage-layers" data-te-clip-layers="" aria-hidden="true" inert={showPresenterTool}>
-          <StagedBrollPreview
+          <StagedBrollPreview presenter={player.stagedPresenter}
             config={player.previewConfig}
             transition={player.brollTransitionDefault}
             timeMs={timeMs}
             playing={playing}
             spans={windows}
             edits={edits}
+            videoRef={videoRef}
           />
           <LogoOverlayPreview
             value={effective.logo ?? undefined}
@@ -277,7 +280,7 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
           >
             <HeadlineHookPreview
               hook={effective.headline}
-              totalDurationMs={effective.durationMs}
+              totalDurationMs={titleClipMs}
               videoRef={videoRef}
               playing={playing}
               onTopPercent={locked ? noop : handleHeadlineTop}
@@ -347,7 +350,7 @@ export function ClipStage({ model, session, phone }: ClipStageProps) {
               headlineHook={effective.headline}
               motionCards={player.motionCards}
               words={player.words}
-              clipMs={effective.durationMs}
+              clipMs={titleClipMs}
               dragScale={small}
             />
           </div>

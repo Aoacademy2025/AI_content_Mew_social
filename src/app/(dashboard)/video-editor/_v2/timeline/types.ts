@@ -25,6 +25,7 @@
 import {
   useSyncExternalStore, type ComponentProps, type ComponentType, type FocusEvent, type PointerEvent, type ReactNode,
 } from "react";
+import type { AiPictureOrder } from "@/lib/ai-picture-orders";
 import type { BackgroundMusicEdit, SpeechSegment } from "@/lib/background-music";
 import type { BrollFit, BrollTransition, BrollTransitionEdit } from "@/lib/broll-window-style";
 import type { HeadlineHookConfig, HeadlineHookSuggestion } from "@/lib/headline-hook";
@@ -151,6 +152,8 @@ export type FilmStrip = { src: string; still: boolean; startSec: number };
 export type PictureCard = TimelineCard & {
   /** `ClipWindow.index`: the number the functions of `picture` want. */
   windowIndex: number;
+  /** `ClipWindow.place`: only while splits or deletes wait. */
+  place?: number;
   /** The "4" of "ภาพ 4". */
   number: number;
   /** Where its small frames come from. A waiting picture has its own file. Null: plain colour. */
@@ -594,6 +597,11 @@ export const PICTURES_LATER = "ใส่ภาพใหม่ครบ 10 คร
  *   are what they were, and the draft still has its pictures. An hour later the same pictures go in. The same eleventh
  *   job without the field is charged as today.
  */
+/**
+ * One place of the clip, whatever number it has by now: halves get other numbers when one of them goes and when the
+ * pictures are put in. `index` is its number at this moment, null while it is not there. `id` never changes.
+ */
+export type PicturePlace = { readonly id: number; readonly index: number | null };
 export type PictureTool = {
   /** May pictures of this clip be changed? With the words of the plan when not. */
   right: Able;
@@ -616,8 +624,12 @@ export type PictureTool = {
    * the length of the film as the search or the upload gave it, for a still that of its place. A choice that the clip cannot take
    * now is kept and given again by the model. False: this picture cannot be used at all, and the reason was said. That
    * pictures are being put in is no such reason.
+   *
+   * What comes later than the press is given to the place it was asked for (`placeAt`), not to a number. When that is
+   * gone the answer is false, no other place gets the picture, and the person is told where it is kept.
    */
-  choose: (windowIndex: number, choice: PictureChoice) => boolean;
+  choose: (at: number | PicturePlace, choice: PictureChoice, order?: AiPictureOrder) => boolean;
+  placeAt: (windowIndex: number) => PicturePlace;
   /** "ใช้ซ้ำจากคลิปนี้": a picture that is in this clip already, at the chosen place too. */
   reuse: {
     /**
@@ -725,7 +737,7 @@ export type PresenterTool = {
  */
 export type TimelineNotice = {
   /** "pictures-later": the export box was closed on that state. Its words are `PICTURES_LATER`. */
-  id: "save-failed" | "offline" | "newer-subtitles" | "agent" | "subtitle-note" | "spoken-length" | "presenter-place" | "pictures-failed" | "pictures-later" | "export";
+  id: "save-failed" | "offline" | "unplaced-ai" | "newer-subtitles" | "agent" | "subtitle-note" | "spoken-length" | "presenter-place" | "pictures-failed" | "pictures-later" | "export";
   tone: "trouble" | "news";
   words: string;
   /** At most two. */
@@ -825,7 +837,7 @@ export type TimelineExportInput = {
     project?: { canRunProjectOperation: () => boolean; activeExportJobId: string | null };
     /** Picture count includes changes to transitions. The banner also covers edits without individual marks. */
     editor?: Pick<PostPhaseEditor, "pendingBrollEditCount"> & Partial<Pick<PostPhaseEditor,
-      "firstEmptyCaption" | "pendingEditBanner" | "dualTikTokExport" | "setDualTikTokExport" | "baseUrl" | "work"
+      "firstEmptyCaption" | "pendingEditBanner" | "dualTikTokExport" | "setDualTikTokExport" | "baseUrl" | "work" | "voiceVolume"
     >>;
   };
   model: Omit<TimelineEditorModel, "exporting">;

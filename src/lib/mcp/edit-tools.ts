@@ -2,7 +2,8 @@ import { timeMotionCard } from "@/lib/motion-insert-copy";
 import { firstCardWindow, fontName, ownStyleCards, presenterWindows } from "@/lib/restyled-cards";
 import { motionWindowCopy, pickedMotionInsert } from "@/lib/picked-motion-insert";
 import { clipDirection, directionForInsert } from "@/lib/motion-direction";
-import { externalWindowStates, externalMediaPlan, previewWindowOwner, isPresenterHookWindow, firstUnlockedCutawayWindowIndex } from "@/lib/external-media";
+import { LEGACY_PICTURE_GAP, changePictureStructure, hasStructure, originalWindowIndex, pictureLayout } from "@/lib/broll-window-structure";
+import { mediaWindows, externalWindowStates, externalMediaPlan, previewWindowOwner, isPresenterHookWindow, firstUnlockedCutawayWindowIndex } from "@/lib/external-media";
 import { validateExternalMediaExport, ownedDraftImports, type ExternalMediaRefusal } from "@/lib/external-media.server";
 import { resolvePendingWindowMedia } from "@/lib/pending-broll-media";
 import {
@@ -27,6 +28,8 @@ import { brollWindowEditEnabled, enqueueBrollRerender, enqueueEditorExport } fro
 import { MAX_BROLL_WINDOW_EDITS, mergeWindowEdits, validateWindowEdits, type WindowEdit } from "@/lib/broll-rerender";
 import {
   BROLL_FITS,
+  BROLL_MOVEMENTS,
+  isBrollMovement,
   BROLL_TRANSITIONS,
   BROLL_TRANSITION_FOLLOW_DEFAULT,
   effectiveBrollFit,
@@ -79,7 +82,7 @@ import {
   MAX_HEADLINE_HOOK_OFFSET_PERCENT,
   MIN_HEADLINE_HOOK_DURATION_MS,
   MIN_HEADLINE_HOOK_OFFSET_PERCENT,
-  normalizeHeadlineHook,
+  normalizeHeadlineHook, validHeadlineTiming, clampHeadlineHookDurationMs,
   timeOfStyle,
   titleInLook,
   type HeadlineHookConfig,
@@ -94,17 +97,17 @@ import { clampTailHoldMs, TAIL_HOLD_MS_MAX, TAIL_HOLD_MS_MIN } from "@/lib/tail-
 import { resolveTemplatePostEdit } from "@/lib/video-template-apply";
 import {
   DEFAULT_BGM_VOLUME,
-  normalizeBackgroundMusicEdit,
+  normalizeBackgroundMusicEdit, isVoiceVolume, baseVoiceVolume,
   type BackgroundMusicEdit,
 } from "@/lib/background-music";
 import {
-  findBackgroundMusicTrackById,
+  findBackgroundMusicTrackById, backgroundMusicVoiceFile, VOICE_UNAVAILABLE,
   findBackgroundMusicTrackByPath,
   listBackgroundMusicTracks,
 } from "@/lib/background-music.server";
 import {
   discardPendingEditDraft,
-  draftDurationMs,
+  draftDurationMs, timelineDurationMs,
   draftHasBrollChanges,
   STYLE_ONLY_REPLACEMENT_KIND,
   loadPendingEditState,
@@ -248,7 +251,13 @@ export const setSubtitleStyleInputShape = {
 
 const HEADLINE_HOOK_FONT_VALUES = HEADLINE_HOOK_FONTS.map((font) => font.value);
 
+const startField = z.number().int().optional().describe("เวลาเริ่มพาดหัวเป็น ms จากต้นคลิป ระบบเลื่อนกลับให้พอดีถ้าเกินท้ายคลิป");
+const wholeField = z.boolean().optional().describe("แสดงทั้งคลิปรวมเวลาค้างท้าย แทนเวลาเริ่มและความยาว");
+const voiceField = z.number().optional().describe("ความดังเสียงพูด 0-2 (0 ปิด ส่งค่า voiceBaseVolume จาก get_edit_state เพื่อคืนระดับเดิม) เมื่อ voiceAvailable เป็น true");
+
 export const setHeadlineHookInputShape = {
+  startMs: startField,
+  wholeClip: wholeField,
   jobId: z.string().describe("jobId ที่ได้จาก create_video_job (exportMode \"hold\")"),
   enabled: z.boolean().optional().describe("เปิด/ปิดพาดหัว (ต้องมี headline ด้วยถึงจะเปิดได้จริง)"),
   headline: z.string().optional().describe("ข้อความพาดหัว (ไม่เกิน 64 ตัวอักษร 2 บรรทัด — ระบบตัดให้เองถ้ายาวเกิน)"),
@@ -266,6 +275,7 @@ export const setHeadlineHookInputShape = {
 } satisfies z.ZodRawShape;
 
 export const setBackgroundMusicInputShape = {
+  voiceVolume: voiceField,
   jobId: z.string().describe("jobId ที่ได้จาก create_video_job (exportMode \"hold\") — ส่ง jobId อย่างเดียวเพื่อดูรายการเพลง (tracks) และเพลงปัจจุบัน"),
   trackId: z.string().optional().describe("เพลงที่จะใช้: tracks[].trackId จากการเรียกด้วย jobId อย่างเดียว หรือ \"none\" = ไม่ใส่เพลง"),
   volume: z.number().int().optional().describe("ความดังเพลง 0-100 (%) — ค่าเริ่มต้นของระบบคือ 12"),
@@ -286,6 +296,8 @@ export const MAX_MEDIA_URL_CHARS = 2_048;
 
 export const replaceBrollWindowInputShape = {
   jobId: z.string().describe("jobId ที่ได้จาก create_video_job (exportMode \"hold\")"),
+  splitAtMs: z.number().int().optional().describe("แยกภาพที่เวลาในคลิป หน่วยมิลลิวินาที แต่ละส่วนยาวอย่างน้อย 1 วินาที"),
+  remove: z.boolean().optional().describe("ส่ง true เพื่อลบภาพ ช่วงก่อนหน้ารับเวลาแทน หรือช่วงถัดไปถ้าลบภาพแรก"),
   windowIndex: z.number().int().describe("ช่วง B-roll ที่จะเปลี่ยน (windows[].index จาก get_edit_state)"),
   url: z.string().optional().describe("ลิงก์สาธารณะ https ของรูปหรือวิดีโอ (ระบบดาวน์โหลดเอง) — ส่งอย่างใดอย่างหนึ่งจาก url / uploadId / source"),
   uploadId: z.string().optional().describe("uploadId จาก create_upload_url ที่ PUT ไฟล์เสร็จแล้ว"),
@@ -309,6 +321,8 @@ export const setBrollStyleInputShape = {
     .describe("ช่วง B-roll ที่จะตั้งค่า (windows[].index จาก get_edit_state) — ไม่ส่ง = ตั้งค่าหลักของทั้งคลิป (ใช้ได้กับ transition, punchZoom และ sfxMode)"),
   transition: z.enum(["dissolve", "cut", "default"]).optional()
     .describe("ตอนจบของช่วง: dissolve = ภาพละลายเข้าช่วงถัดไป (ค่าเดิม), cut = ตัดชนทันที, default = ให้ช่วงนี้ตามค่าหลักของคลิป (ใช้ได้เฉพาะเมื่อส่ง windowIndex). ช่วงสุดท้าย: dissolve = จางเป็นสีดำตอนจบคลิป, cut = จบแบบไม่จาง"),
+  movement: z.enum(BROLL_MOVEMENTS).optional()
+    .describe("การขยับภาพนิ่งของช่วงนี้ ดู windows[].allowedMovements ใน get_edit_state"),
   fit: z.enum(["cover", "contain"]).optional()
     .describe("การจัดภาพของช่วง: cover = เต็มจอ ครอปขอบ (ค่าเดิม), contain = เห็นภาพครบทั้งภาพ ขอบบน-ล่างเป็นภาพเดียวกันแบบเบลอและมืดลง (ต้องส่ง windowIndex)"),
   punchZoom: z.boolean().optional()
@@ -384,6 +398,10 @@ export const batchEditVideoInputShape = {
     .describe("เปิด/ปิดเลขลำดับบนซับ (1, 2, 3) — ขึ้นเฉพาะเมื่อสคริปต์บอกจำนวนข้อแล้วไล่ทีละข้อ"),
   verticalPos: z.number().int().optional()
     .describe("ตำแหน่งแนวตั้งของซับ 10-95 (% จากขอบบน)"),
+  headlineHookStartMs: startField,
+  headlineHookWholeClip: wholeField,
+  voiceVolume: voiceField,
+  brollMovement: z.enum(BROLL_MOVEMENTS).optional().describe("การขยับภาพที่ brollWindowIndex ดู windows[].allowedMovements"),
   headlineHookEnabled: z.boolean().optional()
     .describe("เปิด/ปิดพาดหัวช่วงต้นคลิป (ต้องมีข้อความพาดหัวด้วยถึงจะเปิดได้จริง)"),
   headlineHookText: z.string().optional()
@@ -515,6 +533,7 @@ export async function loadState(userId: string, root: McpChainRow) {
 /** T7: the common tail of every `updatePendingEditDraft` / `discardPendingEditDraft` failure
  *  branch (shared with T6's `set_caption_text`, which keeps its own inline copy unchanged). */
 function mapUpdateFailure(code: string, message: string | undefined, next: string): EditToolFailure {
+  if (message?.includes("allowedMovements")) next = "ดู windows[].allowedMovements ใน get_edit_state";
   if (code === "stale_revision") return STALE_REVISION;
   if (code === "project_not_found" || code === "source_not_exportable") {
     return LOAD_FAILURE[code as "project_not_found" | "source_not_exportable"];
@@ -590,6 +609,12 @@ function effectiveBackgroundMusic(draft: PendingEditDraft, preview: VideoJobPrev
 
 /** Agent view: `trackId` ("none" = no music; null = a track no longer in the library), volume in
  *  %, and `changed` = the draft overrides the preview's own music. */
+function voiceView(draft: PendingEditDraft, preview: VideoJobPreviewData) {
+  return backgroundMusicVoiceFile(preview)
+    ? { voiceAvailable: true, voiceBaseVolume: baseVoiceVolume(preview.config), voiceVolume: draft.voiceVolume ?? baseVoiceVolume(preview.config) }
+    : { voiceAvailable: false };
+}
+
 async function backgroundMusicView(userId: string, draft: PendingEditDraft, preview: VideoJobPreviewData) {
   const current = effectiveBackgroundMusic(draft, preview);
   const option = current.track ? await findBackgroundMusicTrackByPath(userId, current.track) : null;
@@ -644,8 +669,16 @@ function previewDurationMs(preview: VideoJobPreviewData): number {
 }
 
 /** The B-roll windows the agent sees (and may address) on `preview`. */
-function previewWindowSpans(preview: VideoJobPreviewData) {
-  return brollWindowSpans(preview.config, previewDurationMs(preview));
+function previewWindowSpans(preview: VideoJobPreviewData, edits: PendingEditWindowEdit[] = []) {
+  const base = brollWindowSpans(preview.config, previewDurationMs(preview));
+  if (!edits.some(hasStructure)) return base.map(span => ({ ...span, baseIndex: span.index }));
+  const layout = pictureLayout(mediaWindows(preview.config), edits);
+  if ("error" in layout) return [];
+  const byIndex = new Map(base.map(span => [span.index, span]));
+  return layout.flatMap(({ index, baseIndex, start, end }) => {
+    const span = byIndex.get(baseIndex);
+    return span ? [{ ...span, index, baseIndex, startMs: Math.round(start * 1000), endMs: Math.round(end * 1000) }] : [];
+  });
 }
 
 type ImportView = {
@@ -680,9 +713,10 @@ function windowReplacedInBase(
 ): boolean {
   if (base.id === root.id || !rootPreview) return false;
   const baseWindow = bgVideoAt(base.preview.config, index);
-  const rootWindow = bgVideoAt(rootPreview.config, index);
+  const original = originalWindowIndex(baseWindow, index);
+  const rootWindow = bgVideoAt(rootPreview.config, original);
   if (!baseWindow || !rootWindow) return false;
-  return baseWindow.src !== rootWindow.src || windowOwner(base.preview, index) !== windowOwner(rootPreview, index);
+  return baseWindow.src !== rootWindow.src || windowOwner(base.preview, index) !== windowOwner(rootPreview, original);
 }
 
 /**
@@ -697,13 +731,15 @@ export function reportableWindowEdits(
   root: McpChainRow,
   windowEdits: PendingEditWindowEdit[],
   imports: Map<string, ImportView>,
+  baseConfig?: unknown,
 ): WindowEdit[] {
-  return resolvePendingWindowMedia(rootPreviewOf(root), windowEdits, imports).flatMap(p => p.edit ? [p.edit] : []);
+  return resolvePendingWindowMedia(rootPreviewOf(root), windowEdits, imports, baseConfig).flatMap(p => p.edit ? [p.edit] : []);
 }
 
 /** EP5 #11 / U3: the style half of a pending window edit, as `WindowEdit` fields. */
-function windowEditStyle(edit: PendingEditWindowEdit): Pick<WindowEdit, "transition" | "fit"> {
+function windowEditStyle(edit: PendingEditWindowEdit): Pick<WindowEdit, "transition" | "fit" | "splitFrom" | "start" | "end"> {
   return {
+    ...(edit.splitFrom !== undefined ? { splitFrom: edit.splitFrom, start: edit.start, end: edit.end } : {}),
     ...(isBrollTransitionEdit(edit.transition) ? { transition: edit.transition } : {}),
     ...(isBrollFit(edit.fit) ? { fit: edit.fit } : {}),
   };
@@ -731,7 +767,7 @@ function windowStyleView(
   edit: PendingEditWindowEdit | undefined,
   index: number,
 ) {
-  const baseWindow = bgVideoAt(base.preview.config, index);
+  const baseWindow = bgVideoAt(base.preview.config, edit?.splitFrom ?? index);
   const ownTransition = edit?.transition === BROLL_TRANSITION_FOLLOW_DEFAULT
     ? undefined
     : edit?.transition ?? baseWindow?.transition;
@@ -739,6 +775,7 @@ function windowStyleView(
     transition: effectiveBrollTransition(ownTransition, draftProjectTransition(draft, base)),
     transitionFollowsDefault: !isBrollTransition(ownTransition),
     fit: effectiveBrollFit(edit?.fit ?? baseWindow?.fit),
+    ...(edit?.movement ? { movement: edit.movement } : {}),
   };
 }
 
@@ -756,11 +793,11 @@ export function mergedBgVideosForReport(
 ): unknown[] {
   const baseBgVideos = ((base.preview.config as { bgVideos?: unknown }).bgVideos ?? []) as unknown[];
   if (windowEdits.length === 0) return baseBgVideos;
-  const edits = reportableWindowEdits(root, windowEdits, imports);
+  const edits = reportableWindowEdits(root, windowEdits, imports, base.preview.config);
   if (edits.length === 0) return baseBgVideos;
   const validated = validateWindowEdits(edits);
   if ("error" in validated) return baseBgVideos;
-  const merged = mergeWindowEdits(baseBgVideos, validated);
+  const merged = mergeWindowEdits(baseBgVideos, validated, mediaWindows(rootPreviewOf(root)?.config));
   return "error" in merged ? baseBgVideos : merged.bgVideos;
 }
 
@@ -775,12 +812,15 @@ function editWindows(
 ) {
   const preview = base.preview;
   const rootPreview = base.id === root.id ? preview : rootPreviewOf(root);
-  const requirements = externalWindowStates(rootPreview?.config, { bgVideos: mergedBgVideosForReport(root, base, draft.windowEdits, imports) });
-  return previewWindowSpans(preview).map((span) => {
+  const layout = draft.windowEdits.some(hasStructure) ? pictureLayout(mediaWindows(preview.config), draft.windowEdits) : null;
+  const requirements = externalWindowStates(rootPreview?.config, { bgVideos: mergedBgVideosForReport(root, base, draft.windowEdits, imports) },
+    Array.isArray(layout) ? layout : undefined);
+  return previewWindowSpans(preview, draft.windowEdits).map((span, position) => {
     const edit = draft.windowEdits.find((candidate) => candidate.index === span.index);
-    const baseWindow = bgVideoAt(preview.config, span.index);
+    const { baseIndex } = span;
+    const baseWindow = bgVideoAt(preview.config, baseIndex);
     const view = importViewOf(edit, imports);
-    const renderedSpan = rendered.get(span.index) ?? null;
+    const renderedSpan = rendered.get(layout ? position : span.index) ?? null;
     // A style-only edit changes how the window looks, not its media.
     const replacesMedia = edit !== undefined && edit.replacementKind !== STYLE_ONLY_REPLACEMENT_KIND;
     const activeMotionTemplate =
@@ -794,10 +834,10 @@ function editWindows(
       endMs: span.endMs,
       renderedStartMs: renderedSpan?.startMs ?? null,
       renderedEndMs: renderedSpan?.endMs ?? null,
-      owner: windowOwner(preview, span.index),
+      owner: windowOwner(preview, baseIndex),
       ...(requirements.find(w => w.index === span.index) ?? {}),
       ...(view && view.status !== "ready" ? { state: view.status === "failed" ? "failed" : "pending" } : {}),
-      replaced: replacesMedia || windowReplacedInBase(root, rootPreview, base, span.index),
+      replaced: replacesMedia || windowReplacedInBase(root, rootPreview, base, baseIndex),
       pending: edit !== undefined,
       importStatus: view?.status ?? null,
       importError: view?.status === "failed" ? view.errorCode ?? "import_failed" : null,
@@ -864,6 +904,13 @@ export async function getEditStateTool(userId: string, jobId: unknown) {
   // same coverage function the render route calls, fed the base's bgVideos with every
   // resolvable pending window edit merged on (mirrors the free re-render's own merge).
   const mergedBgVideos = mergedBgVideosForReport(held.root, state.base, state.draft.windowEdits, imports);
+  const { pictureMovementStates } = await import("../broll-movement.server");
+  const movementStates = await pictureMovementStates(userId, state.base.preview, rootPreviewOf(held.root),
+    reportableWindowEdits(held.root, state.draft.windowEdits, imports, state.base.preview.config),
+    new Set(state.draft.windowEdits.filter(e => e.importId && imports.get(e.importId)?.status !== "ready").map(e => e.index)));
+  const byWindow = new Map(movementStates.map(row => [row.index, row]));
+  const duration = timelineDurationMs(state.base.preview, state.draft.captions, state.draft.tailHoldMs);
+  const voice = voiceView(state.draft, state.base.preview);
   const rendered = renderedWindowSpansMs(mergedBgVideos, previewDurationMs(state.base.preview) / 1_000, RENDER_FPS);
   return {
     jobId: held.root.id,
@@ -876,15 +923,28 @@ export async function getEditStateTool(userId: string, jobId: unknown) {
     captions: captionsView(state.draft),
     cardLen: state.draft.cardLen,
     subtitleStyle: subtitleStyleView(state.draft.subtitleConfig),
-    headlineHook: state.draft.headlineHook ?? null,
+    headlineHook: state.draft.headlineHook ? { startMs: 0, wholeClip: false, ...state.draft.headlineHook } : null,
     backgroundMusic: await backgroundMusicView(userId, state.draft, state.base.preview),
     tailHoldMs: state.draft.tailHoldMs,
-    windows: editWindows(held.root, state.draft, state.base, imports, rendered).map(w => ({ ...w, ...(externalRefusal?.windows.find(required => required.index === w.index) ?? {}) })),
+    windows: editWindows(held.root, state.draft, state.base, imports, rendered).map(w => {
+      const state = byWindow.get(w.index);
+      const movementAvailable = state?.movementAvailable ?? false;
+      return { ...w, ...(externalRefusal?.windows.find(required => required.index === w.index) ?? {}),
+        movementAvailable, allowedMovements: movementAvailable ? [...BROLL_MOVEMENTS] : [],
+        ...(state?.movement ? { movement: state.movement } : {}) };
+    }),
     brollTransition: draftProjectTransition(state.draft, state.base),
     punchZoom: draftProjectPunchZoom(state.draft, state.base),
     sfxMode: draftProjectSfxMode(state.draft, state.base),
     draftRevision: state.revision,
-    allowed: ALLOWED,
+    ...voice,
+    allowed: {
+      ...ALLOWED,
+      headlineHook: { ...ALLOWED.headlineHook, wholeClip: true,
+        durationMs: { min: clampHeadlineHookDurationMs(0, duration), max: Math.min(duration, ALLOWED.headlineHook.durationMs.max) },
+        startMs: { min: 0, max: duration - clampHeadlineHookDurationMs(0, duration) } },
+      ...(voice.voiceAvailable ? { voiceVolume: { min: 0, max: 2 } } : {}),
+    },
   };
 }
 
@@ -1159,10 +1219,26 @@ export async function setSubtitleStyleTool(userId: string, args: ShapeArgs<typeo
 
 // ── set_headline_hook (G18) ───────────────────────────────────────────────────────────────────
 
+/** A timed card binds to the exported frame count. Preserve the old duration
+ * input for opening styles, including the automatic reading-time rules. */
+function titleClipMs(preview: VideoJobPreviewData, draft: PendingEditDraft, tail = draft.tailHoldMs, timed = false) {
+  return timed || draft.headlineHook?.startMs || draft.headlineHook?.wholeClip
+    ? timelineDurationMs(preview, draft.captions, tail)
+    : draftDurationMs(preview, draft.captions);
+}
+
+function timingPatch(startMs?: number, wholeClip?: boolean, durationMs?: number) {
+  return {
+    ...(startMs !== undefined ? { startMs, timeChosen: true as const } : {}),
+    ...(wholeClip !== undefined || startMs !== undefined || durationMs !== undefined ? { wholeClip: wholeClip === true } : {}),
+  };
+}
+
 function headlineHookPatchFields(args: ShapeArgs<typeof setHeadlineHookInputShape>): Record<string, unknown> {
   const fields: Record<string, unknown> = {};
   if (args.enabled !== undefined) fields.enabled = args.enabled;
   if (args.headline !== undefined) Object.assign(fields, { headline: args.headline, typed: true });
+  Object.assign(fields, timingPatch(args.startMs, args.wholeClip, args.durationMs));
   if (args.subheadline !== undefined) fields.subheadline = args.subheadline;
   if (args.durationMs !== undefined) Object.assign(fields, { durationMs: args.durationMs, timeChosen: true });
   if (args.preset !== undefined) {
@@ -1187,7 +1263,8 @@ export async function setHeadlineHookTool(userId: string, args: ShapeArgs<typeof
   if (!held.ok) return held.failure;
 
   const updated = await updatePendingEditDraft(userId, held.root, (draft, state) => {
-    const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
+    if (!validHeadlineTiming(args)) return { ok: false, code: "invalid_input", message: "เวลาเริ่มต้องเป็นจำนวนเต็มตั้งแต่ 0 และ wholeClip ต้องเป็น true หรือ false" };
+    const totalDurationMs = titleClipMs(state.base.preview, draft, draft.tailHoldMs, Boolean(args.startMs || args.wholeClip));
     // A chosen title style brings the captions along: one clip has one look.
     if (args.preset !== undefined) draft.subtitleConfig.look = CURRENT_LOOK;
     const merged = {
@@ -1219,7 +1296,8 @@ export async function setBackgroundMusicTool(userId: string, args: ShapeArgs<typ
   const held = await resolveHeldRoot(userId, args.jobId);
   if (!held.ok) return held.failure;
 
-  if (args.trackId === undefined && args.volume === undefined && args.ducking === undefined) {
+  const editsMusic = args.trackId !== undefined || args.volume !== undefined || args.ducking !== undefined;
+  if (!editsMusic && args.voiceVolume === undefined) {
     const loaded = await loadState(userId, held.root);
     if (!loaded.ok) return loaded.failure;
     const tracks = await listBackgroundMusicTracks(userId);
@@ -1227,6 +1305,7 @@ export async function setBackgroundMusicTool(userId: string, args: ShapeArgs<typ
       ok: true,
       jobId: held.root.id,
       backgroundMusic: await backgroundMusicView(userId, loaded.state.draft, loaded.state.base.preview),
+      ...voiceView(loaded.state.draft, loaded.state.base.preview),
       tracks: tracks.map(({ trackId, title, kind, mood }) => ({ trackId, title, kind, mood })),
       draftRevision: loaded.state.revision,
       next: "ถาม user ว่าอยากได้เพลงไหน แล้วเรียก set_background_music(jobId, trackId, volume) — trackId \"none\" = ไม่ใส่เพลง; เลือกเพลงใหม่ระบบจะลดเสียงเพลงตอนมีเสียงพูดให้เอง (ducking:false เพื่อปิด)",
@@ -1251,6 +1330,12 @@ export async function setBackgroundMusicTool(userId: string, args: ShapeArgs<typ
   }
 
   const updated = await updatePendingEditDraft(userId, held.root, (draft, state) => {
+    if (args.voiceVolume !== undefined) {
+      if (!isVoiceVolume(args.voiceVolume)) return { ok: false, code: "invalid_input", message: "ความดังเสียงพูดต้องเป็นตัวเลข 0-2" };
+      if (!backgroundMusicVoiceFile(state.base.preview)) return { ok: false, code: "invalid_input", message: VOICE_UNAVAILABLE };
+      draft.voiceVolume = args.voiceVolume;
+    }
+    if (!editsMusic) return { ok: true, draft };
     const current = effectiveBackgroundMusic(draft, state.base.preview);
     const track = pickedTrack === undefined ? current.track : pickedTrack;
     // Ducking is on by default only for a NEW music picked here; otherwise it keeps its value.
@@ -1270,6 +1355,7 @@ export async function setBackgroundMusicTool(userId: string, args: ShapeArgs<typ
   return {
     ok: true,
     jobId: held.root.id,
+    ...voiceView(updated.state.draft, updated.state.base.preview),
     backgroundMusic: await backgroundMusicView(userId, updated.state.draft, updated.state.base.preview),
     draftRevision: updated.state.revision,
     next: NEXT_MORE_EDITS,
@@ -1328,7 +1414,7 @@ const NEXT_MEDIA = "ส่งลิงก์ https สาธารณะขอ�
 
 const ONE_SOURCE = editToolFailure(
   "invalid_input",
-  "ต้องส่งอย่างใดอย่างหนึ่งเท่านั้น: url หรือ uploadId หรือ source (\"original\" / \"hero-ai-image\" / \"motion-template\")",
+  "ต้องส่งอย่างใดอย่างหนึ่งเท่านั้น: splitAtMs หรือ remove=true หรือ url หรือ uploadId หรือ source (\"original\" / \"hero-ai-image\" / \"motion-template\")",
   `${NEXT_MEDIA} หรือ source "original" / "hero-ai-image" / "motion-template" (อย่างใดอย่างหนึ่ง)`,
 );
 const BAD_URL = editToolFailure(
@@ -1402,7 +1488,8 @@ function bgVideoAt(config: unknown, index: number): Record<string, unknown> | nu
 
 /** Opening presenter span of an auto-layout Cutaway Mode clip is the presenter's hook. */
 function presenterHookLocked(root: McpChainRow, preview: VideoJobPreviewData, index: number): boolean {
-  return isPresenterHookWindow(rootPreviewOf(root) ?? preview, parseRecord(root.inputJson)?.cutawayLayout, index);
+  return isPresenterHookWindow(rootPreviewOf(root) ?? preview, parseRecord(root.inputJson)?.cutawayLayout,
+    originalWindowIndex(bgVideoAt(preview.config, index), index));
 }
 
 function windowLockedFailure(root: McpChainRow, preview: VideoJobPreviewData): EditToolFailure {
@@ -1440,14 +1527,15 @@ function originalWindowEdit(
 ): { ok: true; edit: PendingEditWindowEdit | null } | { ok: false; failure: EditToolFailure } {
   if (base.id === root.id) return { ok: true, edit: null };
   const rootPreview = rootPreviewOf(root);
-  const rootWindow = rootPreview ? bgVideoAt(rootPreview.config, index) : null;
+  const original = originalWindowIndex(bgVideoAt(base.preview.config, index), index);
+  const rootWindow = rootPreview ? bgVideoAt(rootPreview.config, original) : null;
   if (!rootPreview || !rootWindow) return { ok: false, failure: ORIGINAL_UNAVAILABLE };
   const baseWindow = bgVideoAt(base.preview.config, index);
-  if (baseWindow && baseWindow.src === rootWindow.src && baseWindow.brollEnabled === rootWindow.brollEnabled) {
+  if (baseWindow && !baseWindow.movement && baseWindow.src === rootWindow.src && baseWindow.brollEnabled === rootWindow.brollEnabled) {
     return { ok: true, edit: null };
   }
   const rootSrc = typeof rootWindow.src === "string" && rootWindow.src ? rootWindow.src : null;
-  if (!(!rootWindow.src && rootWindow.brollEnabled === false) && !externalMediaPlan(rootPreview.config)?.slots[index]?.required && windowOwner(rootPreview, index) === "broll" && (!rootSrc || "error" in validateWindowEdits([{ index, src: rootSrc }]))) {
+  if (!(!rootWindow.src && rootWindow.brollEnabled === false) && !externalMediaPlan(rootPreview.config)?.slots[original]?.required && windowOwner(rootPreview, original) === "broll" && (!rootSrc || "error" in validateWindowEdits([{ index, src: rootSrc }]))) {
     return { ok: false, failure: ORIGINAL_UNAVAILABLE };
   }
   return { ok: true, edit: { index, src: rootSrc, replacementKind: "original" } };
@@ -1461,8 +1549,8 @@ function originalWindowEdit(
  */
 export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObject<typeof replaceBrollWindowInputShape>>) {
   if (invalidJobId(args.jobId)) return UNKNOWN_JOB;
-  const sources = [args.url, args.uploadId, args.source].filter((value) => value !== undefined).length;
-  if (sources !== 1) return ONE_SOURCE;
+  const sources = [args.url, args.uploadId, args.source, args.splitAtMs, args.remove].filter((value) => value !== undefined).length;
+  if (sources !== 1 || (args.remove !== undefined && args.remove !== true)) return ONE_SOURCE;
   if (
     args.source !== undefined
     && args.source !== "original"
@@ -1551,7 +1639,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
   const loaded = await loadState(user.id, root);
   if (!loaded.ok) return loaded.failure;
   const { base } = loaded.state;
-  const spans = previewWindowSpans(base.preview);
+  const spans = previewWindowSpans(base.preview, loaded.state.draft.windowEdits);
   const targetSpan = spans.find((span) => span.index === index);
   if (!targetSpan) return NO_WINDOW;
   const baseRow = await prisma.videoJob.findFirst({
@@ -1559,7 +1647,28 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
     select: { projectId: true, contentPreflightId: true, projectVisualContextJson: true },
   });
   if (!baseRow || !brollWindowEditEnabled(user, baseRow)) return WINDOW_EDIT_NOT_ENABLED;
-  if (presenterHookLocked(root, base.preview, index)) return windowLockedFailure(root, base.preview);
+  const { baseIndex } = targetSpan;
+  if (presenterHookLocked(root, base.preview, baseIndex)) return windowLockedFailure(root, base.preview);
+
+  if (args.splitAtMs !== undefined || args.remove) {
+    if (process.env.EDITOR_WINDOW_STRUCTURE === "0") return WINDOW_EDIT_NOT_ENABLED;
+    if (await linkedRerenderInFlight(user.id, root, loaded.state.projectId)) return STYLE_DURING_RERENDER;
+    const action = args.splitAtMs !== undefined ? { splitAtMs: args.splitAtMs } : { remove: true as const };
+    const updated = await updatePendingEditDraft(user.id, root, (draft, state) => {
+      if (state.revision !== loaded.state.revision || state.base.id !== base.id) return { ok: false, ...STALE_REVISION };
+      const next = changePictureStructure(mediaWindows(base.preview.config), draft.windowEdits,
+        { index, src: null, replacementKind: STYLE_ONLY_REPLACEMENT_KIND }, action);
+      if ("error" in next) return { ok: false, code: "invalid_input", message: next.error === LEGACY_PICTURE_GAP
+        ? "This clip has a one-frame gap. You can replace a picture in its existing window, but cannot split or remove windows."
+        : next.error };
+      draft.windowEdits = next;
+      return { ok: true, draft };
+    });
+    if (!updated.ok) return mapUpdateFailure(updated.code, updated.message, NEXT_WINDOWS);
+    return { ok: true, jobId: root.id, windowIndex: index, draftRevision: updated.state.revision,
+      ...(args.remove ? { removed: true } : { newWindowIndex: updated.state.draft.windowEdits.at(-1)!.index }),
+      next: "เรียก get_edit_state เพื่อดูช่วงภาพล่าสุด แล้วเรียก export_video เมื่อแก้ครบ" };
+  }
 
   let source: "url" | "upload" | "original" | "hero-ai-image" | "motion-template";
   let importId: string | null = null;
@@ -1586,12 +1695,12 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       .filter((c) => c.endMs > targetSpan.startMs && c.startMs < targetSpan.endMs)
       .map((c) => c.text)
       .join(" ")
-      .trim() || loaded.state.draft.captions[index]?.text || `B-roll scene ${index + 1}`;
+      .trim() || loaded.state.draft.captions[baseIndex]?.text || `B-roll scene ${baseIndex + 1}`;
     const genResult = await generateMcpBrollWindowHeroClip({
       user,
       sourceVideoJobId: base.id,
       rootJobId: root.id,
-      sceneIndex: index,
+      sceneIndex: baseIndex,
       durationSec: windowDurationSec,
       fallbackSceneText,
       treatment: treatmentPreset,
@@ -1607,7 +1716,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
     if (await linkedRerenderInFlight(user.id, root, loaded.state.projectId)) return ORIGINAL_DURING_RERENDER;
     const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
     const sceneText = inClipLook(base.preview, () => motionWindowCopy(spans, loaded.state.draft.captions, base.preview))[posIdx].text;
-    const baseWindow = bgVideoAt(base.preview.config, index);
+    const baseWindow = bgVideoAt(base.preview.config, baseIndex);
     const brandCi = directionForInsert(base.preview.config, null,
       loaded.state.draft.captions.map(c => c.text).join(" "), loaded.state.draft.subtitleConfig) ?? {
       primaryColor: loaded.state.draft.subtitleConfig.accentColor,
@@ -1678,6 +1787,8 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
   // Set inside the CAS mutation (a closure) when the failure is this tool's own copy.
   const refused: { failure: EditToolFailure | null } = { failure: null };
   const updated = await updatePendingEditDraft(user.id, root, (draft, state) => {
+    if (state.base.id !== base.id || !previewWindowSpans(state.base.preview, draft.windowEdits).some(s => s.index === index)
+      || (draft.windowEdits.find(e => e.index === index)?.splitFrom ?? index) !== baseIndex) return { ok: false, ...STALE_REVISION };
     let edit: PendingEditWindowEdit | null;
     if (importId) {
       edit = { index, src: null, importId, replacementKind: "upload" };
@@ -1697,12 +1808,12 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
         motionTemplate: plannedMotion,
       };
     } else {
-      const original = originalWindowEdit(root, state.base, index);
+      const original = originalWindowEdit(root, state.base, baseIndex);
       if (!original.ok) {
         refused.failure = original.failure;
         return { ok: false, code: original.failure.code, message: original.failure.message };
       }
-      edit = original.edit;
+      edit = original.edit && { ...original.edit, index };
     }
     // EP5 #11 / U3: a transition/fit set on this window (set_broll_style) survives a media change.
     const previous = draft.windowEdits.find((candidate) => candidate.index === index);
@@ -1723,7 +1834,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
     if (source === "url" && importId) await failMediaImport(importId, "canceled");
     return refused.failure ?? mapUpdateFailure(updated.code, updated.message, NEXT_WINDOWS);
   }
-  const slot = externalMediaPlan(rootPreviewOf(root)?.config)?.slots.find(s => s.index === index);
+  const slot = externalMediaPlan(rootPreviewOf(root)?.config)?.slots.find(s => s.index === originalWindowIndex(bgVideoAt(base.preview.config, baseIndex), baseIndex));
   let next: string;
   if (source === "original" && slot?.required) {
     next = `คืนภาพเดิมแล้ว ช่วง windowIndex ${index} จะว่างอีกครั้ง ต้องเติมสื่อใหม่ด้วย replace_broll_window (uploadId หรือ url แบบ HTTPS) แล้วตรวจ get_edit_state(jobId) ก่อนส่งออก`;
@@ -1768,8 +1879,8 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
 
 // ── set_broll_style (EP5 #11 hard cut, U3 fit, #4 punchZoom, #3 sfxMode) ────────────────────
 
-const NEXT_STYLE = "ส่ง transition (\"dissolve\" / \"cut\" / \"default\"), fit (\"cover\" / \"contain\"), punchZoom (true / false) และ/หรือ sfxMode (\"none\" / \"subtle\") — ดูค่าที่ใช้ได้ที่ allowed.brollWindowTransitions / allowed.brollFits / allowed.sfxModes ของ get_edit_state";
-const NO_STYLE = editToolFailure("invalid_input", "ต้องส่ง transition, fit, punchZoom หรือ sfxMode อย่างน้อยหนึ่งค่า", NEXT_STYLE);
+const NEXT_STYLE = "ส่ง movement (still / in / out / left / right / up ตาม windows[].allowedMovements), transition (\"dissolve\" / \"cut\" / \"default\"), fit (\"cover\" / \"contain\"), punchZoom (true / false) และ/หรือ sfxMode (\"none\" / \"subtle\") — ดูค่าที่ใช้ได้ที่ allowed.brollWindowTransitions / allowed.brollFits / allowed.sfxModes ของ get_edit_state";
+const NO_STYLE = editToolFailure("invalid_input", "ต้องส่ง transition, fit, movement, punchZoom หรือ sfxMode อย่างน้อยหนึ่งค่า", NEXT_STYLE);
 const BAD_TRANSITION = editToolFailure("invalid_input", "รูปแบบการเปลี่ยนฉาก b-roll ไม่ถูกต้อง", NEXT_STYLE);
 const BAD_FIT = editToolFailure("invalid_input", "รูปแบบการจัดภาพ b-roll ไม่ถูกต้อง", NEXT_STYLE);
 const BAD_PUNCH_ZOOM = editToolFailure("invalid_input", "ตั้งค่า punchZoom ต้องเป็น true หรือ false", NEXT_STYLE);
@@ -1800,8 +1911,11 @@ const SFX_MODE_PROJECT_LEVEL_ONLY = editToolFailure(
  */
 export async function setBrollStyleTool(user: User, args: ShapeArgs<typeof setBrollStyleInputShape>) {
   if (invalidJobId(args.jobId)) return UNKNOWN_JOB;
-  const { transition, fit, punchZoom, sfxMode } = args;
-  if (transition === undefined && fit === undefined && punchZoom === undefined && sfxMode === undefined) return NO_STYLE;
+  const { transition, fit, movement, punchZoom, sfxMode } = args;
+  if (movement !== undefined && (!isBrollMovement(movement) || fit === "contain" || args.windowIndex === undefined)) {
+    return editToolFailure("invalid_input", "ระบุช่วงและการขยับภาพที่ใช้ได้", "ดู windows[].allowedMovements ใน get_edit_state");
+  }
+  if (transition === undefined && fit === undefined && movement === undefined && punchZoom === undefined && sfxMode === undefined) return NO_STYLE;
   if (transition !== undefined && !isBrollTransitionEdit(transition)) return BAD_TRANSITION;
   if (fit !== undefined && !isBrollFit(fit)) return BAD_FIT;
   if (punchZoom !== undefined && typeof punchZoom !== "boolean") return BAD_PUNCH_ZOOM;
@@ -1821,7 +1935,7 @@ export async function setBrollStyleTool(user: User, args: ShapeArgs<typeof setBr
   const loaded = await loadState(user.id, root);
   if (!loaded.ok) return loaded.failure;
   const { base } = loaded.state;
-  if (!projectLevel && !previewWindowSpans(base.preview).some((span) => span.index === index)) return NO_WINDOW;
+  if (!projectLevel && !previewWindowSpans(base.preview, loaded.state.draft.windowEdits).some((span) => span.index === index)) return NO_WINDOW;
   const baseRow = await prisma.videoJob.findFirst({
     where: { id: base.id, userId: user.id },
     select: { projectId: true, contentPreflightId: true, projectVisualContextJson: true },
@@ -1850,11 +1964,11 @@ export async function setBrollStyleTool(user: User, args: ShapeArgs<typeof setBr
       }
       return { ok: true, draft };
     }
-    if (!previewWindowSpans(state.base.preview).some((span) => span.index === index)) {
+    if (!previewWindowSpans(state.base.preview, state.draft.windowEdits).some((span) => span.index === index)) {
       refused.failure = NO_WINDOW;
       return { ok: false, code: NO_WINDOW.code, message: NO_WINDOW.message };
     }
-    const baseWindow = bgVideoAt(state.base.preview.config, index);
+    const baseWindow = bgVideoAt(state.base.preview.config, draft.windowEdits.find(e => e.index === index)?.splitFrom ?? index);
     const previous = draft.windowEdits.find((candidate) => candidate.index === index);
     const next: PendingEditWindowEdit = previous
       ? { ...previous }
@@ -1867,10 +1981,12 @@ export async function setBrollStyleTool(user: User, args: ShapeArgs<typeof setBr
     if (fit !== undefined) {
       if (fit === effectiveBrollFit(baseWindow?.fit)) delete next.fit;
       else next.fit = fit;
+      if (fit === "contain") delete next.movement;
     }
     const others = draft.windowEdits.filter((candidate) => candidate.index !== index);
+    if (movement !== undefined) next.movement = movement;
     const emptyStyleOnly = next.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
-      && next.transition === undefined && next.fit === undefined;
+      && next.transition === undefined && next.fit === undefined && next.movement === undefined;
     draft.windowEdits = emptyStyleOnly ? others : [...others, next];
     if (draft.windowEdits.length > MAX_DRAFT_WINDOW_EDITS) {
       refused.failure = TOO_MANY_WINDOW_EDITS;
@@ -1923,7 +2039,7 @@ const inClipLook = <T>(preview: Pick<VideoJobPreviewData, "config">, plan: () =>
 function windowsChosenInBase(root: McpChainRow, preview: VideoJobPreviewData): Set<number> {
   const first = rootPreviewOf(root)?.config;
   return new Set(previewWindowSpans(preview).map(({ index }) => index).filter((index) => {
-    const now = bgVideoAt(preview.config, index), before = bgVideoAt(first, index);
+    const now = bgVideoAt(preview.config, index), before = bgVideoAt(first, originalWindowIndex(now, index));
     if (!before || typeof now?.src !== "string" || !now.src || now.brollEnabled === false) return false;
     // An export forgets which cards a style made. Only an insert from the catalog says it was picked.
     return now.src !== before.src
@@ -1945,7 +2061,7 @@ function applyMotionThemeAcrossDraftWindows(
   templateId?: string,
   style?: { styleSlug: string; palette: string[]; lockPalette: boolean; layouts: MotionTemplateId[] },
 ): number {
-  const spans = previewWindowSpans(preview);
+  const spans = previewWindowSpans(preview, draft.windowEdits);
   const rootInput = parseRecord(root.inputJson) ?? {};
   // The clip's genre comes from its title and script, as when it was made. A caption never changes it.
   const text = [rootInput.title, preview.fullText?.trim() || draft.captions.map(c => c.text).join(" ")].filter(Boolean).join(" ");
@@ -1974,9 +2090,9 @@ function applyMotionThemeAcrossDraftWindows(
   let plannedCount = 0;
   for (let posIdx = 0; posIdx < spans.length; posIdx += 1) {
     const span = spans[posIdx];
-    if (presenterHookLocked(root, preview, span.index)) continue;
     const prev = byIndex.get(span.index);
-    const kept = presenter.has(span.index) ? "presenter" : chosen.has(span.index) ? "chosen" : own[posIdx];
+    if (presenterHookLocked(root, preview, span.baseIndex)) continue;
+    const kept = presenter.has(span.index) ? "presenter" : chosen.has(span.baseIndex) ? "chosen" : own[posIdx];
     if (kept === "stays" || kept === "chosen" || kept === "presenter") {
       // Only a card from an earlier pass goes, never one picked by hand.
       if (prev?.appliedMotionStyle) {
@@ -1996,7 +2112,7 @@ function applyMotionThemeAcrossDraftWindows(
       .trim();
     if (!sceneText) continue;
     if (prev && prev.replacementKind !== STYLE_ONLY_REPLACEMENT_KIND && (style || prev.replacementKind !== "motion")) continue;
-    const baseWindow = bgVideoAt(preview.config, span.index);
+    const baseWindow = bgVideoAt(preview.config, span.baseIndex);
     const planned = kept ?? inClipLook(preview, () => planMotionSceneForWindow({
       themeId,
       windowIndex: posIdx,
@@ -2064,7 +2180,7 @@ export async function applyVideoTemplateTool(user: User, args: ShapeArgs<typeof 
 
   let motionWindowsPlanned = 0;
   const updated = await updatePendingEditDraft(user.id, root, (draft, state) => {
-    const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
+    const totalDurationMs = titleClipMs(state.base.preview, draft);
     const sourceText = draft.fullText?.trim()
       || draft.captions.map((c) => c.text).join(" ").trim();
     const resolved = resolveTemplatePostEdit({
@@ -2117,15 +2233,15 @@ export async function applyVideoTemplateTool(user: User, args: ShapeArgs<typeof 
       // Reset per-window transition overrides so the template's transition applies across all windows,
       // while preserving any media replacements and per-window fit.
       draft.windowEdits = draft.windowEdits.flatMap((edit) => {
-        const baseWindow = bgVideoAt(state.base.preview.config, edit.index);
+        const baseWindow = bgVideoAt(state.base.preview.config, edit.splitFrom ?? edit.index);
         const baseHasOwnTransition = isBrollTransition(baseWindow?.transition);
         const nextEdit: PendingEditWindowEdit = { ...edit };
         if (baseHasOwnTransition) nextEdit.transition = BROLL_TRANSITION_FOLLOW_DEFAULT;
         else delete nextEdit.transition;
         if (
-          nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
+          !hasStructure(nextEdit) && nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
           && nextEdit.transition === undefined
-          && nextEdit.fit === undefined
+          && nextEdit.fit === undefined && nextEdit.movement === undefined
         ) {
           return [];
         }
@@ -2279,15 +2395,15 @@ export async function applyStyleCommunityItemTool(
     let targetWindowIndex: number | undefined;
     if (recipe.insertKind === "motion_broll") {
       if (!canRerenderBroll) return WINDOW_EDIT_NOT_ENABLED;
-      const spans = previewWindowSpans(base.preview);
+      const spans = previewWindowSpans(base.preview, loaded.state.draft.windowEdits);
       if (args.windowIndex !== undefined) {
         if (!spans.some((span) => span.index === args.windowIndex)) return NO_WINDOW;
-        if (presenterHookLocked(root, base.preview, args.windowIndex)) {
+        if (presenterHookLocked(root, base.preview, loaded.state.draft.windowEdits.find(e => e.index === args.windowIndex)?.splitFrom ?? args.windowIndex)) {
           return windowLockedFailure(root, base.preview);
         }
         targetWindowIndex = args.windowIndex;
       } else {
-        const open = spans.filter((span) => !presenterHookLocked(root, base.preview, span.index));
+        const open = spans.filter((span) => !presenterHookLocked(root, base.preview, span.baseIndex));
         if (!open.length) return windowLockedFailure(root, base.preview);
         const free = firstCardWindow(base.preview, open, previewDurationMs(base.preview));
         // A bookend presenter covers the card. In an uploaded clip the card takes the speaker's place.
@@ -2301,11 +2417,11 @@ export async function applyStyleCommunityItemTool(
     }
 
     const updated = await updatePendingEditDraft(user.id, root, (draft, state) => {
-      const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
+      const totalDurationMs = titleClipMs(state.base.preview, draft);
       if (recipe.insertKind === "motion_broll" && targetWindowIndex !== undefined) {
         const previous = draft.windowEdits.find((candidate) => candidate.index === targetWindowIndex);
         const style = previous ? windowEditStyle(previous) : {};
-        const spans = previewWindowSpans(state.base.preview);
+        const spans = previewWindowSpans(state.base.preview, state.draft.windowEdits);
         const position = spans.findIndex(s => s.index === targetWindowIndex);
         const span = spans[position];
         if (!span) return { ok: false, code: "invalid_input", message: "ไม่พบช่วงที่เลือก กรุณาตรวจสอบช่วงอีกครั้ง" };
@@ -2436,7 +2552,7 @@ export async function applyStyleCommunityItemTool(
 
   let motionWindowsPlanned = 0;
   const updated = await updatePendingEditDraft(user.id, root, (draft, state) => {
-    const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
+    const totalDurationMs = titleClipMs(state.base.preview, draft);
     const sourceText = draft.fullText?.trim()
       || draft.captions.map((c) => c.text).join(" ").trim();
 
@@ -2509,7 +2625,7 @@ export async function applyStyleCommunityItemTool(
         draft.punchZoom = resolvedDefaults.punchZoom;
       }
       draft.windowEdits = draft.windowEdits.flatMap((edit) => {
-        const baseWindow = bgVideoAt(state.base.preview.config, edit.index);
+        const baseWindow = bgVideoAt(state.base.preview.config, edit.splitFrom ?? edit.index);
         const baseHasOwnTransition = isBrollTransition(baseWindow?.transition);
         // Returning to a footage style restores the underlying preview. Only
         // release generated cards from a previous pass, never hand-picked media.
@@ -2519,9 +2635,9 @@ export async function applyStyleCommunityItemTool(
         if (baseHasOwnTransition) nextEdit.transition = BROLL_TRANSITION_FOLLOW_DEFAULT;
         else delete nextEdit.transition;
         if (
-          nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
+          !hasStructure(nextEdit) && nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
           && nextEdit.transition === undefined
-          && nextEdit.fit === undefined
+          && nextEdit.fit === undefined && nextEdit.movement === undefined
         ) {
           return [];
         }
@@ -2647,6 +2763,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
     || args.headlineHookText !== undefined
     || args.headlineHookSubtext !== undefined
     || args.headlineHookPreset !== undefined
+    || args.headlineHookStartMs !== undefined || args.headlineHookWholeClip !== undefined
     || args.headlineHookDurationMs !== undefined;
 
   const hasExplicitBgmPatch =
@@ -2659,7 +2776,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
     args.brollWindowIndex !== undefined
     || args.sfxMode !== undefined
     || args.brollTransition !== undefined
-    || args.brollFit !== undefined
+    || args.brollFit !== undefined || args.brollMovement !== undefined
     || args.punchZoom !== undefined;
 
   const hasAnyEdit =
@@ -2672,7 +2789,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
     || hasSubtitlePatch
     || hasHeadlinePatch
     || hasExplicitBgmPatch
-    || args.tailHoldMs !== undefined
+    || args.tailHoldMs !== undefined || args.voiceVolume !== undefined
     || hasBrollPatch;
 
   if (!hasAnyEdit) {
@@ -2864,6 +2981,13 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
     );
   }
 
+  if (!validHeadlineTiming({ startMs: args.headlineHookStartMs, wholeClip: args.headlineHookWholeClip })) {
+    return editToolFailure("invalid_input", "เวลาเริ่มต้องเป็นจำนวนเต็มตั้งแต่ 0 และ headlineHookWholeClip ต้องเป็น true หรือ false", NEXT_BATCH);
+  }
+  if (args.voiceVolume !== undefined && !isVoiceVolume(args.voiceVolume)) {
+    return editToolFailure("invalid_input", "ความดังเสียงพูดต้องเป็นตัวเลข 0-2", NEXT_BATCH);
+  }
+
   // 5. Background music & tailHoldMs validation
   if (args.disableBgm !== undefined && typeof args.disableBgm !== "boolean") {
     return editToolFailure("invalid_input", "disableBgm ต้องเป็น true หรือ false", NEXT_BATCH);
@@ -2922,12 +3046,15 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
   if (args.punchZoom !== undefined && typeof args.punchZoom !== "boolean") return BAD_PUNCH_ZOOM;
 
   const windowIdx = args.brollWindowIndex;
+  if (args.brollMovement !== undefined && (!isBrollMovement(args.brollMovement) || args.brollFit === "contain" || windowIdx === undefined)) {
+    return editToolFailure("invalid_input", "ระบุช่วงและการขยับภาพที่ใช้ได้", NEXT_STYLE);
+  }
   if (windowIdx !== undefined) {
     if (typeof windowIdx !== "number" || !Number.isInteger(windowIdx) || windowIdx < 0) return NO_WINDOW;
-    if (args.brollTransition === undefined && args.brollFit === undefined) {
+    if (args.brollTransition === undefined && args.brollFit === undefined && args.brollMovement === undefined) {
       return editToolFailure(
         "invalid_input",
-        "เมื่อระบุ brollWindowIndex ต้องส่ง brollTransition หรือ brollFit อย่างน้อยหนึ่งค่า",
+        "เมื่อระบุ brollWindowIndex ต้องส่ง brollTransition, brollMovement หรือ brollFit อย่างน้อยหนึ่งค่า",
         NEXT_STYLE,
       );
     }
@@ -2946,7 +3073,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
   if (!loaded.ok) return loaded.failure;
   const { base } = loaded.state;
 
-  if (windowIdx !== undefined && !previewWindowSpans(base.preview).some((span) => span.index === windowIdx)) {
+  if (windowIdx !== undefined && !previewWindowSpans(base.preview, loaded.state.draft.windowEdits).some((span) => span.index === windowIdx)) {
     return NO_WINDOW;
   }
 
@@ -2959,7 +3086,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
     windowIdx !== undefined
     || args.motionThemeId !== undefined
     || args.brollTransition !== undefined
-    || args.brollFit !== undefined
+    || args.brollFit !== undefined || args.brollMovement !== undefined
     || args.punchZoom !== undefined;
   if (needsBrollGate && !canRerenderBroll) return WINDOW_EDIT_NOT_ENABLED;
 
@@ -3036,7 +3163,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
 
     // (a) Template base recipe
     if (pack) {
-      const totalDurationMs = draftDurationMs(state.base.preview, nextDraft.captions);
+      const totalDurationMs = titleClipMs(state.base.preview, nextDraft, args.tailHoldMs);
       const sourceText = nextDraft.fullText?.trim()
         || nextDraft.captions.map((c) => c.text).join(" ").trim();
       const resolved = resolveTemplatePostEdit({
@@ -3080,15 +3207,15 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
           nextDraft.punchZoom = pack.punchZoom;
         }
         nextDraft.windowEdits = nextDraft.windowEdits.flatMap((edit) => {
-          const baseWindow = bgVideoAt(state.base.preview.config, edit.index);
+          const baseWindow = bgVideoAt(state.base.preview.config, edit.splitFrom ?? edit.index);
           const baseHasOwnTransition = isBrollTransition(baseWindow?.transition);
           const nextEdit: PendingEditWindowEdit = { ...edit };
           if (baseHasOwnTransition) nextEdit.transition = BROLL_TRANSITION_FOLLOW_DEFAULT;
           else delete nextEdit.transition;
           if (
-            nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
+            !hasStructure(nextEdit) && nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
             && nextEdit.transition === undefined
-            && nextEdit.fit === undefined
+            && nextEdit.fit === undefined && nextEdit.movement === undefined
           ) {
             return [];
           }
@@ -3213,8 +3340,8 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
 
     // (e) Headline hook overrides
     if (hasHeadlinePatch) {
-      const totalDurationMs = draftDurationMs(state.base.preview, nextDraft.captions);
-      const patch: Record<string, unknown> = {};
+      const totalDurationMs = titleClipMs(state.base.preview, nextDraft, args.tailHoldMs, Boolean(args.headlineHookStartMs || args.headlineHookWholeClip));
+      const patch: Record<string, unknown> = timingPatch(args.headlineHookStartMs, args.headlineHookWholeClip, args.headlineHookDurationMs);
       if (args.headlineHookEnabled !== undefined) patch.enabled = args.headlineHookEnabled;
       if (args.headlineHookText !== undefined) {
         Object.assign(patch, { headline: args.headlineHookText, typed: true });
@@ -3247,6 +3374,11 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
       ops.push("headline_hook");
     }
 
+    if (args.voiceVolume !== undefined) {
+      if (!backgroundMusicVoiceFile(state.base.preview)) return { ok: false, code: "invalid_input", message: VOICE_UNAVAILABLE };
+      nextDraft.voiceVolume = args.voiceVolume;
+      ops.push("voice_volume");
+    }
     // (f) Explicit background music overrides
     if (hasExplicitBgmPatch) {
       const current = effectiveBackgroundMusic(nextDraft, state.base.preview);
@@ -3298,11 +3430,11 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
         ops.push(`broll_transition:${args.brollTransition}`);
       }
     } else {
-      if (!previewWindowSpans(state.base.preview).some((span) => span.index === windowIdx)) {
+      if (!previewWindowSpans(state.base.preview, state.draft.windowEdits).some((span) => span.index === windowIdx)) {
         refused.failure = NO_WINDOW;
         return { ok: false, code: NO_WINDOW.code, message: NO_WINDOW.message };
       }
-      const baseWindow = bgVideoAt(state.base.preview.config, windowIdx);
+      const baseWindow = bgVideoAt(state.base.preview.config, nextDraft.windowEdits.find(e => e.index === windowIdx)?.splitFrom ?? windowIdx);
       const previous = nextDraft.windowEdits.find((candidate) => candidate.index === windowIdx);
       const nextWindowEdit: PendingEditWindowEdit = previous
         ? { ...previous }
@@ -3317,11 +3449,13 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
       if (args.brollFit !== undefined) {
         if (args.brollFit === effectiveBrollFit(baseWindow?.fit)) delete nextWindowEdit.fit;
         else nextWindowEdit.fit = args.brollFit;
+        if (args.brollFit === "contain") delete nextWindowEdit.movement;
       }
+      if (args.brollMovement !== undefined) nextWindowEdit.movement = args.brollMovement;
       const others = nextDraft.windowEdits.filter((candidate) => candidate.index !== windowIdx);
       const emptyStyleOnly = nextWindowEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
         && nextWindowEdit.transition === undefined
-        && nextWindowEdit.fit === undefined;
+        && nextWindowEdit.fit === undefined && nextWindowEdit.movement === undefined;
       nextDraft.windowEdits = emptyStyleOnly ? others : [...others, nextWindowEdit];
       if (nextDraft.windowEdits.length > MAX_DRAFT_WINDOW_EDITS) {
         refused.failure = TOO_MANY_WINDOW_EDITS;
@@ -3368,6 +3502,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
         }
       : {}),
     headlineHook: finalDraft.headlineHook ?? null,
+    ...voiceView(finalDraft, updatedBase.preview),
     backgroundMusic: await backgroundMusicView(user.id, finalDraft, updatedBase.preview),
     tailHoldMs: finalDraft.tailHoldMs,
     sfxMode: draftProjectSfxMode(finalDraft, updatedBase),
@@ -3513,7 +3648,7 @@ async function rerenderEditsFor(
   }
   if (pending.length > 0) return { ok: false, failure: importsPendingFailure(pending) };
 
-  const media = resolvePendingWindowMedia(rootPreviewOf(root), ordered, byId);
+  const media = resolvePendingWindowMedia(rootPreviewOf(root), ordered, byId, state.base.preview.config);
   const invalid = media.find(p => p.status === "failed");
   if (invalid) return { ok: false, failure: importFailedFailure(invalid.index, invalid.error ?? "import_missing") };
   const edits = media.flatMap(p => p.edit ? [p.edit] : []);
@@ -3623,6 +3758,7 @@ async function exportWithWindowEdits(user: User, root: McpChainRow, initial: Pen
       user,
       sourceJobId: state.base.id,
       windowEdits: checked,
+      expectedPendingRevision: state.revision,
       ...(state.draft.brollTransition ? { brollTransition: state.draft.brollTransition } : {}),
       ...(typeof state.draft.punchZoom === "boolean" ? { punchZoom: state.draft.punchZoom } : {}),
       idempotencyKey,
@@ -3751,6 +3887,7 @@ export async function exportVideoTool(
       rootJobId: root.id,
       pendingEditRevision: state.revision,
       ...(state.draft.backgroundMusic ? { backgroundMusic: state.draft.backgroundMusic } : {}),
+      ...(state.draft.voiceVolume !== undefined ? { voiceVolume: state.draft.voiceVolume } : {}),
     });
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;
@@ -3882,7 +4019,7 @@ export function registerEditTools(server: McpServer, principal: GatingPrincipal,
     "set_headline_hook",
     {
       title: "Set headline hook",
-      description: "ตั้ง/ปรับพาดหัว (headline hook) ที่ค้างอยู่บนวิดีโอช่วงต้น ส่งเฉพาะฟิลด์ที่จะเปลี่ยน ฟิลด์ที่เว้นว่างคงค่าเดิม — ต้องส่ง enabled:true ด้วยถ้าต้องการให้พาดหัวแสดงจริง. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ.",
+      description: "ตั้ง/ปรับพาดหัว (headline hook) เลือกเวลาเริ่มหรือแสดงทั้งคลิปได้ ส่งเฉพาะฟิลด์ที่จะเปลี่ยน ฟิลด์ที่เว้นว่างคงค่าเดิม — ต้องส่ง enabled:true ด้วยถ้าต้องการให้พาดหัวแสดงจริง. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ.",
       inputSchema: setHeadlineHookInputShape,
     },
     async (args, extra) =>
@@ -3895,7 +4032,7 @@ export function registerEditTools(server: McpServer, principal: GatingPrincipal,
     "set_background_music",
     {
       title: "Set background music",
-      description: "เปลี่ยนเพลงประกอบ (BGM) และความดังของวิดีโอ exportMode \"hold\" หลังสร้างแล้ว โดยไม่ต้องสร้างใหม่. เรียกด้วย jobId อย่างเดียว = ดูรายการเพลง (tracks) + เพลงปัจจุบัน ไม่แก้อะไร. ส่ง trackId (จาก tracks หรือ \"none\" = ไม่ใส่เพลง) และ/หรือ volume 0-100 เพื่อแก้. เลือกเพลงใหม่ = ระบบลดเสียงเพลงตอนมีเสียงพูดให้อัตโนมัติ (ducking) ปิดได้ด้วย ducking:false. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ (ไม่ตัดโควต้าเพิ่ม).",
+      description: "เปลี่ยนเพลงประกอบ (BGM) และความดังของวิดีโอ exportMode \"hold\" หลังสร้างแล้ว โดยไม่ต้องสร้างใหม่. เรียกด้วย jobId อย่างเดียว = ดูรายการเพลง (tracks) + เพลงปัจจุบัน ไม่แก้อะไร. ส่ง trackId (จาก tracks หรือ \"none\" = ไม่ใส่เพลง) และ/หรือ volume 0-100 เพื่อแก้ ปรับเสียงพูดแยกด้วย voiceVolume 0-2. เลือกเพลงใหม่ = ระบบลดเสียงเพลงตอนมีเสียงพูดให้อัตโนมัติ (ducking) ปิดได้ด้วย ducking:false. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ (ไม่ตัดโควต้าเพิ่ม).",
       inputSchema: setBackgroundMusicInputShape,
     },
     async (args, extra) =>
@@ -3934,7 +4071,7 @@ export function registerEditTools(server: McpServer, principal: GatingPrincipal,
     "replace_broll_window",
     {
       title: "Replace B-roll window",
-      description: "เปลี่ยนภาพของช่วง B-roll 1 ช่วง (windowIndex จาก get_edit_state.windows — ตำแหน่งในช่วง ไม่ใช่เวลา) ในดราฟต์ของวิดีโอ exportMode \"hold\" — ส่งอย่างใดอย่างหนึ่ง: url (ลิงก์ https สาธารณะของรูป/วิดีโอ ระบบดาวน์โหลดเอง), uploadId (จาก create_upload_url ต้อง PUT ไฟล์เสร็จก่อน) หรือ source \"original\" (คืนภาพเดิม). เสียงในไฟล์ถูกปิดเสมอ (ใช้เสียงพากย์เดิม). ไฟล์นำเข้าแบบเบื้องหลัง — ดูความคืบหน้าที่ get_edit_state.windows[].importStatus. ถ้าไฟล์ที่ส่งสั้นกว่าช่วงนั้น ช่วงถัดไปอาจถูกดึงมาเติมก่อนเวลาของมันเอง — เรียก get_edit_state อีกครั้งแล้วดู windows[].renderedStartMs/renderedEndMs เพื่อดูผลจริงก่อนแก้ช่วงถัดไป. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ (ไม่ตัดโควต้าเพิ่ม).",
+      description: "แยกภาพด้วย splitAtMs หรือลบภาพด้วย remove=true โดยใช้ windowIndex จาก get_edit_state ส่งเพียงคำสั่งเดียว หรือเปลี่ยนภาพของช่วง B-roll 1 ช่วง (windowIndex จาก get_edit_state.windows — ตำแหน่งในช่วง ไม่ใช่เวลา) ในดราฟต์ของวิดีโอ exportMode \"hold\" — ส่งอย่างใดอย่างหนึ่ง: url (ลิงก์ https สาธารณะของรูป/วิดีโอ ระบบดาวน์โหลดเอง), uploadId (จาก create_upload_url ต้อง PUT ไฟล์เสร็จก่อน) หรือ source \"original\" (คืนภาพเดิม). เสียงในไฟล์ถูกปิดเสมอ (ใช้เสียงพากย์เดิม). ไฟล์นำเข้าแบบเบื้องหลัง — ดูความคืบหน้าที่ get_edit_state.windows[].importStatus. ถ้าไฟล์ที่ส่งสั้นกว่าช่วงนั้น ช่วงถัดไปอาจถูกดึงมาเติมก่อนเวลาของมันเอง — เรียก get_edit_state อีกครั้งแล้วดู windows[].renderedStartMs/renderedEndMs เพื่อดูผลจริงก่อนแก้ช่วงถัดไป. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ (ไม่ตัดโควต้าเพิ่ม).",
       inputSchema: replaceBrollWindowInputShape,
     },
     async (args, extra) =>
@@ -3947,7 +4084,7 @@ export function registerEditTools(server: McpServer, principal: GatingPrincipal,
     "set_broll_style",
     {
       title: "Set B-roll style",
-      description: "ตั้งรูปแบบของช่วง B-roll โดยไม่เปลี่ยนภาพ ในดราฟต์ของวิดีโอ exportMode \"hold\": transition = ตอนจบของช่วง (\"dissolve\" ละลายเข้าช่วงถัดไป ค่าเดิม / \"cut\" ตัดชน / \"default\" ตามค่าหลักของคลิป), fit = การจัดภาพ (\"cover\" เต็มจอครอปขอบ ค่าเดิม / \"contain\" เห็นภาพครบ ขอบเป็นภาพเดียวกันแบบเบลอและมืด). ส่ง windowIndex เพื่อตั้งทีละช่วง หรือไม่ส่ง windowIndex แล้วส่ง transition \"dissolve\"/\"cut\" เพื่อตั้งค่าหลักของทั้งคลิป (ช่วงที่ตั้งเองแล้วไม่เปลี่ยน). ค่าที่ตั้งยังอยู่แม้เปลี่ยนภาพด้วย replace_broll_window. ดูค่าปัจจุบันที่ get_edit_state.windows[].transition/fit และ brollTransition. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ (ไม่ตัดโควต้าเพิ่ม).",
+      description: "ตั้งรูปแบบของช่วง B-roll โดยไม่เปลี่ยนภาพ ในดราฟต์ของวิดีโอ exportMode \"hold\": transition = ตอนจบของช่วง (\"dissolve\" ละลายเข้าช่วงถัดไป ค่าเดิม / \"cut\" ตัดชน / \"default\" ตามค่าหลักของคลิป), fit = การจัดภาพ (\"cover\" เต็มจอครอปขอบ ค่าเดิม / \"contain\" เห็นภาพครบ ขอบเป็นภาพเดียวกันแบบเบลอและมืด). ส่ง windowIndex เพื่อตั้งทีละช่วง หรือไม่ส่ง windowIndex แล้วส่ง transition \"dissolve\"/\"cut\" เพื่อตั้งค่าหลักของทั้งคลิป (ช่วงที่ตั้งเองแล้วไม่เปลี่ยน). transition และ fit อยู่ต่อเมื่อเปลี่ยนภาพ ส่วน movement (still / in / out / left / right / up) ต้องเลือกใหม่จาก windows[].allowedMovements. ดูค่าปัจจุบันที่ get_edit_state.windows[].transition/fit และ brollTransition. ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ (ไม่ตัดโควต้าเพิ่ม).",
       inputSchema: setBrollStyleInputShape,
     },
     async (args, extra) =>

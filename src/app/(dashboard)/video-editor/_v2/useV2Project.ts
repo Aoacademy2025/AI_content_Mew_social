@@ -73,12 +73,12 @@ import {
 } from "@/lib/editor-style-preset-contract";
 import {
   headlineHookDraftFragment,
-  normalizeHeadlineHook,
+  savedHeadlineHook,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
 import type { HeyGenAvatarEngine } from "@/lib/heygen-avatar-engine";
 import {
-  backgroundMusicTrackFilename,
+  backgroundMusicTrackFilename, isVoiceVolume,
   normalizeBackgroundMusicEdit,
   type BackgroundMusicEdit,
 } from "@/lib/background-music";
@@ -123,6 +123,7 @@ interface V2Draft {
   /** EP5 U7: music changed in the Post phase (or by the MCP agent's export). Absent = the
    *  rendered video's own music. Shared key with the MCP Pending Edit Draft seed. */
   backgroundMusic?: BackgroundMusicEdit;
+  voiceVolume?: number;
   /** EP5 Wave 1 (#17, #1, #4): optional TTS speaking speed (0.85..1.25, absent = 1.0),
    *  upload presenter silence-tightening preset, and presenter auto punch-in zoom. */
   ttsSpeed?: number;
@@ -891,8 +892,15 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     markUserDraftMutation,
   );
   const [headlineHook, setHeadlineHook, setHeadlineHookRaw] = useUserDraftState<HeadlineHookConfig | undefined>(
-    normalizeHeadlineHook(d.headlineHook) ?? undefined,
+    savedHeadlineHook(d.headlineHook) ?? undefined,
     "headlineHook",
+    effectiveDraftRef,
+    canAcceptUserMutation,
+    markUserDraftMutation,
+  );
+  const [voiceVolume, setVoiceVolume, setVoiceVolumeRaw] = useUserDraftState<number | undefined>(
+    undefined, // The saved draft is applied after mount, including an explicit mute.
+    "voiceVolume",
     effectiveDraftRef,
     canAcceptUserMutation,
     markUserDraftMutation,
@@ -1210,6 +1218,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
       layerVisibility,
       ...headlineHookDraftFragment(headlineHook),
       ...(backgroundMusic ? { backgroundMusic } : {}),
+      ...(isVoiceVolume(voiceVolume) ? { voiceVolume } : {}),
       ...(ttsSpeedState !== undefined ? { ttsSpeed: ttsSpeedState } : {}),
       ...(tightenState ? { tighten: true } : {}),
       ...(punchZoomState ? { punchZoom: true } : {}),
@@ -1314,8 +1323,9 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     setLogoOverlayRaw(normalizeLogoOverlayConfig(next.logoOverlay) ?? undefined);
     setBrandSubtitleDefaultRaw(normalizeSubtitleStylePresetConfig(next.brandSubtitleDefault) ?? undefined);
     setLayerVisibilityRaw(normalizeEditorLayerVisibility(next.layerVisibility));
-    setHeadlineHookRaw(normalizeHeadlineHook(next.headlineHook) ?? undefined);
+    setHeadlineHookRaw(savedHeadlineHook(next.headlineHook) ?? undefined);
     setBackgroundMusicRaw(normalizeBackgroundMusicEdit(next.backgroundMusic) ?? undefined);
+    setVoiceVolumeRaw(isVoiceVolume(next.voiceVolume) ? next.voiceVolume : undefined);
     setTtsSpeedRaw(
       typeof next.ttsSpeed === "number" && Number.isFinite(next.ttsSpeed) && next.ttsSpeed >= 0.85 && next.ttsSpeed <= 1.25 && next.ttsSpeed !== 1
         ? Math.round(next.ttsSpeed * 1000) / 1000
@@ -2033,6 +2043,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     setLayerVisibilityRaw(normalizeEditorLayerVisibility(nextDraft.layerVisibility));
     setHeadlineHookRaw(undefined);
     setBackgroundMusicRaw(undefined);
+    setVoiceVolumeRaw(undefined);
     setTemplateIdRaw(undefined);
     setSfxModeRaw(undefined);
     setBrollTransitionRaw(undefined);
@@ -2054,7 +2065,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
       isCurrent: isCurrentReset,
       signal: resetController.signal,
     });
-  }, [createServerProject, invalidateAutosaveLineage, invalidateLocalChoiceRequest, projectId, recommendedAutoMixDefault, saveRevision, setProjectInitialization, setRecoveryState, setScriptTargetDurationSecRaw]);
+  }, [createServerProject, invalidateAutosaveLineage, invalidateLocalChoiceRequest, projectId, recommendedAutoMixDefault, saveRevision, setProjectInitialization, setRecoveryState, setScriptTargetDurationSecRaw, setVoiceVolumeRaw]);
 
   useEffect(() => {
     let alive = true;
@@ -3078,7 +3089,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     }, 1000);
     return () => { clearTimeout(t); };
   }, [mode, projectTitle, script, scriptTargetDurationSec, clipUrl, clipDurationSec, brollSource, voiceEngine, geminiVoiceName, geminiVoiceStyle, voiceId, omniVoiceId, musicTrack, musicTrackKind, bgmVolume, useAvatar, avatarId, avatarEngine,
-      targetClipCount, avatarMode, avatarIntroSecs, avatarTailSecs, kieModel, autoMixProviders, mixPreset, brollRegionPreference, brollVisualStyle, logoOverlay, brandSubtitleDefault, layerVisibility, headlineHook, backgroundMusic, ttsSpeedState, tightenState, punchZoomState, clipUrlsState, clipNamesState, presenterFitState, templateIdState, sfxModeState, brollTransitionState, motionThemeIdState, motionMascotState, styleCommunityWindowOverridesState, storyDirectorBriefState, storyBgVideosState, storyOverlaysState, storyVoiceModeState, storyModelTierState, storyMomentCaptionsState, dualTikTokExportState, autoExportAfterPreviewState, projectId, projectReady,
+      targetClipCount, avatarMode, avatarIntroSecs, avatarTailSecs, kieModel, autoMixProviders, mixPreset, brollRegionPreference, brollVisualStyle, logoOverlay, brandSubtitleDefault, layerVisibility, headlineHook, backgroundMusic, voiceVolume, ttsSpeedState, tightenState, punchZoomState, clipUrlsState, clipNamesState, presenterFitState, templateIdState, sfxModeState, brollTransitionState, motionThemeIdState, motionMascotState, styleCommunityWindowOverridesState, storyDirectorBriefState, storyBgVideosState, storyOverlaysState, storyVoiceModeState, storyModelTierState, storyMomentCaptionsState, dualTikTokExportState, autoExportAfterPreviewState, projectId, projectReady,
       activeJobId, acknowledgeAutosaveCandidate, keepsTrying, materializeAutosaveConflict, ownsAutosaveLineage, setRecoveryState, saveRevision]);
 
   // ข้อมูลอวตาร (ชื่อ + thumbnail) เมื่อมี avatarId — debounce กันยิง HeyGen ทุก keystroke
@@ -3165,6 +3176,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     layerVisibility, setLayerVisibility,
     headlineHook, setHeadlineHook,
     backgroundMusic, setBackgroundMusic,
+    voiceVolume, setVoiceVolume,
     ttsSpeed, setTtsSpeed,
     tighten, setTighten,
     punchZoom, setPunchZoom,

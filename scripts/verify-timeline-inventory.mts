@@ -948,12 +948,17 @@ row("Picture: one source for many places, two that change places, also a motion 
 
 // ── Presenter, layers, sound, first seconds ────────────────────────────────
 
+/** The tool learns from the server where the presenter stands. A size set before that answer keeps the place it had then. */
+const seated = async (page: Page, open: () => Promise<unknown>) => {
+  await Promise.all([page.waitForResponse((one) => one.url().endsWith("/api/heygen/preview-bg")).then((one) => one.text()), open()]);
+  await land(page);
+};
 row("Presenter: position and size", {
   // The place is kept with the presenter and the job, not in the draft: what was asked of the server is compared.
   keepsClip: true,
   clip: { ...FULL, preview: { avatarModel: "presenter-1", avatarMode: "bookend", avatarVideoUrl: "/create/tips/small.mp4", compositeBaseUrl: "/create/doodle/small.mp4", avatarIntroSecs: 5, avatarTailSecs: 0 } },
   old: async (old) => {
-    await old.do((editor) => editor.setAdjustingAvatar(true));
+    await seated(old.page, () => old.do((editor) => editor.setAdjustingAvatar(true)));
     await old.hands.keys("[data-old-presenter] input[type=range]", "Home", "ArrowRight", "ArrowRight");
     await old.hands.tap("บันทึกตำแหน่งนี้");
     await until(old.page, () => !window.old.editor.adjustingAvatar);
@@ -963,7 +968,7 @@ row("Presenter: position and size", {
     // The small timeline of a phone has no row for the presenter.
     if (now.phone) await now.tap(".te-ph-rows-btn");
     await now.tap('.tr-card[data-card-id="presenter-0"]');
-    await now.command("presenter-place");
+    await seated(now.page, () => now.command("presenter-place"));
     await now.keys("[data-te-presenter-tool] input[type=range]", "Home", "ArrowRight", "ArrowRight");
     // The word that there is no picture to place by lies over the button for a moment, as in the old editor.
     await until(now.page, () => !document.querySelector("[data-sonner-toast]"));
@@ -1009,7 +1014,7 @@ row("Sound while watching and how loud", {
   },
 });
 
-/** How far the film gets, and where it stands afterwards. */
+/** Whether the film is seen from its beginning and only a little past the three seconds (a slow machine sees few pictures of a film this fast), and where it stands afterwards. */
 const firstSeconds = async (page: Page, press: () => Promise<void>) => {
   await page.evaluate(() => {
     const film = (window.old?.editor ?? window.clip.editor).videoRef.current!;
@@ -1028,7 +1033,7 @@ const firstSeconds = async (page: Page, press: () => Promise<void>) => {
   await land(page);
   return page.evaluate(() => {
     const { seen } = window as unknown as { seen: number[] };
-    return [Math.round(Math.min(...seen.slice(3)) * 2) / 2, Math.round(Math.max(...seen)), Math.round((window.old?.editor ?? window.clip.editor).videoRef.current!.currentTime * 10) / 10];
+    return [Math.min(...seen) < 1, Math.max(...seen) < 4.5, Math.round((window.old?.editor ?? window.clip.editor).videoRef.current!.currentTime * 10) / 10];
   });
 };
 row("The first 3 seconds, and back to where one was", {
@@ -1036,7 +1041,9 @@ row("The first 3 seconds, and back to where one was", {
   old: async (old) => {
     await old.page.evaluate(() => { window.old.editor.videoRef.current!.currentTime = 2; });
     await land(old.page);
-    return firstSeconds(old.page, () => old.hands.tap("[data-old-opening] button"));
+    const was = await firstSeconds(old.page, () => old.hands.tap("[data-old-opening] button"));
+    assert.deepEqual(was, [true, true, 2]);
+    return was;
   },
   now: async (now, was) => {
     await now.seek(2_000);

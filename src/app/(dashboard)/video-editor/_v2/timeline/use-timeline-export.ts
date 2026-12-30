@@ -91,15 +91,17 @@ function readOrder(s: Session, jobId: string): string | null {
 
 function useFileInputs({ session, model }: TimelineExportInput) {
   const { work, baseUrl } = session.editor ?? {};
-  const { windows } = session;
+  // With its time: when it starts, how long it stays, the whole clip.
   const headline = model.headline.value;
   const music = model.music.value;
+  const voice = session.editor?.voiceVolume?.value;
   const transition = model.picture.transitionDefault.value;
   return useMemo(() => work && baseUrl ? {
     baseUrl, words: work.words, look: work.cfg, layers: work.layers, tail: work.tailHoldMs,
-    headline, logo: work.logo, music, transition,
-    pictures: windows.filter(w => w.edit).map(w => [w.index, w.edit]),
-  } : null, [baseUrl, work, windows, headline, music, transition]);
+    headline, logo: work.logo, music, voice, transition,
+    // What waits, not the windows on the time line: one that was taken away is not among those any more.
+    pictures: [...work.windows].sort(([left], [right]) => left - right),
+  } : null, [baseUrl, work, headline, music, voice, transition]);
 }
 
 type FileInputs = ReturnType<typeof useFileInputs>;

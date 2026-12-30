@@ -145,6 +145,8 @@ export function MiddleBar({ model, layout }: MiddleBarProps) {
                     type="button"
                     className={cn("te-cmd", will && "te-cmd-will")}
                     data-te-command={command.id}
+                    aria-label={command.name}
+                    title={command.name}
                     data-te-will={will ? "" : undefined}
                     aria-disabled={!command.available || undefined}
                     {...pointsAt(model, command.id)}

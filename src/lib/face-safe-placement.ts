@@ -11,6 +11,7 @@
  * Web Editor (`video-editor/_v2`), and MCP (`analyze_footage_pack`, `story-director`).
  */
 
+import { headlineStartFrame } from "./headline-hook";
 import type { StoryOverlayItem } from "./story-overlays";
 
 export interface FaceBox {
@@ -327,6 +328,7 @@ export function resolveFaceSafeStickerPosition(input: {
 export function coordinateStoryOverlays(
   overlays: readonly StoryOverlayItem[],
   headlineHookEndMs = 0,
+  headlineStartMs = 0,
 ): StoryOverlayItem[] {
   if (!overlays.length) return [];
   const heroCards = overlays.filter((o) => o.kind === "hero-freeze-card");
@@ -341,7 +343,7 @@ export function coordinateStoryOverlays(
     let endMs = item.endMs;
 
     if (item.kind === "chapter-pill") {
-      if (headlineHookEndMs > 0 && startMs < headlineHookEndMs) {
+      if (headlineHookEndMs > 0 && startMs < headlineHookEndMs && endMs > headlineStartMs) {
         startMs = headlineHookEndMs + 60;
       }
       for (const hero of heroCards) {
@@ -395,8 +397,8 @@ export const HEADLINE_SUBTITLE_COLLISION_PERCENT = 28;
 const HEADLINE_TOP_PERCENT = 18;
 
 /** Whether subtitles at this height wait for the headline to go. One rule for the file and for every preview of it. */
-export function subtitleWaitsForHeadline(subtitleTopPercent: number, headline: { topPercent?: number } | null | undefined): boolean {
-  return Math.abs(subtitleTopPercent - (headline?.topPercent ?? HEADLINE_TOP_PERCENT)) < HEADLINE_SUBTITLE_COLLISION_PERCENT;
+export function subtitleWaitsForHeadline(subtitleTopPercent: number, headline: { topPercent?: number; wholeClip?: boolean } | null | undefined): boolean {
+  return !headline?.wholeClip && Math.abs(subtitleTopPercent - (headline?.topPercent ?? HEADLINE_TOP_PERCENT)) < HEADLINE_SUBTITLE_COLLISION_PERCENT;
 }
 
 /**
@@ -412,7 +414,7 @@ export function coordinateSubtitlePopups<
   fps: number;
   faceSafePlacement?: boolean;
   resolveFaceBoxesAtMs?: (ms: number) => readonly FaceBox[] | undefined;
-  headlineHook?: { enabled?: boolean; topPercent?: number } | null;
+  headlineHook?: { enabled?: boolean; topPercent?: number; startMs?: number; wholeClip?: boolean } | null;
   hookEndFrame: number;
   storyOverlays?: readonly StoryOverlayItem[];
 }): CoordinatedSubtitlePopup<T>[] {
@@ -426,6 +428,7 @@ export function coordinateSubtitlePopups<
     storyOverlays = [],
   } = input;
 
+  const hookStart = headlineStartFrame(headlineHook, fps);
   const hookTop = headlineHook?.topPercent ?? HEADLINE_TOP_PERCENT;
   const heroFrameWindows = storyOverlays
     .filter((o) => o.kind === "hero-freeze-card")
@@ -468,7 +471,7 @@ export function coordinateSubtitlePopups<
     const midPopupMs = (startMs + endMs) * 0.5;
 
     const hasActiveTopOverlay =
-      Boolean(headlineHook?.enabled && hookEndFrame > 0 && vStart < hookEndFrame && hookTop <= 42)
+      Boolean(headlineHook?.enabled && hookEndFrame > 0 && vStart < hookEndFrame && vEnd > hookStart && hookTop <= 42)
       || storyOverlays.some(
         (ov) =>
           ov.endMs > startMs
@@ -483,7 +486,7 @@ export function coordinateSubtitlePopups<
       ? resolveFaceBoxesAtMs(midPopupMs)
       : undefined;
 
-    const subTop = shotFaces?.length
+    let subTop = shotFaces?.length
       ? resolveFaceSafeVerticalPercent({
           faceBoxes: shotFaces,
           preferredTopPercent: p.topPercent ?? 78,
@@ -492,16 +495,32 @@ export function coordinateSubtitlePopups<
         })
       : (p.topPercent ?? 72);
 
+    // A face can send an individual card into the title even when the
+    // requested subtitle band was clear. Keep that card on the clear side.
+    if (headlineHook?.enabled && headlineHook.wholeClip && Math.abs(subTop - hookTop) < HEADLINE_SUBTITLE_COLLISION_PERCENT) {
+      const preferred = p.topPercent ?? 72;
+      subTop = Math.abs(preferred - hookTop) >= HEADLINE_SUBTITLE_COLLISION_PERCENT ? preferred : hookTop < 50 ? 82 : 18;
+    }
     const collidesWithHook = Boolean(
       headlineHook?.enabled
-        && hookEndFrame > 0
+        && hookEndFrame > 0 && vEnd > hookStart && vStart < hookEndFrame
         && subtitleWaitsForHeadline(subTop, headlineHook),
     );
     if (collidesWithHook) {
+      if (hookStart - vStart >= 3) {
+        // A card can straddle both edges. Keep its word clock and show both pieces.
+        out.push({
+          popup: subTop === p.topPercent ? p : { ...p, topPercent: subTop },
+          visibleStart: vStart, dur: hookStart - vStart, startMs, endMs: hookStart / fps * 1000,
+          topPercent: subTop, ...(unseen ? { saidBefore: unseen } : {}),
+        });
+        unseen = "";
+        if (vEnd - hookEndFrame < 3) continue;
+      }
       vStart = Math.max(vStart, hookEndFrame);
     }
     const dur = vEnd - vStart;
-    if (dur <= 0) {
+    if (dur <= 0 || (collidesWithHook && hookStart > 0 && dur < 3)) {
       unseen += p.text ?? "";
       continue;
     }

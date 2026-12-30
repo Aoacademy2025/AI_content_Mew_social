@@ -1,3 +1,4 @@
+import { originalWindowIndex } from "./broll-window-structure";
 import { canonicalRenderUrl } from "./clip-charge";
 import { prisma } from "./prisma";
 import { externalMediaPlan, externalWindowStates, mediaWindows, isPresenterHookWindow, type ExternalWindowState } from "./external-media";
@@ -59,22 +60,25 @@ export async function validateExternalMediaExport(input: { userId: string; sourc
     const stored = parsePendingEditDraft(project?.pendingEditJson ?? null);
     if (stored?.rootJobId === context.root.id) draft = stored;
   }
-  const pending = draft ? resolvePendingWindowMedia(context.preview, draft.windowEdits, await ownedDraftImports(input.userId, draft)) : [];
+  const pending = draft ? resolvePendingWindowMedia(context.preview, draft.windowEdits, await ownedDraftImports(input.userId, draft), preview.config) : [];
   const edits = pending.flatMap(p => p.edit ? [p.edit] : []);
   const merged = mergeWindowEdits(mediaWindows(preview.config), edits);
   const effective = input.allowPending && !("error" in merged) ? { bgVideos: merged.bgVideos } : preview.config;
-  const windows = externalWindowStates(rootConfig, effective);
+  const layout = input.allowPending && !("error" in merged) ? merged.layout : undefined;
+  const windows = externalWindowStates(rootConfig, effective, layout);
+  if (!windows.length) return requiredMediaFailure([]);
   // A nonempty client-selected path is not proof of ownership/readiness. The same
   // MediaImport identity authorizes URL, upload-link and native web uploads.
   const effectiveWindows = mediaWindows(effective);
-  const sources = windows.filter(w => w.required && w.state === "ready").map(w => String(effectiveWindows[w.index]?.src ?? "")).filter(s => !isMotionBrollUri(s));
+  const effectiveByIndex = new Map(windows.map((w, i) => [w.index, effectiveWindows[i]]));
+  const sources = windows.filter(w => w.required && w.state === "ready").map(w => String(effectiveByIndex.get(w.index)?.src ?? "")).filter(s => !isMotionBrollUri(s));
   const [owned, ownedDerivatives] = sources.length ? await Promise.all([
     prisma.mediaImport.findMany({ where: { userId: input.userId, resultSrc: { in: sources }, purpose: { in: ["broll_image", "broll_video"] }, status: "ready" }, select: { resultSrc: true } }),
     prisma.sceneRerollDerivative.findMany({ where: { userId: input.userId, src: { in: sources }, status: { in: ["ready", "applied"] } }, select: { src: true } }),
   ]) : [[], []];
   const readySources = new Set([...owned.map(row => row.resultSrc), ...ownedDerivatives.map(row => row.src)]);
   for (const window of windows) {
-    const windowSrc = String(effectiveWindows[window.index]?.src ?? "");
+    const windowSrc = String(effectiveByIndex.get(window.index)?.src ?? "");
     if (window.required && window.state === "ready" && !isMotionBrollUri(windowSrc) && !readySources.has(windowSrc)) {
       window.state = "failed"; window.importError = "import_missing";
     }
@@ -95,8 +99,14 @@ export async function validateExternalMediaExport(input: { userId: string; sourc
 export async function validateExternalWindowEdits(userId: string, sourceJobId: string, edits: WindowEdit[]): Promise<ExternalMediaRefusal | null> {
   const context = await externalMediaContext(userId, sourceJobId);
   if (!context) return null;
-  const hook = context.preview && edits.find(e => (e.src || e.enabled === true)
-    && isPresenterHookWindow(context.preview!, JSON.parse(context.root.inputJson).cutawayLayout, e.index));
+  const source = await prisma.videoJob.findFirst({ where: { id: sourceJobId, userId }, select: { outputJson: true } });
+  const base = mediaWindows(parseVideoJobOutput(source?.outputJson ?? null)?.preview?.config);
+  const layout = JSON.parse(context.root.inputJson).cutawayLayout;
+  const hook = context.preview && edits.find(e => {
+    const index = e.splitFrom ?? e.index;
+    return (e.src || e.enabled === true || e.removed)
+      && isPresenterHookWindow(context.preview!, layout, originalWindowIndex(base[index], index));
+  });
   if (hook) return { error: "window_locked_presenter_hook", code: "window_locked_presenter_hook", message: "ช่วงเปิดคลิปเป็นคนพูด เลือกช่วง B-roll อื่น", next: "เรียก get_edit_state แล้วเลือกช่วง B-roll ที่ต้องใส่สื่อ", windowIndices: [hook.index], windows: [] };
   const sources = edits.flatMap(e => e.src && !isMotionBrollUri(e.src) ? [e.src] : []);
   const [rows, derivativeRows] = sources.length ? await Promise.all([

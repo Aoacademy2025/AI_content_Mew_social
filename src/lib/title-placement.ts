@@ -34,7 +34,7 @@ export function titleForPreview(
   const { shotFaceZones, bgVideos, faceSafePlacement } = (config ?? {}) as {
     shotFaceZones?: readonly OverlayShot[]; bgVideos?: readonly OpeningScene[]; faceSafePlacement?: boolean;
   };
-  if (faceSafePlacement === false) return hook;
+  if (faceSafePlacement === false) return hook.wholeClip ? positionOpeningTitle(hook, undefined, subtitleTop) : hook;
   return positionOpeningTitle(hook, shotFaceZones?.length ? shotFaceZones : bgVideos, subtitleTop, bgVideos, captions, words, false);
 }
 
@@ -44,10 +44,11 @@ export function titleOver(
   hook: HeadlineHookConfig | undefined, bgVideos: readonly OpeningScene[], subtitleTop: number,
   captions?: readonly SpokenLine[], words?: readonly SpokenWord[],
 ): { topPercent: number; endMs?: number } {
+  if (hook?.startMs) return { topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT, endMs: 0 };
   if (!hook) return { topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT };
   const placed = positionOpeningTitle(hook, bgVideos, subtitleTop, bgVideos, captions, words);
   if (!placed.enabled) return { topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT, endMs: 0 };
-  return { topPercent: placed.topPercent, endMs: headlineHookEndMs(placed, Number.MAX_SAFE_INTEGER) };
+  return { topPercent: placed.topPercent, endMs: placed.wholeClip ? placed.durationMs : headlineHookEndMs(placed, Number.MAX_SAFE_INTEGER) };
 }
 
 /** The empty band a motion card leaves for the title when it gives up its own header. */
@@ -306,6 +307,7 @@ export function titleOfPair(
   /** The cards of a finished preview: they make no more room. */
   isDrawn = false,
 ): HeadlineHookConfig {
+  if (hook.startMs || hook.wholeClip) return hook;
   if (hook.leadText === undefined || hook.typed || hook.subheadline || !Array.isArray(scenes)) return hook;
   const visible = scenes.filter((scene) => scene && scene.brollEnabled !== false);
   const pair = openingPair(visible);
@@ -333,7 +335,22 @@ export function positionOpeningTitle(
   /** The cards of a finished preview keep the place they were drawn in. Elsewhere they still make room. */
   cardsMakeRoom = true,
 ): HeadlineHookConfig {
-  if (!requested.enabled || !hasCurrentTitleLook(requested)) return requested;
+  // A timeline title is independent of the opening shot, its words and its cuts.
+  // Keep a whole-clip title in one band, with subtitle clearance even if no
+  // candidate can also clear every face. Never shorten it to the first cut.
+  if (requested.enabled && requested.wholeClip) {
+    const faces = facesDuringOverlay(overlayFaceZones(shots), 0, requested.durationMs);
+    const radius = requested.subheadline || requested.headline.includes("\n") ? 17 : 13;
+    const candidates = [requested.topPercent, 18, 82, 24, 76, 30, 70, 38, 62, 50]
+      .filter(p => p >= radius + 1 && p <= 99 - radius
+        && (subtitleTop === null || Math.abs(subtitleTop - p) >= HEADLINE_SUBTITLE_COLLISION_PERCENT));
+    const topPercent = candidates.find(p => !faces.some(f =>
+      p + radius > f.y * 100 && p - radius < (f.y + f.height) * 100)) ?? candidates[0];
+    if (topPercent === requested.topPercent) return requested;
+    const low = topPercent > MAX_HEADLINE_HOOK_TOP_PERCENT;
+    return { ...requested, topPercent, anchor: low ? "bottom" : "top", offsetPercent: low ? 100 - topPercent : topPercent };
+  }
+  if (requested.startMs || !requested.enabled || !hasCurrentTitleLook(requested)) return requested;
   // A title that was placed before is placed again: the pictures or the style may have changed.
   const hook = Array.isArray(scenes) ? titleOfPair(unplacedTitle(requested), scenes, !cardsMakeRoom) : requested;
   if (!hook.enabled) return hook;

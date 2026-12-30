@@ -161,6 +161,7 @@ export function TimelinePanel({
   }, []);
 
   const durMs = Math.max(durationMs, 1000);
+  const headlineStart = headlineHook?.startMs ?? 0;
   // Once, when the length is known: a later change of it, as in a drag, never moves the scale under the hand.
   if (!zoomChosen && durationMs > 0) {
     setZoomChosen(true);
@@ -345,7 +346,7 @@ export function TimelinePanel({
     const drag = headlineDragRef.current;
     if (!drag || !onHeadlineHookDurationChange) return;
     const deltaMs = ((e.clientX - drag.startX) / pxPerSec) * 1_000;
-    const maxMs = Math.min(MAX_HEADLINE_HOOK_DURATION_MS, durMs);
+    const maxMs = Math.min(MAX_HEADLINE_HOOK_DURATION_MS, Math.max(0, durMs - headlineStart));
     const minMs = Math.min(MIN_HEADLINE_HOOK_DURATION_MS, maxMs);
     onHeadlineHookDurationChange(Math.round(Math.min(maxMs, Math.max(minMs, drag.originalDurationMs + deltaMs)) / 100) * 100);
   }
@@ -627,11 +628,11 @@ export function TimelinePanel({
                   data-clip
                   style={{
                     ...clipStyle(color.trackHook),
-                    left: 0,
+                    left: toPx(headlineStart),
                     width: Math.max(24, toPx(headlineHook.durationMs) - 2),
                     paddingRight: 13,
                   }}
-                  onClick={() => seekTo(0)}
+                  onClick={() => seekTo(headlineStart)}
                   title={`พาดหัว ${Math.round(headlineHook.durationMs / 100) / 10} วินาที`}
                 >
                   {headlineHook.headline}
@@ -655,7 +656,7 @@ export function TimelinePanel({
                 <div
                   className="pointer-events-none absolute bottom-[3px] top-[3px] z-10"
                   style={{
-                    left: 0,
+                    left: toPx(headlineStart),
                     width: Math.max(0, toPx(headlineHook.durationMs)),
                     borderRadius: 5,
                     borderRight: `1px dashed ${color.trackHook}99`,

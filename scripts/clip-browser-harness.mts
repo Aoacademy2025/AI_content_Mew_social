@@ -161,7 +161,7 @@ async function realFonts(userAgent: string) {
 }
 
 /** Reading, the headline, the main button. */
-const FACES = ["400 16px Anuphan", "700 16px Anuphan", "700 16px Mitr", "800 16px Kanit"];
+const FACES = ["400 16px Anuphan", "700 16px Anuphan", "700 16px Mitr", "600 16px Kanit", "700 16px Kanit", "800 16px Kanit"];
 
 /** A second of silence: the music of the samples is no file. */
 const SILENCE = (() => {
@@ -241,6 +241,7 @@ export async function openHarness({ view, frame = false, stubs = {} }: HarnessOp
       if (answer === "never") return;
       if (answer !== "cut" && pathname === "/api/user/me") assert.notEqual((answer?.body as Body | undefined)?.id, CLERK_ID, "the id of the database is not Clerk's");
       if (answer === "cut") return void res.destroy();
+      if (answer && Buffer.isBuffer(answer.body)) return send("image/png", answer.body, answer.status);
       return send("application/json", JSON.stringify(answer ? answer.body : { error: "nobody answers this" }), answer ? answer.status : 404);
     }
     const type = TYPES[path.extname(pathname)];

@@ -2,7 +2,7 @@ import type { SubtitleAudioMix } from "../lib/background-music";
 import type { Look } from "../lib/look";
 import type { LogoPosition } from "../lib/logo-overlay";
 import type { HeadlineHookConfig } from "../lib/headline-hook";
-import type { BrollFit, BrollTransition } from "../lib/broll-window-style";
+import type { BrollFit, BrollTransition, PictureMovement } from "../lib/broll-window-style";
 import type { SfxMode, TransitionSfxCue } from "../lib/transition-sfx";
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import type { FaceBox } from "../lib/face-safe-placement";
@@ -54,7 +54,7 @@ export type MotionBackdrop = {
   presenterStartFrame?: number;
 };
 
-export interface BrollVideo {
+export interface BrollVideo extends PictureMovement {
   /** Render-only. Reconstructed from successfully sampled visible neighbors. */
   motionBackdrop?: MotionBackdrop;
   src: string;         // absolute URL, /renders/xxx.mp4, or motion://<templateId>

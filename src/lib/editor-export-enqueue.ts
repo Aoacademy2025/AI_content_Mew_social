@@ -8,7 +8,7 @@ import {
   VIDEO_JOB_INFLIGHT_STATUSES,
 } from "@/lib/mcp/video-job";
 import { assertCurrentEditorExportSource } from "@/lib/editor-projects";
-import { validateBrollRerenderRequest } from "@/lib/broll-rerender";
+import { mergeWindowEdits, validateBrollRerenderRequest } from "@/lib/broll-rerender";
 import { UNKNOWN_WINDOW_FILE_MESSAGE, windowWithUnknownFile } from "@/lib/own-broll-files.server";
 import { createDurableExportWithStagedLogo } from "@/lib/logo-export.server";
 import {
@@ -20,7 +20,8 @@ import {
 import { normalizeHeadlineHook } from "@/lib/headline-hook";
 import { projectHasAdmittedPersistedPin } from "@/lib/project-look.server";
 import { isInternalAiBetaEnabledFor } from "@/lib/internal-ai-access";
-import { buildBackgroundMusicAudioMix } from "@/lib/background-music.server";
+import { baseVoiceVolume, isVoiceVolume } from "@/lib/background-music";
+import { backgroundMusicVoiceFile, buildBackgroundMusicAudioMix } from "@/lib/background-music.server";
 
 /**
  * T5 (ADR 0064): the editor's two follow-up job enqueues — the durable Export and the free
@@ -170,6 +171,7 @@ export async function enqueueEditorExport(input: {
    * `audioMix` from server-held data; a client-sent `audioMix` is never trusted.
    */
   backgroundMusic?: unknown;
+  voiceVolume?: unknown;
   /**
    * The clip pages (plan 2026-12-24, section 2): answer with the export that already holds exactly
    * this content instead of making the file again, and refuse to export around picture changes the
@@ -220,8 +222,24 @@ export async function enqueueEditorExport(input: {
     return refuse(400, "invalid_editor_snapshot", "ข้อมูลสถานะล่าสุดของหน้าตัดต่อไม่ถูกต้อง");
   }
 
-  if (input.backgroundMusic !== undefined && input.backgroundMusic !== null) {
-    const mix = await buildBackgroundMusicAudioMix(user.id, input.backgroundMusic, parsed.preview);
+  let voice = input.voiceVolume;
+  if (isVoiceVolume(voice)) {
+    if (!backgroundMusicVoiceFile(parsed.preview)) {
+      // A previous version's setting can still be present in a project autosave.
+      const project = await prisma.editorProject.findFirst({
+        where: { id: sourceProjectId, userId: user.id }, select: { draftJson: true },
+      });
+      try {
+        if (JSON.parse(project?.draftJson ?? "null")?.voiceVolume === voice) voice = undefined;
+      } catch {
+        // Without a readable autosave, validate the requested gain as usual.
+      }
+    } else if (voice === baseVoiceVolume(parsed.preview.config)) {
+      voice = undefined;
+    }
+  }
+  if (input.backgroundMusic != null || voice !== undefined) {
+    const mix = await buildBackgroundMusicAudioMix(user.id, input.backgroundMusic, parsed.preview, voice);
     if (!mix.ok) return refuse(400, mix.error, mix.message);
     subtitleOverlayConfig.audioMix = mix.audioMix;
     // The mix carries the music; a stray overlay BGM would be ignored by the burn anyway.
@@ -251,7 +269,9 @@ export async function enqueueEditorExport(input: {
           : undefined;
     const headlineHook = normalizeHeadlineHook(
       rawHeadlineHook,
-      Math.max(parsed.preview.audioDurationMs, overlayDurationMs),
+      overlayDurationMs && rawHeadlineHook && typeof rawHeadlineHook === "object"
+        && ("startMs" in rawHeadlineHook || "wholeClip" in rawHeadlineHook)
+        ? overlayDurationMs : Math.max(parsed.preview.audioDurationMs, overlayDurationMs),
       exportSubtitleVerticalPos,
     );
     if (!headlineHook) {
@@ -487,19 +507,46 @@ export async function enqueueBrollRerender(input: {
   if (input.rootJobId && !(await rootBelongsToProject(user.id, input.rootJobId, srcJob.projectId))) {
     return refuse(404, "source_not_found", SOURCE_NOT_FOUND_MESSAGE);
   }
+  const structural = requestRes.windowEdits.some(e => e.splitFrom !== undefined || e.removed);
+  if (structural) {
+    const source = await prisma.videoJob.findFirst({ where: { id: sourceJobId, userId: user.id }, select: { outputJson: true } });
+    const config = parseVideoJobOutput(source?.outputJson ?? null)?.preview?.config as { bgVideos?: unknown[] } | undefined;
+    const merged = mergeWindowEdits(config?.bgVideos ?? [], requestRes.windowEdits);
+    if ("error" in merged) return refuse(400, "invalid_edits", merged.error);
+  }
   const importRefusal = await validateExternalWindowEdits(user.id, sourceJobId, requestRes.windowEdits);
   if (importRefusal) return { ok: false, status: 409, ...importRefusal };
   const unknownFile = await windowWithUnknownFile(user.id, sourceJobId, requestRes.windowEdits);
   if (unknownFile !== null) return { ...refuse(400, "invalid_window_media", UNKNOWN_WINDOW_FILE_MESSAGE), windowIndices: [unknownFile] };
+  const movement = requestRes.windowEdits.some(e => e.movement);
+  if (movement) {
+    const { movementsAllowed } = await import("./broll-movement.server");
+    const { firstCreateJob } = await import("./mcp/pending-edit-draft");
+    const source = await prisma.videoJob.findFirst({ where: { id: sourceJobId, userId: user.id }, select: { outputJson: true } });
+    const preview = parseVideoJobOutput(source?.outputJson ?? null)?.preview;
+    const first = srcJob.projectId ? await firstCreateJob(user.id, srcJob.projectId, sourceJobId) : null;
+    if (!preview || !await movementsAllowed(user.id, preview, first?.preview ?? null, requestRes.windowEdits)) {
+      return refuse(400, "invalid_edits", "ช่วงนี้ใช้การขยับภาพไม่ได้");
+    }
+  }
   let webPendingEditRevision: number | undefined;
-  let mustBeFree = input.mustBeFree === true;
-  if (!input.rootJobId && srcJob.projectId) {
+  let mustBeFree = input.mustBeFree === true || ((structural || movement) && !input.rootJobId);
+  if (structural && !srcJob.projectId && process.env.EDITOR_WINDOW_STRUCTURE === "0") return refuse(400, "invalid_edits");
+  if ((!input.rootJobId || structural) && srcJob.projectId) {
     await assertCurrentEditorExportSource(user.id, srcJob.projectId, sourceJobId);
     const project = await prisma.editorProject.findFirst({ where: { id: srcJob.projectId, userId: user.id }, select: { pendingEditJson: true, pendingEditRevision: true } });
     const pending = parsePendingEditDraft(project?.pendingEditJson ?? null);
+    if (structural || pending?.windowEdits.some(e => e.splitFrom !== undefined || e.removed)) {
+      const { addsStructure } = await import("@/lib/broll-window-structure");
+      const saved = pending?.baseJobId === sourceJobId ? pending.windowEdits : [];
+      // Older clients must never apply just the fields they understand over a waiting split.
+      if (addsStructure(requestRes.windowEdits, saved, false)) return refuse(409, "stale_revision", EDITOR_STALE_REVISION_MESSAGE);
+      if (process.env.EDITOR_WINDOW_STRUCTURE === "0" && addsStructure(saved, requestRes.windowEdits)) return refuse(400, "invalid_edits");
+    }
     if ((pending?.windowEdits.length || input.expectedPendingRevision !== undefined)
       && project?.pendingEditRevision !== input.expectedPendingRevision) return refuse(409, "stale_revision", EDITOR_STALE_REVISION_MESSAGE);
-    if (pending && input.expectedPendingRevision !== undefined) webPendingEditRevision = input.expectedPendingRevision;
+    if (structural) webPendingEditRevision = project?.pendingEditRevision;
+    else if (pending && input.expectedPendingRevision !== undefined) webPendingEditRevision = input.expectedPendingRevision;
     // Saved subtitles follow the project to the new base even when this page never loaded them
     // (the read failed, or they were saved on another device since it opened).
     else if (pending?.baseJobId === sourceJobId) webPendingEditRevision = project?.pendingEditRevision;

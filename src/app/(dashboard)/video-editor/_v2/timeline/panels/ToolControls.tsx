@@ -1,5 +1,6 @@
 "use client";
 
+import { useKeyDrag } from "../use-key-drag";
 import { useRef } from "react";
 import { press, type Able, type PartProps, type Switch } from "../types";
 
@@ -16,6 +17,7 @@ export function Level({ model, label, value, min = 0, max = 100, step = 1, set, 
   label: string; value: number; min?: number; max?: number; step?: number; set: (n: number) => void;
   right?: Able; unit?: string;
 }) {
+  const startKey = useKeyDrag(model.drag);
   const moving = useRef<number | null>(null);
   const cancelled = useRef(false);
   const end = (cancel: boolean) => {
@@ -46,6 +48,7 @@ export function Level({ model, label, value, min = 0, max = 100, step = 1, set, 
           if (event.key === "Escape") end(true);
           else cancelled.current = false;
           if (blocked && /^(Arrow|Page|Home|End|Enter| )/.test(event.key)) { event.preventDefault(); model.say(blocked); }
+          if (!blocked && moving.current === null) startKey(event);
         }}
         onChange={(event) => { if (!blocked && !cancelled.current) set(event.target.valueAsNumber); }} />
     </label>
