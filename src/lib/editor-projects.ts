@@ -478,7 +478,8 @@ export async function assertEditorProjectOwner(userId: string, projectId: string
   return project.id;
 }
 
-const MAX_RERENDER_LINEAGE_HOPS = 64;
+// One small query per film: enough for a draft left many edits ago, and a bound on what opening a project costs.
+const MAX_RERENDER_LINEAGE_HOPS = 16;
 
 /**
  * Job ids that `activeJobId` derives from solely through completed web
