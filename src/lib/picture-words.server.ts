@@ -35,6 +35,8 @@ export class PictureWordsError extends Error {
 const ATTEMPTS = 2;
 /** For all attempts together: somebody is waiting for the picture itself. */
 const TIME_LIMIT_MS = 45_000;
+const KEEP_ANSWER_MS = 120_000;
+const answersByOrder = new Map<string, Promise<string>>();
 const ANSWER_SCHEMA = {
   type: "object",
   properties: { picture: { type: "string" } },
@@ -76,13 +78,42 @@ function pictureFrom(raw: string): string | null {
  * The words a person asked a picture with, in the only writing an image prompt keeps (`latinLetteringOnly`).
  * Without this step Thai words were dropped whole, and a picture of nothing in particular was paid for.
  *
- * Call it before the picture is reserved: every refusal here costs the person nothing.
- * `alreadyOrdered`: the same words belong to an order that is taken in and still open. It is not refused for
- * its words or for a used up number of AI calls; only when no translation can be had now.
+ * Call it before the picture is reserved: every refusal here costs the person nothing. An order that is taken
+ * in has its words already (`orderedPictureWords`).
+ * `orderKey`: the same order sent twice at once gets one answer. Otherwise one request could order the picture
+ * while the other says that nothing was ordered.
  */
 export async function englishPictureWords(
-  input: { userId: string; words: string; alreadyOrdered?: boolean },
+  input: { userId: string; words: string; orderKey?: string },
   generateText: typeof geminiGenerateText = geminiGenerateText,
+): Promise<string> {
+  if (!input.orderKey) return translateWords(input, generateText);
+  const id = JSON.stringify([input.userId, input.orderKey]);
+  const running = answersByOrder.get(id);
+  if (running) return running;
+  const answer = translateWords(input, generateText);
+  answersByOrder.set(id, answer);
+  // Good words stay until the order they belong to is surely written down. A refusal is asked for anew.
+  answer.then(
+    () => { setTimeout(() => answersByOrder.delete(id), KEEP_ANSWER_MS).unref(); },
+    () => { answersByOrder.delete(id); },
+  );
+  return answer;
+}
+
+/** The words an order was taken in with; null for an order without any, or from before they were kept. */
+export function orderedPictureWords(inputJson: string | null): string | null {
+  try {
+    const words = (JSON.parse(inputJson ?? "null") as { pictureWords?: unknown } | null)?.pictureWords;
+    return typeof words === "string" && words ? words : null;
+  } catch {
+    return null;
+  }
+}
+
+async function translateWords(
+  input: { userId: string; words: string },
+  generateText: typeof geminiGenerateText,
 ): Promise<string> {
   const words = input.words.trim();
   const unusable = () => new PictureWordsError(
@@ -90,7 +121,7 @@ export async function englishPictureWords(
     "คำอธิบายนี้ยังไม่บอกว่าจะเห็นอะไรในภาพ ลองเล่าสิ่งที่อยากเห็น ยังไม่ได้หักเครดิต",
   );
   if (!hasNonLatinLettering(words)) {
-    if (!input.alreadyOrdered && !customPromptReachesPicture(words)) throw unusable();
+    if (!customPromptReachesPicture(words)) throw unusable();
     return words;
   }
 
@@ -115,7 +146,7 @@ export async function englishPictureWords(
   const funding = await walletFundingForCurrentRequest(input.userId);
   const reserved = await reserveAiTextCall(input.userId, {
     enforce: managed,
-    allowOverCeiling: funding.allowed || input.alreadyOrdered === true,
+    allowOverCeiling: funding.allowed,
   });
   if (!reserved.allowed) {
     throw new PictureWordsError(
@@ -155,6 +186,6 @@ export async function englishPictureWords(
       "แปลคำอธิบายภาพเป็นภาษาอังกฤษไม่สำเร็จ ยังไม่ได้หักเครดิต ลองใหม่อีกครั้ง หรือพิมพ์เป็นภาษาอังกฤษ",
     );
   }
-  if (!input.alreadyOrdered && !customPromptReachesPicture(picture)) throw unusable();
+  if (!customPromptReachesPicture(picture)) throw unusable();
   return picture;
 }

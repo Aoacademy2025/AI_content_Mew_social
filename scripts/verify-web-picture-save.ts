@@ -1328,10 +1328,12 @@ async function main() {
     const pictureWords = fromSrc("lib/picture-words.server") as typeof import("../src/lib/picture-words.server");
     let answers: Array<string | Error> = [];
     const questions: string[] = [];
+    let whileAsked: (() => Promise<void>) | null = null;
     const wordsStub = () => ({
       englishPictureWords: (input: Parameters<typeof pictureWords.englishPictureWords>[0]) =>
         pictureWords.englishPictureWords(input, async (_key, question) => {
           questions.push(question);
+          await whileAsked?.();
           const answer = answers.shift() ?? new Error("the model was asked once more than expected");
           if (answer instanceof Error) throw answer;
           return answer;
@@ -1495,8 +1497,8 @@ async function main() {
       await order(22, "still open", { prompt: THAI });
       check("an answer that still holds Thai is asked for again", questions.length === 2 && askedFor.includes(ENGLISH), askedFor);
 
-      const freeBefore = await left();
       const refused = async (name: string, seed: number, prompt: string, next: Array<string | Error>, status: number, error: string) => {
+        const freeBefore = await left();
         ask(next);
         const reply = await order(seed, "still open", { prompt });
         check(`${name}: refused in Thai, nothing is ordered or taken`, reply.status === status && reply.body.error === error
@@ -1511,22 +1513,34 @@ async function main() {
       await prisma.user.update({ where: { id: "trial" }, data: { aiTextCallsUsed: 1_000_000 } });
       await refused("the AI calls of the month are used up", 27, THAI, [], 429, "picture_words_quota");
 
-      // An order that is taken in is not lost over its words.
-      ask([json(ENGLISH)]);
-      const resumed = await order(20, "still open", { prompt: THAI });
-      check("an open order goes on when the calls are used up, with the same words", resumed.body.retrySameRequest === true
-        && askedFor.includes(ENGLISH) && (await orders(20)).length === 1, resumed);
-      await prisma.user.update({ where: { id: "trial" }, data: { aiTextCallsUsed: used } });
-      ask([new Error("down")]);
-      const waits = await order(20, "still open", { prompt: THAI });
-      check("an open order while the model is down: kept, the same one is to be asked for again", waits.status === 503
-        && waits.body.retrySameRequest === true && askedFor === "" && (await orders(20))[0]?.chargeState === "reserved"
-        && !/ยังไม่ได้หักเครดิต/.test(String(waits.body.message)), waits);
-      ask([json(ENGLISH)]);
-      await order(20, "no file from it", { prompt: THAI });
+      // An order that is taken in goes on with its own words, whatever the model would say now.
       ask([]);
+      const resumed = await order(20, "still open", { prompt: THAI });
+      check("an open order goes on with the words it was taken in with, no model is asked", resumed.body.retrySameRequest === true
+        && askedFor.includes(ENGLISH) && questions.length === 0 && (await orders(20)).length === 1, resumed);
+      await prisma.user.update({ where: { id: "trial" }, data: { aiTextCallsUsed: used } });
+      await order(20, "no file from it", { prompt: THAI });
       const over = await order(20, "no file from it", { prompt: THAI });
       check("an order that has ended is read again without the model", over.body.error === "reroll_derivative_failed" && questions.length === 0, over);
+
+      // The same request twice at once, as after a reload.
+      ask([json(ENGLISH)]);
+      const both = await Promise.all([order(29, "still open", { prompt: THAI }), order(29, "still open", { prompt: THAI })]);
+      check("sent twice at once: one translation, one order, both keep it", questions.length === 1 && (await orders(29)).length === 1
+        && both.every((reply) => reply.body.retrySameRequest === true), both);
+      ask([new Error("down")]);
+      const neither = await Promise.all([order(30, "still open", { prompt: THAI }), order(30, "still open", { prompt: THAI })]);
+      check("sent twice at once while the model is down: both are refused, nothing is ordered", questions.length === 1 && askedFor === ""
+        && (await orders(30)).length === 0 && neither.every((reply) => reply.body.error === "picture_words_failed"), neither);
+      // Another process took the order in while this one was still asking the model.
+      ask([new Error("down")]);
+      whileAsked = async () => { await hero.reserveHeroImageForVideo({
+        userId: "trial", plan: "PRO", prompt: "x", videoJobId: source.id, sceneIndex: 1, deferVisualBeatLink: true, productSurface: "scene_reroll",
+        idempotencyKey: `broll-window:${source.id}:scene:1:request:${requestId(31)}`, pictureWords: ENGLISH,
+      }); };
+      const taken = await order(31, "still open", { prompt: THAI }).finally(() => { whileAsked = null; });
+      check("taken in elsewhere while this one failed: kept, with the words of the order", taken.body.retrySameRequest === true
+        && askedFor.includes(ENGLISH) && (await orders(31)).length === 1, taken);
 
       delete process.env.MANAGED_GEMINI;
       await refused("no key of one's own", 28, THAI, [], 409, "picture_words_key_required");
