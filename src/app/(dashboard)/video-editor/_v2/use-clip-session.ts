@@ -729,6 +729,12 @@ function useSessionOfClip({ projectId, savePictures = false, detailed = false }:
           addedToRef.current = editor.windowEdits;
           // The words of a scene drawn by code are only in the server's record.
           if (savePictures && edit.original && edit.motionTemplate) settlingRef.current = saveAndReadAgain();
+          // The detailed editor has a clock of its own, and sends the film there by that.
+          const film = detailed ? null : editor.videoRef.current;
+          if (film) {
+            film.pause();
+            film.currentTime = window.startMs / 1_000 + 0.05;
+          }
         });
         return !later;
       }) satisfies ClipSessionFromHook["setPicture"],

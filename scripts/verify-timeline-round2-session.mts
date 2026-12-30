@@ -129,6 +129,8 @@ check("the old editor opens it, shows its pictures, and does not lose it when it
     const { editor } = window.old;
     return { title: editor.headlineHook.startMs, voice: editor.voiceVolume.value, waits: editor.pendingBrollEditCount };
   });
+  // What waits is read from the server after the page stands.
+  await until(page, () => window.old.editor.pendingBrollEditCount > 0);
   assert.deepEqual(await old(), { title: 5_000, voice: .4, waits: 3 });
   await page.evaluate(() => window.old.editor.handleCaptionsChange(window.old.editor.captions.with(0, { ...window.old.editor.captions[0]!, text: "แมวของฉัน" })));
   await until(page, () => window.old.saving === "saved");
