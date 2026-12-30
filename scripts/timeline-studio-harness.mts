@@ -130,7 +130,8 @@ const OldFilm = ({ given, job, clipJob, saving, project }) => {
   </>;
 };
 const OldEditor = () => {
-  const { project, clipJob, draft, postPhaseProjectProps } = useClipSession({ savePictures: true });
+  const [savePictures] = useState(() => new URLSearchParams(location.search).get("savePictures") !== "0");
+  const { project, clipJob, draft, postPhaseProjectProps } = useClipSession(savePictures ? { savePictures: true } : undefined);
   const { job } = clipJob;
   return <div data-clip-page="old"><Toaster />
     <EditorProjectRecoveryDialog recovery={project.recovery} onRetryLoad={project.retryProjectBootstrap} onRetryConflictRefresh={project.retryConflictServerRefresh}

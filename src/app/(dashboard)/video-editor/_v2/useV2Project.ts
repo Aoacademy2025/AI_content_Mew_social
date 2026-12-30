@@ -1422,6 +1422,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     setSaveStatusRaw(next);
   }, []);
   const [saveRevision, setSaveRevision] = useState(0);
+  const [serverDraftVersion, setServerDraftVersion] = useState(0);
   const [bootstrapRetryRevision, setBootstrapRetryRevision] = useState(0);
   const autosaveGenerationRef = useRef(0);
   const autosaveLineageRef = useRef<AutosaveLineageTracker | null>(null);
@@ -2752,6 +2753,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     lastPersistedUserMutationTokenRef.current = userDraftMutationTokenRef.current;
     latestQueuedSaveRef.current = { projectId: null, revision: null };
     clearProjectRecoveryData(projectId);
+    setServerDraftVersion((value) => value + 1);
     setProjectReady(true);
     setSaveStatus("idle");
     setRecoveryState({ status: "none" });
@@ -3270,7 +3272,7 @@ export function useV2Project({ projectId: givenProjectId, saveAgainMs }: { proje
     projectStylePack, setProjectStylePack,
     saveStatus, retryProjectSave,
     flushPendingProjectDraft, confirmedProjectRevision, takeBackInConflict,
-    recovery, retryProjectBootstrap, chooseLocalProjectDraft, chooseServerProjectDraft, retryConflictServerRefresh,
+    recovery, retryProjectBootstrap, chooseLocalProjectDraft, chooseServerProjectDraft, retryConflictServerRefresh, serverDraftVersion,
     canRunProjectOperation, saveAccountVideoDefaults,
     acceptAuthoritativeProjectSnapshot,
     appliedStyleSlug,

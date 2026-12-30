@@ -13,7 +13,7 @@ import {
   applyPicturesPatch, draftAdditions, draftPictures, joinPatches, mergePictures, patchIsEmpty, picturesDiff, refreshPendingWindowMedia, savedPictures,
   structureAndMovement, webPendingWindowEdits, NO_PICTURES, type DraftPictures, type PicturesPatch,
 } from "./pending-edit-view";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { toast as sonnerToast, type ExternalToast } from "sonner";
 import {
   DEFAULT_V2_SUB, subtitleFontOption, buildV2BurnConfig, resolveSmartDefaultV2Sub, restyleSubtitles,
@@ -393,6 +393,8 @@ export type UsePostPhaseEditorOptions = {
   savePictures?: boolean;
   /** With a failed read, `pendingEdit: null` means the draft is unknown. */
   pendingEditUnread?: boolean;
+  /** Ordinary editor: increments when the creator chooses the server's project draft in a conflict. */
+  projectServerVersion?: number;
 };
 
 function computeInitialSubtitleState(input: {
@@ -492,6 +494,7 @@ export function usePostPhaseEditor(
     clip,
     savePictures = false,
     pendingEditUnread = false,
+    projectServerVersion = 0,
   } = options;
   const toast = clip ? NO_TOAST : sonnerToast;
   const opening = clip?.opening ?? 0;
@@ -583,6 +586,12 @@ export function usePostPhaseEditor(
   // window edits through the same free re-render; counts as one pending B-roll change.
   const [brollTransitionDraft, setBrollTransitionDraft] = useState<BrollTransition | null>(pendingDraft?.brollTransition ?? null);
   const [captions, setCaptions] = useState<V2Caption[]>(() => cloneCaptions(initialSubtitleState.captions));
+  /** True once the creator edits subtitle words in this editor (distinct from style/template regrouping). */
+  const editedWordsRef = useRef(false);
+  const setCaptionsFromUser = useCallback((next: SetStateAction<V2Caption[]>) => {
+    editedWordsRef.current = true;
+    setCaptions(next);
+  }, []);
   const [selected, setSelected] = useState(0);
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [cfg, setCfg] = useState<V2SubConfig>(() => ({ ...initialSubtitleState.cfg }));
@@ -1417,6 +1426,7 @@ export function usePostPhaseEditor(
         pendingRevisionRef.current = revision;
         appliedPendingRevisionRef.current = revision;
         subtitleBaselineRef.current = saved;
+        if (captionsMatch(currentSubtitleStateRef.current.captions, saved.captions)) editedWordsRef.current = false;
         hasUnsavedSubtitleEditsRef.current = hasUnsavedSubtitleChanges(currentSubtitleStateRef.current, saved);
         setSubtitleBaseline(saved);
         releaseSavedCopies();
@@ -1567,6 +1577,7 @@ export function usePostPhaseEditor(
     if (ownerChanged) {
       cancelSubtitleDraftWrite();
       hasEditedSubtitlesInSessionRef.current = false;
+      editedWordsRef.current = false;
       copies.forget();
       restorableSubtitleDraftRef.current = null;
       setRestorableSubtitleDraft(null);
@@ -2708,6 +2719,165 @@ export function usePostPhaseEditor(
     }
   }
 
+  // Ordinary editor: the creator chose the server's version in the 2-version dialog. Drop every
+  // local override, staged edit, and undo stack that would shadow or resurrect the refused draft,
+  // while still offering any unsaved subtitle word edits in the restore banner.
+  const acceptedServerVersionRef = useRef(projectServerVersion);
+  const serverReloadPendingRef = useRef(false);
+  useLayoutEffect(() => {
+    if (clip || projectServerVersion === acceptedServerVersionRef.current) return;
+    acceptedServerVersionRef.current = projectServerVersion;
+    const current = currentSubtitleStateRef.current;
+    const nextBaseline = pendingDraft
+      ? cloneSubtitleDraftState(subtitleBaselineRef.current)
+      : cloneSubtitleDraftState({
+          ...computeInitialSubtitleState({
+            pendingDraft: null,
+            editSnapshot,
+            preview,
+            initialSubtitleConfig,
+            activeTemplateId: initialActiveTemplateId,
+          }),
+          ...(savePictures ? { pictures: picturesOf(null) } : {}),
+        });
+    const hasUnsavedWords = editedWordsRef.current && !captionsMatch(current.captions, subtitleBaselineRef.current.captions);
+    const keepOpenWordBanner = hasUnsavedWords && restorableSubtitleDraftRef.current !== null;
+    const serverOverlays = savePictures && overAgentDraft ? nextBaseline.pictures?.overlays : null;
+
+    setHeadlineOverrideState(serverOverlays ? serverOverlays.headlineHook ?? undefined : agentDraft?.headlineHook);
+    setMusicOverrideState(serverOverlays ? serverOverlays.backgroundMusic ?? undefined : agentDraft?.backgroundMusic);
+    setVoiceOverrideState(serverOverlays ? serverOverlays.voiceVolume ?? undefined : agentDraft?.voiceVolume);
+    setLogoOverride(serverOverlays ? serverOverlays.logoOverlay ?? null : undefined);
+    setActiveTemplateId(initialActiveTemplateId);
+    titleTimeRef.current = null;
+    laterTransitionRef.current = null;
+    ownToolsRef.current.clear();
+    saveConflictRef.current = "none";
+
+    if (!pendingApplyRef.current) {
+      const nextTransition = pendingDraft?.brollTransition ?? null;
+      appliedPendingTransitionRef.current = nextTransition;
+      setBrollTransitionDraft(nextTransition);
+      setWindowEditsState(savePictures ? new Map(nextBaseline.pictures?.windows ?? []) : waitingIn(pendingDraft));
+      windowUndoRef.current = [];
+      windowRedoRef.current = [];
+      setWindowHistory({ undo: 0, redo: 0 });
+      setSelectedWindow(null);
+      setPendingBrollIntent(null);
+    }
+
+    historyRef.current = { past: [], future: [] };
+    syncHistoryCounts(historyRef.current);
+
+    subtitleBaselineRef.current = nextBaseline;
+    setSubtitleBaseline(nextBaseline);
+    const nextPictures = savePictures ? nextBaseline.pictures : undefined;
+    cancelSubtitleDraftWrite();
+    queuedSubtitleStateRef.current = null;
+
+    if (keepOpenWordBanner) {
+      committedRef.current = cloneCaptions(current.captions);
+      setCfg(nextBaseline.cfg);
+      setTailHoldMsState(nextBaseline.tailHoldMs);
+      const nextCurrent: SubtitleDraftState = {
+        ...current,
+        cfg: nextBaseline.cfg,
+        tailHoldMs: nextBaseline.tailHoldMs,
+        ...(nextPictures ? { pictures: nextPictures } : {}),
+      };
+      currentSubtitleStateRef.current = nextCurrent;
+      hasUnsavedSubtitleEditsRef.current = hasUnsavedSubtitleChanges(nextCurrent, nextBaseline);
+      subtitleSave?.drop();
+    } else {
+      if (hasUnsavedWords) {
+        const ownWordsCopy = copyOf({
+          captions: current.captions,
+          overrides: current.overrides,
+          cfg: nextBaseline.cfg,
+          cardLen: current.cardLen,
+          tailHoldMs: nextBaseline.tailHoldMs,
+        }, {});
+        copies.leave(copyScope(), ownWordsCopy);
+      } else {
+        copies.clear();
+      }
+      committedRef.current = cloneCaptions(nextBaseline.captions);
+      setCaptions(nextBaseline.captions);
+      setOverrides(nextBaseline.overrides);
+      setCfg(nextBaseline.cfg);
+      setCardLen(nextBaseline.cardLen);
+      setTailHoldMsState(nextBaseline.tailHoldMs);
+      setSelected((index) => Math.max(0, Math.min(index, Math.max(0, nextBaseline.captions.length - 1))));
+      setEditingIdx(null);
+      editedWordsRef.current = false;
+      const revertedState: SubtitleDraftState = {
+        ...nextBaseline,
+        ...(nextPictures ? { pictures: nextPictures } : {}),
+      };
+      currentSubtitleStateRef.current = revertedState;
+      hasUnsavedSubtitleEditsRef.current = false;
+      hasEditedSubtitlesInSessionRef.current = false;
+      subtitleSave?.drop();
+      if (hasUnsavedWords) askAgain(revertedState);
+    }
+
+    serverReloadPendingRef.current = Boolean(pendingEdit);
+    void onReloadPendingEdit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs only when the creator accepts a server project version
+  }, [projectServerVersion]);
+
+  useEffect(() => {
+    if (clip || !serverReloadPendingRef.current) return;
+    if (pendingEdit || pendingEditUnread) {
+      serverReloadPendingRef.current = false;
+      return;
+    }
+    serverReloadPendingRef.current = false;
+    const nextBaseline = cloneSubtitleDraftState({
+      ...computeInitialSubtitleState({
+        pendingDraft: null,
+        editSnapshot,
+        preview,
+        initialSubtitleConfig,
+        activeTemplateId: initialActiveTemplateId,
+      }),
+      ...(savePictures ? { pictures: picturesOf(null) } : {}),
+    });
+    const current = currentSubtitleStateRef.current;
+    const hasUnsavedWords = editedWordsRef.current && !captionsMatch(current.captions, subtitleBaselineRef.current.captions);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- server confirmed its pendingEdit was cleared after conflict choice
+    setHeadlineOverrideState(undefined);
+    setMusicOverrideState(undefined);
+    setVoiceOverrideState(undefined);
+    setLogoOverride(undefined);
+    if (!pendingApplyRef.current) {
+      appliedPendingTransitionRef.current = null;
+      setBrollTransitionDraft(null);
+      setWindowEditsState(new Map());
+      windowUndoRef.current = [];
+      windowRedoRef.current = [];
+      setWindowHistory({ undo: 0, redo: 0 });
+    }
+    historyRef.current = { past: [], future: [] };
+    syncHistoryCounts(historyRef.current);
+    subtitleBaselineRef.current = nextBaseline;
+    setSubtitleBaseline(nextBaseline);
+    if (!hasUnsavedWords) {
+      committedRef.current = cloneCaptions(nextBaseline.captions);
+      setCaptions(nextBaseline.captions);
+      setOverrides(nextBaseline.overrides);
+      setCfg(nextBaseline.cfg);
+      setCardLen(nextBaseline.cardLen);
+      setTailHoldMsState(nextBaseline.tailHoldMs);
+      setSelected((index) => Math.max(0, Math.min(index, Math.max(0, nextBaseline.captions.length - 1))));
+      setEditingIdx(null);
+      currentSubtitleStateRef.current = nextBaseline;
+      hasUnsavedSubtitleEditsRef.current = false;
+      hasEditedSubtitlesInSessionRef.current = false;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- follows a confirmed empty pendingEdit reload after server choice
+  }, [pendingEdit, pendingEditUnread]);
+
   // T8 (ADR 0064, G21): apply a (re)loaded draft once per distinct revision. This covers BOTH
   // the normal case — `pendingEdit` arrives asynchronously after this hook's first render, so the
   // lazy `useState` initializers above already ran without it — and the 409 `stale_revision`
@@ -2831,6 +3001,7 @@ export function usePostPhaseEditor(
     const nextCaptions = cloneCaptions(draft.captions);
     const nextOverrides = cloneOverrides(draft.captionOverrides);
     const nextTailHoldMs = clampTailHoldMs(draft.tailHoldMs ?? 0);
+    editedWordsRef.current = false;
     setCaptions(nextCaptions);
     originalCapsRef.current = cloneCaptions(draft.originalCaptions);
     committedRef.current = cloneCaptions(nextCaptions);
@@ -3088,6 +3259,7 @@ export function usePostPhaseEditor(
       committedRef.current = cloneCaptions(nextCaptions);
       historyRef.current = { past: [], future: [] };
       syncHistoryCounts(historyRef.current);
+      editedWordsRef.current = true;
       setCaptions(nextCaptions);
       setOverrides(nextOverrides);
       setCfg(nextCfg);
@@ -3124,6 +3296,7 @@ export function usePostPhaseEditor(
     committedRef.current = cloneCaptions(baseline.captions);
     historyRef.current = { past: [], future: [] };
     syncHistoryCounts(historyRef.current);
+    editedWordsRef.current = false;
     setCaptions(baseline.captions);
     setOverrides(baseline.overrides);
     setCfg(baseline.cfg);
@@ -3185,6 +3358,7 @@ export function usePostPhaseEditor(
   }
 
   function handleCaptionsChange(next: V2Caption[], commit: boolean) {
+    editedWordsRef.current = true;
     if (!commit) { setCaptions(next); return; }
     commitCaptionChange(next);
   }
@@ -3359,6 +3533,7 @@ export function usePostPhaseEditor(
    *  (QA 07-03: รวม/แยกการ์ด 2-3 เคยทำให้สีที่ตั้งไว้บนการ์ด 1 หายไปด้วย) */
   function mergeSelected() {
     if (selected >= captions.length - 1) { toast("การ์ดสุดท้าย — ไม่มีใบถัดไปให้รวม"); return; }
+    editedWordsRef.current = true;
     const nextOverrides = shiftCaptionOverrides(overrides, {
       from: selected + 2,
       delta: -1,
@@ -3370,6 +3545,7 @@ export function usePostPhaseEditor(
   function splitSelected() {
     const next = splitCaption(captions, selected, loanwordSpans(captions[selected]?.text ?? ""));
     if (next === captions) { toast("การ์ดสั้นเกินไปหรือหาจุดตัดไม่ได้"); return; }
+    editedWordsRef.current = true;
     const nextOverrides = shiftCaptionOverrides(overrides, {
       from: selected + 1,
       delta: 1,
@@ -3420,6 +3596,7 @@ export function usePostPhaseEditor(
     }
     const result = insertCaptionPreview;
     const nextCaptions = result.captions as V2Caption[];
+    editedWordsRef.current = true;
     const nextOverrides = shiftCaptionOverrides(overrides, {
       from: result.index,
       delta: 1,
@@ -3453,6 +3630,7 @@ export function usePostPhaseEditor(
       delta: -1,
       dropIndex: selected,
     });
+    editedWordsRef.current = true;
     const entryId = commitCaptionChange(
       result.captions as V2Caption[],
       nextOverrides,
@@ -3716,6 +3894,7 @@ export function usePostPhaseEditor(
         ...(savePictures ? { pictures: subtitleBaselineRef.current.pictures } : {}),
       });
       subtitleBaselineRef.current = exportedBaseline;
+      editedWordsRef.current = false;
       hasUnsavedSubtitleEditsRef.current = false;
       hasEditedSubtitlesInSessionRef.current = false;
       setSubtitleBaseline(exportedBaseline);
@@ -4009,7 +4188,7 @@ export function usePostPhaseEditor(
     applyPendingBrollAndContinue,
     discardPendingBrollAndContinue,
     baseUrl, setBaseUrl,
-    captions, setCaptions,
+    captions, setCaptions: setCaptionsFromUser,
     selected, setSelected,
     editingIdx, setEditingIdx,
     cfg, setCfg,
