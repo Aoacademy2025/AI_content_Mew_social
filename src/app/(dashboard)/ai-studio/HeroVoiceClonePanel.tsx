@@ -304,7 +304,7 @@ export default function HeroVoiceClonePanel({ maxScriptChars, onJobCreated }: Pr
           <div className="grid gap-4 md:grid-cols-2">
             <div>
               <label htmlFor="clone-name" className="mb-2 block text-xs font-semibold" style={{ color: "var(--ui-text-primary)" }}>ชื่อเสียง</label>
-              <input id="clone-name" value={name} onChange={(event) => setName(event.target.value.slice(0, 60))} placeholder="เช่น เสียงพากย์ของมิว" className="h-11 w-full rounded-xl px-3 text-sm outline-none focus:ring-2 focus:ring-violet-500/50" style={{ background: "var(--ui-badge-neutral-bg)", border: "1px solid var(--ui-card-border)", color: "var(--ui-text-primary)" }} />
+              <input id="clone-name" value={name} onChange={(event) => setName(event.target.value.slice(0, 60))} placeholder="เช่น เสียงพากย์ของฉัน" className="h-11 w-full rounded-xl px-3 text-sm outline-none focus:ring-2 focus:ring-violet-500/50" style={{ background: "var(--ui-badge-neutral-bg)", border: "1px solid var(--ui-card-border)", color: "var(--ui-text-primary)" }} />
             </div>
             <div>
               <label htmlFor="clone-ref-text" className="mb-2 block text-xs font-semibold" style={{ color: "var(--ui-text-primary)" }}>ข้อความที่พูดในไฟล์</label>
