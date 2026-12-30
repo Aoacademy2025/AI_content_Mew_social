@@ -10,7 +10,7 @@ import type { Page } from "puppeteer";
 import { RERENDER_SKIP_RATE_PER_HOUR, tryConsumeRerenderRate } from "../src/lib/rerender-skip-budget";
 import { PICTURES_LATER } from "../src/app/(dashboard)/video-editor/_v2/timeline/types";
 import type { StudioClip } from "./clip-studio-server.ts";
-import { CLIP, openTimelineStudio } from "./timeline-studio-harness.mts";
+import { CLIP, LINES, openTimelineStudio } from "./timeline-studio-harness.mts";
 
 const { studio, harness, check, until, addressOf, ready, visit, saved, seen, elsewhere, act, undo, redo, steps, texts, ids, noticeIds, choose } = await openTimelineStudio();
 
@@ -1233,6 +1233,410 @@ check("a film that does not load is asked for once more before the clip is given
   await page.evaluate(() => window.clip.player.onVideoError());
   await until(page, () => window.left.length > 0);
   assert.equal(await page.evaluate(() => (window.left[0] as { why: string }).why), "gone");
+  await close();
+});
+
+// ── Ordinary editor: two versions of the project ───────────────────────────
+
+async function openOldEditor(
+  clip: StudioClip,
+  options: { savePictures?: boolean; netErrors?: boolean; waitReady?: boolean; seed?: { key: string; value: unknown } } = {},
+) {
+  const { savePictures = false, netErrors = true, waitReady = true, seed } = options;
+  const opened = await harness.open("ready", { answer: clip.answer, size: [1440, 900], netErrors });
+  const { page } = opened;
+  await studio.serveMedia(page);
+  const url = `${addressOf(clip).replace("/video-editor?", "/old-editor?")}${savePictures ? "" : "&savePictures=0"}`;
+  await page.evaluate((to, stored) => {
+    if (stored) localStorage.setItem(stored.key, JSON.stringify(stored.value));
+    window.__go(to);
+  }, url, seed ?? null);
+  if (waitReady) await until(page, () => window.old?.editor?.videoRef.current != null && window.old.editor.videoRef.current.readyState > 0);
+  return opened;
+}
+
+async function createLogo(clip: StudioClip): Promise<string> {
+  const res = await clip.answer({ method: "POST", path: "/api/user/brand-assets", query: "", body: null });
+  assert.equal(res?.status, 201, `brand asset upload failed: ${JSON.stringify(res)}`);
+  return ((res.body as { asset: { id: string } }).asset).id;
+}
+
+async function tapRecoveryButton(page: Page, label: "ใช้ฉบับบนระบบ" | "ใช้ฉบับในเครื่อง" | "ตรวจสอบเวอร์ชันล่าสุดอีกครั้ง") {
+  await until(page, (wanted) => {
+    const dialog = document.querySelector('[role="alertdialog"]');
+    if (!dialog || !dialog.textContent?.includes("พบข้อมูลโปรเจกต์ 2 เวอร์ชัน")) return false;
+    const button = [...dialog.querySelectorAll("button")].find((node) => node.textContent?.includes(wanted) && !node.disabled);
+    return Boolean(button);
+  }, label);
+  const clicked = await page.evaluate((wanted) => {
+    const dialog = document.querySelector('[role="alertdialog"]');
+    const button = dialog && [...dialog.querySelectorAll("button")].find((node) => node.textContent?.includes(wanted));
+    if (!(button instanceof HTMLButtonElement)) return false;
+    button.click();
+    return true;
+  }, label);
+  assert.equal(clicked, true, `could not press "${label}" in EditorProjectRecoveryDialog`);
+}
+
+const projectDraftSaves = (requests: { method: string; path: string; body: unknown }[], clipId: string) =>
+  requests.filter((r) => r.method === "PATCH" && r.path === `/api/editor-projects/${clipId}`
+    && JSON.stringify(r.body) !== JSON.stringify({ touchLastOpened: true }));
+
+async function serverUpdateDraft(clip: StudioClip, patch: Record<string, unknown>) {
+  const row = await clip.row();
+  const current = JSON.parse(row.draftJson ?? "{}") as Record<string, unknown>;
+  const next = { ...current };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+  }
+  await studio.prisma.editorProject.update({
+    where: { id: clip.id },
+    data: { draftJson: JSON.stringify(next), draftRevision: { increment: 1 } },
+  });
+  return (await clip.row()).draftRevision;
+}
+
+check("ordinary editor \"ใช้ฉบับบนระบบ\" replaces headline (words, look, place, time, on/off, no headline) with no auto-save and next edit saves on top", async () => {
+  for (const savePictures of [false, true]) {
+    const initialTitle = {
+      enabled: true, headline: "พาดหัวเดิม", subheadline: "รองเดิม", preset: "viral",
+      topPercent: 22, startMs: 0, durationMs: 3000, timeChosen: true,
+    };
+    const clip = await studio.clip({ ...CLIP, draft: { headlineHook: initialTitle } });
+    const { page, requests, close } = await openOldEditor(clip, { savePictures });
+    const serverHeadline = {
+      enabled: true, headline: "พาดหัวบนระบบ", subheadline: "รองบนระบบ", preset: "clean",
+      topPercent: 34, startMs: 2000, durationMs: 3500, timeChosen: true, wholeClip: false, fontFamily: "Prompt",
+    };
+    const serverRev = await serverUpdateDraft(clip, { headlineHook: serverHeadline });
+
+    await page.evaluate(() => {
+      window.old.editor.setHeadlineHook({
+        enabled: true, headline: "พาดหัวในเครื่อง", subheadline: "รองในเครื่อง",
+        preset: "banner", topPercent: 18, wholeClip: true,
+      });
+    });
+    await tapRecoveryButton(page, "ใช้ฉบับบนระบบ");
+    const patchesBefore = projectDraftSaves(requests, clip.id).length;
+    await until(page, () => window.old.whole.recovery.status === "none");
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
+
+    const shown = await page.evaluate(() => {
+      const h = window.old.editor.headlineHook;
+      return {
+        enabled: h.enabled, headline: h.headline, subheadline: h.subheadline ?? "",
+        preset: h.preset, topPercent: h.topPercent, startMs: h.startMs ?? 0,
+        durationMs: h.durationMs, wholeClip: Boolean(h.wholeClip), fontFamily: h.fontFamily ?? null,
+      };
+    });
+    assert.deepEqual(shown, {
+      enabled: true, headline: "พาดหัวบนระบบ", subheadline: "รองบนระบบ", preset: "clean",
+      topPercent: 34, startMs: 2000, durationMs: 3500, wholeClip: false, fontFamily: "Prompt",
+    }, `savePictures=${savePictures}: headline did not match server`);
+    assert.equal(projectDraftSaves(requests, clip.id).length, patchesBefore, `savePictures=${savePictures}: unexpected project auto-save`);
+    assert.equal((await clip.row()).draftRevision, serverRev, `savePictures=${savePictures}: server revision moved by itself`);
+
+    // Next real edit saves cleanly on top of the server version.
+    await page.evaluate(() => window.old.editor.setHeadlineHook({ subheadline: "แก้เพิ่มจากระบบ" }));
+    await until(page, () => window.old.whole.saveStatus === "saved");
+    const savedDraft = JSON.parse((await clip.row()).draftJson!) as { headlineHook: Record<string, unknown> };
+    assert.deepEqual([
+      savedDraft.headlineHook.headline,
+      savedDraft.headlineHook.subheadline,
+      savedDraft.headlineHook.preset,
+      savedDraft.headlineHook.topPercent,
+      savedDraft.headlineHook.startMs,
+      savedDraft.headlineHook.durationMs,
+      Boolean(savedDraft.headlineHook.wholeClip),
+    ], ["พาดหัวบนระบบ", "แก้เพิ่มจากระบบ", "clean", 34, 2000, 3500, false], `savePictures=${savePictures}: next edit overwrote server headline`);
+    await close();
+  }
+
+  // Server has headline OFF ({ enabled: false }) and server has NO headline (field omitted).
+  for (const serverValue of [{ enabled: false, headline: "" }, undefined] as const) {
+    // 6 s clip (< 8 s smart-default threshold) so omitted headlineHook genuinely means no headline (enabled: false).
+    const clip = await studio.clip({
+      lines: LINES.slice(0, 2),
+      durationMs: 6_000,
+      draft: { headlineHook: { enabled: true, headline: "เดิม" } },
+    });
+    const { page, requests, close } = await openOldEditor(clip, { savePictures: false });
+    const serverRev = await serverUpdateDraft(clip, { headlineHook: serverValue });
+    await page.evaluate(() => window.old.editor.setHeadlineHook({ enabled: true, headline: "เปิดเองในเครื่อง" }));
+    await tapRecoveryButton(page, "ใช้ฉบับบนระบบ");
+    const patchesBefore = projectDraftSaves(requests, clip.id).length;
+    await until(page, () => window.old.whole.recovery.status === "none");
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
+
+    assert.equal(await page.evaluate(() => window.old.editor.headlineHook.enabled), false, `serverValue=${JSON.stringify(serverValue)}: headline stayed on`);
+    assert.equal(projectDraftSaves(requests, clip.id).length, patchesBefore, "no auto-save when taking off/no headline");
+    assert.equal((await clip.row()).draftRevision, serverRev);
+
+    // Next real edit (voice volume) must not resurrect the refused headline.
+    await page.evaluate(() => window.old.editor.setVoiceVolume(0.8));
+    await until(page, () => window.old.whole.saveStatus === "saved");
+    const saved = JSON.parse((await clip.row()).draftJson!) as { headlineHook?: { enabled?: boolean; headline?: string }; voiceVolume?: number };
+    assert.equal(saved.voiceVolume, 0.8);
+    assert.notEqual(saved.headlineHook?.headline, "เปิดเองในเครื่อง");
+    assert.notEqual(saved.headlineHook?.enabled, true);
+    await close();
+  }
+});
+
+check("ordinary editor \"ใช้ฉบับบนระบบ\" takes server headline, logo, music, voice and template while keeping local words, staged picture and its undo", async () => {
+  for (const savePictures of [false, true]) {
+    const clip = await studio.clip({
+      ...CLIP,
+      draft: {
+        headlineHook: { enabled: true, headline: "เริ่มต้น" },
+        templateId: "finance-clear",
+      },
+    });
+    const serverLogoId = await createLogo(clip);
+    const localLogoId = await createLogo(clip);
+    const localStock = clip.stock("tips");
+
+    const { page, requests, close } = await openOldEditor(clip, { savePictures });
+    const serverRev = await serverUpdateDraft(clip, {
+      headlineHook: { enabled: true, headline: "ของบนระบบ", preset: "news", topPercent: 26, wholeClip: false },
+      logoOverlay: { enabled: true, assetId: serverLogoId, position: "bottom-left", sizePct: 22, opacity: 0.8 },
+      backgroundMusic: { track: "/music/other.mp3", volume: 0.35, ducking: false },
+      voiceVolume: 0.7,
+      templateId: "news-fast",
+    });
+
+    await page.evaluate(() => { window.old.editor.applyVideoTemplate("thai-ghost"); });
+    await until(page, () => window.old.editor.activeTemplateId === "thai-ghost");
+    await page.evaluate((logoId, stockSrc) => {
+      const ed = window.old.editor;
+      ed.setHeadlineHook({ enabled: true, headline: "ของหน้าต่างนี้", preset: "banner", topPercent: 18, wholeClip: true });
+      ed.setLogoOverlay({ enabled: true, assetId: logoId, position: "top-right", sizePct: 14, opacity: 0.5 });
+      ed.setBackgroundMusic({ track: "/music/calm.mp3", volume: 0.65, ducking: true });
+      ed.setVoiceVolume(0.4);
+      ed.setWindowEdit(1, { src: stockSrc, kind: "stock", keyword: "tips", clipDuration: 7, transition: "cut" });
+    }, localLogoId, localStock);
+    await until(page, () => window.old.editor.headlineHook.headline === "ของหน้าต่างนี้");
+    await page.evaluate(() => {
+      const ed = window.old.editor;
+      ed.handleCaptionsChange(ed.captions.map((c, i) => (i === 0 ? { ...c, text: "คำซับของหน้าต่างนี้" } : c)), true);
+    });
+
+    await tapRecoveryButton(page, "ใช้ฉบับบนระบบ");
+    const patchesBefore = projectDraftSaves(requests, clip.id).length;
+    await until(page, () => window.old.whole.recovery.status === "none");
+    await until(page, (wantedLogoId) => window.old.editor.logo.asset?.id === wantedLogoId && window.old.saving === "saved", serverLogoId);
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
+
+    const state = await page.evaluate(() => {
+      const ed = window.old.editor;
+      return {
+        headline: ed.headlineHook.headline,
+        headlineWholeClip: Boolean(ed.headlineHook.wholeClip),
+        logoId: ed.logoOverlay?.assetId ?? null,
+        logoPos: ed.logoOverlay?.position ?? null,
+        logoAssetId: ed.logo.asset?.id ?? null,
+        music: ed.backgroundMusic.value,
+        voice: ed.voiceVolume.value,
+        templateId: ed.activeTemplateId,
+        caption0: ed.captions[0]!.text,
+        windowEditSrc: ed.windowEdits.get(1)?.src ?? null,
+        windowEditTransition: ed.windowEdits.get(1)?.transition ?? null,
+        canUndoWindowEdits: ed.canUndoWindowEdits,
+        restorable: ed.restorableSubtitleDraft,
+      };
+    });
+    assert.deepEqual(state, {
+      headline: "ของบนระบบ",
+      headlineWholeClip: false,
+      logoId: serverLogoId,
+      logoPos: "bottom-left",
+      logoAssetId: serverLogoId,
+      music: { track: "/music/other.mp3", volume: 0.35, ducking: false },
+      voice: 0.7,
+      templateId: "news-fast",
+      caption0: "คำซับของหน้าต่างนี้",
+      windowEditSrc: localStock,
+      windowEditTransition: "cut",
+      canUndoWindowEdits: true,
+      restorable: null,
+    }, `savePictures=${savePictures}: project tools or kept pending edits mismatched`);
+    assert.equal(projectDraftSaves(requests, clip.id).length, patchesBefore, `savePictures=${savePictures}: unexpected project auto-save`);
+    assert.equal((await clip.row()).draftRevision, serverRev);
+
+    // Words typed here (and with savePictures, the staged picture too) are saved on the pending-edit record.
+    const pendingDraft = await clip.draft();
+    assert.equal(pendingDraft?.captions[0]?.text, "คำซับของหน้าต่างนี้", `savePictures=${savePictures}: local words were not saved`);
+    if (savePictures) {
+      assert.deepEqual(pendingDraft?.windowEdits.map(({ index, src }) => [index, src]), [[1, localStock]]);
+    }
+
+    // Undo of the staged picture still works and does not touch server's project fields.
+    await page.evaluate(() => window.old.editor.undoWindowEdits());
+    assert.deepEqual(await page.evaluate(() => [
+      window.old.editor.windowEdits.size,
+      window.old.editor.headlineHook.headline,
+      window.old.editor.activeTemplateId,
+      window.old.editor.captions[0]!.text,
+    ]), [0, "ของบนระบบ", "news-fast", "คำซับของหน้าต่างนี้"]);
+
+    // Next real project edit saves cleanly on top of the server version.
+    await page.evaluate(() => window.old.editor.setVoiceVolume(0.95));
+    await until(page, () => window.old.whole.saveStatus === "saved");
+    const saved = JSON.parse((await clip.row()).draftJson!) as Record<string, unknown>;
+    assert.deepEqual([
+      (saved.headlineHook as { headline?: string })?.headline,
+      (saved.logoOverlay as { assetId?: string })?.assetId,
+      (saved.backgroundMusic as { track?: string })?.track,
+      saved.templateId,
+      saved.voiceVolume,
+    ], ["ของบนระบบ", serverLogoId, "/music/other.mp3", "news-fast", 0.95]);
+    await close();
+  }
+
+  // Server removed the logo: logoOverlay and logo.asset both clear cleanly.
+  const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: true, headline: "เริ่มต้น" } } });
+  const localLogoId = await createLogo(clip);
+  const { page, requests, close } = await openOldEditor(clip, { savePictures: false });
+  await serverUpdateDraft(clip, { headlineHook: { enabled: true, headline: "บนระบบ" }, logoOverlay: undefined });
+  await page.evaluate((logoId) => {
+    window.old.editor.setHeadlineHook({ enabled: true, headline: "ในเครื่อง" });
+    window.old.editor.setLogoOverlay({ enabled: true, assetId: logoId, position: "top-right", sizePct: 16, opacity: 0.7 });
+  }, localLogoId);
+  await tapRecoveryButton(page, "ใช้ฉบับบนระบบ");
+  const patchesBefore = projectDraftSaves(requests, clip.id).length;
+  await until(page, () => window.old.whole.recovery.status === "none");
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
+  assert.deepEqual(await page.evaluate(() => ({
+    headline: window.old.editor.headlineHook.headline,
+    logoOverlay: window.old.editor.logoOverlay ?? null,
+    logoAsset: window.old.editor.logo.asset,
+  })), { headline: "บนระบบ", logoOverlay: null, logoAsset: null });
+  assert.equal(projectDraftSaves(requests, clip.id).length, patchesBefore);
+  await close();
+});
+
+check("ordinary editor conflict on opening page: \"ใช้ฉบับบนระบบ\" and \"ใช้ฉบับในเครื่อง\" both work cleanly", async () => {
+  const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: true, headline: "เริ่มต้น" } } });
+  const first = await openOldEditor(clip, { savePictures: false });
+  await first.page.setOfflineMode(true);
+  await first.page.evaluate(() => { window.old.editor.applyVideoTemplate("thai-ghost"); });
+  await until(first.page, () => window.old.editor.activeTemplateId === "thai-ghost");
+  await first.page.evaluate(() => {
+    window.old.editor.setHeadlineHook({ enabled: true, headline: "ฉบับในเครื่องตอนปิด" });
+    window.old.editor.setBackgroundMusic({ track: "/music/calm.mp3", volume: 0.5 });
+    window.old.editor.setVoiceVolume(0.45);
+  });
+  await until(first.page, () => window.old.whole.saveStatus === "error");
+  const key = `editor-v2-recovery:${clip.id}`;
+  const journal = await first.page.evaluate((name) => JSON.parse(localStorage.getItem(name)!), key);
+  await first.close();
+
+  const serverRev = await serverUpdateDraft(clip, {
+    headlineHook: { enabled: true, headline: "ฉบับบนระบบตอนเปิด" },
+    backgroundMusic: { track: "/music/other.mp3", volume: 0.3, ducking: false },
+    voiceVolume: 0.75,
+    templateId: "news-fast",
+  });
+
+  // 1) Reopen -> choose server.
+  const onServer = await openOldEditor(clip, { savePictures: false, waitReady: false, seed: { key, value: journal } });
+  await tapRecoveryButton(onServer.page, "ใช้ฉบับบนระบบ");
+  await until(onServer.page, () => window.old?.editor?.videoRef.current != null && window.old.editor.videoRef.current.readyState > 0);
+  await onServer.page.evaluate(() => new Promise((done) => setTimeout(done, 1_500)));
+  assert.deepEqual(await onServer.page.evaluate(() => [
+    window.old.editor.headlineHook.headline,
+    window.old.editor.backgroundMusic.value.track,
+    window.old.editor.voiceVolume.value,
+    window.old.editor.activeTemplateId,
+  ]), ["ฉบับบนระบบตอนเปิด", "/music/other.mp3", 0.75, "news-fast"]);
+  assert.equal(projectDraftSaves(onServer.requests, clip.id).length, 0, "no auto-save after choosing server on open");
+  assert.equal((await clip.row()).draftRevision, serverRev);
+  await onServer.close();
+
+  // 2) Reopen with same conflict -> choose local.
+  const onLocal = await openOldEditor(clip, { savePictures: false, waitReady: false, seed: { key, value: journal } });
+  await tapRecoveryButton(onLocal.page, "ใช้ฉบับในเครื่อง");
+  await until(onLocal.page, () => window.old?.editor?.videoRef.current != null && window.old.whole.saveStatus === "saved");
+  assert.deepEqual(await onLocal.page.evaluate(() => [
+    window.old.editor.headlineHook.headline,
+    window.old.editor.backgroundMusic.value.track,
+    window.old.editor.voiceVolume.value,
+    window.old.editor.activeTemplateId,
+  ]), ["ฉบับในเครื่องตอนปิด", "/music/calm.mp3", 0.45, "thai-ghost"]);
+  const saved = JSON.parse((await clip.row()).draftJson!) as { headlineHook?: { headline?: string }; voiceVolume?: number };
+  assert.deepEqual([saved.headlineHook?.headline, saved.voiceVolume], ["ฉบับในเครื่องตอนปิด", 0.45]);
+  await onLocal.close();
+});
+
+check("ordinary editor \"ใช้ฉบับในเครื่อง\" while editing keeps all of this window's version", async () => {
+  const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: true, headline: "เริ่มต้น" } } });
+  const localLogoId = await createLogo(clip);
+  const localStock = clip.stock("tips");
+  const { page, close } = await openOldEditor(clip, { savePictures: false });
+  await serverUpdateDraft(clip, {
+    headlineHook: { enabled: true, headline: "ของอีกหน้าต่าง" },
+    backgroundMusic: { track: "/music/other.mp3", volume: 0.2, ducking: false },
+    voiceVolume: 0.6,
+    templateId: "news-fast",
+  });
+
+  await page.evaluate(() => { window.old.editor.applyVideoTemplate("thai-ghost"); });
+  await until(page, () => window.old.editor.activeTemplateId === "thai-ghost");
+  await page.evaluate((logoId, stockSrc) => {
+    const ed = window.old.editor;
+    ed.setHeadlineHook({ enabled: true, headline: "พาดหัวของเครื่องนี้", preset: "banner", topPercent: 19 });
+    ed.setLogoOverlay({ enabled: true, assetId: logoId, position: "top-right", sizePct: 16, opacity: 0.7 });
+    ed.setBackgroundMusic({ track: "/music/calm.mp3", volume: 0.55, ducking: true });
+    ed.setVoiceVolume(0.45);
+    ed.set("fontSize", 76);
+    ed.setBrollTransitionDefault("cut");
+    ed.setWindowEdit(1, { src: stockSrc, kind: "stock", keyword: "tips", clipDuration: 7, transition: "cut" });
+    ed.setTailHoldMs(1800);
+  }, localLogoId, localStock);
+  await until(page, () => window.old.editor.headlineHook.headline === "พาดหัวของเครื่องนี้");
+  await page.evaluate(() => {
+    const ed = window.old.editor;
+    ed.handleCaptionsChange(ed.captions.map((c, i) => (i === 0 ? { ...c, text: "ซับของเครื่องนี้" } : c)), true);
+  });
+
+  await tapRecoveryButton(page, "ใช้ฉบับในเครื่อง");
+  await until(page, () => window.old.whole.recovery.status === "none" && window.old.whole.saveStatus === "saved");
+  const kept = await page.evaluate(() => {
+    const ed = window.old.editor;
+    return {
+      caption0: ed.captions[0]!.text,
+      headline: ed.headlineHook.headline,
+      logoId: ed.logoOverlay?.assetId ?? null,
+      music: ed.backgroundMusic.value,
+      voice: ed.voiceVolume.value,
+      templateId: ed.activeTemplateId,
+      fontSize: ed.cfg.fontSize,
+      transition: ed.brollTransitionDefault,
+      windowEditSrc: ed.windowEdits.get(1)?.src ?? null,
+      tailHoldMs: ed.tailHoldMs,
+    };
+  });
+  assert.deepEqual(kept, {
+    caption0: "ซับของเครื่องนี้",
+    headline: "พาดหัวของเครื่องนี้",
+    logoId: localLogoId,
+    music: { track: "/music/calm.mp3", volume: 0.55, ducking: true },
+    voice: 0.45,
+    templateId: "thai-ghost",
+    fontSize: 76,
+    transition: "cut",
+    windowEditSrc: localStock,
+    tailHoldMs: 1800,
+  });
+  const saved = JSON.parse((await clip.row()).draftJson!) as Record<string, unknown>;
+  assert.deepEqual([
+    (saved.headlineHook as { headline?: string })?.headline,
+    (saved.logoOverlay as { assetId?: string })?.assetId,
+    (saved.backgroundMusic as { track?: string })?.track,
+    saved.voiceVolume,
+    saved.templateId,
+  ], ["พาดหัวของเครื่องนี้", localLogoId, "/music/calm.mp3", 0.45, "thai-ghost"]);
   await close();
 });
 

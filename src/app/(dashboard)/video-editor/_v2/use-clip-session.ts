@@ -130,6 +130,7 @@ function editorPropsOf(p: ReturnType<typeof useV2Project>, draft: ClipDraft, job
     onReloadPendingEdit: reloadPendingEdit,
     subtitleSave,
     ...(savePictures || draft.pendingEditUnread ? { savePictures, pendingEditUnread: draft.pendingEditUnread } : {}),
+    ...(p.serverDraftVersion > 0 ? { projectServerVersion: p.serverDraftVersion } : {}),
   };
 }
 
