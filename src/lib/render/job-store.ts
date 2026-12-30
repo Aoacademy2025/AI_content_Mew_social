@@ -180,8 +180,20 @@ export async function supersedeScope(scopeKey: string, userId: string): Promise<
   let superseded = 0;
 
   // QUEUED jobs never ran — cancel directly and refund their reserved clip once.
+  // Exclude `payload` (the full render-config JSON): supersession only needs reservation/refund columns.
   const queued = await prisma.renderJob.findMany({
     where: { scopeKey, userId, status: "QUEUED" },
+    select: {
+      id: true,
+      userId: true,
+      parentJobId: true,
+      reservedQuota: true,
+      reservedMinutes: true,
+      creditsSpent: true,
+      creditsFromGranted: true,
+      creditsFromPromotional: true,
+      creditFundingJson: true,
+    },
   });
   for (const job of queued) {
     // Atomic guarded transition: only cancel if STILL QUEUED (a concurrent claim may
@@ -232,9 +244,11 @@ export async function supersedeScope(scopeKey: string, userId: string): Promise<
 export async function claimNextRenderJob(): Promise<RenderJobRow | null> {
   // Up to 2 attempts: on a lost race the next-oldest job may still be claimable.
   for (let attempt = 0; attempt < 2; attempt++) {
+    // Narrow probe: only `id` is needed to attempt the atomic claim; avoid hydrating `payload` twice (or on lost races).
     const next = await prisma.renderJob.findFirst({
       where: { status: "QUEUED" },
       orderBy: { createdAt: "asc" },
+      select: { id: true },
     });
     if (!next) return null; // no QUEUED jobs left
     const res = await prisma.renderJob.updateMany({
@@ -404,8 +418,10 @@ export async function requeueForShutdown(id: string): Promise<void> {
  */
 export async function sweepDeadRenderJobs(staleMs: number): Promise<number> {
   const cutoff = new Date(Date.now() - staleMs);
+  // Narrow select: failRenderJob only needs `id`, so skip hydrating `payload` JSON blobs on every sweep tick.
   const dead = await prisma.renderJob.findMany({
     where: { status: "RUNNING", heartbeatAt: { lt: cutoff } },
+    select: { id: true },
   });
   for (const job of dead) {
     await failRenderJob(job.id, new Error("stale heartbeat — worker presumed dead"));
