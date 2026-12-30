@@ -23,9 +23,13 @@
 - Dev: `npm run dev` · Build: `npm run build`
 - DB: `npm run db:migrate` · seed: `npm run db:seed`
 - Deploy (on the VPS): `bash deploy/deploy.sh` → `git pull main` + **`prisma db push`** (additive — syncs new columns/tables BEFORE restart, so column-adding features don't 500) + build (OOM-retry) + `pm2 restart ai-content`. Current safe low-heap deploy env used on prod: `BUILD_HEAP_MB=6144 BUILD_WORKER_HEAP_MB=512 BUILD_HEAP_MB_LOW=8192 BUILD_WORKER_HEAP_MB_LOW=512 BUILD_NO_LINT=1` (with 4096 the build ran out of memory twice on 2026-12-24).
-- **Deploy has a CI gate (step `[1b/6]`).** After pulling, `deploy.sh` reads the HEAD commit's
-  GitHub check-runs (public repo → no token needed) and **aborts unless every check is green**.
-  It also aborts when CI is still running, when the commit has no checks at all, or when GitHub
+- **Deploy has a CI gate (step `[1b/6]`).** After pulling, `deploy.sh` asks
+  `deploy/ci-gate.py`, which reads GitHub's check-runs (public repo → no token needed) and **aborts
+  unless every check really passed**. A **skipped** check is no pass: CI skips its jobs on `main` when a
+  PR is merged, so the gate then takes the PR's own checks, but only when the PR's last commit holds
+  exactly the files that would ship. If `main` had moved on before the merge, start the checks by hand
+  (`gh workflow run ci.yml --ref main`) and deploy when they are green.
+  It also aborts when CI is still running, when there are no checks at all, or when GitHub
   is unreachable — fail-closed in every case. This is what actually protects paying customers:
   a red commit can land on `main` and still never reach production. Emergency override:
   `DEPLOY_SKIP_CI_CHECK=1 bash deploy/deploy.sh` — use it only for a real incident, and say so.
