@@ -697,7 +697,10 @@ export function usePostPhaseEditor(
     || effectiveFullText?.trim()
     || captions.map((caption) => caption.text).join(" ").trim()
   ), [captions, effectiveFullText, script]);
-  const hasSavedSnapshot = Boolean(editSnapshot || agentDraft);
+  /** The project whose clip was somebody's work already when its draft went into a new video or a file. The draft is gone
+   *  after that, and the page stays: without this the clip would be taken for a new one and get a headline by itself. */
+  const [workedOnProjectId, setWorkedOnProjectId] = useState<string | null>(null);
+  const hasSavedSnapshot = Boolean(editSnapshot || agentDraft || (projectId && workedOnProjectId === projectId));
   const [configOverride, setConfigOverride] = useState<Record<string, unknown> | null>(null);
   /** The video that `configOverride` is of. */
   const [configJobId, setConfigJobId] = useState<string | null>(null);
@@ -2252,6 +2255,7 @@ export function usePostPhaseEditor(
           if (knewDraft) brollRebasePendingRef.current = true;
           for (const from of new Set([activeDraftJobIdRef.current, operation.sourceJobId])) takeCopiesAlong(from, newJobId);
           findDetailedCopy();
+          if (hasSavedSnapshot) setWorkedOnProjectId(projectId ?? null);
           onAdoptJob({
             id: newJobId,
             projectId: p.projectId ?? job.projectId ?? null,
@@ -3700,6 +3704,7 @@ export function usePostPhaseEditor(
         }
         throw new Error(result.message ?? "ส่งออกไม่สำเร็จ");
       }
+      if (hasSavedSnapshot) setWorkedOnProjectId(projectId ?? null);
       // The file covers this page's edits. An unanswered offer still belongs to its author.
       clearStoredSubtitleDraft();
       const exportedBaseline = cloneSubtitleDraftState({
