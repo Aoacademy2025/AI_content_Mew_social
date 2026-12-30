@@ -19,10 +19,10 @@ import {
 } from "react";
 import { readClip } from "@/components/clip/clip-gate";
 import { detailEditorHref } from "@/components/clip/clip-href";
-import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { onLeaving } from "@/lib/leaving";
 import { askNewEditor, currentStudioLook, newEditorKnown } from "@/lib/use-studio-look";
 import type { EditorV2Shell } from "../EditorV2Shell";
+import { readVideoProject } from "../useV2Project";
 import type { TimelineLeaving } from "./types";
 
 type Shell = ReactElement<ComponentProps<typeof EditorV2Shell>, typeof EditorV2Shell>;
@@ -45,19 +45,8 @@ function wanted(search: string): Wanted | null {
   const query = new URLSearchParams(search);
   const projectId = query.get("projectId");
   if (projectId) return query.get("detail") === "1" ? { projectId } : null;
-  const videoId = query.get("resume");
+  const videoId = query.get("resume")?.trim();
   return videoId ? { videoId } : null;
-}
-
-/** "?resume=" names a video. The shell does not look at it: it opens the clip this browser remembers. */
-async function projectOfVideo(videoId: string, signal: AbortSignal): Promise<string | null> {
-  try {
-    const response = await authenticatedFetch(`/api/videos/${encodeURIComponent(videoId)}`, { cache: "no-store", signal });
-    const video = response.ok ? await response.json() as { projectId?: string | null } : null;
-    return video?.projectId || null;
-  } catch {
-    return null;
-  }
 }
 
 type Arrived = {
@@ -87,9 +76,10 @@ function visit(asks: Wanted | null, goTo?: (address: string) => Promise<void> | 
     const reading = asks && "projectId" in asks ? readClip(asks.projectId, over.signal) : null;
     const mayUse = await inTime(askNewEditor()) === true;
     if (!mayUse || !asks) return { mayUse, clip: null };
-    const projectId = "projectId" in asks ? asks.projectId : await inTime(projectOfVideo(asks.videoId, over.signal));
-    // Nobody knows whose clip the shell opens then, so it is never handed over.
-    if (!projectId) return { mayUse: false, clip: null };
+    const lookup = "videoId" in asks ? await inTime(readVideoProject(asks.videoId, over.signal)) : null;
+    const projectId = "projectId" in asks ? asks.projectId : lookup?.status === "found" ? lookup.projectId : null;
+    // Missing/unlinked video or slow answer: the shell handles `?resume=` itself (plain not found, or retryable error).
+    if (!projectId) return { mayUse: lookup?.status !== "not_found" && mayUse, clip: null };
     if (!reading) await goTo?.(detailEditorHref(projectId));
     const found = await inTime(reading ?? readClip(projectId, over.signal));
     return { mayUse, clip: found?.at === "clip" ? { projectId, jobId: found.jobId } : null };

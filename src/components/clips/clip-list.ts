@@ -5,7 +5,7 @@
 import { parseCreateTile, type CreateTile } from "@/app/(dashboard)/video-editor/_v2/create-job-body";
 import { clipEditHref, clipHref } from "@/components/clip/clip-href";
 import { clipDay } from "@/components/clip/clip-props";
-import { editorHref } from "@/components/making/editor-href";
+import { editorHref, resumeVideoHref } from "@/components/making/editor-href";
 import { madeFromScript } from "@/components/making/retry-clip";
 import type { ActiveClip, ActiveClips } from "@/lib/active-clips";
 import { createHeadline } from "@/lib/create-page";
@@ -112,7 +112,7 @@ function videoCard(video: ListedVideo): ClipCard {
     script: video.script, headline: video.content?.headline ?? null, thumbnail: video.thumbnail,
   };
   if (video.status === "FAILED") return { ...own, kind: "failed" };
-  if (video.status !== "COMPLETED") return { ...own, kind: "making", href: `/video-editor?resume=${encodeURIComponent(video.id)}` };
+  if (video.status !== "COMPLETED") return { ...own, kind: "making", href: resumeVideoHref(video.id, projectId) };
   return {
     ...own,
     kind: "done",
