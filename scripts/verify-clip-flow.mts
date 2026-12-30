@@ -458,6 +458,22 @@ check("loaded again while the pictures go in: the file comes without a press, wi
   await close();
 });
 
+check("the pictures are in and the page is loaded again while the file is made: it goes on, and the file comes once", async () => {
+  const { page, clip, person, given, again, close } = await opened({ prepare: (made, who) => server.save(made, { windows: OWN_PICTURE(who) }) });
+  await press(page, GET_FILE);
+  const redone = await server.finish((await newJob(clip, "create")).id);
+  const file = await newJob(clip, "export");
+  await server.work(file.id, 45);
+  await page.waitForFunction((id) => JSON.stringify(localStorage).includes(id), {}, file.id);
+  await again();
+  await fileState(page, "making");
+  const { videoUrl } = await server.finish(file.id);
+  await fileState(page, "started");
+  assert.deepEqual((await given()).map(({ url }) => url), [videoUrl]);
+  isOnTheClip(person, redone.videoUrl, videoUrl);
+  await close();
+});
+
 check("a picture is chosen and the page loaded again: the browser asks nothing, and the file has the picture", async () => {
   const { page, clip, person, given, again, close } = await opened({ visit: { netErrors: true } });
   await choosePicture(page, person);

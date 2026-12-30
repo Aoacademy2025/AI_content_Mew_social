@@ -4,7 +4,6 @@
  * real component. No browser and no network. Run: npm run verify:clip-file
  */
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -64,7 +63,6 @@ type Shareable = "yes" | "no" | "does not load";
 
 async function main() {
   const { clipFileFingerprint, createClipFileMachine } = await import("../src/components/clip/use-clip-file");
-  const { canonicalVideoJobRequest } = await import("../src/lib/video-job-idempotency");
   const { browserCanShare, fetchForSharing, shareFile } = await import("../src/components/clip/share-clip");
   const { ClipFileStatus } = await import("../src/components/clip/clip-file-status");
   /** Receipt of an unchanged sample clip, as an earlier visit on the clip page stores it. */
@@ -318,24 +316,8 @@ async function main() {
       assert.deepEqual([reloaded.state(), reloaded.given], ["ready", []]);
       reloaded.close();
     }],
-    ["rename, playback time and async first-picture metadata never break a matching receipt, and sha256 matches Node crypto", async () => {
+    ["rename, playback time and async first-picture metadata never break a matching receipt", async () => {
       const base = sampleSession({ projectId: PROJECT, accountId: "person-1" });
-      const expectedHash = createHash("sha256").update(canonicalVideoJobRequest("export", {
-        baseJobId: base.baseJobId,
-        videoUrl: base.player.previewVideoUrl,
-        words: base.shown,
-        cardLen: base.cardLen,
-        tailHoldMs: base.tailHoldMs,
-        look: base.look,
-        layers: base.player.layerVisibility,
-        headline: base.headline,
-        logo: null,
-        music: { changed: base.music.changed, value: base.music.value },
-        transition: base.player.brollTransitionDefault,
-        windows: base.windows.map(({ index, startMs, endMs, enabled, picture, edit }) => ({ index, startMs, endMs, enabled, picture, edit })),
-      })).digest("hex");
-      assert.equal(clipFileFingerprint(base), expectedHash, "pure-TS SHA-256 matches node:crypto");
-
       const first = openPage();
       first.press();
       await first.answer(OK("file-1"));
@@ -355,6 +337,25 @@ async function main() {
       renamed.change({ headline: { ...base.headline, headline: "เอเจนต์แก้พาดหัว" } });
       assert.equal(renamed.state(), "ready");
       renamed.close();
+    }],
+    ["a tool gets its value a moment after the clip is there: the file is still handed over, but not once the person changed something", async () => {
+      const logo: ClipSession["logo"] = { enabled: true, assetId: "logo-1", position: "top-left", sizePct: 16, opacity: 1 };
+      const first = openPage({ logo });
+      first.press();
+      await first.answer(OK("file-1"));
+      first.close();
+      const kept = [...storage.kept];
+      const late = openPage({ logo: undefined, latestFile: file({ jobId: "file-1" }) });
+      assert.deepEqual([late.state(), late.given], ["ready", []]);
+      late.change({ logo });
+      assert.deepEqual([late.state(), late.given.length], ["started", 1]);
+      late.close();
+      storage = new Storage();
+      for (const [key, value] of kept) storage.setItem(key, value);
+      const edited = openPage({ logo: undefined, latestFile: file({ jobId: "file-1" }) });
+      edited.change({ logo, changes: 1 });
+      assert.deepEqual([edited.state(), edited.given], ["ready", []], "nothing comes by itself in the middle of the work");
+      edited.close();
     }],
     ["pressed before Clerk resolves, then Clerk resolves before latestFile arrives: reload still resumes making", async () => {
       const first = openPage({}, LATE);

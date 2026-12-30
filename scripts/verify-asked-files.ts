@@ -125,13 +125,13 @@ const checks: [string, () => void][] = [
     assert.equal(clipDay("2026-12-25T17:30:00Z"), "26 ธ.ค.", "the day in Thailand");
   }],
   ["optional receipt fingerprint: kept across late sign-in, cleared on hand-over, rejected when malformed", () => {
-    const valid = "a".repeat(64);
-    const other = "0123456789abcdef".repeat(4);
+    const valid = "a".repeat(16);
+    const other = "0123456789abcdef";
     rememberAsked("ann", { jobId: "job-1", projectId: "clip-1", fingerprint: valid });
     assert.deepEqual(askedFiles("ann"), [{ jobId: "job-1", projectId: "clip-1", state: "asked", at: START, fingerprint: valid }]);
     rememberAsked(undefined, { jobId: "job-2", projectId: "clip-1", fingerprint: other });
     assert.equal(askedFiles("ann").find(({ jobId }) => jobId === "job-2")?.fingerprint, other, "survives late Clerk sign-in");
-    rememberAsked("ann", { jobId: "job-3", projectId: "clip-1", fingerprint: "not-a-sha256" });
+    rememberAsked("ann", { jobId: "job-3", projectId: "clip-1", fingerprint: "not-a-digest" });
     assert.deepEqual(askedFiles("ann").find(({ jobId }) => jobId === "job-3"), { jobId: "job-3", projectId: "clip-1", state: "asked", at: START });
     rememberHanded("ann", { jobId: "job-1", projectId: "clip-1" });
     assert.deepEqual(askedFiles("ann").find(({ jobId }) => jobId === "job-1"), { jobId: "job-1", projectId: "clip-1", state: "handed", at: START });

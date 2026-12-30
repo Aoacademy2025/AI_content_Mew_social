@@ -22,7 +22,7 @@ export type AskedFile = {
 type Account = string | null | undefined;
 
 const KEPT_MS = 24 * 60 * 60 * 1_000;
-const FINGERPRINT = /^[a-f0-9]{64}$/;
+const FINGERPRINT = /^[a-f0-9]{16}$/;
 /** Noted in this page load before it was known who is here, the newest first. */
 let unsigned: AskedFile[] = [];
 const keyOf = (accountId: string) => `studio-asked-files:${accountId}`;

@@ -56,56 +56,17 @@ const isOpen = ({ status }: ClipSession) => status === "ready" || status === "fi
 const isPhone = (surface: ClipFileSurface) => surface.endsWith("mobile");
 const picturesWait = ({ windows }: ClipSession) => windows.some(({ edit }) => edit !== null);
 
-const SHA256_K = new Uint32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-]);
-
-/** Synchronous SHA-256 hex digest so `look()` verifies receipts without an async flash or subtle-crypto requirement. */
-function sha256Hex(text: string): string {
-  const input = new TextEncoder().encode(text);
-  const bitLen = input.length * 8;
-  const paddedLen = Math.ceil((input.length + 9) / 64) * 64;
-  const bytes = new Uint8Array(paddedLen);
-  bytes.set(input);
-  bytes[input.length] = 0x80;
-  const view = new DataView(bytes.buffer);
-  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x1_0000_0000), false);
-  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
-
-  let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
-  let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
-  const w = new Uint32Array(64);
-  const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
-
-  for (let offset = 0; offset < paddedLen; offset += 64) {
-    for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(offset + i * 4, false);
-    for (let i = 16; i < 64; i += 1) {
-      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
-      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
-    }
-    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
-    for (let i = 0; i < 64; i += 1) {
-      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-      const ch = (e & f) ^ (~e & g);
-      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
-      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (S0 + maj) >>> 0;
-      h = g; g = f; f = e; e = (d + temp1) >>> 0;
-      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
-    }
-    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+/** Tells two states of one clip apart. At once, because `look()` cannot wait. Protects nothing, so it need not be a secure one. */
+function digest(text: string): string {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 0x9e3779b1);
+    b = Math.imul(b ^ code, 0x5f356495);
   }
-  return [h0, h1, h2, h3, h4, h5, h6, h7].map((value) => value.toString(16).padStart(8, "0")).join("");
+  const mixed = [Math.imul(a ^ (a >>> 16), 0x85ebca6b) ^ (b >>> 13), Math.imul(b ^ (b >>> 16), 0xc2b2ae35) ^ (a >>> 13)];
+  return mixed.map((half) => (half >>> 0).toString(16).padStart(8, "0")).join("");
 }
 
 /**
@@ -113,7 +74,7 @@ function sha256Hex(text: string): string {
  * music, voice level, transition, and pictures). Excludes clip name, playback time, and async server hints.
  */
 export function clipFileFingerprint(session: ClipSession): string {
-  return sha256Hex(canonicalVideoJobRequest("export", {
+  return digest(canonicalVideoJobRequest("export", {
     baseJobId: session.baseJobId,
     videoUrl: session.player.previewVideoUrl,
     words: session.shown,
@@ -152,6 +113,10 @@ export function createClipFileMachine(world: ClipFileWorld) {
   let given: { file: ClipLatestFile; changes: number; fingerprint: string | null } | null = null;
   /** What was last looked up among the files this browser asked for. */
   let looked = "";
+  /** The job that was waited for last. Its end was told: it is not taken up a second time. */
+  let followed = "";
+  /** What the clip was before the person's first change in this visit. */
+  let asOpened = "";
   /** Last resolved Clerk account, so unsigned entries flush to storage as soon as Clerk answers. */
   let knownAccount: Input["accountId"] = undefined;
   /** One-entry memo for `clipFileFingerprint(session)` so playback ticks stay free. */
@@ -278,6 +243,7 @@ export function createClipFileMachine(world: ClipFileWorld) {
       const { latestFile } = current.session;
       if (latestFile?.jobId !== jobId || latestFile.state !== "ready") world.clipStarted();
       waiting = { jobId, before: latestFile?.jobId ?? null, changes, again };
+      followed = jobId;
       look();
     } else {
       const state = REFUSED[answer.code] ?? (answer.message ? "refused" : "failed");
@@ -310,14 +276,17 @@ export function createClipFileMachine(world: ClipFileWorld) {
       changed();
     }
     // Asked for before a reload, on the other page, or in another tab — only when the receipt matches what is on screen.
-    const seen = [accountId, latest.jobId, latest.state, latest.percent, session.status, session.puttingPicturesIn].join(" ");
+    // Compared again until the person changes something: a tool may get its value a moment after the clip is there.
+    if (session.status === "ready" && session.changes === 0) asOpened = fingerprintOf(session);
+    const seen = [accountId, latest.jobId, latest.state, latest.percent, session.status, session.puttingPicturesIn, asOpened].join(" ");
     if (seen !== looked && !pressed) {
       looked = seen;
       const files = world.askedFiles(accountId);
-      if (!waiting && session.status === "ready" && !session.puttingPicturesIn) {
+      if (!waiting && followed !== latest.jobId && session.status === "ready" && !session.puttingPicturesIn) {
         const asked = files.find((file) => file.jobId === latest.jobId && file.projectId === projectId && file.state === "asked");
         if (asked?.fingerprint && asked.fingerprint === fingerprintOf(session)) {
           waiting = { jobId: latest.jobId, before: null, changes: session.changes, again: false };
+          followed = latest.jobId;
           refusal = null;
           changed();
         }
